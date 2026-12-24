@@ -231,7 +231,7 @@ public struct QueueRunner {
             return .refused(QueueCode.cancelled)
         }
         let at = TicketStore.nowMs(), since = waiting.lookedAt > 0 ? at - waiting.lookedAt : 0
-        if since > Ticket.asleepMs { (waiting.away, waiting.readySince) = (waiting.away + since, [:]) } else if let kind = waiting.kind { waiting.spent[kind, default: 0] += max(0, since) / 1000 }
+        if since > Ticket.asleepMs { (waiting.away, waiting.readySince, me.front) = (waiting.away + since, [:], me.front.map { $0 + since }) } else if let kind = waiting.kind { waiting.spent[kind, default: 0] += max(0, since) / 1000 }
         waiting.lookedAt = at
         // Asked for from the menu or the command line: in front of everything else that waits.
         if store.takeFlag(QueueControl.Ask.first.rawValue, me.id) { me.rank = min(0, Admission.waiting(store.all()).map(\.rank).min() ?? 0) - 1 }
@@ -433,8 +433,8 @@ public struct QueueRunner {
                 let members = tree.members()
                 let used = members.reduce(0) { $0 + $1.gb }, big = members.max { $0.footprintBytes < $1.footprintBytes }
                 let now = TicketStore.nowMs()
-                // Longer than that nobody was looking at all: the machine slept, or hog was stopped.
-                if now - dueMs < JobGuard.gapMs { latestMs = max(latestMs, now - dueMs) }
+                // Longer than that nobody was looking at all: the machine slept, or hog was stopped. The command has not run any longer for it.
+                if now - dueMs < JobGuard.gapMs { latestMs = max(latestMs, now - dueMs) } else { me.since = me.since.map { $0 + now - dueMs } }
                 let worksOutside = tree.worksOutside(members), needsCalm = tree.needsCalm(members, at: now)
                 me.orphans = Self.orphans(members, of: me.root)
                 if (me.firm == true) != worksOutside || (me.calm == true) != needsCalm {

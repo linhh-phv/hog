@@ -66,6 +66,8 @@ public struct Keeper {
     /// Looking through all processes costs a millisecond, so it is done every other second, however often the wards need a look.
     private var searched = -Double.infinity
     static let searchMs = 2000.0
+    /// It looks at all its wards in turn, and has other things to do: never more often than this.
+    static let leastMs = 100.0
 
     public init(store: TicketStore, policy: QueuePolicy, probe: MachineProbe, log: QueueLog, sessions: @escaping () -> [Int32]) {
         self.store = store; self.policy = policy; self.probe = probe; self.log = log; self.sessions = sessions
@@ -92,7 +94,7 @@ public struct Keeper {
                 continue
             }
             wards[id] = watch(&w, now: now) ? w : nil
-            if wards[id] != nil { next = min(next, max(w.judge.nextDelayMs(at: now), 100)) }
+            if wards[id] != nil { next = min(next, w.judge.nextDelayMs(at: now)) }
         }
         return next
     }
@@ -210,7 +212,7 @@ public struct Keeper {
         // short pauses it.
         wards[t.id] = Ward(ticket: t, tree: CommandTree(ProcessTree(root, alone: alone)), writer: TicketWriter(store),
                            judge: JobGuard(me: t.id, askedGb: max(t.ram, 0.1), soft: true, startedMs: now, stuckMinutes: policy.stuckMinutes,
-                                           brakeMs: probe.fake?.brakeMs ?? 3000, graceMs: probe.fake?.graceMs ?? 10_000, worthGb: probe.fake?.worthGb ?? JobGuard.worthStoppingGb),
+                                           brakeMs: probe.fake?.brakeMs ?? 3000, graceMs: probe.fake?.graceMs ?? 10_000, leastMs: Self.leastMs, worthGb: probe.fake?.worthGb ?? JobGuard.worthStoppingGb),
                            brakePct: policy.mode(at: Date()).limits.brakePct)
         log.later(.init(event: "adopt", ticket: t))
     }

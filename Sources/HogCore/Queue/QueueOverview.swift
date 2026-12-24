@@ -71,11 +71,11 @@ public struct QueueOverview: Sendable, Equatable {
         // Only what runs decides: those who wait stand in line, that is not the machine being full.
         switch Admission.decide(small, among: running, machine: machine, policy: policy, mode: mode, limits: limits, now: nowMs) {
         case .pressure, .room, .pausedFirst: o.full = .memory
-        case .cpu, .calm: o.full = .cpu
+        case .cpu, .calm(_, .some, _): o.full = .cpu
         case .disk: o.full = .disk
         case .budget: o.full = .held
         case .soloRunning: o.alone = true
-        case nil, .behind, .wantsSolo, .unmeasured: break
+        case nil, .behind, .wantsSolo, .unmeasured, .calm: break
         }
         return o
     }

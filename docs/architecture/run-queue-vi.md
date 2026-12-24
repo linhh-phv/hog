@@ -79,7 +79,8 @@ Lệnh đang tạm dừng đi trước mọi lệnh mới. Gọi `hog run` bên 
 **Lệnh cần máy êm** (`calm`): thử trên máy ảo hay điện thoại (Maestro, `xcodebuild test`, Playwright…), đo giờ (`hyperfine`, `xctrace`…). Với chúng thì chậm là hỏng: cú chạm tới trễ, bộ test chờ quá hạn và báo đỏ, mà mã chẳng sai gì. Chúng lại hay
 kéo dài hàng giờ, nên không thể bắt cả hàng đứng chờ (muốn vậy thì đã có `--alone`). Khi có một lệnh như thế đang chạy:
 
-- cạnh nó luôn có chỗ cho **một** lệnh khác, theo mức CPU của giờ đó. Từ lệnh thứ hai thì CPU phải còn rảnh từ 25 %, giờ nào cũng vậy. Nhờ thế hàng không bao giờ đứng yên, mà lượt thử cũng không bị vây: hai lần báo đỏ oan đã thấy đều là lúc có ba lệnh khác chạy cùng;
+- cạnh nó luôn có chỗ cho **một** lệnh khác, theo mức CPU của giờ đó. Từ lệnh thứ hai thì CPU phải còn rảnh từ 25 %, giờ nào cũng vậy, và lệnh trước phải vào được 6 giây rồi (nó chưa kịp làm gì thì số đo CPU chưa nói gì, và bốn lệnh sẽ cùng ùa vào). Nhờ thế hàng không bao giờ
+  đứng yên, mà lượt thử cũng không bị vây: hai lần báo đỏ oan đã thấy đều là lúc có ba lệnh khác chạy cùng. Lệnh đã ở đó quá nửa giờ thì không chiếm chỗ ấy nữa. Luật "không làm lệnh đứng đầu đợi thêm" bên dưới không tính tới chỗ này: lệnh nhỏ chen vào thì lệnh lớn vẫn có thể phải đợi CPU;
 - lệnh vào cạnh nó chạy ở `nice` lùi thêm 5 bậc. Lệnh gấp vẫn không phải chờ CPU, nhưng cũng lùi thêm như vậy;
 - 25 % ở đây là **trung bình ít nhất 3 giây**. Trước đây hog đo nửa giây rồi quyết: trên một máy rảnh trung bình 18 %, 17 trong 40 nhịp nửa giây đọc ra từ 25 % trở lên, nên cứ hỏi vài lần là lọt. Không có lệnh nào cần êm thì tính từ lần
   nhìn trước (chừng hai giây): một lệnh vừa xong thì lệnh đang chờ CPU phải thấy ngay. Đo xong thì đọc lại RAM rồi mới quyết: trong mấy giây đó có thể đã có thứ khác lấy mất chỗ.
@@ -95,20 +96,22 @@ hog tự nhận ra bằng chính các tiến trình đang chạy trong cây củ
 
 - **Giữ chỗ theo mức dùng thật.** Phút đầu giữ đủ phần đã xin; sau đó chỉ giữ đỉnh đo được × 1,3. Lệnh thường xin thừa rất nhiều (đo thấy: xin 4 GB, mười phút chỉ dùng 0,7 GB, sáu lệnh khác đứng chờ trong
   khi máy còn trống gần 10 GB). Lệnh nào về sau phình lại thì đã có tạm dừng đỡ. Chỉ áp cho lệnh do hog canh: công cụ khác cùng hàng không biết tạm dừng nên giữ nguyên phần của nó.
-- **Lệnh vừa chỗ chen qua lệnh đứng đầu đang kẹt.** Trong 3 phút đầu kể từ lúc lệnh đó lên đầu hàng thì ai vừa cũng chen được. Sau đó chỉ ai **chừa đủ chỗ cho nó** mới được chen: tính thử những việc chạy từ trước lúc nó lên đầu xong hết, thì nó có vừa cạnh lệnh muốn
-  chen không. Lệnh đã chen rồi thì tính là còn ở lại, nên mọi lệnh chen qua cộng lại cũng không lấy mất chỗ của nó. Việc cũ vơi dần và nó tới lượt: không lệnh nào bị bỏ đói. Tính từ lúc lên đầu chứ không từ lúc vào hàng, nếu không thì hàng càng đông luật này
-  càng mất tác dụng.
-- **Giữ hàng mà vô ích thì thôi giữ một lúc.** Giữ 5 phút mà vẫn chưa vào được thì cho mọi người chen 3 phút, rồi giữ lại 10 phút, cho chen 3 phút, và lần thứ ba thì giữ hẳn. Ca thật của đêm đầu tiên: một lệnh xin 4 GB giữ hàng 17 phút, cứ sắp đủ chỗ thì một lệnh gấp mới tới
-  lấy mất, và hai mươi lệnh nhỏ đứng sau nó trong khi máy còn trống 62 %. Vì sao lần thứ ba giữ hẳn: nơi mà lệnh 25 phút nối nhau tới, mỗi lần nhả lại có một lệnh dài lọt vào, và lệnh lớn hết giờ chờ rồi gọi lại từ đầu, mãi mãi. Mô phỏng cả hai ca ở `QueueThroughputTests`:
-  lệnh nhỏ chờ nhiều nhất 6 phút, lệnh lớn vào được ở phút 33.
+- **Lệnh vừa chỗ chen qua lệnh đứng đầu đang kẹt.** Trong 3 phút đầu kể từ lúc lệnh đó lên đầu hàng thì ai vừa cũng chen được. Sau đó chỉ ai **không làm nó phải đợi thêm** mới được chen: những việc có từ trước nó xong hết thì phải đủ chỗ cho cả hai; và trong lúc chúng lần lượt xong, theo thứ tự nào cũng
+  vậy, hễ lúc nào nó vào được mà không có lệnh muốn chen, thì có lệnh đó nó cũng phải vào được. Lệnh đã chen rồi thì tính là còn ở lại, nên mọi lệnh chen qua cộng lại cũng không lấy mất chỗ của nó. Việc cũ vơi dần và nó tới lượt: không lệnh nào bị bỏ đói. Tính từ lúc lên đầu chứ không từ lúc vào hàng, nếu không
+  thì hàng càng đông luật này càng mất tác dụng.
+- **Giữ hàng mà vô ích thì thôi giữ một lúc.** Lệnh gấp tới sau mà chạy trước, cứ lấy mất chỗ vừa trống, thì lệnh đứng đầu có giữ hàng cũng không vào được: giữ 5 phút, cho mọi người chen 3 phút, rồi giữ lại lâu gấp đôi. Ca thật của đêm đầu tiên: một lệnh xin 4 GB giữ hàng 17
+  phút như vậy, và hai mươi lệnh nhỏ đứng sau nó trong khi máy còn trống 62 %. Chỉ tính là bị lấy mất chỗ khi bỏ các lệnh gấp đó ra thì nó vào được. Còn lại thì giữ hẳn: nhả theo giờ, hay nhả vì một lệnh gấp nhỏ tình cờ chạy ngang, thì nơi mà lệnh dài nối nhau tới, mỗi lần nhả lại
+  có một lệnh lọt vào, và lệnh lớn không bao giờ tới lượt. Mô phỏng các ca này ở `QueueThroughputTests`.
 - **Lệnh được người đưa lên đầu thì không ai chen**, trừ khi chờ cũng vô ích (bên dưới). Phần xin do hog đoán thì khi đó vào ngay với chỗ đang có (từ 1 GB): người bấm muốn nó chạy bây giờ, và cả hàng đang đợi sau nó.
 - **Đáng lẽ vào được mà vẫn đứng thì không ai đợi sau nó.** Lệnh đứng trước mà vào được ngay thì giữ chỗ của nó một, hai giây. Quá 15 giây vẫn đứng đó thì nó đang theo luật khác (hog bản cũ chưa thoát, công cụ khác, cấu hình đọc từ trước), và lệnh sau vượt qua. Lệnh
   đang chờ cũng đọc lại cấu hình mỗi nửa phút.
 - **Thiếu một chút thì không bắt cả hàng đợi.** Đứng đầu hàng quá một phút mà vẫn thiếu thì lệnh đó được lấn nửa khoảng giữa mức chừa và phanh (lúc máy rảnh: chừa 17,5 % thay vì 20 %). Ca thật: một lệnh
   xin 5,5 GB, máy cho được 4,7, và cả hàng đứng 8 phút sau nó trong khi thứ đang giữ phần còn lại là một phiên máy ảo sẽ mở hàng giờ. Chỉ áp cho phiếu của hog (công cụ khác không tự lấn thì không ai phải đợi nó), và không
-  dùng để vượt một lệnh gấp hơn đang đứng trước.
+  dùng để vượt một lệnh gấp hơn đang đứng trước. Lệnh sau cũng tính theo mức đó khi xét có phải đợi nó không: tính theo mức thường thì nó sắp vào được mà cứ bị chen.
 - **Chỉ giữ chỗ khi chờ thì có ích.** Tính thử: việc trong hàng xong hết thì lệnh đó vừa chỗ không? RAM do app chiếm thì chờ bao lâu cũng vậy, nên không bắt ai chờ theo: một lệnh xin 8 GB trên máy chỉ cho
-  được 4 không được khoá cả hàng, kể cả khi người bấm đưa nó lên đầu. Lệnh đã chạy quá nửa giờ (một phiên máy ảo chẳng hạn) thì không tính là sắp xong.
+  được 4 không được khoá cả hàng, kể cả khi người bấm đưa nó lên đầu. Tính cả phần dành cho việc nặng và `--alone`, không chỉ RAM. Thế nào là sắp xong:
+  lệnh chạy chưa quá nửa giờ. Lệnh còn trẻ hơn thế lúc lệnh kia lên đầu hàng, hay đã chen qua nó, thì tới một giờ: không thì nơi lệnh 40 phút nối nhau tới, cứ nửa giờ hàng lại nhả một lần và lệnh lớn chờ mãi. Riêng lệnh đang thử màn hình thì luôn chỉ nửa giờ: loại
+  này mở hàng giờ thật, trong khi máy gần như trống. Còn sót, chấp nhận: lệnh dài quá một giờ nối nhau thì lệnh lớn vẫn có thể chờ rất lâu.
 - **Việc ở lại lâu không phải việc sắp xong.** Lệnh phần nền canh hộ, lệnh đang đứng yên (mục 6), và lệnh có phần xin do hog đoán đã chạy quá nửa giờ (một máy chủ để mở cả ngày) thì không chiếm phần của hàng, không giữ chân
   lệnh `--alone`, không ai chờ nó xong. RAM của nó đã nằm trong số đo.
 
@@ -151,10 +154,17 @@ Nhưng lần chạy tiếp nào của nó cũng là một lần đánh cược, 
 - **đã vượt phần đó**: bằng cú lớn nhất nó từng bùng, không quá tốc độ của nó × 0,3 giây (hai nhịp nhìn, một nhịp trễ, và tín hiệu), nhưng ít nhất 1,5 GB (một nhịp nhìn và tín hiệu, ở 13 GB/s). Bị cho đứng giữa chừng, vừa được chạy trong 2 giây đã
   bùng tiếp thì vẫn là cú cũ, cộng lại; cách ra thì là cú khác.
 
-**Nhịp nhìn trễ thì hog biết, và đòi thêm chỗ.** Trên máy nghẹt, nhịp nào cũng có thể tới trễ vài trăm mili giây, và thứ đang bùng có thêm chừng đó thời gian. hog so lúc nhìn với lúc đã định, và cộng nhịp trễ nhất của phút vừa rồi (tối đa nửa giây) vào thời gian ở trên;
-nhưng còn trong phần **người gọi** đã khai thì không bao giờ đòi hơn phần nó chưa dùng (phần do hog đoán thì không phải lời của ai, nên vẫn tính theo nhịp trễ). Đó chỉ là cớ để **chạy tiếp muộn hơn, không bao giờ là cớ để dừng hẳn**: máy có vô vọng không thì tính như nhịp nào cũng đúng giờ, và nghỉ quá nửa phút rồi thì chỉ còn tính nhịp trễ của 10 giây vừa qua.
-Bản nháp đầu cộng số trễ vào cả hai câu hỏi: một nhịp trễ 0,35 giây được nhớ trong một phút, còn án vô vọng thi hành sau nửa phút, nên một lệnh vừa nạp một khối 1,3 GB bị dừng hẳn lúc máy còn trống 45 % (người soát tính ra). Nhịp ngay sau khi cho nghỉ thì không tính là trễ:
-việc cho nghỉ tự nó tốn thời gian, và thứ đang đứng thì không lấy gì.
+**Nhịp nhìn trễ thì hog biết, và đợi thêm một lát.** Trên máy bận, một nhịp có thể tới trễ vài trăm mili giây, và thứ đang bùng có thêm chừng đó thời gian. hog so lúc nhìn với lúc đã định. Có hai chuyện khác hẳn nhau:
+
+- *thỉnh thoảng trễ một nhịp*: trong nửa phút đầu của lượt nghỉ, nhịp trễ nhất của phút vừa rồi (tối đa nửa giây) được cộng vào thời gian ở trên, nên lệnh cần nhiều chỗ hơn mới được chạy tiếp. Còn trong phần **người gọi** đã khai thì không đòi quá phần nó chưa dùng; phần do hog đoán
+  thì không phải lời của ai. Hết nửa phút thì thôi tính. Đó là cớ để chạy tiếp muộn hơn, **không bao giờ là cớ để dừng hẳn**;
+- *nhịp nào cũng trễ*, tức ba nhịp liền trễ từ 0,1 giây: máy đang nghẹt, và nhịp kế chắc chắn cũng trễ. Hai nhịp liền đều thấy nó phình thì tốc độ đo được là thật (tính dư một nửa). Chỉ một nhịp thấy thì nó có thể vừa bắt đầu ngay trước nhịp đó, và không ai biết nó nhanh cỡ nào: tính
+  theo tốc độ nhanh nhất đã từng đo (13 GB/s). Như vậy cho tới khi máy hết nghẹt; nghẹt liền 15 phút thì nó bị dừng như mọi lượt nghỉ quá lâu.
+
+Đo lúc máy bận nhất (25/12, tải 266–299): luồng canh ngủ 50 ms thì tỉnh trễ 2 ms, tệ nhất trong 300 nhịp là 3,9 ms. Riêng CPU kín thì không làm hog nhìn trễ; nhịp trễ là lúc macOS trả lời chậm hoặc máy đang tràn ra ổ. Sổ ghi mỗi lần như vậy (`late`, mục 4).
+
+Hai bản nháp đầu để số trễ lọt vào quyết định dừng hẳn: một nhịp trễ 0,35 giây là đủ để một lệnh vừa nạp một khối 1,3 GB bị dừng lúc máy còn trống 45 %. Người soát tính ra, trước khi bản nào kịp cài. Nhịp ngay sau khi cho nghỉ thì không tính là trễ: việc cho nghỉ tự nó tốn thời gian,
+và thứ đang đứng thì không lấy gì.
 
 Chỉ tính phần vượt mức cao nhất nó từng dùng: trả lại rồi lấy lại thì không phải là phình, trừ khi hog đã thôi giữ phần đó cho nó và lệnh khác đã vào. Chạy yên được một phút thì chuyện cũ coi như không có.
 
@@ -217,8 +227,8 @@ Tìm theo ống chứ không theo nhóm tiến trình: một script có chung m�
 
 - nó **nhường sau cùng**, kể cả sau những lệnh đang nghỉ;
 - nó **không bị cho nghỉ lâu**: chỉ khi máy sắp cạn hẳn liền 1 giây mà không còn ai khác để nhường (hoặc chính nó đang phình nhanh), từ 1 tới 3 giây (tối đa 6 khi RAM đang được trả lại), rồi chạy tiếp hoặc dừng hẳn;
-- phình như điên thì cũng phải đứng. Để chạy tiếp, nó cần đủ chỗ như mọi lệnh khác; và còn phần chưa lấy thì chắc chắn sẽ lấy tiếp, nên với phần đó máy phải chịu được cả khi nhịp kế tới trễ (0,3 giây). Bùng nữa thì lại đứng. Hết 3 giây thì không đợi được nữa, nên chỉ còn
-  tính nhịp trễ của chính lúc này; vẫn không đủ thì bị dừng hẳn: máy sập thì chẳng giữ được giao dịch nào. Mức trống còn đang tăng, tức là có thứ đang trả RAM lại, thì đợi thêm tối đa 3 giây;
+- phình như điên thì cũng phải đứng. Để chạy tiếp, máy phải chịu được cả hai: phần nó lấy tới lúc hog nhìn đúng giờ, như với mọi lệnh khác; và nếu nhịp kế tới trễ (0,3 giây tính cả nhịp nhìn và tín hiệu, tức trễ chừng 0,18 giây) thì vẫn còn ít nhất một nửa mức sắp cạn, vì thứ còn phần chưa lấy thì chắc chắn sẽ lấy tiếp. Bùng nữa thì lại đứng.
+  Sau 3 giây vẫn không đủ thì bị dừng hẳn: máy sập thì chẳng giữ được giao dịch nào. Mức trống còn đang tăng, tức là có thứ đang trả RAM lại, hay lệnh khác phải nhường trước nó, thì đợi thêm tối đa 3 giây; đang rơi thì không cho chạy tiếp;
 - chờ máy chủ mà không dùng CPU thì không phải là đứng yên.
 
 Thứ không giữ khoá của ai (`git push`, `npm publish`, đẩy bản web…) **không** nằm trong danh sách: đứt giữa chừng thì phần đã gửi vẫn đúng, chạy lại là xong, còn chúng hay kéo theo cả bộ test hay bản dựng ngay bên dưới. Nhận

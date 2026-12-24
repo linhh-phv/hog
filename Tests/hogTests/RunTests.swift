@@ -52,7 +52,13 @@ import Testing
 
         /// The `end` line of the log.
         func end() throws -> [String: Any] {
-            let lines = try String(contentsOfFile: log, encoding: .utf8).split(separator: "\n").filter { $0.contains(#""event":"end""#) }
+            // Written when the ticket is gone already: on a busy machine whoever sees that comes here first.
+            var lines: [Substring] = []
+            let until = Date().addingTimeInterval(5)
+            repeat {
+                lines = ((try? String(contentsOfFile: log, encoding: .utf8)) ?? "").split(separator: "\n").filter { $0.contains(#""event":"end""#) }
+                if lines.isEmpty { usleep(20_000) }
+            } while lines.isEmpty && Date() < until
             let last = try #require(lines.last)
             return try #require(try JSONSerialization.jsonObject(with: Data(last.utf8)) as? [String: Any])
         }

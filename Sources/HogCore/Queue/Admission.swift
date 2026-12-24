@@ -73,8 +73,13 @@ public struct Ticket: Codable, Sendable, Equatable, Identifiable {
     /// nobody waits for it to end. What it holds is in the measurement anyway.
     public func isResident(now: Double) -> Bool { isStray || state == .running && (quiet == true || soft == true && now - (since ?? now) > Self.residentMs) }
     static let residentMs = 30 * 60_000.0
-    /// Worth waiting for? One that has been running for so long, though its caller said what it needs — a session of tests, say — may go on for hours.
-    func endsSoon(now: Double) -> Bool { !isResident(now: now) && now - (since ?? now) <= Self.residentMs }
+    /// Worth waiting for? One that has been running for half an hour may go on for hours, whoever said what it needs. One that was younger than that when the first in line got there
+    /// (`front`), or went past it, is given an hour: where commands of forty minutes follow each other there would be one too old to wait for all the time otherwise, each time another
+    /// one would get past, and the first in line never in. Not one that works a screen: a session of tests does go on for hours, with most of the machine idle.
+    func endsSoon(now: Double, front: Double = .infinity) -> Bool {
+        let isYoung = (since ?? 0) >= front - Self.residentMs && !needsCalm
+        return !isResident(now: now) && now - (since ?? now) <= (isYoung ? 2 : 1) * Self.residentMs
+    }
 
     /// Does it need the machine to be calm? Not once it has done nothing for a long time: then nothing is being tested.
     public var needsCalm: Bool { state == .running && (calm == true || asksCalm == true) && quiet != true }
@@ -123,7 +128,8 @@ public enum WaitReason: Sendable, Equatable {
     case pressure
     case room(asked: Double, room: Double, free: Double, kept: Double)
     case cpu(idle: Double)
-    case calm(String, idle: Double, needed: Double)
+    /// `idle`: `nil` = another one has only just got in, and nobody knows yet what it leaves of the CPU.
+    case calm(String, idle: Double?, needed: Double)
     case unmeasured
 
     /// The kind of reason: a waiting command speaks again only when this changes.
@@ -161,8 +167,9 @@ public enum WaitReason: Sendable, Equatable {
                 : "needs \(gb(asked)); the machine can give \(gb(room)) more (\(gb(free)) free, \(gb(kept)) kept back)"
         case .cpu(let idle): return vi ? "CPU chỉ còn rảnh \(QueueText.whole(idle)) % — chờ việc đang chạy nhả bớt" : "only \(QueueText.whole(idle)) % of the CPU is idle"
         case .calm(let name, let idle, let needed):
-            return vi ? "\"\(name)\" cần máy êm (thử màn hình hoặc đo giờ), cạnh nó đã có lệnh khác: CPU rảnh \(QueueText.whole(idle)) %, từ \(QueueText.whole(needed)) % mới vào thêm"
-                : "\"\(name)\" needs a calm machine (it works a screen or measures time) and has company already: \(QueueText.whole(idle)) % of the CPU is idle, \(QueueText.whole(needed)) % needed for one more"
+            let left = idle.map { vi ? "CPU rảnh \(QueueText.whole($0)) %, từ \(QueueText.whole(needed)) % mới vào thêm" : "\(QueueText.whole($0)) % of the CPU is idle, \(QueueText.whole(needed)) % needed for one more" }
+                ?? (vi ? "vừa có lệnh vào, đợi vài giây xem CPU còn bao nhiêu" : "one has just got in, a few seconds will show what it leaves of the CPU")
+            return (vi ? "\"\(name)\" cần máy êm (thử màn hình hoặc đo giờ), cạnh nó đã có lệnh khác: " : "\"\(name)\" needs a calm machine (it works a screen or measures time) and has company already: ") + left
         case .unmeasured: return vi ? "không đo được RAM trống nên chỉ chạy từng việc một" : "free memory could not be measured, so commands run one at a time"
         }
     }
@@ -178,7 +185,7 @@ public enum Admission {
 
     /// The one that running commands drain for: the first that is awake and gets in once they have ended.
     static func first(_ tickets: [Ticket], machine: MachineState, limits: QueueLimits, now: Double) -> Ticket? {
-        waiting(tickets).first { !$0.isAsleep(now: now) && drainingHelps($0, among: tickets, machine: machine, limits: limits, now: now) }
+        waiting(tickets).first { !$0.isAsleep(now: now) && drainingHelps($0, among: tickets, machine: machine, limits: Self.limits(limits, for: $0, now: now), now: now) }
     }
 
     /// Running commands (paused ones too), oldest first.
@@ -207,24 +214,44 @@ public enum Admission {
     static let passMs = 180_000.0
     static let holdMs = 300_000.0
 
-    /// Does one that has been first in line for so long keep the others from passing it? Not when even that has not made room for it: urgent ones keep coming, and twenty stand behind
-    /// it while most of the machine lies idle. Then they are let past again for a while, and the next time it lasts twice as long. Twice only: where one command of
-    /// twenty minutes follows the other it would never get in, so the third time is for good.
-    static func holdsTheLine(afterMs ms: Double) -> Bool {
-        let once = passMs + holdMs, twice = once + passMs + 2 * holdMs
-        return ms >= passMs && ms < once || ms >= once + passMs && ms < twice || ms >= twice + passMs
+    /// Does one that has been first in line for so long keep the others from passing it? For good, as a rule: where one long command follows the other it would never get in otherwise. But
+    /// not while more urgent ones that came later run, and take every place that is freed (`isOvertaken`): then holding on does not help it, and twenty stand behind it with most of the
+    /// machine idle. So they are let past again for a while, and the next time it lasts twice as long.
+    static func holdsTheLine(afterMs first: Double, isOvertaken: Bool = false) -> Bool {
+        var ms = first, hold = isOvertaken ? holdMs : .infinity
+        while ms >= passMs {
+            if ms < passMs + hold { return true }
+            (ms, hold) = (ms - passMs - hold, hold * 2)
+        }
+        return false
     }
 
-    /// Would `t`, first in line since `front`, still fit next to `me` once what was running before that has ended? Then it does not wait a moment longer when `me` goes first. What
-    /// came in since stays in this sum, so all that pass it together never take its place.
+    /// May `me` go past `t`, first in line since `front`, without making it wait a moment longer? When there is a place for both in the end, and until then `t` has one next to `me` as soon as it
+    /// would have one without: whichever of those that were there before it end first. What came in since is taken to stay, so all that pass it together never take its place.
+    /// The CPU does not count here: next to a test of a screen the one place there is may be gone (`calmWithCompany`).
     static func leavesRoom(_ me: Ticket, for t: Ticket, since front: Double, among tickets: [Ticket], machine: MachineState, limits: QueueLimits, now: Double) -> Bool {
-        guard let free = machine.freePct, !t.alone, !me.alone else { return false }
-        let others = running(tickets).filter { $0.id != me.id && $0.id != t.id }
-        let ends = others.filter { $0.endsSoon(now: now) && ($0.since ?? 0) < front }, left = Set(ends.map(\.id)), stay = others.filter { !left.contains($0.id) }
-        let held = stay.filter { !$0.isResident(now: now) }.reduce(0) { $0 + $1.reservedGb(now: now) }
-        guard held + me.ram + t.ram <= limits.budgetPct / 100 * machine.totalGb else { return false }
-        let back = ends.reduce(0) { $0 + ($1.used ?? 0) }
-        return roomGb(stay, totalGb: machine.totalGb, freePct: free, limits: limits, now: now) + back >= me.ram + t.ram
+        let ends = running(tickets).filter { $0.id != t.id && $0.endsSoon(now: now, front: front) && ($0.since ?? 0) < front }.map(\.id)
+        // Nobody runs more big ones than that at once, and with every one more there are twice as many ways to end.
+        guard machine.freePct != nil, ends.count <= 10 else { return false }
+        let all = 1 << ends.count - 1
+        return (0...all).allSatisfy { which in
+            func isGone(_ r: Ticket) -> Bool { ends.firstIndex(of: r.id).map { which >> $0 & 1 == 1 } ?? false }
+            if fitsLater(t, nextTo: me, among: tickets, machine: machine, limits: limits, now: now, ends: isGone) { return true }
+            return which != all && !fitsLater(t, among: tickets, machine: machine, limits: limits, now: now, ends: isGone)
+        }
+    }
+
+    /// Is there a place for `t`, and for `me` with it, when those that `ends` names have ended and all others are still there?
+    private static func fitsLater(_ t: Ticket, nextTo me: Ticket? = nil, among tickets: [Ticket], machine: MachineState, limits: QueueLimits, now: Double, ends: (Ticket) -> Bool) -> Bool {
+        guard let free = machine.freePct else { return true }
+        let others = running(tickets).filter { $0.id != me?.id && $0.id != t.id }, stay = others.filter { !ends($0) }
+        let counted = stay.filter { !$0.isResident(now: now) } + (me.map { [$0] } ?? [])
+        if !counted.isEmpty {
+            if t.alone || counted.contains(where: \.alone) { return false }
+            if counted.reduce(t.ram, { $0 + $1.reservedGb(now: now) }) > limits.budgetPct / 100 * machine.totalGb { return false }
+        }
+        let back = others.filter(ends).reduce(0) { $0 + ($1.used ?? 0) }
+        return roomGb(stay, totalGb: machine.totalGb, freePct: free, limits: limits, now: now) + back >= t.ram + (me?.ram ?? 0)
     }
 
     /// First in line for a minute and still a little short: from then on half of what is kept back above the brake is there for it. Otherwise one that is short by a hair
@@ -238,12 +265,10 @@ public enum Admission {
     }
     static let patienceMs = 60_000.0
 
-    /// Would there be room for it once what the queue let in has ended, as far as that is going to happen soon? When programs outside the queue hold the memory, or a session that
-    /// has been open for an hour, waiting longer changes nothing for it, so nobody else has to wait with it.
+    /// Would there be a place for it once what the queue let in has ended, as far as that is going to happen soon? When programs outside the queue hold the memory, or a session that
+    /// has been open for an hour is in its way, waiting longer changes nothing for it, so nobody else has to wait with it.
     static func drainingHelps(_ t: Ticket, among tickets: [Ticket], machine: MachineState, limits: QueueLimits, now: Double) -> Bool {
-        guard let free = machine.freePct else { return true }
-        let back = running(tickets).filter { $0.id != t.id && $0.endsSoon(now: now) }.reduce(0) { $0 + ($1.used ?? 0) }
-        return (free - limits.keepFreePct) / 100 * machine.totalGb + back >= t.ram
+        fitsLater(t, among: tickets, machine: machine, limits: limits, now: now) { $0.endsSoon(now: now, front: t.front ?? .infinity) }
     }
 
     /// `nil` = go now.
@@ -263,11 +288,14 @@ public enum Admission {
         let ready = ahead.filter { fits($0) == nil }.map(\.id)
         // These keep their place: one that can start right now, one a person put first, and one that has been first for long enough, when what runs is going to make room for it.
         let kept = ahead.enumerated().contains { i, t in
-            if ready.contains(t.id), !overdue.contains(t.id) { return true }
+            if ready.contains(t.id) { return !overdue.contains(t.id) }
             // Another tool may not say since when it is first; then its time in the queue counts.
-            let front = t.front ?? (i == 0 ? t.at : now)
-            guard t.rank < 0 || holdsTheLine(afterMs: now - front) && !leavesRoom(me, for: t, since: front, among: tickets, machine: machine, limits: limits, now: now) else { return false }
-            return drainingHelps(t, among: tickets, machine: machine, limits: limits, now: now)
+            let front = t.front ?? (i == 0 ? t.at : now), own = patient(t)
+            // More urgent ones that came later, and it is they that are in its way.
+            let later = running(tickets).filter { $0.rank < t.rank && ($0.since ?? 0) >= front }.map(\.id)
+            let isOvertaken = !later.isEmpty && fitsLater(t, among: tickets, machine: machine, limits: own, now: now) { later.contains($0.id) }
+            guard t.rank < 0 || holdsTheLine(afterMs: now - front, isOvertaken: isOvertaken) && !leavesRoom(me, for: t, since: front, among: tickets, machine: machine, limits: own, now: now) else { return false }
+            return drainingHelps(t, among: tickets, machine: machine, limits: own, now: now)
         }
         return (kept ? .behind(ahead.count) : fits(me), ready)
     }
@@ -290,24 +318,32 @@ public enum Admission {
         if room < me.ram {
             return .room(asked: me.ram, room: max(0, room), free: free / 100 * machine.totalGb, kept: limits.keepFreePct / 100 * machine.totalGb)
         }
-        guard me.rank > 0, let idle = machine.cpuIdlePct else { return nil }
-        if !running.isEmpty, idle < limits.cpuIdlePct ?? policy.cpuIdlePct { return .cpu(idle: idle) }
-        if idle < policy.cpuIdlePct, let calm = calmWithCompany(everything, now: now) { return .calm(calm.name, idle: idle, needed: policy.cpuIdlePct) }
+        guard me.rank > 0 else { return nil }
+        let calm = calmWithCompany(everything, now: now)
+        // Whoever has only just got in has not begun to work yet: without that, four would get in one after the other before the CPU shows the first.
+        if let calm, now - calm.latest < calmSettleMs { return .calm(calm.name, idle: nil, needed: policy.cpuIdlePct) }
+        guard let idle = machine.cpuIdlePct else { return nil }
+        if hasCompany(everything, now: now), idle < limits.cpuIdlePct ?? policy.cpuIdlePct { return .cpu(idle: idle) }
+        if let calm, idle < policy.cpuIdlePct { return .calm(calm.name, idle: idle, needed: policy.cpuIdlePct) }
         return nil
     }
+    static let calmSettleMs = 6000.0
 
-    /// The one that needs the machine to be calm and has another command next to it already. The first one always gets in: a session of tests can be open for hours, and the line
-    /// must not stand still for that. It goes on when that one ends.
-    private static func calmWithCompany(_ running: [Ticket], now: Double) -> Ticket? {
-        guard let calm = running.first(where: \.needsCalm), running.contains(where: { !$0.needsCalm && !$0.isResident(now: now) }) else { return nil }
-        return calm
+    /// Does anything run that would have less of the CPU with one more? A session of tests that has been open for an hour as well.
+    private static func hasCompany(_ running: [Ticket], now: Double) -> Bool { running.contains { !$0.isResident(now: now) || $0.needsCalm } }
+
+    /// The one that needs the machine to be calm and has another command next to it already, and when the latest of those got in. The first one always gets in: a session of tests can be
+    /// open for hours, and the line must not stand still for that. It goes on when that one ends, or has been there for so long that nobody would wait for it.
+    private static func calmWithCompany(_ running: [Ticket], now: Double) -> (name: String, latest: Double)? {
+        guard let calm = running.first(where: \.needsCalm) else { return nil }
+        return running.filter { !$0.needsCalm && $0.endsSoon(now: now) }.map { $0.since ?? 0 }.max().map { (calm.name, $0) }
     }
 
     /// Over how long the CPU has to be measured before one more gets in; `nil` = it does not matter, nothing runs that would have less of it. Half a second says little:
     /// on a machine that was 18 % idle, four out of ten of those read 25 or more. Where calm is needed that is not good enough.
     static func cpuLookMs(_ tickets: [Ticket], now: Double) -> Double? {
         let running = Self.running(tickets)
-        return calmWithCompany(running, now: now) != nil ? 3000 : running.contains { !$0.isResident(now: now) } ? 500 : nil
+        return calmWithCompany(running, now: now) != nil ? 3000 : hasCompany(running, now: now) ? 500 : nil
     }
 
     /// Who gives way when the machine runs short, in that order: the lowest rank; of one rank those that use more than they said, then whoever came in last; and after all

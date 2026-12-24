@@ -72,10 +72,12 @@ public enum Command {
         let out = Buffer(), err = Buffer()
         let outFD = outPipe[0], errFD = errPipe[0]
         let childGroup = pid
+        // Somebody waits for both of them: not behind whatever else keeps this program's threads busy.
+        let readers = DispatchQueue.global(qos: .userInitiated)
         group.enter()
-        DispatchQueue.global().async { out.drain(outFD) { kill(-childGroup, SIGKILL) }; group.leave() }
+        readers.async { out.drain(outFD) { kill(-childGroup, SIGKILL) }; group.leave() }
         group.enter()
-        DispatchQueue.global().async { err.drain(errFD) { kill(-childGroup, SIGKILL) }; group.leave() }
+        readers.async { err.drain(errFD) { kill(-childGroup, SIGKILL) }; group.leave() }
 
         var timedOut = false
         var status: Int32 = 0

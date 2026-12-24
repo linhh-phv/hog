@@ -142,7 +142,7 @@ import Testing
         try Data(line.utf8).write(to: URL(fileURLWithPath: file))
         _ = try box.start(shell: "/usr/bin/perl -MPOSIX -e 'exit if fork; POSIX::setsid(); exec @ARGV' /bin/zsh -f '\(file)'").code()
         func ids() -> [Int32] { ((try? String(contentsOfFile: pids, encoding: .utf8)) ?? "").split(separator: "\n").compactMap { Int32($0) } }
-        #expect(eventually { ids().count == 2 && box.store.all().first?.root != nil })
+        #expect(eventually { ids().count == 2 && ids().contains { ProcessTree.name($0) == "sleep" } && box.store.all().first?.root != nil })
         let parent = try #require(ids().first { ProcessTree.name($0) == "sleep" }), browser = try #require(ids().first { $0 != parent }), shell = try #require(box.store.all().first?.root?.pid)
         defer { for p in [browser, parent, shell] { kill(p, SIGCONT); kill(p, SIGTERM) } }
         // The keeper watches it.
