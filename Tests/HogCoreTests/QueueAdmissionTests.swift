@@ -108,9 +108,9 @@ import Testing
     @Test func lowestRankThenLastInGivesWay() {
         let a = ticket(1) { $0.state = .running; $0.since = 10 }, b = ticket(2) { $0.state = .running; $0.since = 20 }
         let c = ticket(3) { $0.state = .running; $0.since = 5; $0.rank = 2 }
-        #expect(Admission.yielder([a, b, ticket(4)])?.id == 2)
-        #expect(Admission.yielder([a, b, c])?.id == 3)
-        #expect(Admission.yielder([ticket(4)]) == nil)
+        #expect(Admission.givingWay([a, b, ticket(4)]).map(\.id) == [2, 1])
+        #expect(Admission.givingWay([a, b, c]).map(\.id) == [3, 2, 1])
+        #expect(Admission.givingWay([ticket(4)]).isEmpty)
     }
 
     @Test func policyFileOverridesOnlyWhatItNames() throws {
@@ -170,7 +170,9 @@ private func == (a: (policy: QueuePolicy, warning: String?), b: (QueuePolicy, St
         #expect(ask(small, [running, solo, small]) == nil)
         var held = t(4, ago: 30, ram: 1, running: true, peak: 1)
         held.firm = true
-        #expect(Admission.givingWay([running, held]).map(\.id) == [1], "it is changing something elsewhere")
+        #expect(Admission.givingWay([running, held]).map(\.id) == [1, 4], "it is changing something elsewhere, so it is the last one though it came in last")
+        held.used = 0.2
+        #expect(Admission.givingWay([running, held]).map(\.id) == [1], "nothing to gain")
         #expect(ask(small, [running, t(2, ago: 200, ram: 1, alone: true), small]) == .behind(1), "one that wants to run alone gets its turn too")
     }
 

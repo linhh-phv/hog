@@ -19,21 +19,29 @@ public struct ProcessMark: Codable, Sendable, Hashable {
 /// One process of a command's tree. PID + start time is its identity: a reused PID is another process.
 public struct TreeMember: Sendable, Equatable {
     public var pid: Int32
+    public var ppid: Int32 = 0
     public var startSec: Int64
     public var startUsec: Int64
     public var footprintBytes: Int64
     /// Its own and that of the children it has collected: a command made of many short steps does not look idle.
     public var cpuNs: UInt64
     public var name: String
-    /// It is changing something outside this machine right now (see `OutsideWork`), or feeds a program that does, or waits for it. Not
-    /// what is big itself: the machine comes first.
-    public var isSpared = false
-    /// Spared, but it is only a shell that waits for the others and would go on with its next line.
-    public var isWaiting = false
+    /// It holds something open outside this machine, a transaction for example (see `OutsideWork`).
+    public var isOutside = false
     /// Stopped by a signal at the moment.
     public var isStopped = false
 
     public var gb: Double { Double(footprintBytes) / 1_073_741_824 }
+    /// It would go on with its next line when a step of it ends.
+    public var isShell: Bool { ["sh", "bash", "zsh", "dash", "ksh", "tcsh", "csh", "fish"].contains(name) }
+}
+
+/// One look at a command.
+public struct TreeLook: Sendable, Equatable {
+    /// Parents before their children.
+    public var members: [TreeMember] = []
+    /// Programs that work outside the machine and read what the command writes, but are not part of it: `hog run export | psql`.
+    public var beside: [ProcessMark] = []
 }
 
 /// Follows a command and everything it started. Children whose parent has exited (macOS hands them to PID 1) stay in the tree:
@@ -60,8 +68,11 @@ public struct ProcessTree: Sendable {
     private let outside: OutsideWork
     /// What the programs seen last time are. Asked again when the name changes: the process has become another program.
     private var known: [Identity: (name: String, isOutside: Bool?)] = [:]
-    /// Without a parent: does it stand on its own?
+    /// Without a parent: does it belong to somebody else?
     private var apart: [Identity: Bool] = [:]
+    /// What works outside beside the command, and when that was looked for: it takes every process of the machine.
+    private var beside: (marks: [ProcessMark], at: Double) = ([], -.infinity)
+    static let besideMs = 1000.0
 
     public init(root: Int32, outside: OutsideWork = .shared) { self.root = root; (start, group, self.outside) = (nil, nil, outside) }
 
@@ -80,81 +91,115 @@ public struct ProcessTree: Sendable {
         return group == mark.pid || !TicketStore.alive(group) ? group : nil
     }
 
-    /// Everything still alive, with memory (`phys_footprint`: also what is compressed, swapped out or held by the GPU) and CPU.
-    public mutating func members() -> [TreeMember] {
+    public mutating func members() -> [TreeMember] { look().members }
+
+    /// Everything still alive, with memory (`phys_footprint`: also what is compressed, swapped out or held by the GPU) and CPU. `closely`: also look for what
+    /// works beside it, whenever that was done last.
+    public mutating func look(closely: Bool = false) -> TreeLook {
         let rows = Self.table()
         if let start { seen.insert(start) }
         let asked = apart
         var answers: [Identity: Bool] = [:]
-        let found = Self.select(root: root, group: group, leader: start, rows: rows, seen: &seen) { row in
-            let own = asked[row.id] ?? Self.standsAlone(row.id.pid)
+        let found = Self.parentsFirst(Self.select(root: root, group: group, leader: start, rows: rows, seen: &seen) { row in
+            let own = asked[row.id] ?? Self.belongsToOthers(row.id.pid)
             answers[row.id] = own
             return own
-        }
+        })
         apart = answers
-        // The other end of `hog run … | psql` is not under this command, but beside it.
-        let beside = root == 0 ? nil : rows.first { $0.id.pid == root }?.pgid
-        let mine = Set(found.map(\.id)), mates = beside.map { g in rows.filter { $0.pgid == g && !mine.contains($0.id) && $0.id.pid != getpid() } } ?? []
         let before = known
         known = [:]
-        var working: [Int32] = []
-        func look(_ row: Row) -> String {
-            let name = Self.name(row.id.pid)
+        func worksOutside(_ row: Row, _ name: String) -> Bool {
             var isOutside: Bool?
             if let k = before[row.id], k.name == name { isOutside = k.isOutside }
             if isOutside == nil { isOutside = outside.matches(name: name) { ProcessReader.procArgs2(row.id.pid)?.argv } }
             known[row.id] = (name, isOutside)
-            if isOutside == true { working.append(row.id.pid) }
-            return name
+            return isOutside == true
         }
-        for row in mates { _ = look(row) }
-        var members = found.map { row in
-            let r = ProcessReader.rusage(row.id.pid), name = look(row)
-            return TreeMember(pid: row.id.pid, startSec: row.id.sec, startUsec: row.id.usec,
+        let members = found.map { row in
+            let r = ProcessReader.rusage(row.id.pid), name = Self.name(row.id.pid)
+            return TreeMember(pid: row.id.pid, ppid: row.ppid, startSec: row.id.sec, startUsec: row.id.usec,
                               footprintBytes: r.map { Int64(clamping: $0.ri_phys_footprint) } ?? 0,
                               cpuNs: r.map { ProcessReader.machToNanos($0.ri_user_time &+ $0.ri_system_time &+ $0.ri_child_user_time &+ $0.ri_child_system_time) } ?? 0,
-                              name: name, isStopped: row.isStopped)
+                              name: name, isOutside: worksOutside(row, name), isStopped: row.isStopped)
         }
-        if !working.isEmpty {
-            let around = Self.around(working, members: members.map(\.pid), parents: Dictionary(found.map { ($0.id.pid, $0.ppid) }) { a, _ in a })
-            for n in members.indices where members[n].gb < Self.sparedGb || working.contains(members[n].pid) {
-                let waits = around.waiting.contains(members[n].pid)
-                members[n].isSpared = waits || around.feeding.contains(members[n].pid)
-                members[n].isWaiting = waits && Self.shells.contains(members[n].name)
+        let now = Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e6
+        if closely || now - beside.at >= Self.besideMs {
+            let mine = Set(found.map(\.id))
+            let others = rows.filter { !mine.contains($0.id) && worksOutside($0, Self.name($0.id.pid)) }
+            beside = (others.isEmpty || members.isEmpty ? [] : Self.reading(others.map(\.mark), from: Set(members.map(\.pid)), all: rows.map(\.id.pid)), now)
+        } else {
+            for row in rows { if let k = before[row.id], known[row.id] == nil { known[row.id] = k } }
+        }
+        return TreeLook(members: members, beside: beside.marks)
+    }
+
+    /// Those of `programs` that read, directly or through others (`export | sed | psql`), what `command` writes into a pipe. Not by process group: a script has one group
+    /// for everything it runs side by side, and `timeout` gives what it starts another one.
+    static func reading(_ programs: [ProcessMark], from command: Set<Int32>, all: [Int32]) -> [ProcessMark] {
+        var writers: [UInt64: Set<Int32>] = [:], reads: [Int32: Set<UInt64>] = [:]
+        for pid in all {
+            for end in ProcessReader.pipes(pid) {
+                if end.writes { writers[end.own, default: []].insert(pid) }
+                if end.reads { reads[pid, default: []].insert(end.other) }
             }
         }
-        return members
-    }
-
-    /// What feeds a program that works outside, or waits for it, is left alone only below this.
-    static let sparedGb = 1.0
-
-    private static let shells: Set<String> = ["sh", "bash", "zsh", "dash", "ksh", "fish"]
-
-    /// These processes with who writes into the pipes they read from, one after the other to the start of the pipeline; and the parents of
-    /// them all, which wait for them.
-    private static func around(_ working: [Int32], members: [Int32], parents: [Int32: Int32]) -> (feeding: Set<Int32>, waiting: Set<Int32>) {
-        let out = members.compactMap { pid in ProcessReader.pipes(pid, only: 1).first.map { (pid, $0.own) } }
-        var feeding = Set(working), next = working, waiting = Set<Int32>()
-        while let pid = next.popLast() {
-            let from = Set(ProcessReader.pipes(pid).map(\.other))
-            for (writer, end) in out where from.contains(end) && feeding.insert(writer).inserted { next.append(writer) }
+        return programs.filter { program in
+            var seen: Set<Int32> = [program.pid], next = [program.pid]
+            while let pid = next.popLast() {
+                for writer in (reads[pid] ?? []).flatMap({ writers[$0] ?? [] }) where seen.insert(writer).inserted {
+                    if command.contains(writer) { return true }
+                    next.append(writer)
+                }
+            }
+            return false
         }
-        for pid in feeding {
-            var at = pid
-            for _ in 0..<64 { guard let up = parents[at], up > 1 else { break }; if !feeding.contains(up) { waiting.insert(up) }; at = up }
+    }
+
+    /// A shell that sees a child stand still may wake it (zsh does, for what it runs in `( )`), so it has to stand first.
+    static func parentsFirst(_ rows: [Row]) -> [Row] {
+        let pids = Set(rows.map(\.id.pid)), children = Dictionary(grouping: rows, by: \.ppid)
+        var out = rows.filter { !pids.contains($0.ppid) }, at = 0
+        while at < out.count {
+            out += children[out[at].id.pid] ?? []
+            at += 1
         }
-        return (feeding, waiting)
+        return out
     }
 
-    /// An app, or a Claude session: once its parent is gone it belongs to the person, not to the command that opened it.
-    private static func standsAlone(_ pid: Int32) -> Bool {
-        ProcessReader.pidPath(pid).map { $0.contains(".app/Contents/MacOS/") || Keeper.isClaude($0) } ?? false
+    /// What a command started stays the command's when its parent is gone. Unless it is somebody else's: the person's, or a service that everybody uses
+    /// from then on (the servers of `adb`, Watchman, `tmux`). A build daemon is not: it does the work of the command that calls it.
+    static func belongsToOthers(_ pid: Int32) -> Bool {
+        if isPersons(pid) { return true }
+        guard let path = ProcessReader.pidPath(pid) else { return false }
+        return services.isShared(MatchSubject(exeName: (path as NSString).lastPathComponent, exePath: path, args: ProcessReader.procArgs2(pid)?.argv.joined(separator: " ")))
     }
 
-    /// Pure part: who belongs to the tree. hog itself and PID 1 never do, nor does what stands on its own, with all that is under it.
+    /// Read when the first process without a parent turns up.
+    private static let services = Catalog.load(.standard("catalog"))
+
+    /// An app of the person, though a command may have opened it, or a Claude session. A browser without a window is nobody's app.
+    static func isPersons(_ pid: Int32) -> Bool {
+        guard let path = ProcessReader.pidPath(pid) else { return false }
+        let argv = ProcessReader.procArgs2(pid)?.argv
+        return Keeper.isClaude(path, argv: argv) || isInstalledApp(path) && argv?.contains { $0.hasPrefix("--headless") } != true
+    }
+
+    /// `/Applications/X.app/Contents/MacOS/X` and the app's helpers. Not everything that lies in such a folder: Xcode brings its own Python (which
+    /// is a `Python.app`), an editor its own Java, a container app its command line, and commands run those. Nor apps from anywhere else: a test runner has its
+    /// own browser, a project its own Electron.
+    static func isInstalledApp(_ path: String) -> Bool {
+        let parts = path.split(separator: "/")
+        return parts.indices.contains { i in
+            guard parts[i].hasSuffix(".app"), i + 3 < parts.count, parts[i + 1] == "Contents",
+                  parts[i + 2] == "MacOS" ? i + 4 == parts.count : ["Frameworks", "Helpers", "PlugIns", "XPCServices"].contains(parts[i + 2]) else { return false }
+            // `Applications/X.app`, or one or two folders further down: `Applications/Utilities/X.app`.
+            return parts[max(0, i - 3)..<i].reversed().prefix { !$0.hasSuffix(".app") }.contains { ["Applications", "CoreServices"].contains($0) }
+        }
+    }
+
+    /// Pure part: who belongs to the tree. hog itself and PID 1 never do, nor does what belongs to others, with all that is under it.
     static func select(root: Int32, group: Int32? = nil, leader: Identity? = nil, rows: [Row], seen: inout Set<Identity>, me: Int32 = getpid(),
-                       standsAlone: (Row) -> Bool = { _ in false }) -> [Row] {
+                       belongsToOthers: (Row) -> Bool = { _ in false }) -> [Row] {
         var inside = Set<Int32>()
         // Once the group is gone its number can go to another process, and with it to that one's own group.
         let own = group.flatMap { g in rows.contains { $0.id.pid == g && $0.id != leader } ? nil : g }
@@ -171,7 +216,7 @@ public struct ProcessTree: Sendable {
                 }
             }
         }
-        var apart = Set(rows.filter { $0.ppid == 1 && inside.contains($0.id.pid) && $0.id != leader && standsAlone($0) }.map(\.id.pid))
+        var apart = Set(rows.filter { $0.ppid == 1 && inside.contains($0.id.pid) && $0.id != leader && belongsToOthers($0) }.map(\.id.pid))
         if !apart.isEmpty { grow(&apart); inside.subtract(apart) }
         grow(&inside)
         let found = rows.filter { inside.contains($0.id.pid) }

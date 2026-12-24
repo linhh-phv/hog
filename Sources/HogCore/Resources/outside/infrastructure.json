@@ -1,0 +1,16 @@
+{
+  "id": "infrastructure",
+  "programs": [
+    { "name": "terraform", "args_match": "(^| )(apply|destroy|import|state)( |$)" },
+    { "name": "tofu", "args_match": "(^| )(apply|destroy|import|state)( |$)" },
+    { "name": "pulumi", "args_match": "(^| )(up|destroy|import)( |$)" },
+    { "name": "kubectl", "args_match": "(^| )(apply|create|delete|replace|patch|scale|rollout|exec)( |$)" },
+    { "name": "helm", "args_match": "(^| )(install|upgrade|rollback|uninstall)( |$)" },
+    { "name": "ansible-playbook" },
+    { "name": "firebase", "args_match": "(^| )(deploy|firestore:|database:)" },
+    { "name": "firebase-tools", "args_match": "(^| )(deploy|firestore:|database:)" },
+    { "name": "fly", "args_match": "(^| )(deploy|secrets|machine)( |$)" },
+    { "name": "flyctl", "args_match": "(^| )(deploy|secrets|machine)( |$)" },
+    { "name": "wrangler", "args_match": "(^| )d1 (execute|migrations apply|import)( |$)" }
+  ]
+}

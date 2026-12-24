@@ -62,10 +62,10 @@ public enum QueueCode {
 /// Watches one running command, one tick at a time. Pure: measurements in, an action out, so every case is tested without
 /// filling a real machine.
 ///
-/// Order when memory runs short: **pause** first (nothing is lost, and what stops growing can be compressed), resume when there
-/// is room, and only stop when the machine is still short after that.
+/// When memory runs short, commands give way one after the other, all in the same order (`Admission.givingWay`): each is **paused** first — nothing is
+/// lost, but nothing comes back either, it only stops growing — goes on when there is room, and is stopped when that was not enough.
 public struct JobGuard: Sendable {
-    public enum Action: Sendable, Equatable { 
+    public enum Action: Sendable, Equatable {
         case none, pause, resume, stop(StopReason)
         /// The share hog guessed no longer fits: from now on it is this much.
         case share(Double)
@@ -84,11 +84,9 @@ public struct JobGuard: Sendable {
         public var cancelAsked = false
         /// A person said: go on now.
         public var resumeAsked = false
-        /// The queue is switched off: nothing is stopped, except on request, and paused only when memory is about to run out.
+        /// The queue is switched off: nobody gives way until memory is about to run out.
         public var switchedOff = false
-        /// It is changing something outside this machine right now (see `OutsideWork`), and there is hardly anything else to pause in it.
-        public var isOutside = false
-        /// Some of it is working outside, whatever the rest does.
+        /// It holds something open outside this machine: a transaction, a lock, a change that is half made (see `OutsideWork`).
         public var worksOutside = false
         public init(ms: Double, usedGb: Double, cpuS: Double, biggest: String = "", biggestGb: Double = 0, machine: MachineState, limits: QueueLimits, cancelAsked: Bool = false) {
             self.ms = ms; self.usedGb = usedGb; self.cpuS = cpuS; self.biggest = biggest; self.biggestGb = biggestGb
@@ -96,43 +94,67 @@ public struct JobGuard: Sendable {
         }
     }
 
+    /// How badly the machine needs memory back. `falling`: at this speed it is about to go down within a second, but it is not there yet, and commands are only
+    /// paused for that.
+    enum Need { case none, short, falling, urgent }
+
     public let me: Int32
     public private(set) var askedGb: Double
     /// The share was hog's own guess, not the caller's word: it follows what the command really uses, and only the machine itself
     /// running short pauses or stops the command.
     let soft: Bool
-    /// So long the guess counts even if much less is used; then what it has really needed is the better guess. Otherwise a server, or
-    /// a build that stays open afterwards, would keep others out for hours.
-    static let guessMs = 120_000.0
-    private var peakGb = 0.0
+    /// It keeps everybody else waiting.
+    let alone: Bool
     let stuckMinutes: Double
     /// Short this long before acting; half of it when macOS says critical.
     let brakeMs: Double
     /// How long a pause gets to help before the command is stopped.
     let graceMs: Double
     let tickMs: Double
+    /// Below this a command is left alone, whatever it does: pausing or stopping it would give the machine nothing. So a program hog does not know, in the
+    /// middle of something on a server, is hardly ever interrupted.
+    let worthGb: Double
+    public static let worthStoppingGb = 0.5
+    /// So long the guess counts even if much less is used; then what it has really needed is the better guess. Otherwise a server, or
+    /// a build that stays open afterwards, would keep others out for hours.
+    static let guessMs = 120_000.0
     static let maxPauseMinutes = 15.0
-    /// A command that does nothing but work outside the machine is not touched while it holds less than this.
-    static let outsideGb = 1.0
-    /// With less than this besides what works outside, pausing the rest would free nothing.
-    public static let worthPausingGb = 0.3
+    /// This much memory that nobody uses is room, whatever `freePct` says (see `MachineState.unusedGb`).
+    static let roomyGb = 0.6
+    /// After a person said "go on", not paused again until then, unless memory is about to run out.
+    static let leaveAloneMs = 60_000.0
+    /// Further apart than this, two looks are not one watch.
+    static let gapMs = 5000.0
 
+    /// With the machine about to go down a pause has no time to help: what is paused keeps its memory.
+    var urgentGraceMs: Double { graceMs / 5 }
+    /// A command that works outside keeps others out over there while it is paused, so that is for a moment: at least so long, at most so long.
+    var momentMs: ClosedRange<Double> { graceMs * 0.1...graceMs * 0.3 }
+
+    private var peakGb = 0.0
     private var startedMs: Double
     private var trend = FreeTrend()
-    private var lowSince: Double?
+    private(set) var growthPerSecond = 0.0
+    private var last: (ms: Double, gb: Double)?
+    /// Since when the machine has been short without a break.
+    private var shortSince: Double?
+    /// When it was last asked to give way, and did not have to.
+    private var askedMs = -Double.infinity
     private var roomSince: Double?
     private var stir: (ms: Double, cpuS: Double)
-    private var last: (ms: Double, gb: Double)?
-    private(set) var growthPerSecond = 0.0
     private(set) var pausedMs: Double?
-    /// After a person said "go on", not paused again until then, unless memory is about to run out.
+    /// It was working outside when it was paused, and hog knew.
+    private var pausedForAMoment = false
+    private var looksWhilePaused = 0
     private var leaveAloneUntilMs = 0.0
-    static let leaveAloneMs = 60_000.0
     private var near = true
+    /// Whose turn it is to be paused, and whose to be stopped, since when.
+    private var turns: [Bool: (id: Int32, ms: Double)] = [:]
 
-    public init(me: Int32, askedGb: Double, soft: Bool = false, startedMs: Double, stuckMinutes: Double = 10, brakeMs: Double = 3000, graceMs: Double = 10_000, tickMs: Double = 250) {
-        self.me = me; self.askedGb = askedGb; self.soft = soft; self.startedMs = startedMs; self.stuckMinutes = stuckMinutes
-        self.brakeMs = brakeMs; self.graceMs = graceMs; self.tickMs = tickMs
+    public init(me: Int32, askedGb: Double, soft: Bool = false, alone: Bool = false, startedMs: Double, stuckMinutes: Double = 10, brakeMs: Double = 3000, graceMs: Double = 10_000,
+                tickMs: Double = 250, worthGb: Double = worthStoppingGb) {
+        self.me = me; self.askedGb = askedGb; self.soft = soft; self.alone = alone; self.startedMs = startedMs; self.stuckMinutes = stuckMinutes
+        self.brakeMs = brakeMs; self.graceMs = graceMs; self.tickMs = tickMs; self.worthGb = worthGb
         stir = (startedMs, 0)
     }
 
@@ -140,6 +162,26 @@ public struct JobGuard: Sendable {
 
     /// `tickets` is read only when somebody has to give way.
     public mutating func step(_ i: Input, tickets: () -> [Ticket]) -> Action {
+        measure(i)
+        if i.cancelAsked { return .stop(.cancelled) }
+        if i.resumeAsked {
+            (shortSince, stir) = (nil, (i.ms, i.cpuS))
+            if isPaused {
+                leaveAloneUntilMs = i.ms + Self.leaveAloneMs
+                return resume(i)
+            }
+        }
+        let share = i.switchedOff ? nil : follow(i), need = need(i)
+        if need == .none { (shortSince, turns) = (nil, [:]) } else { shortSince = shortSince ?? i.ms }
+        // Waiting for a server uses no CPU.
+        if i.worksOutside || i.switchedOff || abs(i.cpuS - stir.cpuS) >= 1 { stir = (i.ms, i.cpuS) }
+        // Passing its share is no reason to cut something off half-way on the other side.
+        if !i.worksOutside, !i.switchedOff, i.usedGb > askedGb * 1.1 { return .stop(.overAsked(used: i.usedGb, asked: askedGb, biggest: i.biggest, biggestGb: i.biggestGb)) }
+        let action = if let since = pausedMs { whilePaused(i, for: i.ms - since, need, tickets) } else { whileRunning(i, need, tickets) }
+        return action == .none ? share.map(Action.share) ?? .none : action
+    }
+
+    private mutating func measure(_ i: Input) {
         if let l = last {
             if i.ms > l.ms { growthPerSecond = max(0, (i.usedGb - l.gb) / (i.ms - l.ms) * 1000) }
             // The machine slept, hog itself was stopped, or the clock was set: nobody looked, so none of that time counts against the
@@ -149,91 +191,24 @@ public struct JobGuard: Sendable {
         }
         last = (i.ms, i.usedGb)
         if let free = i.machine.freePct { trend.add(ms: i.ms, freePct: free) }
-        if i.cancelAsked { return .stop(.cancelled) }
-        if i.resumeAsked {
-            (lowSince, stir) = (nil, (i.ms, i.cpuS))
-            if isPaused {
-                (pausedMs, roomSince) = (nil, nil)
-                leaveAloneUntilMs = i.ms + Self.leaveAloneMs
-                return .resume
-            }
-        }
-        if soft, !i.switchedOff {
-            peakGb = max(peakGb, i.usedGb)
-            let fit = max(peakGb * 1.2, 0.1)
-            if i.usedGb > askedGb || (!isPaused && i.ms - startedMs >= Self.guessMs && fit < askedGb * 0.9) {
-                askedGb = fit
-                return .share(fit)
-            }
-        }
-        let free = i.machine.freePct, critical = (i.machine.pressure ?? 1) >= 4
-        if i.switchedOff { return whileSwitchedOff(i, tickets: tickets) }
-        let low = critical || free.map { $0 < i.limits.brakePct } ?? false
-        let floor = i.limits.brakePct / 2
-        let imminent = free.map { $0 < floor } ?? false || trend.seconds(until: floor).map { $0 < 1 } ?? false
-        near = low || imminent || free.map { $0 < i.limits.brakePct + 10 } ?? true || trend.seconds(until: i.limits.brakePct).map { $0 < 4 } ?? false
-
-        // Waiting for a server uses no CPU.
-        if i.worksOutside || i.isOutside { stir = (i.ms, i.cpuS) }
-        // Half of what it does must not be left behind on the other side. Only when it is big itself and the machine is about to go
-        // down, and the work with it, is it treated like any other.
-        if i.isOutside, !isPaused, !(imminent && i.usedGb >= Self.outsideGb) {
-            (lowSince, turn) = (nil, nil)
-            return .none
-        }
-        if i.usedGb > askedGb * 1.1 { return .stop(.overAsked(used: i.usedGb, asked: askedGb, biggest: i.biggest, biggestGb: i.biggestGb)) }
-
-        if let pausedAt = pausedMs { return whilePaused(i, since: pausedAt, low: low || imminent, tickets: tickets) }
-
-        if abs(i.cpuS - stir.cpuS) >= 1 { stir = (i.ms, i.cpuS) }
-        if imminent {
-            // No time to agree on one: whoever is growing stops growing, and so does the one whose turn it is to give way.
-            if growthPerSecond > 0.3 || giveWay(tickets(), paused: false, at: i.ms, patienceMs: brakeMs / 3, last: i.isOutside) { return pause(i.ms) }
-        } else if low, i.ms >= leaveAloneUntilMs {
-            let since = lowSince ?? i.ms
-            lowSince = since
-            if i.ms - since >= (critical ? brakeMs / 2 : brakeMs) {
-                if giveWay(tickets(), paused: false, at: i.ms, patienceMs: brakeMs) { return pause(i.ms) }
-                lowSince = i.ms  // another one gives way first; look again if that was not enough
-            }
-        } else {
-            (lowSince, turn) = (nil, nil)
-        }
-        if i.ms - stir.ms > stuckMinutes * 60_000 {
-            guard soft else { return .stop(.stuck(minutes: stuckMinutes)) }
-            stir = (i.ms, i.cpuS)
-            settle(i.usedGb)
-            return .idle
-        }
-        return .none
     }
-
-    /// Nobody queues, no share counts, nothing is stopped. What stays is the last resort: whoever switched hog off did not mean the
-    /// machine to go down.
-    private mutating func whileSwitchedOff(_ i: Input, tickets: () -> [Ticket]) -> Action {
-        (lowSince, stir) = (nil, (i.ms, i.cpuS))
-        let floor = i.limits.brakePct / 2, free = i.machine.freePct
-        let imminent = free.map { $0 < floor } ?? false || trend.seconds(until: floor).map { $0 < 1 } ?? false
-        near = imminent || free.map { $0 < i.limits.brakePct } ?? true
-        if let since = pausedMs {
-            guard !imminent, free.map({ $0 >= floor + 3 }) ?? true, i.ms - since >= brakeMs else { return .none }
-            (pausedMs, roomSince) = (nil, nil)
-            return .resume
-        }
-        guard imminent, !(i.isOutside && i.usedGb < Self.outsideGb) else { turn = nil; return .none }
-        return growthPerSecond > 0.3 || giveWay(tickets(), paused: false, at: i.ms, patienceMs: brakeMs / 3, last: i.isOutside) ? pause(i.ms) : .none
-    }
-
-    /// Further apart than this, two looks are not one watch.
-    static let gapMs = 5000.0
 
     /// Moves every "since" along with time nobody was looking.
     private mutating func shift(_ ms: Double) {
         startedMs += ms
         stir.ms += ms
         leaveAloneUntilMs += ms
-        turn?.ms += ms
-        (pausedMs, lowSince, roomSince) = (pausedMs.map { $0 + ms }, lowSince.map { $0 + ms }, roomSince.map { $0 + ms })
+        askedMs += ms
+        for k in turns.keys { turns[k]?.ms += ms }
+        (pausedMs, shortSince, roomSince) = (pausedMs.map { $0 + ms }, shortSince.map { $0 + ms }, roomSince.map { $0 + ms })
+    }
+
+    private mutating func need(_ i: Input) -> Need {
+        let free = i.machine.freePct, roomy = (i.machine.unusedGb ?? 0) >= Self.roomyGb, floor = i.limits.floorPct, brake = i.limits.brakePct
+        let critical = (i.machine.pressure ?? 1) >= 4, low = critical || !roomy && free.map { $0 < brake } ?? false
+        let falling = trend.seconds(until: floor).map { $0 < 1 } ?? false
+        near = low || falling || free.map { $0 < brake + 10 } ?? true || trend.seconds(until: brake).map { $0 < 4 } ?? false
+        return !roomy && free.map { $0 < floor } ?? false ? .urgent : falling ? .falling : low && !i.switchedOff ? .short : .none
     }
 
     /// What it needed before no longer matters: the share follows what is used now.
@@ -242,43 +217,112 @@ public struct JobGuard: Sendable {
         (peakGb, askedGb) = (usedGb, max(usedGb * 1.2, 0.1))
     }
 
-    private mutating func pause(_ ms: Double) -> Action {
-        (pausedMs, lowSince, roomSince, turn) = (ms, nil, nil, nil)
+    /// A guessed share that no longer fits.
+    private mutating func follow(_ i: Input) -> Double? {
+        guard soft else { return nil }
+        peakGb = max(peakGb, i.usedGb)
+        let fit = max(peakGb * 1.2, 0.1)
+        guard i.usedGb > askedGb || (!isPaused && i.ms - startedMs >= Self.guessMs && fit < askedGb * 0.9) else { return nil }
+        askedGb = fit
+        return fit
+    }
+
+    // MARK: running
+
+    private mutating func whileRunning(_ i: Input, _ need: Need, _ tickets: () -> [Ticket]) -> Action {
+        let big = i.usedGb >= worthGb, critical = (i.machine.pressure ?? 1) >= 4
+        switch need {
+        case .none:
+            break
+        case .falling, .urgent:
+            // No time to agree on one: whoever is growing stops growing, and so does the one whose turn it is to give way.
+            if growthPerSecond > 0.3, big || !i.worksOutside { return pause(i) }
+            if big, isMyTurn(i, tickets(), toStop: false, patienceMs: brakeMs / 3) { return pause(i) }
+        case .short where big && !i.worksOutside:
+            guard i.ms >= leaveAloneUntilMs, i.ms - max(shortSince ?? i.ms, askedMs) >= (critical ? brakeMs / 2 : brakeMs) else { break }
+            if isMyTurn(i, tickets(), toStop: false, patienceMs: brakeMs) { return pause(i) }
+            askedMs = i.ms  // another one gives way first; look again if that was not enough
+        case .short:
+            // Paused for minutes it would keep others out over there. So it goes on, until everybody else has given way and that was not enough: a machine
+            // has gone down with this much free, too.
+            guard big, i.ms >= leaveAloneUntilMs, i.ms - (shortSince ?? i.ms) >= brakeMs + graceMs,
+                  isMyTurn(i, tickets(), toStop: true, patienceMs: graceMs) else { break }
+            return .stop(.machineLow(freePct: i.machine.freePct))
+        }
+        if i.ms - stir.ms > stuckMinutes * 60_000 {
+            stir = (i.ms, i.cpuS)
+            if soft {
+                settle(i.usedGb)
+                return .idle
+            }
+            // Waiting for a build elsewhere takes no CPU either, and a small one keeps nobody out.
+            if big || alone { return .stop(.stuck(minutes: stuckMinutes)) }
+        }
+        return .none
+    }
+
+    private mutating func pause(_ i: Input) -> Action {
+        (pausedMs, pausedForAMoment, looksWhilePaused, roomSince) = (i.ms, i.worksOutside, 0, nil)
         return .pause
     }
 
-    private mutating func whilePaused(_ i: Input, since: Double, low: Bool, tickets: () -> [Ticket]) -> Action {
-        if i.ms - since > Self.maxPauseMinutes * 60_000 { return .stop(.pausedTooLong(minutes: Self.maxPauseMinutes)) }
-        if low {
+    // MARK: paused
+
+    private mutating func whilePaused(_ i: Input, for held: Double, _ need: Need, _ tickets: () -> [Ticket]) -> Action {
+        looksWhilePaused += 1
+        if held > Self.maxPauseMinutes * 60_000 { return .stop(.pausedTooLong(minutes: Self.maxPauseMinutes)) }
+        if i.worksOutside {
+            if need == .urgent || need == .falling {
+                guard held >= momentMs.upperBound, looksWhilePaused >= 3 else { return .none }
+                if need == .urgent, isMyTurn(i, tickets(), toStop: true, patienceMs: urgentGraceMs * 2) { return .stop(.machineLow(freePct: i.machine.freePct)) }
+            } else if pausedForAMoment, held < momentMs.lowerBound {
+                return .none
+            }
+            return resume(i)  // at once when it was paused like any other command and only then turned out to be working outside
+        }
+        if need != .none {
             roomSince = nil
-            return !i.isOutside && i.ms - since >= graceMs && giveWay(tickets(), paused: true, at: i.ms, patienceMs: brakeMs) ? .stop(.machineLow(freePct: i.machine.freePct)) : .none
+            let grace = need == .urgent ? urgentGraceMs : graceMs
+            return held >= grace && isMyTurn(i, tickets(), toStop: true, patienceMs: need == .urgent ? urgentGraceMs : brakeMs) ? .stop(.machineLow(freePct: i.machine.freePct)) : .none
         }
         let all = tickets()
-        let othersRun = Admission.running(all).contains { $0.id != me && !$0.isFrozen }
-        // Alone, a small margin is enough: nobody else is going to give memory back.
-        guard let free = i.machine.freePct, free >= i.limits.brakePct + (othersRun ? 6 : 2) else { roomSince = nil; return .none }
+        guard hasRoom(i, othersRun: Admission.running(all).contains { $0.id != me && !$0.isFrozen }) else { roomSince = nil; return .none }
         let from = roomSince ?? i.ms
         roomSince = from
         let first = Admission.running(all).filter(\.isFrozen).min { ($0.rank, $0.since ?? 0, Double($0.id)) < ($1.rank, $1.since ?? 0, Double($1.id)) }
-        guard i.ms - from >= brakeMs, first == nil || first?.id == me else { return .none }
-        (pausedMs, roomSince) = (nil, nil)
-        stir = (i.ms, i.cpuS)
+        return i.ms - from >= brakeMs && (first == nil || first?.id == me) ? resume(i) : .none
+    }
+
+    /// Enough for it to go on: a margin above the brake (alone a small one, nobody else is going to give memory back), or memory that lies there unused for at
+    /// least half of what it has to bring back.
+    private func hasRoom(_ i: Input, othersRun: Bool) -> Bool {
+        guard let free = i.machine.freePct else { return false }
+        if i.switchedOff { return free >= i.limits.floorPct + 3 }
+        return free >= i.limits.brakePct + (othersRun ? 6 : 2) || (i.machine.unusedGb ?? 0) >= max(1, i.usedGb / 2)
+    }
+
+    private mutating func resume(_ i: Input) -> Action {
+        (pausedMs, roomSince, askedMs, stir) = (nil, nil, i.ms, (i.ms, i.cpuS))
         return .resume
     }
 
-    /// Whose turn it is to give way, and since when.
-    private var turn: (id: Int32, ms: Double)?
+    // MARK: whose turn
 
-    /// Is it this command's turn to give way, among the paused or the not paused ones? Each one gets `patienceMs` to do it; after that
-    /// the next one acts as well: a watcher that hangs must not keep the others from saving the machine. A queue that cannot be read
-    /// means yes.
+    /// Is it this command's turn to give way: to be paused, or to be stopped? Each one gets `patienceMs` to do it; after that the next one acts as well: a
+    /// watcher that hangs must not keep the others from saving the machine.
     ///
-    /// `last`: it is not in that line because it works outside the machine. It is asked too, after all the others.
-    private mutating func giveWay(_ tickets: [Ticket], paused: Bool, at ms: Double, patienceMs: Double, last: Bool = false) -> Bool {
-        let line = Admission.givingWay(tickets.filter { $0.isFrozen == paused && !(last && $0.id == me) }) + (last ? tickets.filter { $0.id == me } : [])
-        guard let first = line.first else { return true }
-        if turn?.id != first.id { turn = (first.id, ms) }
-        let missed = (ms - (turn?.ms ?? ms)) / max(patienceMs, 1)
+    /// To be stopped, paused commands stand in line. A command that works outside comes after all others, paused or not. One at a time: while another
+    /// one is on its way out nobody else goes.
+    private mutating func isMyTurn(_ i: Input, _ tickets: [Ticket], toStop: Bool, patienceMs: Double) -> Bool {
+        // What it knows of itself is newer than what its ticket says.
+        var mine = tickets.first { $0.id == me } ?? Ticket(id: me, state: .running, at: startedMs, ram: askedGb, name: "", since: startedMs)
+        (mine.used, mine.firm, mine.frozen) = (i.usedGb, i.worksOutside ? true : nil, isPaused ? true : nil)
+        let others = tickets.filter { $0.id != me }
+        if toStop, others.contains(where: { $0.isLeaving(now: i.ms) }) { return false }
+        let line = Admission.givingWay(others + [mine], worthGb: worthGb).filter { toStop ? i.worksOutside || $0.isFrozen && $0.firm != true : !$0.isFrozen }
+        guard let first = line.first else { return false }
+        if turns[toStop]?.id != first.id { turns[toStop] = (first.id, i.ms) }
+        let missed = (i.ms - (turns[toStop]?.ms ?? i.ms)) / max(patienceMs, 1)
         return line.prefix(1 + QueueText.whole(min(max(missed, 0), 1000).rounded(.down))).contains { $0.id == me }
     }
 

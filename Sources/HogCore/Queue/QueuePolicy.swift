@@ -9,6 +9,9 @@ public struct QueueLimits: Codable, Sendable, Equatable {
     /// Below this while commands run, one of them gives way.
     public var brakePct: Double
 
+    /// Below this the machine is about to go down: 10 % with the brake at 15. One machine panicked at 12, after minutes of getting there.
+    public var floorPct: Double { brakePct * 2 / 3 }
+
     public init(budgetPct: Double, keepFreePct: Double, brakePct: Double) {
         self.budgetPct = budgetPct; self.keepFreePct = keepFreePct; self.brakePct = brakePct
     }

@@ -124,11 +124,12 @@ public struct Catalog: Sendable {
         return e
     }
 
-    /// A service that starts when somebody needs it and then serves everybody (Watchman, the Gradle daemon, `tmux`): it belongs to no
-    /// command, not even to the one that happened to start it.
+    /// A service that starts when somebody needs it and then serves everybody (Watchman, `tmux`, the server of `adb`): it belongs to no command, not even to
+    /// the one that happened to start it. A build daemon (stays by design, and the next build starts another one) is not: it does the work of whoever
+    /// calls it, and that is where the memory goes.
     public func isShared(_ s: MatchSubject) -> Bool {
         guard let e = match(s).flatMap({ entries[$0] }) else { return false }
-        return e.detachedByDesign == true || e.respawns == .onDemand
+        return (e.detachedByDesign == true) != (e.respawns == .onDemand)
     }
 
     /// The best-matching entry id: any clause may match (OR); inside a clause all conditions must hold (AND);

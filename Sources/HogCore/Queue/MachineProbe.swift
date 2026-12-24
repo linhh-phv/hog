@@ -7,12 +7,15 @@ public struct MachineProbe: Sendable {
     /// change the machine while a command runs). No test depends on how busy the real machine is.
     public struct Fake: Codable, Sendable, Equatable {
         public var freePct: Double?
+        public var unusedGb: Double?
         public var pressure: Int?
         public var cpuIdle: Double?
         public var diskGb: Double?
         public var tickMs: Double?
         public var brakeMs: Double?
         public var graceMs: Double?
+        /// See `JobGuard.worthStoppingGb`: a test does not have to fill half a gigabyte.
+        public var worthGb: Double?
     }
 
     let fakeSource: String?
@@ -34,10 +37,11 @@ public struct MachineProbe: Sendable {
     public func memory() -> MachineState {
         if fakeSource != nil {
             let f = fake
-            return MachineState(totalGb: 16, freePct: f?.freePct ?? 80, pressure: f?.pressure ?? 1)
+            return MachineState(totalGb: 16, freePct: f?.freePct ?? 80, unusedGb: f?.unusedGb, pressure: f?.pressure ?? 1)
         }
         let level = SystemReader.sysctlInt32("kern.memorystatus_level").flatMap { (0...100).contains($0) ? Double($0) : nil }
-        return MachineState(totalGb: Self.totalGb, freePct: level, pressure: SystemReader.sysctlInt32("kern.memorystatus_vm_pressure_level").map(Int.init))
+        let unused = SystemReader.sysctlInt32("vm.page_free_count").map { Double($0) * Double(getpagesize()) / Self.gib }
+        return MachineState(totalGb: Self.totalGb, freePct: level, unusedGb: unused, pressure: SystemReader.sysctlInt32("kern.memorystatus_vm_pressure_level").map(Int.init))
     }
 
     /// Memory, disk and — when asked — the idle CPU over half a second. Load average is not used: macOS counts threads that wait

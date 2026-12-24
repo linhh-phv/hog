@@ -41,7 +41,7 @@ import Testing
         let e = try box.entry(typed, input: ["command": typed, "description": "Run the cart's tests", "timeout": 300_000])
         let parts = e.command.split(separator: "\n", maxSplits: 1).map(String.init)
         #expect(parts.count == 2 && parts[1] == typed, "word for word: \(e.command)")
-        #expect(parts[0] == #"'/opt/hog tools/hog' enter --for $$ --soft --ram 3 --wait 240 --kind jest:part --where web-app --name 'Run the cart'\''s tests'; case $? in 75|130|137|143) exit;; esac"#, "\(parts[0])")
+        #expect(parts[0] == #"'/opt/hog tools/hog' enter --for $$ --soft --ram 3 --wait 240 --kind jest:part --where web-app --name 'Run the cart'\''s tests'; case $? in 75|130|137|143) exit;; esac; trap 'exit 137' HUP"#, "\(parts[0])")
         #expect(!e.background && e.context == nil && e.timeoutMs == nil)
         #expect(box.gate().answer(GateCall(command: e.command, cwd: "/")) == .silent, "asked once is enough")
         #expect(!HeavyScanTests().hits("yarn jest && hog enter --for $$ --ram 2").isEmpty, "what comes before it has no turn")

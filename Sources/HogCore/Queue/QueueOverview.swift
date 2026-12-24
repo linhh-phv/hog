@@ -20,7 +20,7 @@ public struct QueueOverview: Sendable, Equatable {
         public var guessed = false
         /// The keeper watches it: it did not come through the queue, or whoever watched it is gone.
         public var rescued = false
-        /// It is changing something outside this machine right now, so hog neither pauses nor stops it.
+        /// It is changing something outside this machine right now, so it is the last one to give way.
         public var isOutside = false
         /// When it started; when it was asked for while it waits.
         public var since: Date

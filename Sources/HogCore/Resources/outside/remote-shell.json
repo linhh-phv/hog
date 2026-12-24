@@ -1,9 +1,8 @@
 {
   "id": "remote-shell",
   "programs": [
-    { "name": "ssh", "args_match": "^(?!.*(^| )-[A-Za-z]*N)" },
+    { "name": "ssh", "args_match": "^((-[46AaCfGgKkMnqTtVvXxYy]+|-[BbcDEeFIiJLlmOopQRSWw]( ?[^ ]+)) )*[^ -][^ ]* (?!.*(git-(receive|upload)-(pack|archive)|rsync --server|sftp-server))." },
     { "name": "scp", "args_match": "(^| )[^ /-][^ /]*:" },
-    { "name": "sftp" },
-    { "name": "rsync", "args_match": "(^| )[^ /-][^ /]*:" }
+    { "name": "sftp" }
   ]
 }

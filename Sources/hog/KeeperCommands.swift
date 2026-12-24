@@ -55,11 +55,6 @@ enum KeeperCommands {
         var keeper = Keeper(store: .standard(env), policy: QueuePolicy.load(environment: env).policy, probe: MachineProbe(env), log: .standard(env),
                             sessions: { sees ? Keeper.claudeSessions() : [] })
         keeper.commandMark = rehearsal ? env["HOG_KEEPER_MARK"] : Keeper.claudeMark
-        let catalog = Catalog.load(.standard("catalog"))
-        keeper.isShared = { pid in
-            let p = ProcessReader.read(pid)
-            return catalog.isShared(MatchSubject(exeName: p.exePath.map { ($0 as NSString).lastPathComponent }, exePath: p.exePath, args: p.args?.joined(separator: " ")))
-        }
         if let gb = env["HOG_KEEPER_BIG_GB"].flatMap(Double.init) { keeper.bigGb = gb }
         let since = TicketStore.nowMs()
         var beat = 0.0, reread = since

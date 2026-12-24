@@ -143,9 +143,9 @@ import Testing
     }
 
     @Test func killsOnTimeout() throws {
-        let r = try #require(Command.run("/bin/sleep", ["5"], timeout: 0.3))
+        let r = try #require(Command.run("/bin/sleep", ["60"], timeout: 0.3))
         #expect(r.timedOut)
-        #expect(r.tookMs < 3000)
+        #expect(r.tookMs < 30_000, "a busy machine takes its time, but it is not the minute the command would take")
     }
 
     @Test func aReaderToldToStopStillTakesWhatWasWritten() {

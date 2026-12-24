@@ -26,7 +26,7 @@ public struct Ticket: Codable, Sendable, Equatable, Identifiable {
     public var frozen: Bool?
     /// `ram` is hog's guess and follows what the command uses; otherwise it is what the caller promised, and passing it ends the command.
     public var soft: Bool?
-    /// Its command is changing something outside this machine right now (`OutsideWork`) and does little else: it is not asked to give way.
+    /// Its command holds something open outside this machine right now (`OutsideWork`): it gives way after everybody else, so nobody waits for it to.
     public var firm: Bool?
     /// Which tool wrote the ticket.
     public var by: String?
@@ -34,9 +34,11 @@ public struct Ticket: Codable, Sendable, Equatable, Identifiable {
     /// take over when the one watching dies.
     public var root: ProcessMark?
     public var held: [ProcessMark]?
+    /// hog is stopping it, since then.
+    public var leaving: Double?
 
     enum CodingKeys: String, CodingKey {
-        case id, state, rank, at, ram, alone, name, place = "where", beat, since, front, used, peak, why, frozen, soft, firm, by, root, held
+        case id, state, rank, at, ram, alone, name, place = "where", beat, since, front, used, peak, why, frozen, soft, firm, by, root, held, leaving
     }
 
     public init(id: Int32, state: State = .waiting, rank: Int = 1, at: Double, ram: Double, alone: Bool = false, name: String,
@@ -48,6 +50,9 @@ public struct Ticket: Codable, Sendable, Equatable, Identifiable {
     }
 
     public var isFrozen: Bool { frozen == true }
+    /// Its memory is coming back, so nobody else has to go yet. A watcher that hangs half-way does not hold up the others for long.
+    public func isLeaving(now: Double) -> Bool { leaving.map { abs(now - $0) < Self.leavingMs } ?? false }
+    static let leavingMs = 8000.0
     /// Watched by the keeper, not let in by the queue.
     public var isStray: Bool { by == TicketStore.heir }
 
@@ -75,15 +80,18 @@ public struct Ticket: Codable, Sendable, Equatable, Identifiable {
 /// What the machine looks like right now. `nil` = could not be measured, never "fine".
 public struct MachineState: Sendable, Equatable {
     public var totalGb: Double
-    /// Share of RAM that is neither wired nor held by the compressor (`kern.memorystatus_level`).
+    /// Share of RAM that is neither wired nor held by the compressor (`kern.memorystatus_level`). It falls when macOS has begun to squeeze memory, and
+    /// rises again only when what was squeezed is back or gone: not at once when a command ends.
     public var freePct: Double?
+    /// Memory nobody uses at all (`vm.page_free_count`). macOS puts it to use, so there is next to none; right after a command ended there is.
+    public var unusedGb: Double?
     /// 1 normal · 2 warning · 4 critical.
     public var pressure: Int?
     public var cpuIdlePct: Double?
     public var diskFreeGb: Double?
 
-    public init(totalGb: Double, freePct: Double?, pressure: Int? = nil, cpuIdlePct: Double? = nil, diskFreeGb: Double? = nil) {
-        self.totalGb = totalGb; self.freePct = freePct; self.pressure = pressure; self.cpuIdlePct = cpuIdlePct; self.diskFreeGb = diskFreeGb
+    public init(totalGb: Double, freePct: Double?, unusedGb: Double? = nil, pressure: Int? = nil, cpuIdlePct: Double? = nil, diskFreeGb: Double? = nil) {
+        self.totalGb = totalGb; self.freePct = freePct; self.unusedGb = unusedGb; self.pressure = pressure; self.cpuIdlePct = cpuIdlePct; self.diskFreeGb = diskFreeGb
     }
 }
 
@@ -222,13 +230,12 @@ public enum Admission {
         return nil
     }
 
-    /// Who gives way when the machine runs short, in that order: the lowest rank, then whoever came in last. Every guard computes the
-    /// same one. A command in the middle of changing something elsewhere is passed over.
-    public static func givingWay(_ tickets: [Ticket]) -> [Ticket] {
-        running(tickets).filter { $0.firm != true }.sorted { a, b in (a.rank, a.since ?? 0, Double(a.id)) > (b.rank, b.since ?? 0, Double(b.id)) }
+    /// Who gives way when the machine runs short, in that order: the lowest rank, then whoever came in last; and after all of them, in the same order, the
+    /// commands that hold something open elsewhere. Every guard computes the same line. Small ones are not in it: nothing would come back.
+    public static func givingWay(_ tickets: [Ticket], worthGb: Double = JobGuard.worthStoppingGb) -> [Ticket] {
+        func key(_ t: Ticket) -> (Int, Int, Double, Double) { (t.firm == true ? 0 : 1, t.rank, t.since ?? 0, Double(t.id)) }
+        return running(tickets).filter { ($0.used ?? $0.ram) >= worthGb }.sorted { key($0) > key($1) }
     }
-
-    public static func yielder(_ tickets: [Ticket]) -> Ticket? { givingWay(tickets).first }
 }
 
 /// Numbers in the queue's messages.

@@ -1,9 +1,10 @@
 import Foundation
 
-/// Programs that change something outside this machine: a database, a repository, a server, a store. Stopped half-way they leave the
-/// other side waiting — a table that stays locked stops everyone who uses it — so hog leaves them alone, and what feeds them; whatever
-/// else a command runs is paused and stopped like any other. Data, like the catalog: one file per family in `Resources/outside/`, and a local one in `~/.config/hog/outside.d/`
-/// replaces the bundled one with the same id.
+/// Programs that hold something open outside this machine: a transaction, a lock, a change in several steps. Paused for long they keep others
+/// out over there — a table that stays locked stops everyone who uses it — so a command that runs one is treated with care (`JobGuard`), and is stopped
+/// in an order that lets the other side take back what was half done (`CommandTree.stop`). An upload that arrives whole or not at all does not
+/// belong here. Data, like the catalog: one file per family in `Resources/outside/`, and a local one in `~/.config/hog/outside.d/` replaces the
+/// bundled one with the same id.
 public struct OutsideWork: Sendable {
     struct Family: Decodable {
         struct Program: Decodable {
@@ -48,7 +49,7 @@ public struct OutsideWork: Sendable {
     }
 
     /// Many of these tools are scripts: the program is `node`, and the tool is the file it is given, or the package that file is in.
-    private static let interpreters = ["node", "bun", "deno", "python", "ruby"]
+    private static let interpreters = ["node", "bun", "deno", "python", "ruby", "perl"]
 
     /// `nil` = cannot tell yet: macOS does not show the arguments of a program that is only just starting.
     func matches(name: String, argv: () -> [String]?) -> Bool? {
@@ -60,13 +61,19 @@ public struct OutsideWork: Sendable {
         guard var words = argv() else { return nil }
         // npm and others write what they do over their own arguments: `npm publish` in one word.
         if let first = words.first, first.contains(" ") { words = first.split(separator: " ").map(String.init) + words.dropFirst() } else { words = Array(words.dropFirst()) }
-        guard let at = words.firstIndex(where: { !$0.hasPrefix("-") }) else { return false }
-        let rest = Array(words[(at + 1)...]), path = words[at].split(separator: "/").map(String.init)
-        guard var file = path.last else { return false }
-        if let dot = file.lastIndex(of: "."), dot > file.startIndex { file = String(file[..<dot]) }
-        // Not every folder on the way: a project may be called like a tool.
-        let package = path.lastIndex(of: "node_modules").flatMap { $0 + 1 < path.count ? path[$0 + 1] : nil }
-        return [file, package].contains { tool in tool.flatMap { programs[$0] }.map { Self.any($0, rest) } ?? false }
+        // `node --env-file .env node_modules/.bin/prisma migrate deploy`: the first word without a dash may belong to a flag. A tool further on is a path.
+        var isFirst = true
+        for (at, word) in words.prefix(10).enumerated() where !word.hasPrefix("-") {
+            guard isFirst || word.contains("/") else { continue }
+            isFirst = false
+            let path = word.split(separator: "/").map(String.init)
+            guard var file = path.last else { continue }
+            if let dot = file.lastIndex(of: "."), dot > file.startIndex { file = String(file[..<dot]) }
+            // Not every folder on the way: a project may be called like a tool.
+            let package = path.lastIndex(of: "node_modules").flatMap { $0 + 1 < path.count ? path[$0 + 1] : nil }
+            if [file, package].contains(where: { tool in tool.flatMap { programs[$0] }.map { Self.any($0, Array(words[(at + 1)...])) } ?? false }) { return true }
+        }
+        return false
     }
 
     private static func any(_ rules: [Rx?], _ args: [String]) -> Bool {

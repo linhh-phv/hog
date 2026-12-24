@@ -80,6 +80,13 @@ public enum ProcessReader {
                        startSec: Int64(start.tv_sec), startUsec: Int64(start.tv_usec), pgid: info.kp_eproc.e_pgid)
     }
 
+    /// Started with `nohup`, or by something else that made it deaf to a hang-up. `nil` = not known. macOS may take its time to answer.
+    static func ignoresHangup(_ pid: Int32) -> Bool? {
+        var info = kinfo_proc(), size = MemoryLayout<kinfo_proc>.size, mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        guard sysctl(&mib, UInt32(mib.count), &info, &size, nil, 0) == 0, size > 0 else { return nil }
+        return info.kp_proc.p_sigignore & (1 << UInt32(SIGHUP - 1)) != 0
+    }
+
     /// Resolved executable path. Empty when the binary was deleted or replaced while running.
     static func pidPath(_ pid: Int32) -> String? {
         var buf = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
@@ -144,21 +151,19 @@ public enum ProcessReader {
         return ProcArgs(execPath: execPath, argv: argv)
     }
 
-    /// The pipes a process has open: its own end, and the other one.
-    static func pipes(_ pid: Int32, only fd: Int32? = nil) -> [(own: UInt64, other: UInt64)] {
-        func pipe(_ fd: Int32) -> (own: UInt64, other: UInt64)? {
-            var info = pipe_fdinfo()
-            let size = Int32(MemoryLayout<pipe_fdinfo>.size)
-            guard proc_pidfdinfo(pid, fd, PROC_PIDFDPIPEINFO, &info, size) == size else { return nil }
-            return (info.pipeinfo.pipe_handle, info.pipeinfo.pipe_peerhandle)
-        }
-        if let fd { return pipe(fd).map { [$0] } ?? [] }
+    /// The pipes a process has open: its own end, the other one, and what it can do with its own.
+    static func pipes(_ pid: Int32) -> [(own: UInt64, other: UInt64, reads: Bool, writes: Bool)] {
         let each = Int32(MemoryLayout<proc_fdinfo>.stride), need = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
         guard need > 0 else { return [] }
         var all = [proc_fdinfo](repeating: proc_fdinfo(), count: Int(need / each) + 8)
         let got = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, &all, Int32(all.count) * each)
         guard got > 0 else { return [] }
-        return all.prefix(Int(got / each)).filter { $0.proc_fdtype == UInt32(PROX_FDTYPE_PIPE) }.compactMap { pipe($0.proc_fd) }
+        return all.prefix(Int(got / each)).filter { $0.proc_fdtype == UInt32(PROX_FDTYPE_PIPE) }.compactMap { fd in
+            var info = pipe_fdinfo()
+            let size = Int32(MemoryLayout<pipe_fdinfo>.size)
+            guard proc_pidfdinfo(pid, fd.proc_fd, PROC_PIDFDPIPEINFO, &info, size) == size else { return nil }
+            return (info.pipeinfo.pipe_handle, info.pipeinfo.pipe_peerhandle, info.pfi.fi_openflags & UInt32(FREAD) != 0, info.pfi.fi_openflags & UInt32(FWRITE) != 0)
+        }
     }
 
     static func cwd(_ pid: Int32) -> String? {

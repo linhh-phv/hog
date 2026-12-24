@@ -12,7 +12,7 @@ implementation has to differ from it, update the design in the same change.
 
 - `Sources/HogCore/` — everything: sensors, ownership, rules, catalog, explanations, stop planner + safety gates.
 - `Sources/HogCore/Queue/` — the run queue: rules (`Admission`, `JobGuard`: pure, no system calls), tickets on disk, probes, the
-  runner, `OutsideWork` (programs that change something elsewhere are never interrupted), and `Keeper` (the always-on part, `hog keeper`). Both watch a command through `CommandTree`, which never lets them wait for macOS.
+  runner, `OutsideWork` (programs that hold something open elsewhere: their command gives way last and is stopped in a careful order), and `Keeper` (the always-on part, `hog keeper`). Both watch a command through `CommandTree`, which never lets them wait for macOS.
   The ticket format is a contract with other tools that share the queue: only add optional fields. What the app shows of it is computed
   here too (`QueueOverview`, `QueueButton`, `QueueWatch`, `QueueNews`, `MachineLoad`).
 - `Sources/HogCore/Gate/` — reads shell lines: which commands are heavy (`HeavyScan`), which stop too much (`KillRules`), and what the

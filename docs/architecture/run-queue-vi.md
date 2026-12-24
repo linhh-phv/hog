@@ -44,8 +44,8 @@ Mỗi lệnh là một file `<pid>.json` trong một thư mục chung của ngư
 - Phiếu chết theo tiến trình giữ nó; `/tmp` sạch sau khi khởi động lại ⇒ không có khoá mồ côi.
 - Ghi ra file phụ rồi đổi tên ⇒ không ai đọc phải phiếu viết dở. Lúc xét lượt giữ thư mục `lock` vài mili giây; khoá quá 5 giây là của tiến trình đã chết.
 - Khuôn phiếu là **hợp đồng với công cụ khác** cùng xếp hàng trên máy: `id, state, rank, at, ram, alone, name, where, beat, since, used, peak, why`; thời gian là mili giây, dung lượng là GB, trường lạ
-  thì bỏ qua. `front` (không bắt buộc) là lúc bắt đầu đứng đầu hàng mà chưa vào được. `frozen`, `soft`, `firm` và `by` là của riêng hog; lệnh đang tạm dừng vẫn ghi `state: running` để bên kia vẫn tính phần
-  của nó, `soft` là phần xin do hog đoán, `firm` là lệnh đang thay đổi thứ ở ngoài máy mà ngoài ra không còn gì đáng tạm dừng (mục 6), `by: keeper` là lệnh phần nền đang canh hộ.
+  thì bỏ qua. `front` (không bắt buộc) là lúc bắt đầu đứng đầu hàng mà chưa vào được. `frozen`, `soft`, `firm`, `leaving` và `by` là của riêng hog; lệnh đang tạm dừng vẫn ghi `state: running` để bên kia vẫn tính phần
+  của nó, `soft` là phần xin do hog đoán, `firm` là lệnh đang giữ gì đó ở ngoài máy nên nhường sau cùng, `leaving` là lúc hog bắt đầu dừng hẳn nó (mục 6), `by: keeper` là lệnh phần nền đang canh hộ.
 - `root` là gốc cây của lệnh, `held` là mọi tiến trình đang bị giữ lại lúc tạm dừng (PID + giờ khởi chạy). `held` ghi ra đĩa **trước** khi gửi `SIGSTOP`, chờ đĩa tối đa 30 ms: người canh có chết
   thì ai nhận lại phiếu cũng biết phải cho cái gì chạy tiếp. `root` phải là tiến trình còn sống: gốc xong mà việc nó mở còn chạy thì người canh đổi `root` sang một tiến trình còn sống trong cây.
 - Phiếu chờ mà `beat` cũ quá 20 giây (bình thường ghi lại mỗi 2 giây) là của một tiến trình đang bị dừng hay treo, vd bấm Ctrl-Z trong terminal: nó giữ chỗ trong sổ nhưng không giữ chân ai, tỉnh lại thì về
@@ -90,9 +90,11 @@ lệnh phụ là thứ bị treo.
 được ở 1,2 / 1,1 / 0,6 GB.
 
 **Cây gồm những ai.** Con cháu theo cha, giữ cả con có cha đã thoát. Shell của phiên Claude đứng đầu một nhóm tiến trình riêng, nên mọi thứ trong nhóm đó cũng thuộc cây: `(x &)`, hay `nohup x &` ở dòng cuối, mất
-cha trước khi ai kịp nhìn. Lệnh của `hog run` chung nhóm với người gọi nên chỉ theo cha; thứ lọt ra thì phần nền nhặt (mục 9). App và phiên Claude mà cha đã thoát thì thuộc về người dùng, không thuộc lệnh đã mở nó.
+cha trước khi ai kịp nhìn. Lệnh của `hog run` chung nhóm với người gọi nên chỉ theo cha; thứ lọt ra thì phần nền nhặt (mục 9). Ba thứ mà cha đã thoát thì thuộc về người khác, không thuộc lệnh đã mở nó: app đã cài, phiên Claude, và dịch vụ cả máy dùng chung mà danh mục đã biết (Watchman, máy chủ của `adb`, `tmux`; Gradle daemon
+thì không, nó làm việc cho chính bản dựng đã gọi nó). App đã cài nhận bằng đường dẫn (`Applications/X.app/Contents/MacOS/X` và các tiến trình phụ của nó), không phải mọi thứ nằm trong một gói `.app`: `python3` của Xcode là
+`Python.app` ở trong `Xcode.app`, trình duyệt của bộ test và Electron của dự án cũng là `.app`, và chúng là việc của lệnh.
 
-**Vượt 110 % phần xin:** cắt ngay tiến trình lớn nhất, phần còn lại có 2,5 giây tự dọn. Mã 137.
+**Vượt 110 % phần xin:** dừng hẳn, tiến trình lớn nhất bị cắt ngay. Mã 137.
 
 **Phần xin do hog đoán** (`--soft`, cửa ở mục 11 dùng) thì vượt không phải lỗi của ai, nên nó **đi theo mức dùng thật**, còn tạm dừng hay dừng thì chỉ khi máy cạn:
 
@@ -102,26 +104,54 @@ cha trước khi ai kịp nhìn. Lệnh của `hog run` chung nhóm với ngư�
 - máy không trống tới mức đoán thì vào với phần đang có (từ 1 GB): sau 1 phút nếu việc đang chạy có xong hết cũng không đủ, sau 3 phút nếu đã có được quá nửa. Máy mở nhiều app có thể không bao giờ trống
   tới con số đoán.
 
-**Máy sắp cạn** (dưới phanh 3 giây, macOS báo nguy hiểm, hoặc đang tụt nhanh tới mức còn dưới 1 giây):
+**Máy thiếu RAM thì các lệnh nhường nhau theo một hàng duy nhất**, người canh nào cũng tính ra cùng thứ tự: hạng thấp nhất trước, rồi lệnh vào sau cùng; lệnh đang giữ gì đó ở ngoài máy (bên dưới) thì sau tất cả.
+**Lệnh dưới 0,5 GB không đứng trong hàng và không bao giờ bị đụng**, bất kể nó làm gì: đụng cũng không được gì cho máy, mà một chương trình lạ đang làm dở việc trên máy chủ thì hầu như luôn nhỏ như vậy.
 
-1. **Tạm dừng** (`SIGSTOP`) cả cây của lệnh phải nhường: hạng thấp nhất, rồi lệnh vào sau cùng. Đang tụt rất nhanh thì lệnh đang phình tự dừng luôn, không đợi tới lượt nhường. Người canh nào tới lượt mà
-   3 giây không nhường (nó treo) thì lệnh kế cũng nhường, 1 giây nếu máy sắp cạn hẳn: một người canh hỏng không được giữ chân những người khác.
-   Trong lúc tạm dừng, nhịp nào cũng soát lại: thứ gì trong cây còn chạy (vừa sinh ra, lỡ mất tín hiệu vì đang đổi sang chương trình khác, hay bị ai cho chạy tiếp) thì dừng lại lần nữa.
-2. Đủ chỗ trở lại thì **chạy tiếp** (`SIGCONT`), từng lệnh một, cũ trước. Không mất gì.
-3. Sau 10 giây vẫn cạn thì mới **dừng hẳn** một lệnh. Tạm dừng quá 15 phút cũng dừng hẳn, để phiên gọi nó không treo mãi.
+| Máy | Khi nào | hog làm gì |
+| --- | --- | --- |
+| thiếu | dưới phanh (15 %) liền 3 giây, hoặc macOS báo nguy hiểm | **tạm dừng** (`SIGSTOP`) cả cây của lệnh tới lượt; 3 giây sau chưa đủ thì tới lệnh kế. Nghỉ 10 giây mà vẫn thiếu thì **dừng hẳn** một lệnh |
+| sắp cạn hẳn | dưới 2/3 mức phanh (10 %), hoặc đang tụt tới đó trong chưa đầy 1 giây | lệnh đang phình nhanh dừng lại ngay, không đợi ai; lệnh tới lượt cũng vậy. Nghỉ 2 giây chưa đủ thì dừng hẳn |
 
-**Đứng yên** 10 phút không dùng CPU: lệnh tự khai phần xin thì coi như treo, dừng. CPU tính cả phần của những con đã xong, nên một lệnh gồm nhiều bước ngắn không bị tưởng là đứng yên.
+- Đang tụt nhanh mà chưa tới mức đó thì chỉ tạm dừng, chưa dừng hẳn ai vì đà tụt.
+- Tạm dừng chỉ chặn đà phình, **không trả lại RAM** (đo: 259 MB vẫn là 259 MB sau 5 giây), nên lúc gấp không được chờ lâu.
+- Mỗi lúc chỉ dừng hẳn một lệnh. Phiếu ghi `leaving`, lệnh kế đợi nó đi xong (tối đa 8 giây, phòng người canh của nó treo).
+- Tới lượt mà người canh không làm (nó treo) thì sau 3 giây, lúc gấp là 1–2 giây, lệnh kế cũng nhường: một người canh hỏng không được giữ chân những người khác.
+- **Mức trống của macOS chậm hơn sự thật.** `kern.memorystatus_level` chỉ trừ phần ghim và phần nén, nên một lệnh vừa bị dừng trả lại 0,8 GB mà con số gần như không nhúc nhích. hog đọc thêm số trang không ai dùng
+  (`vm.page_free_count`): có từ 0,6 GB thì chưa phải thiếu, và lệnh đang nghỉ được chạy tiếp khi có đủ nửa phần nó phải lấy lại. Không có số này thì hog dừng oan lệnh kế.
+- Đủ chỗ trở lại thì **chạy tiếp** (`SIGCONT`), từng lệnh một, cũ trước. Không mất gì. Tạm dừng quá 15 phút thì dừng hẳn, để phiên gọi nó không treo mãi.
+- Trong lúc tạm dừng, nhịp nào cũng soát lại: thứ gì trong cây còn chạy (vừa sinh ra, lỡ mất tín hiệu vì đang đổi sang chương trình khác, hay bị ai cho chạy tiếp) thì dừng lại lần nữa. Dừng thì cha trước con sau, chạy
+  tiếp thì con trước cha sau: `zsh` thấy con trong `( )` đứng lại sẽ tự đánh thức nó, còn shell có điều khiển việc thấy con đứng thì coi là bị treo và đi tiếp dòng sau.
 
-**Chương trình đang thay đổi thứ ở ngoài máy thì không đụng.** Một `psql` bị cho nghỉ giữa giao dịch thì bảng trên máy chủ vẫn khoá, và mọi người dùng bảng đó đứng theo. Danh sách là dữ liệu: `Resources/outside/*.json`
-(khách cơ sở dữ liệu, `git push`, deploy, nộp app, lệnh qua `ssh`…), thêm hoặc sửa ở `~/.config/hog/outside.d/`.
+**Đứng yên** 10 phút không dùng CPU: lệnh tự khai phần xin mà giữ từ 0,5 GB (hoặc xin chạy một mình) thì coi như treo, dừng. Lệnh nhỏ thì không: nó có thể đang đợi một bản dựng ở máy khác. CPU tính cả phần của những con đã xong, nên một lệnh gồm nhiều bước ngắn không bị tưởng là đứng yên.
 
-- Được chừa: chính chương trình đó, thứ đang **đổ dữ liệu vào nó qua ống** (`xuất | psql`, kể cả khi `hog run` chỉ bọc vế trái), và những tiến trình cha đang đợi nó. Hai loại sau chỉ được chừa khi mỗi cái dưới 1 GB.
-- **Phần còn lại của lệnh thì phanh như mọi lệnh.** `git push` có hook chạy test, hay một bản dựng nằm cạnh một lượt đẩy dữ liệu: phần nặng vẫn nghỉ, vẫn dừng. Miễn phanh cho cả cây là sai: đã có máy 16 GB sập ở mức
-  trống 12, mà một hook như vậy ăn vài GB.
-- Phải dừng hẳn một lệnh còn đang ghi ra ngoài: dừng phần nặng ngay cho RAM trở lại, cho shell đứng yên để không bước nào mới bắt đầu, đợi phần kia xong (tối đa 10 phút) rồi mới dừng nốt. Người bấm dừng thì
-  dừng hết ngay.
-- Ngoài phần được chừa mà còn dưới 0,3 GB thì tạm dừng chẳng được gì: phiếu ghi `firm`, người canh khác chọn lệnh kế. Riêng một khách cơ sở dữ liệu tự nó phình quá 1 GB thì tới lúc máy sắp cạn hẳn vẫn phải nghỉ,
-  sau mọi lệnh khác, và chỉ chạy tiếp khi đã đủ chỗ.
+**Cả lệnh, hoặc không gì cả.** Tạm dừng, chạy tiếp, dừng hẳn đều áp cho cả cây. Đã thử tách một lệnh ra (cho phần nặng nghỉ, chừa phần đang ghi ra ngoài) và lần nào cũng vỡ ở chỗ khác, vì phần được chừa sống nhờ
+phần kia: dừng `tee` ở đầu ra thì `psql` chết theo, dừng một bước nặng thì shell đi tiếp dòng sau và đổ dữ liệu dở vào bảng.
+
+**Lệnh đang giữ gì đó ở ngoài máy.** Một `psql` bị cho nghỉ giữa giao dịch thì bảng trên máy chủ vẫn khoá, và mọi người dùng bảng đó đứng theo. hog nhận những chương trình như vậy bằng dữ liệu `Resources/outside/*.json`
+(khách cơ sở dữ liệu, công cụ di trú, công cụ hạ tầng, lệnh chạy qua `ssh`…), thêm hoặc sửa ở `~/.config/hog/outside.d/`; chương trình ở trong cây của lệnh, hoặc đang đọc thứ lệnh ghi ra qua ống (`hog run xuất | psql`).
+Tìm theo ống chứ không theo nhóm tiến trình: một script có chung một nhóm cho mọi thứ nó chạy song song, còn `timeout` thì cho con nó một nhóm riêng. Phiếu của lệnh ghi `firm`, và từ 0,5 GB trở lên:
+
+- nó **nhường sau cùng**, kể cả sau những lệnh đang nghỉ;
+- nó **không bị cho nghỉ lâu**: chỉ khi máy sắp cạn hẳn, từ 1 tới 3 giây, rồi chạy tiếp hoặc dừng hẳn;
+- vượt phần xin không phải lý do để dừng nó, và chờ máy chủ mà không dùng CPU không phải là đứng yên.
+
+Thứ không giữ khoá của ai (`git push`, `npm publish`, đẩy bản web…) **không** nằm trong danh sách: đứt giữa chừng thì phần đã gửi vẫn đúng, chạy lại là xong, còn chúng hay kéo theo cả bộ test hay bản dựng ngay bên dưới. Nhận
+theo **tên**: một script tự viết nối thẳng tới cơ sở dữ liệu ở máy khác thì hog không biết. Không nhận theo kết nối đang mở, vì dev server nào cũng giữ sẵn vài kết nối.
+
+**Dừng hẳn thì theo đúng thứ tự này**, lệnh nào cũng vậy, để không có gì mới bắt đầu và ít để lại việc dở ở nơi khác nhất:
+
+1. ghi vào phiếu những tiến trình sắp bị giữ, để hog chết giữa chừng thì người đọc hàng kế tiếp thả chúng ra;
+2. cho cả cây đứng yên: không shell nào sang dòng sau, không ống nào đóng, không gì phình thêm;
+3. báo dừng (`SIGTERM`) cho các chương trình đang giữ thứ ở ngoài **trong lúc chúng và bên đổ dữ liệu còn đứng**, rồi cho chúng tỉnh lại cùng những gì chúng đã mở (có công cụ phải hỏi con của nó rồi mới nhả khoá). Đợi tối đa 1,5 giây
+   khi gấp, 5 giây khi không, còn thì cắt. Máy chủ thấy kết nối đứt thì bỏ phần làm dở; nếu bên đổ dữ liệu chết trước, nó tưởng dữ liệu đã hết và giữ lại nửa phần đầu;
+4. báo dừng cho mọi tiến trình còn lại **rồi mới** cho chúng tỉnh lại. Shell nhận `SIGHUP`, thứ khác nhận `SIGTERM`; máy sắp cạn thì tiến trình lớn nhất bị cắt ngay;
+5. còn gì sau 2,5 giây (shell đang tự dọn thì 5 giây) thì cắt. Trong lúc đó mà có chương trình mới bắt đầu ghi ra ngoài thì cắt cả cây ngay.
+
+Vì sao là `SIGHUP`: nhiều script trả lại mã nguồn đã sửa tạm bằng `trap … EXIT`, cắt ngang là để lại mã hỏng; còn với `SIGTERM` thì script viết `trap … EXIT INT TERM` mà quên `exit` sẽ dọn xong rồi **chạy tiếp dòng sau**. Thử năm
+shell với chín kiểu trap: `SIGHUP` thì không shell nào chạy dòng sau, và phần tự dọn vẫn chạy (trừ `dash`, vốn không chạy `trap … EXIT` khi bị tín hiệu dừng). Lệnh mở bằng `nohup` không nghe `SIGHUP` thì nhận `SIGTERM`.
+
+Điều hog **không** hứa được, đã thử với PostgreSQL thật: câu lệnh máy chủ đang chạy dở vẫn có thể chạy tới hết và được ghi, vì mặc định máy chủ không biết khách đã đi; dữ liệu đổ qua `ssh máy psql` thì đầu bên kia vẫn thấy "hết dữ
+liệu" khi `ssh` đứt. Nên câu hog nói lúc dừng một lệnh như vậy có thêm: kiểm lại bên đó trước khi chạy lại. Không dùng ngắt (`SIGINT`) để huỷ câu đang chạy: `psql` bị ngắt thì đi tiếp câu sau, có khi ghi cả phần dở.
 
 **Thời gian không ai nhìn thì không tính.** Hai nhịp canh cách nhau quá 5 giây (máy ngủ, hog bị dừng, đồng hồ chỉnh lại) thì mọi mốc dời theo phần dư: gập máy nửa giờ không biến một lệnh đang chạy thành lệnh
 đứng yên nửa giờ. Phút chờ trong hàng cũng vậy.
@@ -164,8 +194,7 @@ Nó nhặt những thứ rơi qua kẽ, mỗi giây một lượt, không mở l
 - **Lệnh nặng của phiên Claude không qua cửa** (phiên mở từ trước khi lắp cửa, cửa hỏng, lệnh bộ nhận diện bỏ sót): cả cây giữ từ 1 GB trở lên thì được ghi vào sổ để người đang chờ biết, và nhường trước khi
   máy thiếu RAM. Nó không chiếm phần của hàng, không bắt lệnh `--alone` chờ: RAM của nó đã nằm trong số đo. Chỉ xét lệnh shell của phiên; máy chủ công cụ và tiến trình phụ của chính Claude thì để yên.
 - **Thứ lệnh của phiên bỏ lại** (`nohup … &`, `(… &)`), từ 1 GB: cha đã mất nên chỉ còn biến môi trường `CLAUDECODE=1` mà Claude Code đặt cho mọi lệnh là nói được nó từ đâu ra. macOS giấu môi trường của chương trình
-  hệ thống (shell chẳng hạn) nên hỏi cả những gì chạy bên dưới. Ba thứ không bao giờ nhận, kể cả khi do một lệnh mở: app, thứ gắn với một cửa sổ terminal, và dịch vụ cả máy dùng chung mà danh mục đã biết
-  (Watchman, Gradle daemon, `tmux`…). Lượt tìm này đi qua mọi tiến trình, tốn khoảng 1 ms, hai giây một lần.
+  hệ thống (shell chẳng hạn) nên hỏi cả những gì chạy bên dưới. Không bao giờ nhận, kể cả khi do một lệnh mở: những thứ thuộc về người khác (mục 6), và thứ gắn với một cửa sổ terminal. Lượt tìm này đi qua mọi tiến trình, tốn khoảng 1 ms, hai giây một lần.
 
 App do người mở (trình duyệt, editor…) không bao giờ bị đụng.
 
@@ -210,7 +239,7 @@ Hook không nói "cho phép" hay "không": quyền chạy vẫn do luật của 
 **Vào cửa bằng chính shell của phiên.** Dòng thêm vào:
 
 ```text
-hog enter --for $$ --soft --ram 3 --wait 240 --kind jest --where web-app --name '…'; case $? in 75|130|137|143) exit;; esac
+hog enter --for $$ --soft --ram 3 --wait 240 --kind jest --where web-app --name '…'; case $? in 75|130|137|143) exit;; esac; trap 'exit 137' HUP
 <lệnh gốc, nguyên văn>
 ```
 

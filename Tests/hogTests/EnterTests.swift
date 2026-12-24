@@ -11,7 +11,7 @@ import Testing
 
     /// The line the gate puts in front, and then `rest`, the way Claude Code runs it.
     func start(_ box: Sandbox, _ flags: String, _ rest: String) throws -> RunTests.Job {
-        try box.start(shell: "\(hog) enter --for $$ \(flags); case $? in 75|130|137|143) exit;; esac\n\(rest)")
+        try box.start(shell: "\(hog) enter --for $$ \(flags); case $? in 75|130|137|143) exit;; esac; trap 'exit 137' HUP\n\(rest)")
     }
 
     func eventually(_ s: Double = 8, _ ready: () -> Bool) -> Bool {
@@ -73,7 +73,7 @@ import Testing
         #expect(share > 0.25, "the share followed what it used")
         // The caller's own number is a promise.
         let strict = try start(box, "--ram 0.1", grow + "; echo after")
-        #expect(strict.code() == SIGKILL && strict.process.terminationReason == .uncaughtSignal, "a shell cannot be told to exit: 128 + 9 is 137")
+        #expect(strict.code() == QueueCode.stopped)
         #expect(!strict.out.contains("whole") && !strict.out.contains("after"), "\(strict.out)")
         #expect(strict.err.contains("STOPPED (exit 137)"), "said before the shell is gone: \(strict.err)")
     }
@@ -146,39 +146,67 @@ import Testing
         #expect(eventually { box.store.all().isEmpty })
     }
 
-    /// `psql` in the middle of a transaction: paused, it would keep the tables of a server locked for everybody.
-    @Test func whatChangesThingsElsewhereIsNotPaused() throws {
-        let low = #","graceMs":8000"#, box = try Sandbox(freePct: 80, low), other = try Sandbox(), psql = box.dir + "/psql"
+    /// `psql` in the middle of a transaction: paused, it would keep the tables of a server locked for everybody. It is small, and small ones are left alone.
+    @Test func aSmallCommandIsNotPaused() throws {
+        let box = try Sandbox(freePct: 80, #","graceMs":300,"worthGb":0.5"#)
+        let job = try start(box, "--soft --ram 1", "sleep 1.5; echo whole")
+        #expect(eventually { box.store.all().first?.state == .running })
+        try box.setMachine(freePct: 5, #","graceMs":300,"worthGb":0.5"#)
+        for _ in 0..<10 { #expect(box.store.all().first?.isFrozen != true); usleep(100_000) }
+        #expect(job.code() == 0 && job.out == "whole\n")
+    }
+
+    /// Short of memory, but not falling: a fast fall is an emergency of its own.
+    func becomeShort(_ box: Sandbox, _ extra: String) throws {
+        try box.setMachine(freePct: 17, extra)
+        usleep(1_500_000)
+        #expect(eventually { box.store.all().first?.isFrozen != true })
+        try box.setMachine(freePct: 14, extra)
+    }
+
+    @Test func whatChangesThingsElsewhereIsNotPausedForLong() throws {
+        let slow = #","graceMs":8000"#, box = try Sandbox(freePct: 80, slow), other = try Sandbox(), psql = box.dir + "/psql"
         try FileManager.default.copyItem(atPath: Sandbox.binary, toPath: psql)  // any program of that name
-        let job = try start(box, "--soft --ram 1", #"HOG_QUEUE_TEST='{"freePct":80}' "# + "HOG_QUEUE_DIR='\(other.store.directory)' HOG_QUEUE_LOG=/dev/null '\(psql)' run --ram 1 -- /bin/sleep 1.5; echo saved; /bin/sleep 1; echo whole")
+        let job = try start(box, "--soft --ram 1", #"HOG_QUEUE_TEST='{"freePct":80}' "# + "HOG_QUEUE_DIR='\(other.store.directory)' HOG_QUEUE_LOG=/dev/null '\(psql)' run --ram 1 -- /bin/sleep 4; echo saved; /bin/sleep 1; echo whole")
         #expect(eventually { box.store.all().first?.firm == true })
-        try box.setMachine(freePct: 14, low)
-        usleep(900_000)
-        #expect(box.store.all().first?.isFrozen == false && !job.out.contains("saved"), "well past the 0.1 s it takes to be paused")
-        #expect(eventually { box.store.all().first?.isFrozen == true }, "done outside: like any other command")
+        try becomeShort(box, slow)
+        usleep(700_000)
+        #expect(box.store.all().first?.isFrozen != true && !job.out.contains("saved"), "well past the 0.1 s after which others are paused")
+        #expect(eventually { box.store.all().first?.isFrozen == true }, "done elsewhere: like any other command")
         #expect(job.out.contains("saved") && !job.out.contains("whole") && box.store.all().first?.firm == nil)
         try box.setMachine(freePct: 80)
         #expect(job.code() == 0 && job.out == "saved\nwhole\n")
     }
 
-    /// `git push` whose hook runs the tests, a migration next to a build: the heavy part gives way all the same.
-    @Test func theHeavyPartBesideItIsPausedAndStopped() throws {
-        let low = #","graceMs":300"#, box = try Sandbox(freePct: 80, low), data = box.dir + "/.config/hog/outside.d"
+    /// A migration next to a build: it is the last to give way, and then the other side sees a broken connection, not the end of the data.
+    @Test func aBigCommandThatWorksOutsideIsStoppedInAnOrderThatHurtsNobody() throws {
+        let quick = #","graceMs":4000,"worthGb":0.1"#, box = try Sandbox(freePct: 80, quick), data = box.dir + "/.config/hog/outside.d", table = box.dir + "/table"
         // In this home `cat` is a program that changes something elsewhere.
         try FileManager.default.createDirectory(atPath: data, withIntermediateDirectories: true)
         try Data(#"{"id":"test","programs":[{"name":"cat"}]}"#.utf8).write(to: URL(fileURLWithPath: data + "/test.json"))
-        let big = #"/usr/bin/perl -e 'my $x = "x" x (350*1024*1024); sleep 20'"#
-        let saved = box.dir + "/saved", push = "/bin/sh -c '/bin/sleep 2; echo all of it' | /bin/cat > '\(saved)'"
-        let job = try box.start(shell: "\(hog) enter --for $$ --soft --ram 1; (\(push); echo next) & \(big); echo whole", ["CFFIXED_USER_HOME": box.dir])
-        #expect(eventually { (box.store.all().first?.used ?? 0) > 0.3 })
-        #expect(box.store.all().first?.firm == nil, "there is something worth pausing")
-        try box.setMachine(freePct: 14, low)
-        #expect(eventually { box.store.all().first?.isFrozen == true })
-        // Pausing was not enough: the heavy part is stopped, then the rest, once the push is through.
-        #expect(job.code() == SIGKILL && job.out == "", "nothing new is begun: \(job.out) \(job.err)")
-        #expect(try String(contentsOfFile: saved, encoding: .utf8) == "all of it\n")
-        #expect(job.err.contains("may finish first") && job.err.contains("STOPPED (exit 137)"), "\(job.err)")
+        let big = #"/usr/bin/perl -e 'my $x = "x" x (150*1024*1024); sleep 20'"#
+        let job = try box.start(shell: "\(hog) enter --for $$ --soft --ram 1; (echo one; /bin/sleep 20; echo two) | /bin/cat > '\(table)' & \(big); echo next >> '\(table)'", ["CFFIXED_USER_HOME": box.dir])
+        #expect(eventually { (box.store.all().first?.used ?? 0) > 0.14 && box.store.all().first?.firm == true })
+        try becomeShort(box, quick)
+        usleep(300_000)
+        #expect(box.store.all().first?.isFrozen != true && job.process.isRunning, "not paused below the brake")
+        #expect(job.code() == SIGHUP && job.err.contains("STOPPED (exit 137)") && job.err.contains("look before you run it again"), "but stopped when that lasts and nobody else is there: \(job.err)")
         #expect(eventually { box.store.all().isEmpty })
+        #expect(try String(contentsOfFile: table, encoding: .utf8) == "one\n")
+    }
+
+    /// Scripts put back what they changed for a while (`trap … EXIT`), and some forget to exit when they are told to end.
+    @Test(arguments: ["EXIT", "EXIT INT TERM"], ["", "/usr/bin/nohup "]) func aScriptThatIsStoppedPutsThingsBack(signals: String, nohup: String) throws {
+        // Deaf to a hang-up and with a trap that forgets to exit: that one does go on.
+        guard nohup.isEmpty || signals == "EXIT" else { return }
+        let box = try Sandbox(), file = box.dir + "/source", script = box.dir + "/try.sh"
+        try Data("trap \"echo original > '\(file)'\" \(signals)\necho changed > '\(file)'\n/bin/sleep 20\necho next >> '\(file)'\n".utf8).write(to: URL(fileURLWithPath: script))
+        let job = try start(box, "--soft --ram 1", "\(nohup)/bin/bash '\(script)' > /dev/null 2>&1; echo after >> '\(file)'")
+        #expect(eventually { lines(file) == ["changed"] })
+        usleep(100_000)
+        let id = try #require(box.store.all().first?.id)
+        #expect(try box.start(["queue", "cancel", "\(id)"]).code() == 0)
+        #expect(job.code() == QueueCode.stopped && lines(file) == ["original"], "\(lines(file))")
     }
 
     /// Whoever reads the shell's output sees the end as soon as the shell is done.

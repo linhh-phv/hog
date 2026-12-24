@@ -3,100 +3,151 @@ import Foundation
 
 /// The processes of one command, for whoever watches it: read on a thread of their own (see `Patient`), so the loop that also watches
 /// the machine never waits for them, and paused, let go or stopped by number and start time, never by name.
+///
+/// Always the whole command. Pausing or stopping only the heavy part of it was tried and does not work: whatever is spared depends on the rest, through
+/// pipes, through the shell that waits for both, and breaks when that is gone.
 public final class CommandTree {
     private final class Box: @unchecked Sendable {
-        var tree: ProcessTree
+        private let lock = NSLock()
+        private var closely = false
+        private var tree: ProcessTree  // only the reader's thread touches it
         init(_ tree: ProcessTree) { self.tree = tree }
+        func ask() { lock.withLock { closely = true } }
+        func look() -> TreeLook {
+            let c = lock.withLock { defer { closely = false }; return closely }
+            return tree.look(closely: c)
+        }
     }
 
-    private let reader: Patient<[TreeMember]>
+    private let box: Box
+    private let reader: Patient<TreeLook>
     /// Whether the last list was read just now. An old one may name processes that are gone and miss new ones.
     public private(set) var isFresh = false
     /// What is paused at the moment.
     public private(set) var held: Set<ProcessMark> = []
-    /// The last resort: also what works outside the machine is paused.
-    public private(set) var holdsEverything = false
+    /// See `TreeLook`, at the last look.
+    private var beside: [ProcessMark] = []
 
     public init(_ tree: ProcessTree) {
-        let box = Box(tree)  // only the reader's thread touches it
-        reader = Patient([]) { box.tree.members() }
+        let box = Box(tree)
+        self.box = box
+        reader = Patient(TreeLook()) { box.look() }
     }
 
-    /// Everything alive that belongs to the command, or what did a moment ago when macOS does not answer in time.
+    /// Everything alive that belongs to the command, or what did a moment ago when macOS does not answer in time. Parents before their children.
     public func members(withinMs ms: Double = 500) -> [TreeMember] {
         let answer = reader.answer(withinMs: ms)
-        isFresh = answer.fresh
-        return answer.value
+        (isFresh, beside) = (answer.fresh, answer.value.beside)
+        return answer.value.members
     }
 
-    /// What a pause stops: not what works outside the machine.
-    public func pausable(_ members: [TreeMember]) -> [TreeMember] { holdsEverything ? members : members.filter { !$0.isSpared } }
+    /// Does something in it, or something that reads what it writes, hold something open outside this machine?
+    public func worksOutside(_ members: [TreeMember]) -> Bool { !beside.isEmpty || members.contains(where: \.isOutside) }
+
+    // MARK: pausing
 
     /// While paused: is something of it running all the same? It was started in between, or the signal was lost — a program that is just
     /// replacing itself with another one does not notice it — or somebody else let it go on.
-    public func leaks(_ members: [TreeMember]) -> Bool { pausable(members).contains { !$0.isStopped || !held.contains($0.mark) } }
+    public func leaks(_ members: [TreeMember]) -> Bool { members.contains { !$0.isStopped || !held.contains($0.mark) } }
 
-    /// What began to work outside at the very moment of the pause goes on.
-    public func release(_ members: [TreeMember]) {
-        guard !holdsEverything else { return }
-        for m in members where m.isSpared && held.contains(m.mark) {
-            ProcessTree.send(SIGCONT, to: m.mark)
-            held.remove(m.mark)
-        }
-    }
-
-    /// Stops members that are not stopped, the biggest first; true when there were any.
+    /// Stops members that are not stopped, parents first; true when there were any.
     @discardableResult
     public func hold(_ members: [TreeMember]) -> Bool {
         var some = false
-        for m in pausable(members).sorted(by: { $0.footprintBytes > $1.footprintBytes }) where !m.isStopped || !held.contains(m.mark) {
+        for m in members where !m.isStopped || !held.contains(m.mark) {
             if ProcessTree.send(SIGSTOP, to: m.mark) { some = true }
             held.insert(m.mark)
         }
         return some
     }
 
-    /// Pauses all of it. What is known already goes first, at once; then whatever it started in the meantime.
-    public func pause(_ known: [TreeMember], everything: Bool = false) {
-        holdsEverything = everything
+    /// Until nothing of it moves any more, but not for ever: whoever watches it sees at the next look what still does.
+    private func holdStill(_ known: [TreeMember]) {
         hold(known)
-        for _ in 0..<3 { if !hold(members()) { break } }
+        let until = Date().addingTimeInterval(1)
+        for _ in 0..<10 where Date() < until {
+            if !hold(members()) { return }
+            usleep(2000)  // a process that waits for the disk stands a few milliseconds later
+        }
     }
 
-    /// Lets everything go on that was ever stopped here, whatever the latest list says.
+    /// Pauses all of it. What is known already goes first, at once; then whatever it started in the meantime.
+    public func pause(_ known: [TreeMember]) { holdStill(known) }
+
+    /// Lets everything go on that was ever stopped here, whatever the latest list says. Children first: a shell with job control that finds its child standing
+    /// takes the step for suspended and goes on with the next one.
     public func letGo() {
-        for m in held.union(members().map(\.mark)) { ProcessTree.send(SIGCONT, to: m) }
-        (held, holdsEverything) = ([], false)
+        let now = members().map(\.mark)
+        for m in held.subtracting(now) { ProcessTree.send(SIGCONT, to: m) }
+        for m in now.reversed() { ProcessTree.send(SIGCONT, to: m) }
+        held = []
     }
 
-    /// Stops all but what works outside the machine; `hard` when they have been asked before. Shells that wait for it stand still, or they
-    /// would go on with their next line.
-    public func stopRest(_ members: [TreeMember], hard: Bool) {
-        for m in members where m.isWaiting && !m.isStopped {
-            ProcessTree.send(SIGSTOP, to: m.mark)
-            held.insert(m.mark)
-        }
-        for m in members where !m.isWaiting {
-            guard !m.isSpared else { if held.contains(m.mark) { ProcessTree.send(SIGCONT, to: m.mark); held.remove(m.mark) }; continue }
-            ProcessTree.send(hard ? SIGKILL : SIGTERM, to: m.mark)
-            if !hard { ProcessTree.send(SIGCONT, to: m.mark) }  // a stopped process does not see SIGTERM
-        }
-    }
+    // MARK: stopping
 
-    /// Stops exactly these processes. The biggest one is killed at once when memory is running out; the others get 2.5 s to clean up.
-    public func stop(urgent: Bool) {
-        for (i, m) in members().sorted(by: { $0.footprintBytes > $1.footprintBytes }).enumerated() {
-            ProcessTree.send(urgent && i == 0 ? SIGKILL : SIGTERM, to: m.mark)
+    /// Ends the command, in an order that begins nothing new and leaves as little half done elsewhere as can be (measured, run-queue design, section 6):
+    ///
+    /// 1. All of it stands still: no shell goes on with its next line, no pipe is closed, nothing grows.
+    /// 2. The programs that work outside are told to end while they, and what feeds them, still stand; then they go on, with what they started. The other side sees
+    ///    a connection that broke, and takes back what was not finished. If the feeding side ended first it would see the end of the data, and keep half of it.
+    /// 3. Everything else is told to end before any of it moves again. When memory is running out the biggest is killed at once. Shells get a hang-up: a script
+    ///    that forgets to exit in its trap for SIGTERM would go on with its next line, but it still cleans up after itself.
+    /// 4. What is left after a few seconds is killed; all of it at once when something new begins to work outside.
+    ///
+    /// `root` is what the command began with: it is stopped even if macOS never said what belongs to the command.
+    public func stop(_ known: [TreeMember] = [], urgent: Bool, root: ProcessMark? = nil) {
+        if let root, !known.contains(where: { $0.mark == root }), ProcessTree.send(SIGSTOP, to: root) { held.insert(root) }
+        box.ask()
+        holdStill(known)
+        var told = endWhatWorksOutside(withinS: urgent ? 1.5 : 5)
+        let rest = members(), deaf = Self.ignoringHangup(rest.filter(\.isShell).map(\.pid))
+        let big = urgent ? rest.filter { !$0.isShell }.max { $0.footprintBytes < $1.footprintBytes }?.mark : nil
+        for m in rest { ProcessTree.send(m.mark == big ? SIGKILL : m.isShell && !deaf.contains(m.pid) ? SIGHUP : SIGTERM, to: m.mark) }
+        if let root, !rest.contains(where: { $0.mark == root }) { ProcessTree.send(SIGTERM, to: root) }
+        letGo()  // a stopped process does not see any of that
+        told.formUnion(rest.map(\.mark))
+        // A shell that puts things back (`trap … EXIT`) gets longer than a program that does not listen.
+        let programs = Set(rest.lazy.filter { !$0.isShell }.map(\.mark)), began = Date()
+        while Date().timeIntervalSince(began) < 5 {
+            let left = members()
+            if left.isEmpty || left.contains(where: { $0.isOutside && !told.contains($0.mark) }) { break }
+            if Date().timeIntervalSince(began) > 2.5 { for m in left where programs.contains(m.mark) { ProcessTree.send(SIGKILL, to: m.mark) } }
+            usleep(50_000)
         }
-        if !held.isEmpty { letGo() }  // a stopped process does not see SIGTERM
-        let until = Date().addingTimeInterval(2.5)
-        while Date() < until, !members().isEmpty { usleep(50_000) }
         for _ in 0..<3 {
             let left = members()
             if left.isEmpty { break }
             for m in left { ProcessTree.send(SIGKILL, to: m.mark) }
             usleep(50_000)
         }
+    }
+
+    /// Returns what was told to end. SIGTERM, not an interrupt: a client that is interrupted may go on with its next statement, or keep what is half done.
+    /// A statement the server is in the middle of may still be finished over there.
+    private func endWhatWorksOutside(withinS seconds: Double) -> Set<ProcessMark> {
+        var told: Set<ProcessMark> = []
+        let until = Date().addingTimeInterval(seconds), others = beside
+        for m in others { ProcessTree.send(SIGSTOP, to: m) }
+        while true {
+            let now = members(), mine = now.filter(\.isOutside).map(\.mark), left = (mine + others).filter(\.isAlive)
+            if left.isEmpty { return told }
+            let late = Date() >= until
+            for m in left where late || !told.contains(m) { ProcessTree.send(late ? SIGKILL : SIGTERM, to: m) }
+            told.formUnion(left)
+            // Some need what they started to end well: they ask it to stop and wait for its answer.
+            var free = Set(mine.map(\.pid))
+            for m in now where free.contains(m.ppid) { free.insert(m.pid) }
+            hold(now.filter { !free.contains($0.pid) })
+            for m in others + now.reversed().filter({ free.contains($0.pid) }).map(\.mark) where late || held.contains(m) || others.contains(m) { ProcessTree.send(SIGCONT, to: m); held.remove(m) }
+            if late { return told }
+            usleep(20_000)
+        }
+    }
+
+    /// Asked on a thread of its own: macOS can take long to answer this one.
+    private static func ignoringHangup(_ pids: [Int32]) -> Set<Int32> {
+        guard !pids.isEmpty else { return [] }
+        return Patient<Set<Int32>>([]) { Set(pids.filter { ProcessReader.ignoresHangup($0) == true }) }.answer(withinMs: 300).value
     }
 }
 

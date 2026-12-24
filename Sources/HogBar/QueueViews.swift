@@ -205,8 +205,8 @@ struct QueueRow: View {
             model.t("Lệnh này do phần chạy nền của hog canh, mà phần đó đang tắt nên không dừng được từ đây.",
                     "hog's background part looks after it, and that part is off, so it cannot be stopped from here.")
         case .running where c.isOutside:
-            model.t("Lệnh này đang thay đổi thứ ở ngoài máy (cơ sở dữ liệu, kho mã, máy chủ), nên thiếu RAM hog cũng không cho nó nghỉ.",
-                    "It is changing something outside this machine (a database, a repository, a server), so hog does not pause it.")
+            model.t("Lệnh này đang thay đổi thứ ở ngoài máy (cơ sở dữ liệu, máy chủ), nên thiếu RAM thì nó nhường sau cùng.",
+                    "It is changing something outside this machine (a database, a server), so when memory runs short it is the last one to give way.")
         case .running where c.rescued:
             model.t("hog canh hộ lệnh này vì không ai canh nó. Máy thiếu RAM thì nó nghỉ trước.",
                     "hog looks after it because nobody else does. If memory runs short it is paused first.")
@@ -278,8 +278,8 @@ struct QueueStopSheet: View {
         let lost = model.t("Phần đang làm dở sẽ mất. Claude được báo là lệnh đã bị dừng.", "Unfinished work is lost. Claude is told that it was stopped.")
         if now.state == .paused { return lost + "\n" + model.t("Cứ để yên thì khi đủ RAM nó tự chạy tiếp, không mất gì.", "Left alone it goes on by itself when there is room, and nothing is lost.") }
         if now.isOutside {
-            return lost + "\n" + model.t("Nó đang thay đổi thứ ở ngoài máy (cơ sở dữ liệu, kho mã, máy chủ): dừng ngang có thể để lại việc dở dang.",
-                                         "It is changing something outside this machine (a database, a repository, a server): stopping now may leave that half done.")
+            return lost + "\n" + model.t("Nó đang thay đổi thứ ở ngoài máy (cơ sở dữ liệu, máy chủ). hog ngắt kết nối trước để bên kia bỏ phần làm dở, rồi mới dừng hẳn.",
+                                         "It is changing something outside this machine (a database, a server). hog cuts the connection first, so the other side drops what is half done, and then stops it.")
         }
         return lost
     }

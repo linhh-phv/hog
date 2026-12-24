@@ -23,7 +23,8 @@ import Testing
         deinit { try? FileManager.default.removeItem(atPath: dir) }
 
         func setMachine(freePct: Double, _ extra: String = "") throws {
-            try Data(#"{"freePct":\#(freePct),"tickMs":40,"brakeMs":100\#(extra)}"#.utf8).write(to: URL(fileURLWithPath: machine), options: .atomic)
+            // The commands of these tests are small, and are treated like big ones all the same.
+            try Data(#"{"freePct":\#(freePct),"tickMs":40,"brakeMs":100\#(extra.contains("worthGb") ? "" : #","worthGb":0"#)\#(extra)}"#.utf8).write(to: URL(fileURLWithPath: machine), options: .atomic)
         }
 
         /// `reader: false`: whoever read hog's messages has already gone.

@@ -23,7 +23,7 @@ import Testing
         }
 
         func setMachine(_ free: Double) throws {
-            try Data(#"{"freePct":\#(free),"brakeMs":100,"graceMs":60000}"#.utf8).write(to: URL(fileURLWithPath: machine), options: .atomic)
+            try Data(#"{"freePct":\#(free),"brakeMs":100,"graceMs":60000,"worthGb":0}"#.utf8).write(to: URL(fileURLWithPath: machine), options: .atomic)
         }
 
         func start(_ path: String, _ args: [String]) throws -> Int32 {

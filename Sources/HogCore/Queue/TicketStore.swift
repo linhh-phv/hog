@@ -92,7 +92,7 @@ public struct TicketStore: Sendable {
     /// Lets everything go on that the ticket says was paused. Nobody else would ever wake it.
     func wake(_ t: inout Ticket) {
         for m in t.held ?? [] { ProcessTree.send(SIGCONT, to: m) }
-        (t.frozen, t.held) = (nil, nil)
+        (t.frozen, t.held, t.leaving) = (nil, nil, nil)
     }
 
     /// The owner died. What it had paused goes on, and if its command still runs, the ticket passes to the command itself: its memory

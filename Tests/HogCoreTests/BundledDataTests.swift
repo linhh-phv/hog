@@ -15,7 +15,8 @@ import Testing
     }
 
     @Test func servicesEverySessionUsesBelongToNoCommand() {
-        #expect(catalog.isShared(MatchSubject(exeName: "watchman")) && catalog.isShared(MatchSubject(exeName: "tmux")))
+        #expect(catalog.isShared(MatchSubject(exeName: "watchman")) && catalog.isShared(MatchSubject(exeName: "tmux")) && catalog.isShared(MatchSubject(exeName: "adb", args: "adb -L tcp:5037 fork-server server --reply-fd 4")))
+        #expect(!catalog.isShared(MatchSubject(exeName: "java", args: "java -Xmx4g org.gradle.launcher.daemon.bootstrap.GradleDaemon 8.10")), "it does the work of the build that called it")
         #expect(!catalog.isShared(MatchSubject(exeName: "node", args: "node node_modules/vite/bin/vite.js")) && !catalog.isShared(MatchSubject(exeName: "perl")))
     }
 

@@ -65,36 +65,144 @@ import Testing
         #expect(eventually { !isStopped(child) })
     }
 
-    /// `export | tool`, where the tool changes something elsewhere, next to something unrelated. `cat` plays the tool.
-    @Test func whatWorksOutsideAndWhatFeedsItGoesOn() throws {
-        let work = OutsideWork.load(try source(#"{"id":"test","programs":[{"name":"cat"}]}"#))
-        let p = try start("/bin/sleep 30 | /usr/bin/tr a b | /bin/cat & /usr/bin/perl -e 'sleep 31' & wait"), tree = CommandTree(ProcessTree(root: p.processIdentifier, outside: work))
-        defer { tree.stop(urgent: false) }
-        func spared() -> [String: Bool] { Dictionary(tree.members().map { ($0.name, $0.isSpared) }) { $0 || $1 } }
-        #expect(eventually { spared().filter { ["sleep", "tr", "cat", "perl"].contains($0.key) } == ["sleep": true, "tr": true, "cat": true, "perl": false] }, "\(spared())")
-        tree.pause(tree.members())
-        let by = Dictionary(tree.members().map { ($0.name, $0.pid) }) { a, _ in a }, perl = try #require(by["perl"])
-        #expect(eventually { isStopped(perl) } && tree.held.map(\.pid) == [perl])
-        #expect(!isStopped(by["cat"] ?? 0) && !isStopped(by["sleep"] ?? 0) && !tree.leaks(tree.members()))
-        tree.pause(tree.members(), everything: true)
-        #expect(eventually { ["cat", "sleep", "tr"].allSatisfy { isStopped(by[$0] ?? 0) } }, "the last resort")
-        tree.letGo()
-        #expect(eventually { !isStopped(perl) && !isStopped(by["cat"] ?? 0) })
-        #expect(tree.members().filter(\.isWaiting).map(\.pid) == [p.processIdentifier])
-        tree.stopRest(tree.members(), hard: false)
-        #expect(eventually { !tree.members().contains { $0.name == "perl" } } && tree.members().contains { $0.name == "cat" })
-        #expect(eventually { isStopped(p.processIdentifier) } && !isStopped(by["cat"] ?? 0), "it does not begin its next line")
+    /// A folder with a program that plays a database client: it keeps what it is sent, and `COMMIT` once the data has come to its end.
+    func client() throws -> (dir: String, line: String, table: String) {
+        let dir = NSTemporaryDirectory() + "hog-client-\(UUID().uuidString)"
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        let tool = dir + "/psql.pl", table = dir + "/table"
+        try Data(#"$| = 1; open(my $t, ">", $ARGV[0]); $t->autoflush(1); while (<STDIN>) { print $t $_; print $_ } print $t "COMMIT\n";"#.utf8).write(to: URL(fileURLWithPath: tool))
+        return (dir, "/usr/bin/perl -MIO::Handle '\(tool)' '\(table)'", table)
     }
 
-    /// `hog run export | tool`: the tool is not under the command, but beside it.
-    @Test func whatReadsItsOutputBesideItCountsToo() throws {
-        let work = OutsideWork.load(try source(#"{"id":"test","programs":[{"name":"cat"}]}"#))
-        let p = try start("/bin/sleep 30 | /bin/cat; :")
-        defer { let t = CommandTree(ProcessTree(root: p.processIdentifier)); t.stop(urgent: false) }
-        var sleep: Int32 = 0
-        #expect(eventually { sleep = ProcessTree.table().first { $0.ppid == p.processIdentifier && ProcessTree.name($0.id.pid) == "sleep" }?.id.pid ?? 0; return sleep > 0 })
-        var tree = ProcessTree(root: sleep, outside: work)
-        #expect(eventually { tree.members().map(\.isSpared) == [true] })
+    func read(_ file: String) -> String { (try? String(contentsOfFile: file, encoding: .utf8)) ?? "" }
+
+    @Test func aCommandThatWorksOutsideIsPausedAsAWholeToo() throws {
+        let c = try client()
+        let p = try start("(echo one; /bin/sleep 30) | \(c.line) | /bin/cat > /dev/null & /usr/bin/perl -e 'sleep 31'; :"), tree = CommandTree(ProcessTree(root: p.processIdentifier))
+        defer { tree.stop(urgent: false); try? FileManager.default.removeItem(atPath: c.dir) }
+        #expect(eventually { read(c.table) == "one\n" && tree.worksOutside(tree.members()) })
+        #expect(tree.members().filter(\.isOutside).count == 1)
+        tree.pause(tree.members())
+        let all = tree.members().map(\.pid)
+        #expect(all.count >= 5 && eventually { all.allSatisfy(isStopped) && !tree.leaks(tree.members()) })
+        tree.letGo()
+        #expect(eventually { !all.contains(where: isStopped) })
+    }
+
+    /// The other side takes back what is half done when the connection breaks. It keeps it when the data seems to have come to its end.
+    @Test(arguments: [
+        "(echo one; /bin/sleep 30; echo two) | %",                                    // the shell that feeds it would go on with its next line
+        "(echo one; /bin/sleep 30; echo two) | /usr/bin/sed -l s/x/y/ | %",
+        "(echo one; /bin/sleep 30) | @ | %",                                          // two clients: neither may see the other one go
+        "(echo one; /bin/sleep 30) | % 2>&1 | /usr/bin/tee /dev/null > /dev/null",    // who reads its output ends before it
+        "(echo one; /bin/sleep 30; echo two) | % & /usr/bin/perl -e 'my $x = \"x\" x (40*1024*1024); sleep 31'; echo next >> '#'",
+    ], [true, false]) func theConnectionIsCutBeforeTheDataEnds(line: String, urgent: Bool) throws {
+        let c = try client(), first = try client()
+        defer { for d in [c.dir, first.dir] { try? FileManager.default.removeItem(atPath: d) } }
+        let whole = line.replacingOccurrences(of: "%", with: c.line).replacingOccurrences(of: "@", with: first.line).replacingOccurrences(of: "#", with: c.table)
+        let p = try start(whole + "; echo after >> '\(c.table)'"), tree = CommandTree(ProcessTree(root: p.processIdentifier))
+        #expect(eventually { read(c.table) == "one\n" && tree.worksOutside(tree.members()) })
+        usleep(100_000)
+        tree.stop(tree.members(), urgent: urgent)
+        #expect(tree.members().isEmpty && !p.isRunning)
+        #expect(read(c.table) == "one\n", "neither the end of the data nor a next line")
+    }
+
+    /// `terraform` asks its providers to stop, waits for them, and only then gives back its lock.
+    @Test func aProgramThatWorksOutsideMayAskWhatItStarted() throws {
+        let dir = NSTemporaryDirectory() + "hog-lock-\(UUID().uuidString)", lock = dir + "/lock"
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let tool = #"""
+        use IPC::Open2; my $lock = $ARGV[1]; my $pid = open2(my $r, my $w, "/usr/bin/perl", "-e", '$| = 1; <STDIN>; select(undef, undef, undef, 0.2); print "ok\n"');
+        $SIG{TERM} = sub { print $w "stop\n"; close $w; my $a = <$r>; unlink $lock; exit 0 };
+        open(my $l, ">", $lock); close $l; sleep 30 while 1;
+        """#
+        try Data(tool.utf8).write(to: URL(fileURLWithPath: dir + "/terraform.pl"))
+        let p = try start("/usr/bin/perl '\(dir)/terraform.pl' apply '\(lock)'; echo next > '\(dir)/next'"), tree = CommandTree(ProcessTree(root: p.processIdentifier))
+        #expect(eventually { access(lock, F_OK) == 0 && tree.members().count == 3 && tree.members().filter(\.isOutside).count == 1 })
+        tree.stop(tree.members(), urgent: true)
+        #expect(access(lock, F_OK) != 0 && access(dir + "/next", F_OK) != 0 && !p.isRunning)
+    }
+
+    /// `hog run export | psql`: the client is not under the command, but it reads what the command writes. Another one in the same line has nothing to do with it, and
+    /// `timeout` starts it in a group of its own.
+    @Test(arguments: ["%", "/usr/bin/sed -l s/x/y/ | %", "/usr/bin/perl -e 'setpgrp; exec @ARGV' %"]) func aClientThatReadsWhatTheCommandWritesCountsToo(reader: String) throws {
+        let c = try client(), other = try client()
+        defer { for d in [c.dir, other.dir] { try? FileManager.default.removeItem(atPath: d) } }
+        let p = try start("(echo mine; exec /bin/sleep 32) | \(other.line) & /usr/bin/perl -e '$| = 1; print \"one\\n\"; sleep 30' | \(reader.replacingOccurrences(of: "%", with: c.line)); wait")
+        defer { CommandTree(ProcessTree(root: p.processIdentifier)).stop(urgent: false) }
+        func under(_ what: String) -> CommandTree? {
+            ProcessTree.table().first { $0.ppid == p.processIdentifier && ProcessReader.procArgs2($0.id.pid)?.argv.contains { $0.contains(what) } == true }.map { CommandTree(ProcessTree(root: $0.id.pid)) }
+        }
+        #expect(eventually { read(c.table) == "one\n" && read(other.table) == "mine\n" })
+        let export = try #require(under("sleep 30"))
+        #expect(eventually { export.worksOutside(export.members()) } && export.members().count == 1)
+        export.stop(export.members(), urgent: true)
+        usleep(300_000)
+        #expect(read(c.table) == "one\n", "its connection was cut, it did not see the end of the data")
+        #expect(read(other.table) == "mine\n" && ProcessTree.table().contains { ProcessReader.procArgs2($0.id.pid)?.argv.contains(other.table) == true }, "that one goes on")
+    }
+
+    /// Whatever the shell, however the step was written: one that hog ended is the last one, and what the script does on its way out is still done.
+    @Test(arguments: ["/bin/sh", "/bin/bash", "/bin/zsh", "/bin/dash"], ["", "trap 'echo clean >> \"$0\"' EXIT", "trap 'echo clean >> \"$0\"' EXIT INT TERM", "trap '' TERM"])
+    func noShellGoesOnWithItsNextLine(shell: String, trap: String) throws {
+        let file = NSTemporaryDirectory() + "hog-next-\(UUID().uuidString)"
+        defer { unlink(file) }
+        for urgent in [true, false, true] {
+            unlink(file)
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: shell)
+            p.arguments = ["-c", "\(trap)\n(/bin/sleep 30; echo inner >> \"$0\"); echo outer >> \"$0\"", file]
+            try p.run()
+            let tree = CommandTree(ProcessTree(root: p.processIdentifier))
+            #expect(eventually { tree.members().contains { $0.name == "sleep" } })
+            usleep(50_000)
+            tree.stop(tree.members(), urgent: urgent)
+            #expect(!p.isRunning || eventually { !p.isRunning })
+            #expect(!read(file).contains("er"), "\(read(file))")
+            if trap.contains("EXIT"), shell != "/bin/dash" { #expect(read(file).contains("clean"), "dash never does that when a signal ends it") }
+        }
+    }
+
+    /// zsh wakes what it runs in `( )` when that is stopped before zsh itself.
+    @Test func aPausedShellDoesNotWakeItsChild() throws {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        p.arguments = ["-c", "(/bin/sleep 30; :); :"]
+        try p.run()
+        let tree = CommandTree(ProcessTree(root: p.processIdentifier))
+        defer { tree.stop(urgent: false) }
+        #expect(eventually { tree.members().count == 3 })
+        let all = tree.members().map(\.pid)
+        #expect(all.first == p.processIdentifier, "parents before their children")
+        tree.pause(tree.members())
+        for _ in 0..<20 { #expect(all.allSatisfy(isStopped)); usleep(10_000) }
+        tree.letGo()
+        #expect(eventually { !all.contains(where: isStopped) })
+    }
+
+    @Test(arguments: [
+        "/Applications/Browser.app/Contents/MacOS/Browser", "/Applications/Utilities/Tool.app/Contents/MacOS/Tool", "/Applications/Vendor/App 2026/App.app/Contents/MacOS/App",
+        "/Applications/Browser.app/Contents/Frameworks/Browser Framework.framework/Versions/1/Helpers/Browser Helper.app/Contents/MacOS/Browser Helper",
+        "/Users/me/Applications/Editor.app/Contents/MacOS/Editor", "/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder",
+        "/Applications/Xcode.app/Contents/Developer/Applications/Simulator.app/Contents/MacOS/Simulator",
+    ]) func anInstalledAppIsThePersons(path: String) { #expect(ProcessTree.isInstalledApp(path)) }
+
+    @Test(arguments: [
+        "/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python",
+        "/opt/homebrew/Cellar/python@3.13/3.13.1/Frameworks/Python.framework/Versions/3.13/Resources/Python.app/Contents/MacOS/Python",
+        "/Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swift-frontend", "/Applications/Studio.app/Contents/jbr/Contents/Home/bin/java",
+        "/Applications/Containers.app/Contents/MacOS/xbin/docker",
+        "/Users/me/web-app/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron", "/Users/me/Library/Caches/ms-playwright/chromium-1200/chrome-mac/Chromium.app/Contents/MacOS/Chromium",
+        "/Users/me/web-app/build/Debug/Web.app/Contents/MacOS/Web", "/usr/bin/perl", "",
+    ]) func whatCommandsRunIsTheirs(path: String) { #expect(!ProcessTree.isInstalledApp(path)) }
+
+    /// Sessions run their search with the session's own program, under another name.
+    @Test func aToolThatIsTheSessionsProgramIsNotASession() {
+        let path = "/Users/me/.vscode/extensions/vendor.claude-code-1.0/resources/native-binary/claude"
+        #expect(Keeper.isClaude(path) && Keeper.isClaude(path, argv: [path, "--output-format"]) && Keeper.isClaude("/Users/me/.local/share/claude/versions/2.1.0", argv: ["claude"]))
+        #expect(!Keeper.isClaude(path, argv: ["ugrep", "-G", "x"]) && !Keeper.isClaude("/usr/bin/grep"))
     }
 
     /// An app in the same group whose parent has gone is the person's.

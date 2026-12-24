@@ -17,8 +17,6 @@ public struct Keeper {
         let writer: TicketWriter
         var judge: JobGuard
         var peak = 0.0
-        /// Why it is being stopped, while something of it still works outside the machine.
-        var doomed: (reason: StopReason, since: Double)?
     }
 
     public var store: TicketStore
@@ -34,8 +32,6 @@ public struct Keeper {
     public var commandMark: String?
     /// Claude Code sets it for every command it runs.
     public static let claudeMark = "CLAUDECODE=1"
-    /// Is this process a service that every session uses (see `Catalog.isShared`)?
-    public var isShared: (Int32) -> Bool = { _ in false }
     var wards: [Int32: Ward] = [:]
     private let table = Patient<[ProcessTree.Row]>([]) { ProcessTree.table() }
     private var knownShells: [ProcessMark: Bool] = [:]
@@ -141,9 +137,9 @@ public struct Keeper {
             guard let t = book(row.mark, tree, spoken: spoken.union(sessions), now: now) else { continue }
             // macOS hides the environment of its own programs, a shell for example: then what runs under it says it.
             let marks = tree.prefix(8).compactMap { ProcessReader.startedWith(commandMark, $0.pid) }, marked = !marks.isEmpty && !marks.contains(false)
-            // An app belongs to the person, and so does what is attached to a terminal, also when a command opened it.
-            let isAPersons = ProcessReader.pidPath(row.id.pid)?.contains(".app/Contents/MacOS/") == true || tree.contains { census.atTerminals.contains($0.pid) }
-            if marked, !isAPersons, !isShared(row.id.pid) { found.append(t) } else { strangers[row.mark] = now + 60_000 }
+            // What is attached to a terminal is the person's, also when a command opened it.
+            let isOthers = ProcessTree.belongsToOthers(row.id.pid) || tree.contains { census.atTerminals.contains($0.pid) }
+            if marked, !isOthers { found.append(t) } else { strangers[row.mark] = now + 60_000 }
         }
         return found
     }
@@ -180,7 +176,7 @@ public struct Keeper {
         // short pauses it.
         wards[t.id] = Ward(ticket: t, tree: CommandTree(ProcessTree(root, alone: alone)), writer: TicketWriter(store),
                            judge: JobGuard(me: t.id, askedGb: max(t.ram, 0.1), soft: true, startedMs: now, stuckMinutes: policy.stuckMinutes,
-                                           brakeMs: probe.fake?.brakeMs ?? 3000, graceMs: probe.fake?.graceMs ?? 10_000))
+                                           brakeMs: probe.fake?.brakeMs ?? 3000, graceMs: probe.fake?.graceMs ?? 10_000, worthGb: probe.fake?.worthGb ?? JobGuard.worthStoppingGb))
         log.append(.init(event: "adopt", ticket: t))
     }
 
@@ -194,58 +190,40 @@ public struct Keeper {
         }
         let used = members.reduce(0) { $0 + $1.gb }, big = members.max { $0.footprintBytes < $1.footprintBytes }
         w.peak = max(w.peak, used)
-        let outside = OutsideShare(members)
-        w.ticket.firm = outside.isAll ? true : nil
+        let worksOutside = w.tree.worksOutside(members)
+        w.ticket.firm = worksOutside ? true : nil
         // The ticket has to name a process that lives, or whoever reads it takes the command for ended.
         if let big, w.ticket.root?.isAlive != true { w.ticket.root = big.mark; w.writer.save(w.ticket, waitMs: 30) }
-        if let doom = w.doomed {
-            if outside.works, now - doom.since < QueueRunner.doomedMs, !store.cancelAsked(w.ticket.id) {
-                w.tree.stopRest(members, hard: abs(now - doom.since) > 2500)
-                w.writer.save(w.ticket)
-                return true
-            }
-            w.tree.stop(urgent: doom.reason.urgent)
-            leave(w, now: now, code: doom.reason.code, note: doom.reason.text(.en), why: doom.reason.key)
-            return false
-        }
-        if w.judge.isPaused {
-            w.tree.release(members)
-            if w.tree.leaks(members) {
-                w.ticket.held = Array(w.tree.held.union(w.tree.pausable(members).map(\.mark)))
-                w.writer.save(w.ticket, waitMs: 30)
-                w.tree.hold(members)
-            }
+        if w.judge.isPaused, w.tree.leaks(members) {
+            w.ticket.held = Array(w.tree.held.union(members.map(\.mark)))
+            w.writer.save(w.ticket, waitMs: 30)
+            w.tree.hold(members)
         }
         var input = JobGuard.Input(ms: now, usedGb: used, cpuS: members.reduce(0) { $0 + Double($1.cpuNs) / 1e9 }, biggest: big?.name ?? "", biggestGb: big?.gb ?? 0,
                                    machine: probe.memory(), limits: policy.mode(at: Date()).limits, cancelAsked: store.cancelAsked(w.ticket.id))
         input.resumeAsked = w.judge.isPaused && store.takeFlag(QueueControl.Ask.resume.rawValue, w.ticket.id)
         input.switchedOff = QueueControl(store: store).offUntil() != nil
-        (input.isOutside, input.worksOutside) = (outside.isAll, outside.works)
+        input.worksOutside = worksOutside
         (w.ticket.used, w.ticket.peak) = (used, w.peak)
         switch w.judge.step(input, tickets: store.all) {
-        case .none:
-            break
-        case .share, .idle:
+        case .none, .share, .idle:
             w.ticket.ram = w.judge.askedGb
         case .pause:
             _ = store.takeFlag(QueueControl.Ask.resume.rawValue, w.ticket.id)
             // Written down before anything is stopped: if this process dies in between, the next one knows whom to wake.
-            w.ticket.frozen = true
-            w.ticket.held = members.filter { outside.isAll || !$0.isSpared }.map(\.mark)
+            (w.ticket.frozen, w.ticket.held) = (true, members.map(\.mark))
             w.writer.save(w.ticket, waitMs: 30)
-            w.tree.pause(members, everything: outside.isAll)
+            w.tree.pause(members)
             w.ticket.held = Array(w.tree.held)
             log.append(.init(event: "pause", ticket: w.ticket, peak: QueueRunner.short(w.peak), note: input.machine.freePct.map { "\(QueueText.whole($0)) %" }, why: "memory"))
         case .resume:
             w.tree.letGo()
             (w.ticket.frozen, w.ticket.held) = (nil, nil)
             log.append(.init(event: "resume", ticket: w.ticket))
-        case .stop(let reason) where outside.works && reason != .cancelled:
-            w.doomed = (reason, now)
-            w.tree.stopRest(members, hard: false)
-            (w.ticket.frozen, w.ticket.held) = (nil, nil)
         case .stop(let reason):
-            w.tree.stop(urgent: reason.urgent)
+            (w.ticket.frozen, w.ticket.held, w.ticket.leaving) = (true, members.map(\.mark), TicketStore.nowMs())
+            w.writer.save(w.ticket, waitMs: 30)
+            w.tree.stop(members, urgent: reason.urgent)
             leave(w, now: now, code: reason.code, note: reason.text(.en), why: reason.key)
             return false
         }
@@ -278,12 +256,17 @@ public struct Keeper {
     public static func claudeSessions(home: String = NSHomeDirectory()) -> [Int32] {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: home + "/.claude/sessions")) ?? []
         return names.compactMap { $0.hasSuffix(".json") ? Int32($0.dropLast(5)) : nil }
-            .filter { pid in ProcessReader.pidPath(pid).map(isClaude) == true }
+            .filter { pid in ProcessReader.pidPath(pid).map { isClaude($0) } == true }
     }
 }
 
 extension Keeper {
-    static func isClaude(_ path: String) -> Bool { (path as NSString).lastPathComponent == "claude" || path.contains("/claude/versions/") }
+    /// Sessions run commands with this program too, under the name of a tool (`ugrep`): that is not a session.
+    static func isClaude(_ path: String, argv: [String]? = nil) -> Bool {
+        let file = (path as NSString).lastPathComponent
+        guard file == "claude" || path.contains("/claude/versions/") else { return false }
+        return argv?.first.map { ["claude", file].contains(($0 as NSString).lastPathComponent) } ?? true
+    }
 }
 
 /// Says that the keeper is alive, in a file anyone can read without asking it anything.

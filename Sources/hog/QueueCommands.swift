@@ -277,7 +277,7 @@ enum QueueCommands {
         }
         print(vi ? "Đang chạy: \(running.count)" : "Running: \(running.count)")
         for t in running {
-            let state = t.isFrozen ? (vi ? "  [tạm dừng]" : "  [paused]") : t.firm == true ? (vi ? "  [đang ghi ra ngoài máy, hog không đụng]" : "  [changing something elsewhere, left alone]") : ""
+            let state = t.isFrozen ? (vi ? "  [tạm dừng]" : "  [paused]") : t.firm == true ? (vi ? "  [đang ghi ra ngoài máy, nhường sau cùng]" : "  [changing something elsewhere, gives way last]") : ""
             print("  \(t.id)  \(t.place)  \(QueueText.span(ms: now - (t.since ?? t.at), lang))  \(gb(t.used ?? 0)) / \(gb(t.ram))\(state)  \(t.name)")
         }
         print(vi ? "Đang chờ: \(waiting.count)" : "Waiting: \(waiting.count)")
