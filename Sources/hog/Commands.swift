@@ -277,6 +277,9 @@ struct CLI {
           hog ports | hog orphans     cổng đang nghe, gom theo dự án (như lps cũ)
           hog stop <đích>             dừng qua cổng an toàn; không TTY → lưu kế hoạch, mã thoát 3
           hog stop --yes --plan <id>  chạy kế hoạch người đã đồng ý (còn hạn 10 phút)
+          hog run --ram <GB> -- <lệnh>  chạy một lệnh nặng qua hàng chờ: đủ RAM thì chạy, chưa đủ thì đợi, có canh
+                                      (--urgent | --yield · --alone · --wait <phút> · --name · --where · --cap <GB>)
+          hog queue [--json]          việc đang chạy, đang chờ và vì sao · hog queue cancel <số>
           hog catalog list|show|check · hog rules list|check
           hog version · hog help
 
@@ -285,6 +288,7 @@ struct CLI {
 
         MÃ THOÁT
           0 xong · 1 lỗi · 2 dùng sai · 3 cần người đồng ý · 4 bị cổng an toàn chặn
+          hog run: mã của lệnh, hoặc 75 chưa tới lượt · 127 không chạy được · 130 bị huỷ · 137 bị dừng vì RAM / treo
         """, """
         hog \(Hog.version) — what is eating the machine, who owns it, and whether to stop it
 
@@ -299,6 +303,9 @@ struct CLI {
           hog ports | hog orphans     listening ports grouped by project (like lps)
           hog stop <target>           stop through the safety gates; no TTY → stores the plan, exit 3
           hog stop --yes --plan <id>  run a plan a person agreed to (valid 10 minutes)
+          hog run --ram <GB> -- <command>  run a heavy command through the queue: now if there is memory, else when there is
+                                      (--urgent | --yield · --alone · --wait <minutes> · --name · --where · --cap <GB>)
+          hog queue [--json]          what runs, what waits and why · hog queue cancel <number>
           hog catalog list|show|check · hog rules list|check
           hog version · hog help
 
@@ -307,6 +314,7 @@ struct CLI {
 
         EXIT CODES
           0 done · 1 error · 2 usage · 3 needs a person's agreement · 4 blocked by a safety gate
+          hog run: the command's own code, or 75 no turn yet · 127 cannot run it · 130 cancelled · 137 stopped for memory / hung
         """)
     }
 }

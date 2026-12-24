@@ -1,0 +1,171 @@
+import Darwin
+import Foundation
+import HogCore
+
+/// `hog run` and `hog queue`. Parsed apart from the other commands: everything after hog's own flags belongs to the command
+/// that is run and must reach it untouched.
+enum QueueCommands {
+    static func handles(_ argv: [String]) -> Bool { ["run", "queue", "__exec"].contains(argv.first ?? "") }
+
+    static func main(_ argv: [String], environment: [String: String] = ProcessInfo.processInfo.environment) -> Int32 {
+        var lang = Args.defaultLang(environment)
+        do {
+            switch argv.first {
+            case "run":
+                let request = try parseRun(Array(argv.dropFirst()), lang: &lang)
+                return runner(environment, lang).run(request)
+            case "queue":
+                return try queue(Array(argv.dropFirst()), environment, &lang)
+            default:
+                return try exec(Array(argv.dropFirst()))
+            }
+        } catch {
+            note("hog: \(error)")
+            return Exit.usage.rawValue
+        }
+    }
+
+    static func note(_ s: String) { FileHandle.standardError.write(Data((s + "\n").utf8)) }
+
+    static func runner(_ env: [String: String], _ lang: Lang) -> QueueRunner {
+        let (policy, warning) = QueuePolicy.load(environment: env)
+        let clock = DateFormatter()
+        clock.locale = Locale(identifier: "en_US_POSIX")
+        clock.dateFormat = "HH:mm:ss"
+        let say: (String) -> Void = { note("[hog \(clock.string(from: Date()))] \($0)") }
+        if let warning { say(warning) }
+        return QueueRunner(store: .standard(env), policy: policy, probe: MachineProbe(env), log: .standard(env), lang: lang, environment: env,
+                           selfPath: ownPath(), say: say)
+    }
+
+    /// The real path of this program, not `argv[0]`.
+    static func ownPath() -> String? {
+        var buf = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
+        let n = proc_pidpath(getpid(), &buf, UInt32(buf.count))
+        return n > 0 ? String(decoding: buf.prefix(Int(n)).map { UInt8(bitPattern: $0) }, as: UTF8.self) : nil
+    }
+
+    /// hog's flags come first; `--` or the first word that is not a flag starts the command.
+    static func parseRun(_ argv: [String], lang: inout Lang) throws -> RunRequest {
+        var r = RunRequest(command: [])
+        var rest = argv[...]
+        func value(_ flag: String, _ inline: String?) throws -> String {
+            if let inline { return inline }
+            guard let v = rest.popFirst() else { throw UsageError(description: "\(flag) needs a value") }
+            return v
+        }
+        func number(_ flag: String, _ inline: String?, _ range: ClosedRange<Double>) throws -> Double {
+            var s = try value(flag, inline).replacingOccurrences(of: ",", with: ".").lowercased()
+            for unit in ["gb", "g"] where s.hasSuffix(unit) { s = String(s.dropLast(unit.count)); break }
+            guard let v = Double(s.trimmingCharacters(in: .whitespaces)), range.contains(v) else {
+                throw UsageError(description: "\(flag) takes a number from \(range.lowerBound) to \(range.upperBound)")
+            }
+            return v
+        }
+        while let word = rest.first, word.hasPrefix("--") {
+            rest.removeFirst()
+            if word == "--" { break }
+            let parts = word.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+            let flag = parts[0], inline = parts.count > 1 ? parts[1] : nil
+            switch flag {
+            case "--ram": r.ramGb = try number(flag, inline, 0.1...1024)
+            case "--cap": r.capGb = try number(flag, inline, 0.1...1024)
+            case "--wait": r.waitMinutes = try number(flag, inline, 0...1440)
+            case "--name": r.name = try value(flag, inline)
+            case "--where": r.place = try value(flag, inline)
+            case "--urgent": r.rank = 0
+            case "--yield": r.rank = 2
+            case "--alone": r.alone = true
+            case "--lang":
+                guard let l = Lang(rawValue: try value(flag, inline)) else { throw UsageError(description: "--lang takes vi or en") }
+                lang = l
+            default: throw UsageError(description: "unknown flag \(word): flags of the command itself go after `--`")
+            }
+        }
+        r.command = Array(rest)
+        if r.command.isEmpty { throw UsageError(description: "hog run [--ram GB] [--name text] [--urgent | --yield] [--alone] [--wait minutes] [--cap GB] -- command…") }
+        return r
+    }
+
+    static func exec(_ argv: [String]) throws -> Int32 {
+        var rest = argv[...], cap: Double?, nice: Int32?
+        while let word = rest.popFirst(), word != "--" {
+            switch word {
+            case "--cap": cap = rest.popFirst().flatMap(Double.init)
+            case "--nice": nice = rest.popFirst().flatMap(Int32.init)
+            default: throw UsageError(description: "unknown flag \(word)")
+            }
+        }
+        guard let cap else { throw UsageError(description: "--cap is missing") }
+        return MemoryCap.exec(gb: cap, nice: nice, command: Array(rest))
+    }
+
+    // MARK: hog queue
+
+    struct Report: Codable {
+        var totalGb: Double
+        var freePct: Double?
+        var pressure: Int?
+        var mode: QueuePolicy.Mode
+        var limits: QueueLimits
+        var roomGb: Double?
+        var running: [Ticket]
+        var waiting: [Ticket]
+    }
+
+    static func queue(_ argv: [String], _ env: [String: String], _ lang: inout Lang) throws -> Int32 {
+        var rest = argv[...], json = false, cancel: Int32?
+        while let word = rest.popFirst() {
+            switch word {
+            case "--json": json = true
+            case "--lang":
+                guard let l = rest.popFirst().flatMap(Lang.init(rawValue:)) else { throw UsageError(description: "--lang takes vi or en") }
+                lang = l
+            case "cancel":
+                guard let id = rest.popFirst().flatMap(Int32.init) else { throw UsageError(description: "hog queue cancel <number>") }
+                cancel = id
+            default: throw UsageError(description: "hog queue [--json] | hog queue cancel <number>")
+            }
+        }
+        let store = TicketStore.standard(env), vi = lang == .vi
+        let tickets = store.all()
+        if let cancel {
+            guard let t = tickets.first(where: { $0.id == cancel }) else {
+                note(vi ? "Không có việc nào số \(cancel). Xem: hog queue" : "Nothing in the queue has number \(cancel). See: hog queue")
+                return Exit.error.rawValue
+            }
+            guard store.askCancel(cancel) else { note(vi ? "Không ghi được yêu cầu huỷ." : "Could not write the request."); return Exit.error.rawValue }
+            print(vi ? "Đã xin dừng \(cancel) (\(t.place): \(t.name)) — nó tự dọn trong vài giây." : "Asked \(cancel) (\(t.place): \(t.name)) to stop; it cleans up by itself in a few seconds.")
+            return 0
+        }
+        let machine = MachineProbe(env).full(cpu: false)
+        let mode = QueuePolicy.load(environment: env).policy.mode(at: Date())
+        let running = Admission.running(tickets), waiting = Admission.waiting(tickets)
+        let room = machine.freePct.map { free in
+            let byMemory = Admission.roomGb(tickets, totalGb: machine.totalGb, freePct: free, limits: mode.limits)
+            let byBudget = running.isEmpty ? .infinity : mode.limits.budgetPct / 100 * machine.totalGb - running.reduce(0) { $0 + $1.ram }
+            return max(0, min(byMemory, byBudget))
+        }
+        if json {
+            let report = Report(totalGb: machine.totalGb, freePct: machine.freePct, pressure: machine.pressure, mode: mode.mode, limits: mode.limits, roomGb: room, running: running, waiting: waiting)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+            print(String(decoding: try encoder.encode(report), as: UTF8.self))
+            return 0
+        }
+        func gb(_ v: Double) -> String { QueueText.gb(v, lang) }
+        let now = TicketStore.nowMs()
+        let free = machine.freePct.map { "\(gb($0 / 100 * machine.totalGb)) (\(QueueText.whole($0)) %)" } ?? "?"
+        print(vi ? "Máy: trống \(free) / \(gb(machine.totalGb)) RAM · thêm được ngay \(room.map(gb) ?? "?")" : "Machine: \(free) of \(gb(machine.totalGb)) free · room for \(room.map(gb) ?? "?") now")
+        print(vi ? "Đang chạy: \(running.count)" : "Running: \(running.count)")
+        for t in running {
+            let state = t.isFrozen ? (vi ? "  [tạm dừng]" : "  [paused]") : ""
+            print("  \(t.id)  \(t.place)  \(QueueText.span(ms: now - (t.since ?? t.at), lang))  \(gb(t.used ?? 0)) / \(gb(t.ram))\(state)  \(t.name)")
+        }
+        print(vi ? "Đang chờ: \(waiting.count)" : "Waiting: \(waiting.count)")
+        for (i, t) in waiting.enumerated() {
+            print("  \(i + 1). \(t.id)  \(t.place)  \(QueueText.span(ms: now - t.at, lang))  \(gb(t.ram))  \(t.name)" + (t.why.map { "\n     \($0)" } ?? ""))
+        }
+        return 0
+    }
+}

@@ -1,0 +1,214 @@
+import Darwin
+import Foundation
+import Testing
+@testable import hog
+import HogCore
+
+/// `hog run` for real: the built program, small processes started by the test, fake numbers for the machine.
+/// Each test has its own queue folder and log, so nothing here can meet a real queue. One at a time: they measure time.
+@Suite(.serialized) struct RunTests {
+    final class Sandbox {
+        let dir = NSTemporaryDirectory() + "hog-run-test-\(UUID().uuidString)"
+        var store: TicketStore { TicketStore(directory: dir + "/queue") }
+        var machine: String { dir + "/machine.json" }
+        var log: String { dir + "/log.jsonl" }
+
+        static let binary = ProcessInfo.processInfo.environment["HOG_TEST_BINARY"]
+            ?? URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent(".build/debug/hog").path
+
+        init(freePct: Double = 80, _ extra: String = "") throws {
+            try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+            try setMachine(freePct: freePct, extra)
+        }
+        deinit { try? FileManager.default.removeItem(atPath: dir) }
+
+        func setMachine(freePct: Double, _ extra: String = "") throws {
+            try Data(#"{"freePct":\#(freePct),"tickMs":40,"brakeMs":100\#(extra)}"#.utf8).write(to: URL(fileURLWithPath: machine), options: .atomic)
+        }
+
+        func start(_ args: [String]) throws -> Job {
+            let p = Process(), out = dir + "/out-\(UUID().uuidString)", err = dir + "/err-\(UUID().uuidString)"
+            for f in [out, err] { FileManager.default.createFile(atPath: f, contents: nil) }
+            p.executableURL = URL(fileURLWithPath: Self.binary)
+            p.arguments = args
+            p.currentDirectoryURL = URL(fileURLWithPath: dir)
+            p.environment = ["PATH": "/usr/bin:/bin", "HOG_LANG": "en", "HOG_QUEUE_DIR": store.directory, "HOG_QUEUE_LOG": log, "HOG_QUEUE_POLICY": "{}", "HOG_QUEUE_TEST": machine]
+            p.standardInput = FileHandle.nullDevice
+            p.standardOutput = try FileHandle(forWritingTo: URL(fileURLWithPath: out))
+            p.standardError = try FileHandle(forWritingTo: URL(fileURLWithPath: err))
+            try p.run()
+            return Job(process: p, outFile: out, errFile: err)
+        }
+
+        func ticket(_ job: Job) -> Ticket? { store.all().first { $0.id == job.process.processIdentifier } }
+
+        /// The `end` line of the log.
+        func end() throws -> [String: Any] {
+            let lines = try String(contentsOfFile: log, encoding: .utf8).split(separator: "\n").filter { $0.contains(#""event":"end""#) }
+            let last = try #require(lines.last)
+            return try #require(try JSONSerialization.jsonObject(with: Data(last.utf8)) as? [String: Any])
+        }
+    }
+
+    struct Job {
+        let process: Process
+        let outFile: String
+        let errFile: String
+        var out: String { (try? String(contentsOfFile: outFile, encoding: .utf8)) ?? "" }
+        var err: String { (try? String(contentsOfFile: errFile, encoding: .utf8)) ?? "" }
+        /// Waits at most `s` seconds; a test never hangs on a command that does not end.
+        func code(within s: Double = 15) -> Int32? {
+            let until = Date().addingTimeInterval(s)
+            while process.isRunning, Date() < until { usleep(10_000) }
+            if process.isRunning { process.terminate(); return nil }
+            return process.terminationStatus
+        }
+    }
+
+    func eventually(_ s: Double = 8, _ ready: () -> Bool) -> Bool {
+        let until = Date().addingTimeInterval(s)
+        while Date() < until { if ready() { return true }; usleep(10_000) }
+        return ready()
+    }
+
+    func exists(_ path: String) -> Bool { access(path, F_OK) == 0 }
+
+    // MARK: the four required cases
+
+    @Test func theSecondCommandWaitsForTheFirstThenStartsByItself() throws {
+        let box = try Sandbox(), mark = box.dir + "/ran"
+        let first = try box.start(["run", "--ram", "8", "--", "/bin/sleep", "1.5"])
+        #expect(eventually { box.ticket(first)?.state == .running })
+        let second = try box.start(["run", "--ram", "8", "--", "/usr/bin/touch", mark])
+        #expect(eventually { box.ticket(second)?.state == .waiting })
+        usleep(400_000)
+        #expect(first.process.isRunning && !exists(mark), "nothing of the second one has run yet")
+        #expect(first.code() == 0 && second.code() == 0)
+        #expect(exists(mark))
+        #expect(second.err.contains("waiting (number \(second.process.processIdentifier))"), "\(second.err)")
+        #expect(box.store.all().isEmpty)
+    }
+
+    /// Grows as fast as this machine can, up to 400 MB, having asked for 100 MB.
+    @Test func aProcessThatExplodesIsStoppedBeforeItGetsFar() throws {
+        let box = try Sandbox()
+        let grow = #"my @a; my $n = 10*1024*1024; for (1..40) { push @a, "x" x $n; select(undef,undef,undef,0.005) } sleep 20; print "survived""#
+        let job = try box.start(["run", "--ram", "0.1", "--", "/bin/sh", "-c", "/usr/bin/perl -e '\(grow)'; echo after"])
+        #expect(job.code() == QueueCode.stopped)
+        #expect(job.err.contains("STOPPED (exit 137)") && job.err.contains("biggest: perl"), "\(job.err)")
+        #expect(!job.out.contains("survived") && !job.out.contains("after"), "the whole tree is stopped, not only the big one")
+        let peak = try #require(try box.end()["peak"] as? Double)
+        #expect(peak < 0.35, "stopped at \(peak) GB of the 0.4 it was going for")
+    }
+
+    /// Nothing else is in the queue: another program took the memory.
+    @Test func memoryTakenByOtherProgramsMakesItWait() throws {
+        let box = try Sandbox(freePct: 30), mark = box.dir + "/ran"
+        let refused = try box.start(["run", "--ram", "3", "--wait", "0", "--", "/usr/bin/touch", mark])
+        #expect(refused.code() == QueueCode.notYet && !exists(mark))
+        #expect(refused.err.contains("NOTHING was run"), "\(refused.err)")
+        let patient = try box.start(["run", "--ram", "3", "--", "/usr/bin/touch", mark])
+        #expect(eventually { box.ticket(patient)?.why?.contains("needs 3.0 GB") == true })
+        #expect(!exists(mark))
+        try box.setMachine(freePct: 80)
+        #expect(patient.code() == 0 && exists(mark), "it starts by itself once the other program gives the memory back")
+    }
+
+    @Test func pausedAndResumedNothingIsLost() throws {
+        let box = try Sandbox(freePct: 80, #","graceMs":8000"#), file = box.dir + "/lines"
+        let job = try box.start(["run", "--ram", "1", "--", "/bin/sh", "-c", "i=0; while [ $i -lt 40 ]; do echo $i >> '\(file)'; i=$((i+1)); sleep 0.03; done; echo finished"])
+        func lines() -> [String] { ((try? String(contentsOfFile: file, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init) }
+        #expect(eventually { lines().count >= 3 })
+        try box.setMachine(freePct: 14, #","graceMs":8000"#)
+        #expect(eventually { box.ticket(job)?.isFrozen == true })
+        usleep(100_000)
+        let held = lines().count
+        usleep(500_000)
+        #expect(lines().count == held && held < 40, "nothing moves while paused")
+        #expect(box.ticket(job)?.state == .running)
+        try box.setMachine(freePct: 80)
+        #expect(job.code() == 0)
+        #expect(lines() == (0..<40).map(String.init) && job.out == "finished\n", "every line, once, in order")
+        #expect(job.err.contains("paused:") && job.err.contains("going on"), "\(job.err)")
+    }
+
+    // MARK: the rest of the contract
+
+    @Test func stoppedWhenPausingWasNotEnough() throws {
+        let box = try Sandbox(freePct: 80, #","graceMs":300"#)
+        let job = try box.start(["run", "--ram", "1", "--", "/bin/sleep", "20"])
+        #expect(eventually { box.ticket(job)?.state == .running })
+        try box.setMachine(freePct: 9, #","graceMs":300"#)
+        #expect(job.code() == QueueCode.stopped)
+        #expect(job.err.contains("Nothing is wrong with the command"), "\(job.err)")
+    }
+
+    @Test func exitCodeOutputAndNestedRuns() throws {
+        let box = try Sandbox()
+        let job = try box.start(["run", "--ram", "8", "--", "echo out; '\(Sandbox.binary)' run --ram 8 -- /bin/echo nested; exit 7"])
+        #expect(job.code() == 7)
+        #expect(job.out == "out\nnested\n")
+        #expect(job.err.components(separatedBy: "done in").count == 2, "the nested one does not queue again: \(job.err)")
+        #expect(try box.start(["run", "--", "/no/such/program"]).code() == QueueCode.cannotRun)
+        #expect(try box.start(["run", "--ram", "15", "--", "/usr/bin/true"]).code() == QueueCode.usage, "it would never get a turn")
+        #expect(try box.start(["run", "--ram", "lots", "--", "/usr/bin/true"]).code() == QueueCode.usage)
+    }
+
+    @Test func cancelWorksWhileWaitingAndWhileRunning() throws {
+        let box = try Sandbox(), mark = box.dir + "/ran"
+        let running = try box.start(["run", "--ram", "8", "--", "/bin/sleep", "20"])
+        #expect(eventually { box.ticket(running)?.state == .running })
+        let waiting = try box.start(["run", "--ram", "8", "--", "/usr/bin/touch", mark])
+        #expect(eventually { box.ticket(waiting)?.state == .waiting })
+        let list = try box.start(["queue"])
+        #expect(list.code() == 0 && list.out.contains("Running: 1") && list.out.contains("Waiting: 1"), "\(list.out)")
+        #expect(try box.start(["queue", "cancel", "\(waiting.process.processIdentifier)"]).code() == 0)
+        #expect(waiting.code() == QueueCode.cancelled && !exists(mark))
+        #expect(try box.start(["queue", "cancel", "\(running.process.processIdentifier)"]).code() == 0)
+        #expect(running.code() == QueueCode.cancelled)
+        #expect(try box.start(["queue", "cancel", "999999"]).code() == 1)
+    }
+
+    @Test func aStoppedHogTakesItsCommandAlong() throws {
+        let box = try Sandbox(), file = box.dir + "/pid"
+        let job = try box.start(["run", "--ram", "1", "--", "/bin/sh", "-c", "echo $$ > '\(file)'; exec /bin/sleep 20"])
+        #expect(eventually { ((try? String(contentsOfFile: file, encoding: .utf8)) ?? "").hasSuffix("\n") })
+        let pid = try #require(Int32(try String(contentsOfFile: file, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
+        #expect(TicketStore.alive(pid))
+        #expect(kill(job.process.processIdentifier, SIGTERM) == 0)
+        #expect(job.code() == 128 + SIGTERM)
+        #expect(eventually(3) { !TicketStore.alive(pid) }, "the command must not go on unwatched")
+        #expect(box.store.all().isEmpty)
+    }
+
+    /// The case no watcher is fast enough for: one huge block. The kernel refuses it.
+    @Test func theCapRefusesOneHugeBlock() throws {
+        let box = try Sandbox()
+        let block = ["/usr/bin/perl", "-e", #"my $x = "a" x (380*1024*1024); print "got it""#]
+        let capped = try box.start(["run", "--ram", "2", "--cap", "0.25", "--"] + block)
+        #expect(capped.code() != 0 && !capped.out.contains("got it"), "\(capped.out) \(capped.err)")
+        let small = try box.start(["run", "--ram", "2", "--cap", "0.25", "--", "/bin/echo", "fine"])
+        #expect(small.code() == 0 && small.out == "fine\n", "\(small.err)")
+    }
+
+    @Test func flagsOfTheCommandStayWithTheCommand() throws {
+        var lang = Lang.en
+        let r = try QueueCommands.parseRun(["--ram", "1,5", "--yield", "--", "yarn", "jest", "--ram", "9"], lang: &lang)
+        #expect(r.command == ["yarn", "jest", "--ram", "9"] && r.ramGb == 1.5 && r.rank == 2 && r.waitMinutes == 60)
+        #expect(try QueueCommands.parseRun(["yarn", "jest", "--maxWorkers=2"], lang: &lang).command == ["yarn", "jest", "--maxWorkers=2"])
+        #expect(try QueueCommands.parseRun(["--ram=2gb", "--urgent", "x"], lang: &lang).ramGb == 2)
+        #expect(throws: UsageError.self) { try QueueCommands.parseRun(["--maxWorkers=2", "yarn"], lang: &lang) }
+        #expect(throws: UsageError.self) { try QueueCommands.parseRun(["--ram", "2"], lang: &lang) }
+    }
+}
+
+/// A command can end before hog has asked the kernel to report it. Many quick ones, so the race is met.
+@Suite struct QuickCommandTests {
+    @Test func veryShortCommandsNeverHang() throws {
+        let box = try RunTests.Sandbox()
+        for i in 0..<12 {
+            let job = try box.start(["run", "--ram", "0.5", "--", "/usr/bin/true"])
+            #expect(job.code(within: 5) == 0, "round \(i): \(job.err)")
+        }
+    }
+}
