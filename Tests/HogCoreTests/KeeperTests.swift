@@ -1,0 +1,158 @@
+import Darwin
+import Foundation
+import Testing
+@testable import HogCore
+
+/// The always-on part. Only processes these tests start are ever signalled; the machine's numbers are fake, the "Claude session" is
+/// the test itself.
+@Suite(.serialized) struct KeeperTests {
+    final class Box {
+        let dir = NSTemporaryDirectory() + "hog-keeper-test-\(UUID().uuidString)"
+        var started: [Process] = []
+        var store: TicketStore { TicketStore(directory: dir + "/queue") }
+        var machine: String { dir + "/machine.json" }
+
+        init() throws {
+            try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+            #expect(store.prepare())
+            try setMachine(80)
+        }
+        deinit {
+            for p in started where p.isRunning { kill(p.processIdentifier, SIGCONT); kill(p.processIdentifier, SIGKILL); p.waitUntilExit() }
+            try? FileManager.default.removeItem(atPath: dir)
+        }
+
+        func setMachine(_ free: Double) throws {
+            try Data(#"{"freePct":\#(free),"brakeMs":100,"graceMs":60000}"#.utf8).write(to: URL(fileURLWithPath: machine), options: .atomic)
+        }
+
+        func start(_ path: String, _ args: [String]) throws -> Int32 {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: path)
+            p.arguments = args
+            p.standardOutput = FileHandle.nullDevice
+            try p.run()
+            started.append(p)
+            return p.processIdentifier
+        }
+
+        func keeper(sessions: [Int32] = [], bigGb: Double = 1) -> Keeper {
+            var k = Keeper(store: store, policy: QueuePolicy(), probe: MachineProbe(["HOG_QUEUE_TEST": machine]), log: QueueLog(file: dir + "/log.jsonl"), sessions: { sessions })
+            k.bigGb = bigGb
+            return k
+        }
+
+        var log: String { (try? String(contentsOfFile: dir + "/log.jsonl", encoding: .utf8)) ?? "" }
+    }
+
+    func deadPid() throws -> Int32 {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/true")
+        try p.run()
+        p.waitUntilExit()
+        return p.processIdentifier
+    }
+
+    /// `SSTOP`: stopped by a signal.
+    func isStopped(_ pid: Int32) -> Bool {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        return proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size && info.pbi_status == 4
+    }
+
+    func eventually(_ s: Double = 5, _ ready: () -> Bool) -> Bool {
+        let until = Date().addingTimeInterval(s)
+        while Date() < until { if ready() { return true }; usleep(10_000) }
+        return ready()
+    }
+
+    @Test func whatADeadWatcherPausedIsWokenByWhoeverLooksNext() throws {
+        let box = try Box(), pid = try box.start("/bin/sleep", ["30"]), mark = try #require(ProcessMark(living: pid)), owner = try deadPid()
+        kill(pid, SIGSTOP)
+        #expect(eventually { isStopped(pid) })
+        box.store.save(Ticket(id: owner, state: .running, at: 1, ram: 2, name: "build", since: 1, frozen: true, by: "hog", root: mark, held: [mark]))
+        let seen = box.store.all()
+        #expect(eventually { !isStopped(pid) }, "nobody else would ever wake it")
+        #expect(seen.map(\.id) == [pid] && seen[0].by == TicketStore.heir && !seen[0].isFrozen && seen[0].held == nil)
+        #expect(box.store.all().map(\.id) == [pid], "the command still counts while it runs")
+        kill(pid, SIGKILL)
+        #expect(eventually { box.store.all().isEmpty })
+    }
+
+    @Test func aReusedPidIsNeverSignalled() throws {
+        let box = try Box(), pid = try box.start("/bin/sleep", ["30"]), real = try #require(ProcessMark(living: pid)), owner = try deadPid()
+        let stale = ProcessMark(pid: pid, sec: real.sec - 100, usec: real.usec)
+        #expect(!stale.isAlive && real.isAlive)
+        kill(pid, SIGSTOP)
+        #expect(eventually { isStopped(pid) })
+        box.store.save(Ticket(id: owner, state: .running, at: 1, ram: 2, name: "x", since: 1, frozen: true, by: "hog", root: stale, held: [stale]))
+        #expect(box.store.all().isEmpty)
+        usleep(100_000)
+        #expect(isStopped(pid), "it is another process now")
+    }
+
+    @Test func aWaitingOwnerThatDiesLeavesNothing() throws {
+        let box = try Box(), pid = try box.start("/bin/sleep", ["30"]), owner = try deadPid()
+        box.store.save(Ticket(id: owner, at: 1, ram: 2, name: "x", root: ProcessMark(living: pid)))
+        #expect(box.store.all().isEmpty)
+    }
+
+    @Test func anOrphanedCommandIsWatchedAgain() throws {
+        let box = try Box(), pid = try box.start("/bin/sleep", ["30"])
+        box.store.save(Ticket(id: try deadPid(), state: .running, at: 1, ram: 2, name: "build", since: 1, by: "hog", root: ProcessMark(living: pid)))
+        var k = box.keeper()
+        #expect(k.look(at: 1000) <= 1000 && k.watching == 1)
+        try box.setMachine(10)
+        for ms in [1100.0, 1250, 1400] { _ = k.look(at: ms) }
+        #expect(eventually { isStopped(pid) } && box.store.all().first?.isFrozen == true, "short of memory: paused, like any other")
+        #expect(box.store.all().first?.held?.map(\.pid) == [pid])
+        #expect(QueueControl(store: box.store).ask(.resume, pid))
+        _ = k.look(at: 1500)
+        #expect(eventually { !isStopped(pid) }, "a person said go on")
+        #expect(QueueControl(store: box.store).ask(.cancel, pid))
+        _ = k.look(at: 1600)
+        #expect(eventually { !box.started[0].isRunning } && k.watching == 0 && box.store.all().isEmpty)
+        #expect(box.log.contains(#""event":"adopt""#) && box.log.contains(#""event":"pause""#))
+    }
+
+    @Test func aBigCommandThatCameRoundTheGateIsPutInTheBooks() throws {
+        let box = try Box(), eat = #"my $x = "a" x (120*1024*1024); sleep 30"#
+        let big = try box.start("/bin/sh", ["-c", ": /tmp/me/shell-snapshots/snapshot-zsh.sh; /usr/bin/perl -e '\(eat)'; :"])
+        let small = try box.start("/bin/sh", ["-c", ": /tmp/me/shell-snapshots/snapshot-zsh.sh; /bin/sleep 30; :"])
+        let server = try box.start("/bin/sh", ["-c", "/usr/bin/perl -e '\(eat)'; :"])
+        var k = box.keeper(sessions: [getpid()], bigGb: 0.1)
+        #expect(eventually { _ = k.look(); return k.watching == 1 })
+        let t = try #require(box.store.all().first)
+        #expect(t.id == big && t.isStray && t.rank == 2 && t.name.hasPrefix("perl"), "not \(small) (small), not \(server) (part of the session itself)")
+        for _ in 0..<3 { _ = k.look() }
+        #expect(k.watching == 1 && box.store.all().count == 1, "once")
+        // It counts as memory in use, not as the queue's own.
+        let me = Ticket(id: 7, at: 1, ram: 3, alone: true, name: "timed")
+        let limits = QueuePolicy().idle
+        #expect(Admission.decide(me, among: box.store.all() + [me], machine: MachineState(totalGb: 16, freePct: 80, pressure: 1), policy: QueuePolicy(), mode: .idle, limits: limits) == nil)
+        for p in box.started { kill(p.processIdentifier, SIGTERM) }
+    }
+
+    @Test func aCommandUnderHogRunIsNotTakenTwice() throws {
+        let box = try Box(), eat = #"my $x = "a" x (120*1024*1024); sleep 30"#
+        let shell = try box.start("/bin/sh", ["-c", ": /tmp/me/shell-snapshots/snapshot-zsh.sh; /usr/bin/perl -e '\(eat)'; :"])
+        #expect(eventually { ProcessTree.table().contains { $0.ppid == shell } })
+        let inside = try #require(ProcessTree.table().first { $0.ppid == shell }?.id.pid)
+        box.store.save(Ticket(id: inside, state: .running, at: 1, ram: 1, name: "hog run", since: 1, by: "hog"))
+        var k = box.keeper(sessions: [getpid()], bigGb: 0.1)
+        usleep(300_000)
+        for _ in 0..<5 { _ = k.look(); usleep(20_000) }
+        #expect(k.watching == 0)
+    }
+
+    @Test func pulseSaysWhetherItLives() throws {
+        let box = try Box(), file = box.dir + "/state/keeper.json"
+        #expect(KeeperPulse.living(file) == nil)
+        let p = KeeperPulse(pid: getpid(), version: "1", since: 1, beat: 100_000, watching: 0)
+        p.write(to: file)
+        #expect(KeeperPulse.living(file, now: 110_000) == p)
+        #expect(KeeperPulse.living(file, now: 130_000) == nil, "too long without a beat")
+        KeeperPulse(pid: try deadPid(), version: "1", since: 1, beat: 100_000, watching: 0).write(to: file)
+        #expect(KeeperPulse.living(file, now: 100_001) == nil)
+    }
+}

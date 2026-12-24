@@ -31,11 +31,12 @@ system's Liquid Glass.
 ```bash
 git clone https://github.com/linhh-phv/hog.git
 cd hog
-scripts/install.sh        # Hog.app in your user Applications folder + ~/.local/bin/hog
+scripts/install.sh        # Hog.app in your user Applications folder, ~/.local/bin/hog, and the background part at login
 open -a Hog               # start the menu bar app
 ```
 
-`scripts/build-app.sh` only builds `dist/Hog.app` (ad-hoc signed) without installing anything.
+`scripts/build-app.sh` only builds `dist/Hog.app` (ad-hoc signed) without installing anything. Running `install.sh` again updates: the
+new build is tried first, swapped in whole, and the previous version goes back if it does not come up. `scripts/uninstall.sh` removes it.
 
 ## Use
 
@@ -75,6 +76,10 @@ callers share, and every `hog run` applies the same rules.
 While it runs, hog watches the whole process tree. A command that passes what it asked for is stopped. When the machine itself runs
 short, the last one in is **paused**, goes on when there is room, and is stopped only if that was not enough. `--cap <GB>` adds a
 limit the kernel enforces, for tools that may ask for one huge block at once.
+
+A small background part (`hog keeper`, no window) is started at login and started again by macOS the moment it dies. Nothing depends
+on it to queue or to be watched; it picks up what falls through, such as a command whose watcher was killed while it was paused.
+`hog keeper status` says whether it lives.
 
 Limits live in `~/.config/hog/config.json` under `queue`; exit codes, limits and the reasons behind them are in the
 [design](docs/architecture/run-queue-vi.md) (Vietnamese).

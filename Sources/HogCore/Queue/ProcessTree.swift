@@ -1,6 +1,21 @@
 import Darwin
 import Foundation
 
+/// A process told apart from any later one that gets the same PID.
+public struct ProcessMark: Codable, Sendable, Hashable {
+    public var pid: Int32
+    public var sec: Int64
+    public var usec: Int64
+    public init(pid: Int32, sec: Int64, usec: Int64) { self.pid = pid; self.sec = sec; self.usec = usec }
+
+    public init?(living pid: Int32) {
+        guard let b = ProcessReader.bsdInfo(pid) else { return nil }
+        self.init(pid: pid, sec: b.startSec, usec: b.startUsec)
+    }
+
+    public var isAlive: Bool { ProcessMark(living: pid) == self }
+}
+
 /// One process of a command's tree. PID + start time is its identity: a reused PID is another process.
 public struct TreeMember: Sendable, Equatable {
     public var pid: Int32

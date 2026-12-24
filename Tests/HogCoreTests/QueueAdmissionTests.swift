@@ -129,3 +129,45 @@ import Testing
 }
 
 private func == (a: (policy: QueuePolicy, warning: String?), b: (QueuePolicy, String?)) -> Bool { a.policy == b.0 && a.warning == b.1 }
+
+@Suite struct QueueThroughputTests {
+    /// `ago` seconds in the line or running, seen from `now`.
+    private func t(_ id: Int32, ago: Double, ram: Double, running: Bool = false, peak: Double? = nil, rank: Int = 1, by: String = "hog", alone: Bool = false) -> Ticket {
+        Ticket(id: id, state: running ? .running : .waiting, rank: rank, at: 1e9 - ago * 1000, ram: ram, alone: alone, name: "c\(id)", since: running ? 1e9 - ago * 1000 : nil, used: peak, peak: peak, by: by)
+    }
+    private func ask(_ me: Ticket, _ all: [Ticket], free: Double = 80) -> WaitReason? {
+        Admission.decide(me, among: all, machine: MachineState(totalGb: 16, freePct: free, pressure: 1), policy: QueuePolicy(), mode: .idle, limits: QueuePolicy().idle, now: 1e9)
+    }
+
+    @Test func aCommandThatAskedForTooMuchGivesBackWhatItDoesNotUse() {
+        let greedy = t(1, ago: 600, ram: 8, running: true, peak: 1), me = t(2, ago: 1, ram: 4)
+        #expect(ask(me, [greedy, me]) == nil, "8 asked for, 1 used for ten minutes")
+        let fresh = t(1, ago: 30, ram: 8, running: true, peak: 1)
+        #expect(ask(me, [fresh, me])?.kind == "budget", "it may still be starting")
+        let other = t(1, ago: 600, ram: 8, running: true, peak: 1, by: "js")
+        #expect(ask(me, [other, me])?.kind == "budget", "a tool that cannot pause keeps its whole share")
+        #expect(abs(t(1, ago: 600, ram: 4, running: true, peak: 3.5).reservedGb(now: 1e9) - 4) < 1e-9, "never more than it asked for")
+        #expect(abs(t(1, ago: 600, ram: 8, running: true, peak: 2).reservedGb(now: 1e9) - 2.6) < 1e-9)
+    }
+
+    @Test func smallOnesPassABigOneThatCannotStartButNotForEver() {
+        let running = t(1, ago: 30, ram: 6, running: true, peak: 6), small = t(3, ago: 1, ram: 2)
+        let big = t(2, ago: 60, ram: 5)
+        #expect(ask(big, [running, big, small])?.kind == "budget")
+        #expect(ask(small, [running, big, small]) == nil, "5 GB cannot start next to 6, 2 GB can")
+        var starving = big
+        starving.front = 1e9 - 200_000
+        #expect(ask(small, [running, starving, small]) == .behind(1), "first for three minutes: nobody passes any more")
+        #expect(ask(small, [running, t(2, ago: 200, ram: 5), small]) == .behind(1), "a tool that does not say since when it is first")
+        var justFirst = t(2, ago: 900, ram: 5)
+        justFirst.front = 1e9 - 1000
+        #expect(ask(small, [running, justFirst, small]) == nil, "it waited long, but has only just become the first")
+        let ready = t(2, ago: 60, ram: 3)
+        #expect(ask(small, [running, ready, small]) == .behind(1), "one that can start goes first")
+        let wanted = t(2, ago: 1, ram: 5, rank: -1)
+        #expect(ask(small, [running, wanted, small]) == .behind(1), "a person put it first")
+        let solo = t(2, ago: 60, ram: 1, alone: true)
+        #expect(ask(small, [running, solo, small]) == nil)
+        #expect(ask(small, [running, t(2, ago: 200, ram: 1, alone: true), small]) == .behind(1), "one that wants to run alone gets its turn too")
+    }
+}

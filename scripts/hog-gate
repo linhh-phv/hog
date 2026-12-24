@@ -1,0 +1,30 @@
+#!/bin/sh
+# What a Claude Code hook calls before every shell command (PreToolUse, matcher "Bash"; see README). hog decides. When hog is missing,
+# broken or hangs, the command written in ~/.config/hog/gate-fallback decides with the same input. When that fails too, the command
+# runs as if there were no gate: a broken gate must never hold a session.
+input=$(cat)
+
+# Runs "$@" with the hook's input, for at most $1 seconds, together with whatever it starts. Its answer counts only if it ends well.
+ask() {
+  printf '%s' "$input" | perl -e '
+    my $seconds = shift;
+    my $pid = open(my $out, "-|") // exit 1;
+    if (!$pid) { setpgrp; exec @ARGV or exit 127 }
+    $SIG{ALRM} = sub { kill "KILL", -$pid; exit 124 };
+    alarm $seconds;
+    my $answer = do { local $/; <$out> };
+    close $out;
+    exit 1 if $?;
+    print $answer if defined $answer;
+  ' "$@" 2>/dev/null
+}
+
+if answer=$(ask 5 "$HOME/.local/bin/hog" gate); then
+  printf '%s' "$answer"
+  exit 0
+fi
+fallback="$HOME/.config/hog/gate-fallback"
+if [ -r "$fallback" ] && answer=$(ask 8 sh -c "$(cat "$fallback")"); then
+  printf '%s' "$answer"
+fi
+exit 0
