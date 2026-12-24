@@ -74,7 +74,8 @@ public enum QueueNews {
     /// Commands that ended by themselves, were stopped by someone, or went on after a pause are no news.
     static func kind(_ e: QueueLog.Entry) -> Item.Kind? {
         switch e.event {
-        case "pause": .paused
+        // Held for a few seconds because it grew so fast: nobody has to know, and the machine has room. If it is stopped for that, that is news.
+        case "pause": e.why == "burst" ? nil : .paused
         case "end" where e.why == "cancelled" || e.why == "signal": nil
         // A command may end with 137 by itself: only when hog wrote down a reason was it hog.
         case "end": e.code == QueueCode.stopped && (e.why != nil || e.note != nil) ? .stopped : nil

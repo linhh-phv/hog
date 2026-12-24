@@ -121,6 +121,8 @@ import Testing
         try box.setMachine(freePct: 12)
         #expect(job.code() == QueueCode.stopped)
         #expect(job.err.contains("STOPPED (exit 137)") && job.err.contains("only 12 %") && job.err.contains("more than it asked for"), "\(job.err)")
+        #expect(job.err.contains("only 16 % of the memory is free") && job.err.contains("just grown very fast"), "paused twice, and each time it says what for: \(job.err)")
+        #expect(try String(contentsOfFile: box.log, encoding: .utf8).split(separator: "\n").filter { $0.contains(#""event":"pause""#) }.map { $0.contains(#""why":"burst""#) } == [false, true])
         #expect(!job.out.contains("after") && !job.out.contains("survived"), "held before it had all it was going for, and the whole tree is stopped, not only the big one")
         #expect(try box.end()["why"] as? String == "memory")
     }

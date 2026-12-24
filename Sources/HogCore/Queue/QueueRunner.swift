@@ -476,8 +476,11 @@ public struct QueueRunner {
                     me.held = Array(tree.held)
                     writer.save(me)
                     let left = input.machine.freePct.map { "\(QueueText.whole($0)) %" } ?? "?"
-                    say(t("tạm dừng: máy chỉ còn trống \(left) RAM. Đủ chỗ thì tự chạy tiếp, không mất gì.", "paused: only \(left) of the memory is free. It goes on by itself when there is room; nothing is lost."))
-                    log.later(.init(event: "pause", ticket: me, peak: Self.short(peak), note: left, kind: request.kind, why: "memory"))
+                    say(judge.isHeldForSpeed
+                        ? t("tạm dừng: nó vừa phình rất nhanh, máy còn trống \(left) RAM. Đủ chỗ thì vài giây nữa tự chạy tiếp, không mất gì.",
+                            "paused: it has just grown very fast, with \(left) of the memory free. It goes on by itself in a few seconds if there is room; nothing is lost.")
+                        : t("tạm dừng: máy chỉ còn trống \(left) RAM. Đủ chỗ thì tự chạy tiếp, không mất gì.", "paused: only \(left) of the memory is free. It goes on by itself when there is room; nothing is lost."))
+                    log.later(.init(event: "pause", ticket: me, peak: Self.short(peak), note: left, kind: request.kind, why: judge.pauseKey))
                 case .resume:
                     tree.letGo()
                     (me.frozen, me.held) = (nil, nil)

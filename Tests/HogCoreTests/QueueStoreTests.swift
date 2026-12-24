@@ -298,10 +298,17 @@ import Testing
         #expect(held(40).action == .resume && held(40).after < 5000, "4.8 GB above the last resort, and it takes three at once")
         let alone = held(28)
         #expect(isTooFast(alone.action) && alone.after > 15_000 && alone.after < 35_000, "nobody else is going to make room, and it has stood still for half a minute, all in all: \(alone)")
-        #expect(held(28, others: [job(2, since: 20)]).action == .none, "somebody else is: it waits for that")
-        // What it holds open elsewhere keeps others out over there: it cannot wait for long.
-        let elsewhere = held(28, worksOutside: true)
-        #expect(isTooFast(elsewhere.action) && elsewhere.after >= 3000 && elsewhere.after < 4000, "\(elsewhere)")
+        // Somebody else is: it waits for that, but everybody waits with it, so not for ever. Not at all for one that has nothing to give.
+        let hopeful = held(28, others: [job(2, since: 20)], for: 600)
+        #expect(isTooFast(hopeful.action) && hopeful.after > 180_000 && hopeful.after < 200_000, "\(hopeful)")
+        var small = job(2, since: 20)
+        small.used = 0.6
+        let hopeless = held(20, others: [small], for: 600)
+        #expect(isTooFast(hopeless.action) && hopeless.after < 40_000, "\(hopeless)")
+        // What it holds open elsewhere keeps others out over there: it cannot wait for long. It goes on, unless the machine is near the brake.
+        let elsewhere = held(28, worksOutside: true), narrow = held(16, worksOutside: true)
+        #expect(elsewhere.action == .resume && elsewhere.after >= 3000 && elsewhere.after < 4000, "\(elsewhere)")
+        #expect(isTooFast(narrow.action) && narrow.after >= 3000 && narrow.after < 4000, "\(narrow)")
         #expect(held(40, worksOutside: true).action == .resume)
         // At the speed programs load things nothing is different.
         var usual = JobGuard(me: 1, askedGb: 1, startedMs: 0)
@@ -309,6 +316,94 @@ import Testing
         #expect(usual.isPaused)
         for ms in stride(from: 1250.0, to: 4000, by: 250) { _ = usual.step(input(ms, used: 2, free: 24), tickets: { [] }) }
         #expect((4000...5500).contains { ms in ms % 250 == 0 && usual.step(input(Double(ms), used: 2, free: 24), tickets: { [] }) == .resume })
+    }
+
+    /// One command that holds `base` for a while and then loads blocks as fast as a process can, `apart` from each other, and works on with them. `level`: what the machine has
+    /// free without it, at that moment.
+    func load(_ blocks: [Double], asked: Double, guessed: Bool = false, base: Double = 0.4, at start: Double = 70_000, apart: Double = 15_000, worksOutside: Bool = false,
+              others: [Ticket] = [], level: (Double) -> Double) -> (stopped: StopReason?, lowest: Double, pauses: Int, stood: Double, most: Double) {
+        var g = JobGuard(me: 1, askedGb: asked, soft: guessed, fromNothing: true, startedMs: 0), ms = 0.0, ran = 0.0, isPaused = false, lowest = 100.0, pauses = 0, stood = 0.0, longest = 0.0
+        func holds() -> Double { blocks.enumerated().reduce(min(base, ran / 5000)) { $0 + min($1.element, max(0, ran - start - Double($1.offset) * apart) / 1000 * 13) } }
+        while ran < start + Double(blocks.count) * apart + 200_000 {
+            let wait = g.nextDelayMs(at: ms)
+            ms += wait
+            if isPaused { stood += wait } else { (ran, longest, stood) = (ran + wait, max(longest, stood), 0) }
+            let free = max(0, level(ms) - holds() / 16 * 100)
+            lowest = min(lowest, free)
+            var i = input(ms, used: holds(), free: free.rounded())
+            i.worksOutside = worksOutside
+            switch g.step(i, tickets: { [self.job(1, since: 1, frozen: isPaused ? true : nil)] + others }) {
+            case .pause: (isPaused, pauses, ran) = (true, pauses + 1, ran + 70)  // for as long as the signal takes
+            case .resume: isPaused = false
+            case .stop(let why): return (why, lowest, pauses, max(longest, stood), holds())
+            case .none, .share, .idle: break
+            }
+        }
+        return (nil, lowest, pauses, longest, holds())
+    }
+
+    /// It was let in because the machine has what it asked for. So it may take that as fast as it can, in one block or in three, and is not stopped with a third of the machine free.
+    @Test func whatItAskedForItMayLoadAtAnySpeed() {
+        for outside in [false, true] {
+            for guessed in [false, true] {
+                for (blocks, base, asked, before) in [([1.3, 1.3, 1.5], 0.4, 5.0, 52.0), ([4.2], 0.8, 5, 57), ([4.2], 0.8, 6, 65), ([5.1], 0.8, 6, 70), ([2, 2, 2], 0.5, 6, 62)] {
+                    let r = load(blocks, asked: asked, guessed: guessed, base: base, worksOutside: outside) { _ in before }
+                    #expect(r.stopped == nil && r.stood < 5000 && r.pauses <= 6, "\(blocks) of \(asked), guessed: \(guessed), outside: \(outside): \(r)")
+                }
+            }
+        }
+    }
+
+    /// Three blocks one after the other are three blocks: what comes next is about as big as one of them.
+    @Test func blocksThatEndedAreNotOneThatNeverEnds() {
+        let r = load([1.3, 1.3, 1.5], asked: 3, guessed: true) { _ in 52 }
+        #expect(r.stopped == nil && r.stood < 5000 && r.most > 4, "more than hog had guessed: \(r)")
+        // Somebody runs for hours next to it, and has little to give. It does not stand there and wait for that.
+        var server = job(2, since: 20)
+        server.used = 0.8
+        let next = load([1.4, 1.4, 1.5], asked: 2, guessed: true, apart: 10_000, others: [server]) { _ in 55 }
+        #expect(next.stopped == nil && next.stood < 10_000, "\(next)")
+    }
+
+    /// It loaded something when it began. A minute later another program takes the machine to the brake for a moment: that has nothing to do with it.
+    @Test func aBlockFromLongAgoIsForgotten() {
+        func dip(_ ms: Double) -> Double { ms < 100_000 ? 45 : ms < 116_000 ? max(24, 45 - (ms - 100_000) / 10_000 * 21) : ms < 118_000 ? 24 + (ms - 116_000) / 500 : 28 }
+        for (asked, guessed) in [(1.8, false), (1, true)] {
+            let r = load([1.3], asked: asked, guessed: guessed, base: 0.3, at: 10_000, level: dip)
+            #expect(r.stopped == nil && r.stood > 3000 && r.stood < 40_000, "asked \(asked), guessed: \(guessed): \(r)")
+        }
+    }
+
+    /// It took six gigabytes, gave them back, and minutes later others were let in on them. It has no more right to them than anybody else then.
+    @Test func whatOthersWereLetInOnIsNoLongerItsOwn() {
+        for asked in [2.0, 7] {
+            var g = JobGuard(me: 1, askedGb: asked, startedMs: 0)
+            for ms in stride(from: 0.0, through: 10_000, by: 250) { _ = g.step(input(ms, used: 0.5 + ms / 2000, free: 60), tickets: { [] }) }
+            for ms in stride(from: 10_250.0, through: 200_000, by: 250) { _ = g.step(input(ms, used: 0.5, free: ms < 150_000 ? 60 : 40), tickets: { [] }) }
+            #expect(!g.isPaused && g.askedGb == asked)
+            var used = 0.5, ms = 200_000.0
+            while used < 5, !g.isPaused { (ms, used) = (ms + 50, used + 0.65); _ = g.step(input(ms, used: used, free: (40 - (used - 0.5) / 0.16).rounded()), tickets: { [] }) }
+            #expect(g.isPaused && (asked == 2 ? used < 2 : used > 2.5), "asked for \(asked), held at \(used) GB")
+        }
+    }
+
+    /// Six gigabytes already, and a sixth of that on top in the blink of an eye: little for its size, half of what the machine has left.
+    @Test func howMuchAtOnceIsTooMuchDependsOnWhatIsLeft() {
+        for (free, isPaused) in [(22.0, true), (60, false)] {
+            var g = JobGuard(me: 1, askedGb: 3, startedMs: 0)
+            for ms in stride(from: 0.0, through: 60_000, by: 500) { _ = g.step(input(ms, used: min(5.5, ms / 5000), free: free + 7), tickets: { [] }) }
+            for n in 1...4 { _ = g.step(input(60_000 + Double(n) * 50, used: 5.5 + Double(n) * 0.28, free: free + 7 - Double(n) * 1.75), tickets: { [] }) }
+            #expect(g.isPaused == isPaused, "\(free) % free")
+        }
+    }
+
+    /// hog had guessed three gigabytes, and it holds seven: that is what the memory is short for, not the small one that came later and keeps to its word.
+    @Test func farMoreThanGuessedGivesWayFirst() {
+        var g = JobGuard(me: 1, askedGb: 3, soft: true, startedMs: 0)
+        _ = g.step(input(0, used: 3), tickets: { [] })
+        #expect(g.step(input(60_000, used: 5.9), tickets: { [] }) == .share(5.9 * 1.2) && !g.isOver, "guesses are not that good")
+        _ = g.step(input(120_000, used: 7), tickets: { [] })
+        #expect(g.isOver)
     }
 
     /// A picture, a model, a big file: one block that is there in the blink of an eye, let go and loaded again. That is as much as it is, and not what it could be at that speed.

@@ -153,7 +153,7 @@ struct QueueRow: View {
         let time = Format.duration(Int64(max(0, min(board.at.timeIntervalSince(c.since), 1e9))), model.lang)
         return switch c.state {
         case .running: place + time
-        case .paused: place + model.t("tạm dừng vì thiếu RAM", "paused, not enough memory")
+        case .paused: place + model.t("tạm dừng, chờ đủ RAM", "paused until there is room")
         case .waiting: place + model.t("chờ \(time)", "waiting \(time)")
         }
     }
@@ -217,8 +217,8 @@ struct QueueRow: View {
             model.t("hog dành sẵn \(QueueText.gb(c.askedGb, .vi)) cho lệnh này, cần thêm thì tự tăng.",
                     "hog keeps \(QueueText.gb(c.askedGb, .en)) for it, and more if it needs more.")
         case .paused:
-            model.t("Máy thiếu RAM nên hog cho lệnh này nghỉ. Đủ chỗ thì nó tự chạy tiếp, không mất gì.",
-                    "The machine ran short of memory, so hog paused it. It goes on by itself when there is room; nothing is lost.")
+            model.t("hog cho lệnh này nghỉ để máy không cạn RAM. Đủ chỗ thì nó tự chạy tiếp, không mất gì.",
+                    "hog paused it so that the machine does not run out of memory. It goes on by itself when there is room; nothing is lost.")
         case .waiting(let n):
             c.why.map { $0.capitalizedFirst + "." }
                 ?? (n == 1 ? model.t("Đứng đầu hàng, vào ngay khi máy đủ chỗ.", "Next in line, as soon as there is room.") : model.t("Đứng thứ \(n) trong hàng.", "Number \(n) in line."))

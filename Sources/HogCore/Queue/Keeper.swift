@@ -256,7 +256,7 @@ public struct Keeper {
             w.writer.save(w.ticket, waitMs: 30)
             w.tree.pause(members)
             w.ticket.held = Array(w.tree.held)
-            log.later(.init(event: "pause", ticket: w.ticket, peak: QueueRunner.short(w.peak), note: input.machine.freePct.map { "\(QueueText.whole($0)) %" }, why: "memory"))
+            log.later(.init(event: "pause", ticket: w.ticket, peak: QueueRunner.short(w.peak), note: input.machine.freePct.map { "\(QueueText.whole($0)) %" }, why: w.judge.pauseKey))
         case .resume:
             w.tree.letGo()
             (w.ticket.frozen, w.ticket.held) = (nil, nil)

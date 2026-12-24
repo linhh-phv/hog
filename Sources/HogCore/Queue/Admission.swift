@@ -138,7 +138,7 @@ public enum WaitReason: Sendable, Equatable {
         case .behind(let n): return vi ? "đứng sau \(n) việc" : "behind \(n) other command\(n == 1 ? "" : "s")"
         case .soloRunning(let name): return vi ? "chờ \"\(name)\" — việc đó xin chạy một mình" : "waiting for \"\(name)\", which asked to run alone"
         case .wantsSolo(let n): return vi ? "xin chạy một mình nên chờ \(n) việc đang chạy xong" : "asked to run alone: \(n) still running"
-        case .pausedFirst(let name): return vi ? "\"\(name)\" đang tạm dừng vì máy thiếu RAM, việc đó chạy tiếp trước" : "\"\(name)\" is paused for lack of memory and goes first"
+        case .pausedFirst(let name): return vi ? "\"\(name)\" đang tạm dừng chờ đủ RAM, việc đó chạy tiếp trước" : "\"\(name)\" is paused until there is room, and goes first"
         case .budget(let held, let asked, let budget, let busy):
             return vi ? "việc đang chạy đã giữ \(gb(held)), thêm \(gb(asked)) là quá \(gb(budget)) dành cho việc nặng \(busy ? "lúc có người ngồi máy" : "lúc máy rảnh")"
                 : "running commands hold \(gb(held)); \(gb(asked)) more passes the \(gb(budget)) for heavy work \(busy ? "while someone is at the machine" : "while the machine is free")"

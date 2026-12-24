@@ -192,6 +192,7 @@ import Testing
     @Test func onlyWhatHogDidByItselfIsNews() {
         let items = read([
             line("09:59:59", "pause", note: "12 %"), line("10:00:01", "start"), line("10:00:02", "pause", note: "12 %", why: "memory"), "not json", "",
+            line("10:00:02", "pause", id: 8, note: "50 %", why: "burst"),
             line("10:00:03", "resume"), line("10:00:04", "end", code: 0), line("10:00:05", "end", code: 1), line("10:00:06", "end", code: 130, note: "x", why: "cancelled"),
             line("10:00:06", "end", code: 143, note: "x", why: "signal"), line("10:00:06", "end", code: 137),
             line("10:00:07", "end", code: 137, note: "too much"), line("10:00:08", "blocked", note: "pkill node"), line("10:00:09", "something-new"),

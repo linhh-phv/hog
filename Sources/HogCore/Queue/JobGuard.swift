@@ -115,12 +115,18 @@ public struct JobGuard: Sendable {
     public private(set) var askedGb: Double
     /// What the caller said it needs at most; `nil` when that was hog's guess. Nobody is stopped for using more, but among those of its rank it gives way first then.
     let promisedGb: Double?
-    /// It uses more than the caller said, or once took so much at once that it had to be held (`runsAway`): then it is what the memory is short for, and gives way before
-    /// others that only came later.
+    /// It uses more than was set aside for it: more than the caller said, or more than hog guessed and got there by running away (`runsAway`), or twice as much as hog
+    /// guessed. Then it is what the memory is short for, and gives way before others that only came later.
     public private(set) var isOver = false
-    /// What it may take at once when it runs away again: all it took when it did so before, but no more than its speed allows (`leapS`). 0 = it never has. One big block that
-    /// a program loads once is no more than that block; something that takes everything there is needs more room each time.
+    /// What it may take at once when it runs away again: all it took in one go when it did so before, but no more than its speed allows (`leapS`). One big block that a program
+    /// loads is no more than that block; something that takes everything there is needs more room each time. 0 = it never has, or it has run for a minute since.
     private var leapGb = 0.0
+    /// The go it is at, or was at last: what it has taken in it, held half-way or not, and how fast.
+    private var burst = (gb: 0.0, perSecond: 0.0)
+    /// It is paused because it ran away, not because the machine is short.
+    public private(set) var isHeldForSpeed = false
+    /// For the log, like `StopReason.key`.
+    public var pauseKey: String { isHeldForSpeed ? "burst" : "memory" }
     /// It has used no CPU for a long time (`Action.idle`), and none since.
     public private(set) var isQuiet = false
     let stuckMinutes: Double
@@ -155,6 +161,15 @@ public struct JobGuard: Sendable {
     static let fastestGb = 13.0
     /// So long something that runs away does so before it stands still: two looks, one of them late, and the signal.
     static let leapS = 0.3
+    /// The same when the look comes in time.
+    static let onTimeS = 0.12
+    /// What ran away and has more than was set aside for it goes on only with this much above the floor, however slow it was before: that is how much the fastest takes
+    /// until a look that comes in time.
+    static let leastLeapGb = 1.5
+    /// At it again so soon after it was let go on, it is still the same go: it was held half-way.
+    static let sameGoMs = 2000.0
+    /// It has run for so long: what it did before says nothing any more.
+    static let calmMs = 60_000.0
     /// How far back `lately` goes.
     static let latelyMs = 1000.0
 
@@ -164,10 +179,16 @@ public struct JobGuard: Sendable {
     var blinkMs: Double { brakeMs / 3 }
     /// A command that works outside keeps others out over there while it is paused, so that is for a moment: at least so long, at most so long.
     var momentMs: ClosedRange<Double> { graceMs * 0.1...graceMs * 0.3 }
+    /// Paused without room for what it may take at once, it keeps everybody else out. So long the others get to end and make that room: three minutes.
+    var makeRoomMs: Double { graceMs * 18 }
+    /// Up to here it only takes what was set aside for it.
+    private var ownGb: Double { (promisedGb ?? plannedGb) * 1.1 }
 
     private var peakGb = 0.0
     /// What was set aside for it when it was let in, or when it gave its place back.
     private var plannedGb: Double
+    /// What hog guessed when it let it in, when nobody said anything.
+    private let guessedGb: Double
     /// When it last used more than the caller said.
     private var aboveMs = -Double.infinity
     private var startedMs: Double
@@ -207,7 +228,7 @@ public struct JobGuard: Sendable {
     /// `soft`: `askedGb` is hog's own guess, not the caller's word. `fromNothing`: it is watched from its first moment on, so what it uses at the first look it has taken since.
     public init(me: Int32, askedGb: Double, soft: Bool = false, fromNothing: Bool = false, startedMs: Double, stuckMinutes: Double = 10, brakeMs: Double = 3000, graceMs: Double = 10_000,
                 tickMs: Double = 250, worthGb: Double = worthStoppingGb) {
-        self.me = me; self.askedGb = askedGb; plannedGb = askedGb; promisedGb = soft ? nil : askedGb; self.startedMs = startedMs; self.stuckMinutes = stuckMinutes
+        self.me = me; self.askedGb = askedGb; plannedGb = askedGb; guessedGb = askedGb; promisedGb = soft ? nil : askedGb; self.startedMs = startedMs; self.stuckMinutes = stuckMinutes
         self.brakeMs = brakeMs; self.graceMs = graceMs; self.tickMs = tickMs; self.worthGb = worthGb
         stir = (startedMs, 0)
         if fromNothing { lately = [(startedMs, 0)] }
@@ -232,8 +253,9 @@ public struct JobGuard: Sendable {
         rushSince = need.urgent || need.falling ? rushSince ?? i.ms : nil
         // Waiting for a server uses no CPU.
         if i.worksOutside || i.switchedOff || abs(i.cpuS - stir.cpuS) >= 1 { (stir, isQuiet) = ((i.ms, i.cpuS), false) }
-        let isAbove = promisedGb.map { i.usedGb > $0 * 1.1 } ?? false
-        isOver = isAbove || leapGb > 0
+        if !isPaused, i.ms - resumedMs > Self.calmMs { leapGb = 0 }
+        let isAbove = i.usedGb > ownGb
+        isOver = isAbove && (promisedGb != nil || leapGb > 0 || i.usedGb > guessedGb * 2)
         blindSince = i.machine.freePct == nil ? blindSince ?? i.ms : nil
         // Without a level to go by nothing else would hold it. Not when it would be cut off half-way on the other side.
         if let promisedGb, isAbove, let blindSince, i.ms - blindSince >= brakeMs, !i.worksOutside, !i.switchedOff {
@@ -291,9 +313,9 @@ public struct JobGuard: Sendable {
         return Need(short: urgent || low && !i.switchedOff, urgent: urgent, falling: falling)
     }
 
-    /// What it needed before no longer matters: only what it holds now is set aside.
+    /// What it needed before no longer matters: only what it holds now is set aside, and when it takes more than that again it is new.
     public mutating func settle(_ usedGb: Double) {
-        (peakGb, askedGb) = (usedGb, max(usedGb * 1.2, 0.1))
+        (peakGb, reachedGb, askedGb) = (usedGb, usedGb, max(usedGb * 1.2, 0.1))
         plannedGb = askedGb
     }
 
@@ -303,7 +325,7 @@ public struct JobGuard: Sendable {
         if let promisedGb {
             if i.usedGb > promisedGb { aboveMs = i.ms }
             if askedGb > promisedGb, !isPaused, i.ms - aboveMs >= Self.guessMs {
-                (peakGb, askedGb) = (i.usedGb, promisedGb)
+                (peakGb, reachedGb, askedGb) = (i.usedGb, i.usedGb, promisedGb)
                 return askedGb
             }
         }
@@ -316,23 +338,38 @@ public struct JobGuard: Sendable {
 
     /// Another second like the last one and the machine is at the brake; or a second at the speed of this very look, and nothing is left at all. That one does not wait to be
     /// sure: the next look may come late. Told by what the command itself took: the level macOS gives follows that only once other programs' memory has been squeezed.
-    /// Memory it has had before and given back does not count. Returns how fast and how much, `nil` when it does not.
-    private func runsAway(_ i: Input) -> (perSecond: Double, gb: Double)? {
+    /// Memory it has had before and given back does not count, as long as that is still set aside for it. Returns how fast and how much, `nil` when it does not.
+    private func runsAway(_ i: Input) -> (gb: Double, perSecond: Double)? {
         guard i.isFresh, let free = i.machine.freePct, let from = lately.first else { return nil }
         let before = max(from.gb, reachedGb), taken = i.usedGb - before, perSecond = taken / max(1, (i.ms - from.ms) / 1000)
         func room(above pct: Double) -> Double { max((free - pct) / 100 * i.machine.totalGb, i.machine.unusedGb ?? 0) }
-        guard taken > max(Self.burstGb, before * 0.3) else { return nil }
+        // Not what every program of its size does now and then, but half of what the machine has left is a lot for any.
+        guard taken > max(Self.burstGb, min(before * 0.3, room(above: i.limits.floorPct) / 2)) else { return nil }
         // What was set aside for it is its own to take as fast as programs do, until others have been let in on it (`Ticket.reservedGb`).
         let isItsOwn = i.usedGb <= plannedGb && i.ms - startedMs <= Ticket.settleMs
         let isLeap = growthPerSecond > max(room(above: i.limits.floorPct), isItsOwn ? Self.explosiveGb : 0)
         guard isLeap || !isItsOwn && perSecond > max(Self.fastGb, room(above: i.limits.brakePct)) else { return nil }
-        return (min(max(growthPerSecond, perSecond), Self.fastestGb), taken)
+        return (taken, min(max(growthPerSecond, perSecond), Self.fastestGb))
     }
 
-    /// Would the machine stand it if it did that again? For one that never ran away it always would. The level has just fallen, so not by what it was a second ago.
+    /// What it takes until the next look, if that comes in time, at the speed it had when it last ran away.
+    private var onTimeGb: Double { burst.perSecond * Self.onTimeS }
+
+    /// What it may take at once before anybody can do something about it. Within what was set aside for it that is no more than the rest of it: it was let in because the machine
+    /// has that much. But callers are wrong at times, and near the brake that must not be the end of the machine.
+    private func nextLeapGb(_ i: Input) -> Double {
+        leapGb == 0 ? 0 : i.usedGb <= ownGb ? max(min(leapGb, ownGb - i.usedGb), onTimeGb) : max(leapGb, Self.leastLeapGb)
+    }
+
+    /// What there is for that. The level has just fallen, so not by what it was a second ago.
+    private func leapRoomGb(_ i: Input) -> Double {
+        max((min(steadyPct, i.machine.freePct ?? 0) - i.limits.floorPct) / 100 * i.machine.totalGb, i.machine.unusedGb ?? 0)
+    }
+
+    /// Would the machine stand it if it did that again? For one that has not run away it always would.
     private func canLeap(_ i: Input) -> Bool {
-        let free = min(steadyPct, i.machine.freePct ?? 0)
-        return i.switchedOff || leapGb == 0 || max((free - i.limits.floorPct) / 100 * i.machine.totalGb, i.machine.unusedGb ?? 0) >= leapGb
+        let next = nextLeapGb(i)
+        return i.switchedOff || next == 0 || leapRoomGb(i) >= next
     }
 
     /// Big enough to be worth it, see `worthGb`. Whoever uses more than its caller said counts from half of that on: many such together would take the machine down with
@@ -345,9 +382,11 @@ public struct JobGuard: Sendable {
         if Self.isWorthIt(i.usedGb, over: isOver, worthGb: worthGb) {
             // It stands still before the memory is gone: that loses nothing, and by the time it may go on the level tells the truth again. What it holds open elsewhere is no
             // reason to wait: nobody is served by a machine that goes down.
-            if !i.switchedOff, i.ms >= leaveAloneUntilMs, let burst = runsAway(i) {
-                (leapGb, isOver) = (max(leapGb, min(leapGb + burst.gb, burst.perSecond * Self.leapS)), true)
-                return pause(i)
+            if !i.switchedOff, i.ms >= leaveAloneUntilMs, let more = runsAway(i) {
+                burst = i.ms - resumedMs < Self.sameGoMs ? (burst.gb + more.gb, max(burst.perSecond, more.perSecond)) : more
+                leapGb = max(leapGb, min(burst.gb, burst.perSecond * Self.leapS))
+                isOver = i.usedGb > ownGb
+                return pause(i, forSpeed: true)
             }
             if rushSince != nil || need.short, let action = giveWay(i, tickets()) { return action }
         }
@@ -380,9 +419,9 @@ public struct JobGuard: Sendable {
         return mine && i.ms >= leaveAloneUntilMs ? pause(i) : nil
     }
 
-    private mutating func pause(_ i: Input) -> Action {
-        if i.ms - resumedMs > 60_000 { heldMs = 0 }
-        (pausedMs, pausedForAMoment, looksWhilePaused, roomSince) = (i.ms, i.worksOutside, 0, nil)
+    private mutating func pause(_ i: Input, forSpeed: Bool = false) -> Action {
+        if i.ms - resumedMs > Self.calmMs { heldMs = 0 }
+        (pausedMs, isHeldForSpeed, pausedForAMoment, looksWhilePaused, roomSince) = (i.ms, forSpeed, i.worksOutside, 0, nil)
         return .pause
     }
 
@@ -402,7 +441,11 @@ public struct JobGuard: Sendable {
             } else if pausedForAMoment, held < momentMs.lowerBound {
                 return .none
             }
-            if !canLeap(i) { return held >= momentMs.upperBound && looksWhilePaused >= 3 ? .stop(tooFast(i)) : .none }
+            if !canLeap(i) {
+                guard held >= momentMs.upperBound, looksWhilePaused >= 3 else { return .none }
+                // With room for as much as it takes until a look in time it goes on all the same: at it again, it is held again. Stopped, it may leave something half done over there.
+                if leapRoomGb(i) < onTimeGb || !hasRoom(i, among: tickets(), held: held) { return .stop(tooFast(i)) }
+            }
             return resume(i)  // at once when it was paused like any other command and only then turned out to be working outside
         }
         if let shortSince {
@@ -422,8 +465,9 @@ public struct JobGuard: Sendable {
         if held > longest, !i.switchedOff, isMyTurn(i, all, toStop: true, from: pausedAt + longest, afterMs: graceMs, patienceMs: graceMs) {
             return .stop(.pausedTooLong(minutes: Self.maxPauseMinutes))
         }
-        // Another leap like that and the machine is gone. Nobody else is going to make room for it, so standing still it would only keep others out.
-        if !canLeap(i), heldMs + held > graceMs * 3, !othersRun(i, all), isMyTurn(i, all, toStop: true, from: pausedAt + graceMs, afterMs: brakeMs, patienceMs: graceMs) {
+        // Another leap like that and the machine is gone. When nobody is going to make room for it, not all the others together or not soon, standing still only keeps them out.
+        if !canLeap(i), held > makeRoomMs || heldMs + held > graceMs * 3 && leapRoomGb(i) + othersHoldGb(i, all) < nextLeapGb(i),
+           isMyTurn(i, all, toStop: true, from: pausedAt + graceMs, afterMs: brakeMs, patienceMs: graceMs) {
             return .stop(tooFast(i))
         }
         // Whose watcher does not look any more cannot go on, and must not keep the others from it.
@@ -445,12 +489,12 @@ public struct JobGuard: Sendable {
         return free >= i.limits.brakePct + margin || (i.machine.unusedGb ?? 0) >= max(1, i.usedGb / 2)
     }
 
-    /// Is there a command that will give memory back when it ends?
-    private func othersRun(_ i: Input, _ all: [Ticket]) -> Bool {
-        Admission.running(all).contains { $0.id != me && !$0.isFrozen && !$0.isResident(now: i.ms) && ($0.used ?? $0.ram) >= worthGb }
-    }
+    /// The commands that give memory back when they end.
+    private func othersThatEnd(_ i: Input, _ all: [Ticket]) -> [Ticket] { Admission.running(all).filter { $0.id != me && !$0.isFrozen && !$0.isResident(now: i.ms) } }
+    private func othersRun(_ i: Input, _ all: [Ticket]) -> Bool { othersThatEnd(i, all).contains { ($0.used ?? $0.ram) >= worthGb } }
+    private func othersHoldGb(_ i: Input, _ all: [Ticket]) -> Double { othersThatEnd(i, all).reduce(0) { $0 + ($1.used ?? $1.ram) } }
 
-    private func tooFast(_ i: Input) -> StopReason { .ranAway(used: i.usedGb, perSecond: leapGb / Self.leapS, freePct: i.machine.freePct) }
+    private func tooFast(_ i: Input) -> StopReason { .ranAway(used: i.usedGb, perSecond: burst.perSecond, freePct: i.machine.freePct) }
 
     private mutating func resume(_ i: Input) -> Action {
         heldMs += max(0, i.ms - (pausedMs ?? i.ms))
