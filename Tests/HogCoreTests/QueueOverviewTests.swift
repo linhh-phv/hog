@@ -110,37 +110,159 @@ import Testing
         #expect(r.name == name && r.kind == kind, "\(r)")
     }
 
+    @Test func tellsADescriptionFromACommand() {
+        for said in ["Run the unit tests", "Build app with --release", "kiểm bản mới", "web-app: check it", "run the tests"] { #expect(CommandWords.isDescription(said), "\(said)") }
+        for typed in ["swift test", "yarn lint", "make all", "npx tsc --noEmit", "CI=1 bash ./build.sh", "./build.sh now", "Xcode", "node", "", "cat a | grep the"] {
+            #expect(!CommandWords.isDescription(typed), "\(typed)")
+        }
+        #expect(make([ticket(1, name: "Run the unit tests")]).running[0].isDescribed && !make([ticket(1)]).running[0].isDescribed)
+        #expect(make([ticket(1, name: "Run the unit tests")]).running[0].kind == "Chạy test")
+        var kept = ticket(1, name: "Some Helper Program")
+        kept.by = TicketStore.heir
+        #expect(!make([kept]).running[0].isDescribed, "the keeper only knows what the program is called")
+    }
+
+    @Test func switchingOffSaysWhatItSetsLoose() throws {
+        #expect(make([]).offWarning(.vi) == nil && make([ticket(1, used: 1)]).offWarning(.vi) == nil, "nothing changes for what runs")
+        #expect(make([ticket(1, .waiting), ticket(2, .waiting)]).offWarning(.vi) == "2 lệnh đang chờ sẽ lần lượt chạy ngay, hog chỉ còn can thiệp khi máy sắp cạn hẳn RAM.")
+        #expect(try #require(make([ticket(1, .waiting), ticket(2, frozen: true)]).offWarning(.vi)).hasPrefix("1 lệnh đang chờ và 1 lệnh đang tạm dừng sẽ"))
+        #expect(try #require(make([ticket(2, frozen: true)]).offWarning(.en)).hasPrefix("1 paused command will"))
+    }
+
     @Test func aNameSomebodyTypedStays() {
         #expect(CommandWords.read("web-app: kiểm bản mới", .vi).name == "web-app: kiểm bản mới")
         for odd in ["", "bash", "nice -n", "perl x", "A=1"] { #expect(CommandWords.read(odd, .en).name == odd) }
     }
 }
 
+/// What a person can press, where it stands, and when it rests.
+@Suite struct QueueButtonTests {
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    func command(_ state: QueueOverview.Command.State, id: Int32 = 1, rescued: Bool = false) -> QueueOverview.Command {
+        .init(id: id, name: "swift test", place: "web-app", state: state, askedGb: 2, rescued: rescued, since: now)
+    }
+    func asks(_ c: QueueOverview.Command, _ side: QueueButton.Side, keeperDown: Bool = false) -> [QueueControl.Ask] {
+        QueueButton.all(for: c, keeperDown: keeperDown).filter { $0.side == side }.map(\.ask)
+    }
+
+    @Test func whatEndsACommandIsNeverWhereWhatHelpsItWas() {
+        #expect(asks(command(.running), .leading) == [.cancel] && asks(command(.running), .trailing) == [])
+        #expect(asks(command(.paused), .leading) == [.cancel] && asks(command(.paused), .trailing) == [.resume])
+        #expect(asks(command(.waiting(position: 1)), .leading) == [.cancel] && asks(command(.waiting(position: 1)), .trailing) == [], "it is first already")
+        #expect(asks(command(.waiting(position: 2)), .leading) == [.cancel] && asks(command(.waiting(position: 2)), .trailing) == [.first])
+    }
+
+    @Test func asksOnceMoreOnlyWhenWorkIsLost() {
+        let losing = { (s: QueueOverview.Command.State) in QueueButton.all(for: self.command(s)).filter(\.losesWork).map(\.ask) }
+        #expect(losing(.running) == [.cancel] && losing(.paused) == [.cancel] && losing(.waiting(position: 2)) == [])
+    }
+
+    @Test func withoutTheKeeperOnlyWhatStillWorksIsOffered() {
+        #expect(QueueButton.all(for: command(.running, rescued: true), keeperDown: true).isEmpty)
+        #expect(QueueButton.all(for: command(.paused, rescued: true), keeperDown: true).map(\.ask) == [.resume], "waking it needs nobody")
+        #expect(QueueButton.all(for: command(.running, rescued: true)).count == 1 && QueueButton.all(for: command(.running), keeperDown: true).count == 1)
+    }
+
+    @Test func buttonsRestForASecondAfterAChange() {
+        var l = QueueLocks()
+        func at(_ s: Double) -> Date { now.addingTimeInterval(s) }
+        l.add([command(.paused), command(.waiting(position: 2), id: 2)], at: now)
+        #expect(l.locked(at: now).isEmpty, "a new line has not changed")
+        l.add([command(.running), command(.waiting(position: 2), id: 2)], at: at(5))
+        #expect(l.locked(at: at(5)) == [1] && l.locked(at: at(5.9)) == [1] && l.locked(at: at(6)).isEmpty)
+        l.add([command(.running), command(.waiting(position: 1), id: 2)], at: at(5.5))
+        #expect(l.locked(at: at(5.6)) == [1, 2], "moving up in the line changes what is offered too")
+        l.add([command(.running)], at: at(5.7))
+        #expect(l.locked(at: at(5.7)) == [1], "gone")
+        l.add([command(.running)], at: at(-60))
+        #expect(l.locked(at: at(-60)).isEmpty, "a clock set back does not lock for a minute")
+    }
+}
+
 /// What the queue did on its own, told once and in one message.
 @Suite struct QueueNewsTests {
     func log(_ lines: [String]) -> Data { Data(lines.joined(separator: "\n").utf8) }
-    func line(_ at: String, _ event: String, name: String = "swift test", code: Int? = nil, note: String? = nil) -> String {
-        #"{"at":"2026-12-24T\#(at)Z","event":"\#(event)","id":7,"name":"\#(name)","place":"web-app","ram":2"# + (code.map { ",\"code\":\($0)" } ?? "") + (note.map { ",\"note\":\"\($0)\"" } ?? "") + "}"
+    func line(_ at: String, _ event: String, id: Int = 7, name: String = "swift test", code: Int? = nil, note: String? = nil, why: String? = nil, kind: String? = nil) -> String {
+        #"{"at":"2026-12-24T\#(at)Z","event":"\#(event)","id":\#(id),"name":"\#(name)","place":"web-app","ram":2"# + (code.map { ",\"code\":\($0)" } ?? "")
+            + [("note", note), ("why", why), ("kind", kind)].compactMap { k, v in v.map { ",\"\(k)\":\"\($0)\"" } }.joined() + "}"
     }
     let start = ISO8601DateFormatter().date(from: "2026-12-24T10:00:00Z")!
+    func read(_ lines: [String]) -> [QueueNews.Item] { QueueNews.read(log(lines), since: start) }
 
     @Test func onlyWhatHogDidByItselfIsNews() {
-        let items = QueueNews.read(log([
-            line("09:59:59", "pause", note: "12 %"), line("10:00:01", "start"), line("10:00:02", "pause", note: "12 %"), "not json", "",
-            line("10:00:03", "resume"), line("10:00:04", "end", code: 0), line("10:00:05", "end", code: 1), line("10:00:06", "end", code: 130, note: "cancelled"),
+        let items = read([
+            line("09:59:59", "pause", note: "12 %"), line("10:00:01", "start"), line("10:00:02", "pause", note: "12 %", why: "memory"), "not json", "",
+            line("10:00:03", "resume"), line("10:00:04", "end", code: 0), line("10:00:05", "end", code: 1), line("10:00:06", "end", code: 130, note: "x", why: "cancelled"),
+            line("10:00:06", "end", code: 143, note: "x", why: "signal"), line("10:00:06", "end", code: 137),
             line("10:00:07", "end", code: 137, note: "too much"), line("10:00:08", "blocked", note: "pkill node"), line("10:00:09", "something-new"),
-        ]), since: start)
-        #expect(items.map(\.kind) == [.paused, .stopped, .blocked])
-        #expect(items[0].note == "12 %" && items[1].note == "too much")
+            line("10:00:10", "end", code: 137, note: "x", why: "share"), line("10:00:11", "end", code: 137, note: "x", why: "a later reason"),
+        ])
+        #expect(items.map(\.kind) == [.paused, .stopped, .blocked, .stopped, .stopped])
+        #expect(items.map(\.cause) == [nil, nil, nil, .share, nil])
         #expect(QueueNews.read(Data(), since: start).isEmpty)
     }
 
-    @Test func oneIsToldInFullManyAreCounted() throws {
-        let one = try #require(QueueNews.message(QueueNews.read(log([line("10:00:02", "pause", note: "12 %")]), since: start), .vi))
-        #expect(one.title == "hog tạm dừng một lệnh" && one.body == "swift test\nMáy chỉ còn trống 12 % RAM. Đủ chỗ thì lệnh tự chạy tiếp, không mất gì.")
-        let many = try #require(QueueNews.message(QueueNews.read(log((1...6).map { line("10:00:0\($0)", $0 < 5 ? "pause" : "end", name: "job \($0)", code: 137, note: "x") }), since: start), .en))
-        #expect(many.title == "hog stepped in 6 times" && many.body == "paused 4 · stopped 2\njob 1, job 2, job 3 and 3 more")
+    @Test func aPersonReadsASentenceAndNotTheLog() throws {
+        let one = try #require(QueueNews.message(read([line("10:00:02", "pause", note: "12 %")]), .vi))
+        #expect(one.title == "Chạy test · web-app" && one.body == "Máy thiếu RAM nên hog cho lệnh này nghỉ. Đủ chỗ thì nó tự chạy tiếp, không mất gì.")
+        var bodies: Set<String> = []
+        for why in ["memory", "share", "paused", "stuck", nil] {
+            let m = try #require(QueueNews.message(read([line("10:00:02", "end", code: 137, note: "use `--ram`", why: why)]), .vi))
+            #expect(m.title == "Chạy test · web-app" && !m.body.contains("--ram") && m.body.hasSuffix("Claude đã được báo."))
+            bodies.insert(m.body)
+        }
+        #expect(bodies.count == 5 && bodies.contains("Máy hết RAM nên hog dừng hẳn lệnh này. Claude đã được báo."))
+        // Claude's own words say little to a person when hog knows the tool.
+        #expect(try #require(QueueNews.message(read([line("10:00:02", "pause", name: "Verify the changes", kind: "swift+eslint")]), .vi)).title == "Soát mã · web-app")
+        #expect(try #require(QueueNews.message(read([line("10:00:02", "pause", name: "Verify the changes")]), .vi)).title == "Verify the changes · web-app")
+        let blocked = try #require(QueueNews.message(read([line("10:00:02", "blocked", name: "pkill -f node", note: "pkill")]), .vi))
+        #expect(blocked.title == "Chặn lệnh dừng chương trình · web-app" && !blocked.body.contains("pkill"))
+    }
+
+    @Test func manyAreCounted() throws {
+        let many = try #require(QueueNews.message(read((1...6).map { line("10:00:0\($0)", $0 < 5 ? "pause" : "end", id: $0 + 1, name: "Job \($0)", code: 137, note: "x") }), .en))
+        #expect(many.title == "hog stepped in on 6 commands" && many.body == "Paused 4 · stopped 2\nJob 1 · web-app, Job 2 · web-app, Job 3 · web-app and 3 more")
         #expect(QueueNews.message([], .vi) == nil)
+    }
+
+    @Test func aCommandPausedAgainAndAgainIsToldOnceInTenMinutes() throws {
+        var d = QueueDigest()
+        func at(_ s: Double) -> Date { start.addingTimeInterval(s) }
+        func pause(_ s: Double, id: Int32 = 7) -> QueueNews.Item { .init(kind: .paused, at: at(s), id: id, name: "swift test", place: "web-app") }
+        d.add([pause(1)], at: at(1))
+        let first = try #require(d.due(.vi, at: at(1)))
+        #expect(d.due(.vi, at: at(2)) == first, "nothing is lost while macOS has not allowed it yet")
+        d.posted(at: at(2))
+        for s in [5.0, 14, 31, 400] { d.add([pause(s)], at: at(s)); #expect(d.due(.vi, at: at(s)) == nil) }
+        d.add([pause(402, id: 8)], at: at(402))
+        #expect(try #require(d.due(.vi, at: at(402))).id != first.id, "another command is news")
+        d.posted(at: at(402))
+        d.add([pause(602)], at: at(602))
+        #expect(d.due(.vi, at: at(602))?.id == first.id, "the new one takes the place of the old one")
+    }
+
+    @Test func triesOfTheSameBlockedCommandAreOne() {
+        var d = QueueDigest()
+        let tries = (1...4).map { QueueNews.Item(kind: .blocked, at: start, id: Int32(100 + $0), name: "pkill -f node", place: "web-app") }
+        d.add(Array(tries.prefix(2)), at: start)
+        d.add(Array(tries.suffix(2)), at: start.addingTimeInterval(20))
+        #expect(d.pending.count == 1)
+        d.add([.init(kind: .blocked, at: start, id: 9, name: "pkill -f python", place: "web-app")], at: start.addingTimeInterval(21))
+        #expect(d.pending.count == 2)
+    }
+
+    @Test func onlyTheEndOfACommandIsToldAndOldNewsIsDropped() {
+        var d = QueueDigest()
+        d.add([.init(kind: .paused, at: start, id: 7, name: "swift test", place: ""), .init(kind: .stopped, at: start, id: 7, name: "swift test", place: "", cause: .memory)], at: start)
+        #expect(d.pending.map(\.kind) == [.stopped] && d.due(.vi, at: start)?.title == "Chạy test")
+        d.posted(at: start)
+        d.add([.init(kind: .stopped, at: start, id: 8, name: "a", place: "")], at: start.addingTimeInterval(5))
+        #expect(d.due(.vi, at: start.addingTimeInterval(9)) == nil && d.due(.vi, at: start.addingTimeInterval(10)) != nil, "ten quiet seconds")
+        d.add([.init(kind: .paused, at: start.addingTimeInterval(20), id: 9, name: "b", place: "")], at: start.addingTimeInterval(20))
+        d.add([], at: start.addingTimeInterval(700))
+        #expect(d.pending.map(\.id) == [8], "it is not paused any more")
+        d.add([], at: start.addingTimeInterval(4000))
+        #expect(d.pending.isEmpty)
     }
 }
 
@@ -164,7 +286,7 @@ import Testing
         #expect(a.queue.running.map(\.id) == [getpid()] && a.queue.running[0].kind == "Running tests" && a.news.isEmpty, "what happened before is not news")
         #expect(a.load == 0.5 && a.pressure == .normal)
         log.append(entry("pause", 5, "12 %"))
-        #expect(await watch.look(at: start.addingTimeInterval(6), lang: .en).news.map(\.note) == ["12 %"])
+        #expect(await watch.look(at: start.addingTimeInterval(6), lang: .en).news.map(\.kind) == [.paused])
         #expect(await watch.look(at: start.addingTimeInterval(7), lang: .en).news.isEmpty, "told once")
         log.append(entry("end", 5, "too much", code: 137))
         #expect(await watch.look(at: start.addingTimeInterval(8), lang: .en).news.map(\.kind) == [.stopped], "written later in the same second")

@@ -26,6 +26,7 @@ final class CatRunner {
 
     private weak var button: NSStatusBarButton?
     private var view: CatView?
+    private var look = Look(), words = ""
 
     /// SwiftUI's `MenuBarExtra` owns the status item and offers no way to it. Its window knows it; if a later macOS no longer says
     /// so, the menu bar keeps the still picture and everything else works.
@@ -45,11 +46,14 @@ final class CatRunner {
         v.autoresizingMask = [.width, .height]
         b.addSubview(v)
         (button, view) = (b, v)
+        // The menu bar was built again: the new cat goes on as the old one was.
+        show(look, words: words)
         return true
     }
 
     /// `words`: the same for VoiceOver, which cannot see the layer. It reads the button's cell, not the button.
     func show(_ look: Look, words: String) {
+        (self.look, self.words) = (look, words)
         view?.look = look
         button?.cell?.setAccessibilityLabel(words)
     }

@@ -9,19 +9,36 @@ struct MenuView: View {
         ZStack(alignment: .top) {
             // One container: the modules of a page are glass of the same material, and blend as they move.
             GlassEffectContainer(spacing: Theme.s2) {
-                switch model.page {
-                case .main: MainPage()
-                case .entry(let g, let e): EntryPage(groupId: g, entryId: e)
-                case .all: AllPage()
-                case .system: SystemPage()
-                case .settings: SettingsPage()
-                case .queue: QueuePage()
+                CappedColumn(tallest: model.tallest) {
+                    if let toast = model.toast { ToastBar(toast: toast) }
+                    Group {
+                        switch model.page {
+                        case .main: Scrolls { MainPage() }
+                        case .entry(let g, let e): Scrolls { EntryPage(groupId: g, entryId: e) }
+                        case .settings: Scrolls { SettingsPage() }
+                        // These keep their own title or search field in place and scroll only the list.
+                        case .all: AllPage()
+                        case .system: SystemPage()
+                        case .queue: QueuePage()
+                        }
+                    }
+                    if model.page == .main {
+                        VStack(spacing: 0) {
+                            Divider()
+                            Footer()
+                        }
+                    }
                 }
             }
             // Outside that container: a sheet's glass must not blend with the modules under it (user 2026-10-27: the page
             // showed through the "Dọn" confirmation and its text overlapped).
             if let plan = model.stopPlan { Sheet { StopSheet(plan: plan) } }
             if let plans = model.batch { Sheet { BatchSheet(plans: plans) } }
+            switch model.question {
+            case .stop(let c)?: Sheet { QueueStopSheet(c: c) }
+            case .turnOff?: Sheet { QueueOffSheet() }
+            case nil: EmptyView()
+            }
         }
         .frame(width: Theme.width)
     }
@@ -50,6 +67,51 @@ struct Sheet<Content: View>: View {
     }
 }
 
+/// What came of the last press, at the top of whatever page is open.
+struct ToastBar: View {
+    let toast: HogModel.Toast
+    var body: some View {
+        Label(toast.text, systemImage: toast.failed ? "exclamationmark.triangle.fill" : "checkmark.circle.fill").font(.callout).foregroundStyle(.primary)
+            .symbolRenderingMode(.multicolor)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(Theme.s2).module()
+            .padding([.horizontal, .top], Theme.s3)
+    }
+}
+
+/// A page that scrolls as a whole when the screen is too low for it.
+struct Scrolls<Content: View>: View {
+    @ViewBuilder let content: Content
+    var body: some View {
+        ScrollView { content }.scrollBounceBehavior(.basedOnSize).layoutValue(key: CappedColumn.Gives.self, value: true)
+    }
+}
+
+/// Stacks the parts of the menu. Together they are as high as they like, up to the height of the screen; past that the part that
+/// scrolls gives way, and what stands above and below it stays in sight.
+struct CappedColumn: Layout {
+    struct Gives: LayoutValueKey { static let defaultValue = false }
+    let tallest: CGFloat
+
+    private func heights(_ width: CGFloat?, _ subviews: Subviews) -> [CGFloat] {
+        let wanted = subviews.map { $0.sizeThatFits(ProposedViewSize(width: width, height: nil)).height }
+        let over = max(0, wanted.reduce(0, +) - tallest)
+        return zip(subviews, wanted).map { $0[Gives.self] ? max(0, $1 - over) : $1 }
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        CGSize(width: proposal.width ?? Theme.width, height: heights(proposal.width, subviews).reduce(0, +))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for (view, height) in zip(subviews, heights(bounds.width, subviews)) {
+            view.place(at: CGPoint(x: bounds.minX, y: y), proposal: ProposedViewSize(width: bounds.width, height: height))
+            y += height
+        }
+    }
+}
+
 // MARK: Main
 
 struct MainPage: View {
@@ -57,12 +119,6 @@ struct MainPage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if let toast = model.toast {
-                Label(toast, systemImage: "checkmark.circle.fill").font(.callout).foregroundStyle(.primary)
-                    .symbolRenderingMode(.multicolor)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(Theme.s2).module()
-                    .padding([.horizontal, .top], Theme.s3)
-            }
             if let o = model.overview {
                 content(o)
             } else {
@@ -70,8 +126,6 @@ struct MainPage: View {
                 // The scan may hang on a choked machine; the queue is read without it, and stopping something is what helps then.
                 if model.showsQueue { QueueModule().padding([.horizontal, .bottom], Theme.s3) }
             }
-            Divider()
-            Footer()
         }
     }
 
@@ -380,14 +434,14 @@ struct SettingsPage: View {
                     Text("Tiếng Việt").tag(HogModel.LangSetting.vi.rawValue)
                     Text("English").tag(HogModel.LangSetting.en.rawValue)
                 }
-                Toggle(model.t("Mở cùng máy", "Open at login"), isOn: Binding(get: { model.launchAtLogin }, set: { model.launchAtLogin = $0 }))
+                Toggle(model.t("Mở cùng máy", "Open at login"), isOn: Binding(get: { model.launchAtLogin }, set: { model.setLaunchAtLogin($0) }))
                 Toggle(model.t("Mèo chạy theo tải máy", "The cat runs with the load"), isOn: $model.catRuns)
-                Toggle(model.t("Mèo đổi màu khi máy đầy hoặc nóng", "Colour the cat when the machine is full or hot"), isOn: $model.coloredIcon)
+                Toggle(model.t("Mèo đổi màu khi máy đầy hoặc nóng", "Colour the cat when full or hot"), isOn: $model.coloredIcon)
                 Toggle(model.t("Tạm ngưng điều phối 1 giờ", "Stop coordinating for 1 hour"),
-                       isOn: Binding(get: { model.queue.offUntil != nil }, set: { model.setCoordinating(!$0) }))
+                       isOn: Binding(get: { model.offUntil != nil || model.question == .turnOff }, set: { model.askCoordinating(!$0) }))
             }
-            Text(model.t("Khi tạm ngưng, lệnh của Claude chạy thẳng và không ai canh RAM. hog tự điều phối lại sau 1 giờ.",
-                         "While it is off, Claude's commands run at once and nobody watches the memory. hog starts again by itself after an hour."))
+            Text(model.t("Khi tạm ngưng, lệnh của Claude chạy ngay không xếp hàng, hog chỉ can thiệp khi máy sắp cạn hẳn RAM. hog tự điều phối lại sau 1 giờ.",
+                         "While it is off, Claude's commands run at once without a queue, and hog only steps in when memory is about to run out. hog starts again by itself after an hour."))
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Text(model.t("hog không gửi dữ liệu đi đâu. Nhật ký dừng: ~/.local/state/hog/actions.jsonl",
                          "hog sends nothing anywhere. Stop log: ~/.local/state/hog/actions.jsonl"))

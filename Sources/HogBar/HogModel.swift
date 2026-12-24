@@ -3,6 +3,21 @@ import HogCore
 import ServiceManagement
 import SwiftUI
 
+/// The queue as it was last read. It changes every second while the menu is open, so it is an object of its own: only the views that
+/// show commands are drawn again, not the whole menu.
+@MainActor
+final class QueueBoard: ObservableObject {
+    @Published var queue = QueueOverview()
+    /// When `queue` was read: the times on screen count from here.
+    @Published var at = Date()
+    /// The opened line; one at a time.
+    @Published var opened: Int32?
+    /// What a person just asked of a command, until it shows.
+    @Published var asked: [Int32: (what: QueueControl.Ask, at: Date)] = [:]
+    /// Lines whose buttons rest for a moment (`QueueLocks`).
+    @Published var locked: Set<Int32> = []
+}
+
 /// App state. All sensing, rules and stopping go through HogCore (the CLI uses the very same code).
 @MainActor
 final class HogModel: ObservableObject {
@@ -16,6 +31,7 @@ final class HogModel: ObservableObject {
     @Published var page: Page = .main {
         didSet {
             if case .entry = page { back = oldValue == .all ? .all : .main } else if page != .main { back = .main }
+            if page == .settings { readLaunchAtLogin() }
         }
     }
     /// Where "‹ Back" goes from an entry: the full list when it was opened from there.
@@ -29,7 +45,9 @@ final class HogModel: ObservableObject {
     /// "Dọn N thứ": one plan per thing, confirmed together.
     @Published var batch: [StopPlan]?
     @Published var stopRunning = false
-    @Published var toast: String?
+    /// What came of the last thing a person pressed; on every page, until the menu opens again.
+    struct Toast: Equatable { var text: String; var failed = false }
+    @Published var toast: Toast?
     @Published var systemRows: [SystemDetail.Row]?
     @Published var systemMeasuring = false
     /// Entry whose info was just copied (the button shows "Copied").
@@ -47,19 +65,21 @@ final class HogModel: ObservableObject {
 
     // MARK: the queue
 
-    @Published var queue = QueueOverview()
-    /// When `queue` was read: the times on screen count from here.
-    @Published var queueAt = Date()
+    /// Everything that changes every second.
+    let board = QueueBoard()
+    var queue: QueueOverview { board.queue }
+    /// Coordination is switched off until then.
+    @Published private(set) var offUntil: Date?
+    /// One more question before something that cannot be taken back.
+    enum Question: Equatable { case stop(QueueOverview.Command), turnOff }
+    @Published var question: Question?
+    private var locks = QueueLocks()
     /// "Lệnh của Claude" is on the main page: something runs or waits, nothing more gets in (why the cat is red), or hog does not
     /// coordinate. Once there it stays until the menu closes, so the page does not jump under the pointer when the last command ends.
     @Published private(set) var showsQueue = false
     /// The always-on part has been gone for a while: macOS should have started it again within seconds.
     @Published private(set) var keeperDown = false
     private var keeperGone = SteadyFlag(holdS: 10)
-    /// The opened line of "Lệnh của Claude"; one at a time.
-    @Published var openCommand: Int32?
-    /// What a person just asked of a command, until it shows.
-    @Published var asked: [Int32: (what: QueueControl.Ask, at: Date)] = [:]
     /// The picture behind the running cat: empty while the cat runs, the cat itself when it cannot.
     @Published var label = CatIcon.image(phase: CatIcon.standing, badge: 0, tint: nil)
 
@@ -79,6 +99,8 @@ final class HogModel: ObservableObject {
     private var openedAt = Date.distantPast
     /// The window the menu is drawn in. SwiftUI does not promise `onDisappear` for it; the window itself knows whether it is there.
     weak var menuWindow: NSWindow?
+    /// The menu may not grow past the screen it hangs on: what does not fit scrolls.
+    @Published var tallest: CGFloat = .infinity
     /// Nobody sees the menu bar: display asleep, screen locked, another user in front.
     private var unseen = false
 
@@ -116,6 +138,7 @@ final class HogModel: ObservableObject {
         // One scan right after launch, so the first menu opening already has numbers. After that only the queue, memory, CPU and
         // heat are looked at: every two seconds, every second while the menu is open.
         Task { @MainActor in self.refresh(); self.lookAtQueue() }
+        readLaunchAtLogin()
         schedule()
         follow(NotificationCenter.default, ProcessInfo.thermalStateDidChangeNotification) { $0.lookAtQueue() }
         let workspace = NSWorkspace.shared.notificationCenter
@@ -149,14 +172,20 @@ final class HogModel: ObservableObject {
     func menu(open: Bool) {
         guard open != menuOpen else { return }
         menuOpen = open
-        if open { openedAt = Date() } else { openCommand = nil }
+        if open { openedAt = Date(); measureScreen() } else { (board.opened, question) = (nil, nil) }
         schedule()
         lookAtQueue()
+    }
+
+    private func measureScreen() {
+        let height = (menuWindow?.screen ?? NSScreen.main).map { $0.visibleFrame.height - Theme.s3 } ?? .infinity
+        if tallest != height { tallest = height }
     }
 
     private func lookAtQueue() {
         // The second: a menu that just opened may not be on the screen yet.
         if menuOpen, menuWindow?.isVisible != true, Date().timeIntervalSince(openedAt) > 1 { return menu(open: false) }
+        if menuOpen { measureScreen() }
         guard !looking else { lookAgain = true; return }
         looking = true
         let watch = watch, lang = lang
@@ -169,23 +198,32 @@ final class HogModel: ObservableObject {
     }
 
     func take(_ seen: QueueWatch.Look, at now: Date) {
-        if queue != seen.queue { queue = seen.queue }
-        if menuOpen { queueAt = now }
+        if board.queue != seen.queue { board.queue = seen.queue }
+        if menuOpen { board.at = now }
+        if offUntil != seen.queue.offUntil { offUntil = seen.queue.offUntil }
         let down = keeperGone.add(seen.keeperDown, at: now)
         if keeperDown != down { keeperDown = down }
         let shows = !queue.isEmpty || !queue.accepting || queue.offUntil != nil || keeperDown || (menuOpen && showsQueue)
         if showsQueue != shows { showsQueue = shows }
-        let commands = Dictionary(QueueList.order(queue).map { ($0.id, $0.state) }, uniquingKeysWith: { a, _ in a })
-        let still = asked.filter { id, ask in
-            guard let state = commands[id], now.timeIntervalSince(ask.at) < 15 else { return false }
-            return switch ask.what {
+        let all = QueueList.order(queue), commands = Dictionary(all.map { ($0.id, $0.state) }, uniquingKeysWith: { a, _ in a })
+        locks.add(all, at: now)
+        showLocks(at: now)
+        var unheard = false
+        let still = board.asked.filter { id, ask in
+            guard let state = commands[id] else { return false }
+            let waits = switch ask.what {
             case .cancel: true
             case .first: if case .waiting(let n) = state { n > 1 } else { false }
             case .resume: state == .paused
             }
+            guard waits, now.timeIntervalSince(ask.at) >= 15 else { return waits }
+            unheard = true
+            return false
         }
-        if still.count != asked.count { asked = still }
-        if let id = openCommand, commands[id] == nil { openCommand = nil }
+        if still.count != board.asked.count { board.asked = still }
+        if unheard { toast = Toast(text: t("Lệnh chưa làm theo yêu cầu vừa bấm. Chờ vài giây rồi thử lại.", "The command has not done what was asked. Try again in a few seconds."), failed: true) }
+        if let id = board.opened, commands[id] == nil { board.opened = nil }
+        if case .stop(let c)? = question, commands[c.id] == nil { question = nil }
 
         if let l = seen.load { load.add(l, at: now) }
         full.add(!seen.queue.accepting, at: now)
@@ -196,22 +234,59 @@ final class HogModel: ObservableObject {
         notifier.add(seen.news, lang, now: now)
     }
 
-    /// Writing is off the main thread too: while the machine swaps, one small file may take seconds.
-    func ask(_ what: QueueControl.Ask, _ c: QueueOverview.Command) {
-        asked[c.id] = (what, Date())
-        let control = control, id = c.id
+    /// The buttons come back by themselves, not only with the next look.
+    private func showLocks(at now: Date) {
+        let locked = locks.locked(at: now)
+        if board.locked != locked { board.locked = locked }
+        guard live, !locked.isEmpty else { return }
         Task { @MainActor in
-            guard await !Task.detached(operation: { control.ask(what, id) }).value else { return }
-            asked[id] = nil
-            toast = t("Không ghi được yêu cầu, thử lại.", "Could not write the request, try again.")
+            try? await Task.sleep(for: .seconds(QueueLocks.holdS + 0.02))
+            let now = Date(), locked = self.locks.locked(at: now)
+            if self.board.locked != locked { self.board.locked = locked }
         }
     }
 
-    func setCoordinating(_ on: Bool) {
-        queue.offUntil = on ? nil : Date().addingTimeInterval(3600)  // shown at once; the next look says how it really is
+    /// A button on a command's line. What loses work asks once more first.
+    func press(_ b: QueueButton, _ c: QueueOverview.Command) {
+        guard !board.locked.contains(c.id) else { return }
+        if b.losesWork { question = .stop(c) } else { ask(b.ask, c.id) }
+    }
+
+    /// The person agreed to stop it.
+    func confirmStopCommand(_ c: QueueOverview.Command) {
+        question = nil
+        ask(.cancel, c.id)
+    }
+
+    /// Writing is off the main thread too: while the machine swaps, one small file may take seconds.
+    private func ask(_ what: QueueControl.Ask, _ id: Int32) {
+        if toast?.failed == true { toast = nil }
+        board.asked[id] = (what, Date())
         let control = control
         Task { @MainActor in
-            await Task.detached { if on { control.turnOn() } else { control.turnOff(minutes: 60) } }.value
+            guard await !Task.detached(operation: { control.ask(what, id) }).value else { return }
+            board.asked[id] = nil
+            toast = Toast(text: t("Không gửi được yêu cầu tới lệnh này. Thử lại.", "Could not send the request to this command. Try again."), failed: true)
+        }
+    }
+
+    /// The switch in the settings: with commands waiting or paused, it says first what will happen to them.
+    func askCoordinating(_ on: Bool) {
+        if !on, queue.offWarning(lang) != nil { question = .turnOff } else { setCoordinating(on) }
+    }
+
+    func setCoordinating(_ on: Bool) {
+        question = nil
+        if toast?.failed == true { toast = nil }
+        offUntil = on ? nil : Date().addingTimeInterval(3600)  // shown at once; the next look says how it really is
+        board.queue.offUntil = offUntil
+        let control = control
+        Task { @MainActor in
+            let done = await Task.detached { on ? control.turnOn() : control.turnOff(minutes: 60) }.value
+            if !done {
+                toast = Toast(text: on ? t("Không bật lại được phần điều phối. Thử lại.", "Could not switch the coordination on again. Try again.")
+                    : t("Không tạm ngưng được. hog vẫn đang điều phối.", "Could not switch it off. hog is still coordinating."), failed: true)
+            }
             lookAtQueue()
         }
     }
@@ -328,11 +403,11 @@ final class HogModel: ObservableObject {
             await MainActor.run {
                 self.stopRunning = false
                 switch outcome {
-                case .done(let m): self.stopPlan = nil; self.toast = m; self.page = .main; self.refresh()
+                case .done(let m): self.stopPlan = nil; self.toast = Toast(text: m); self.page = .main; self.refresh()
                 case .needsNewPlan(let k): self.stopPlan = k  // G4: a new plan, a new "yes"
                 case .manual: self.stopPlan = nil
-                case .blocked(let g): self.toast = "\(g.gate): \(g.reason)"; self.stopPlan = nil; self.page = .main
-                case .failed(let m): self.toast = m; self.stopPlan = nil; self.page = .main
+                case .blocked(let g): self.toast = Toast(text: "\(g.gate): \(g.reason)", failed: true); self.stopPlan = nil; self.page = .main
+                case .failed(let m): self.toast = Toast(text: m, failed: true); self.stopPlan = nil; self.page = .main
                 }
             }
         }
@@ -370,7 +445,7 @@ final class HogModel: ObservableObject {
                 self.stopRunning = false
                 self.batch = nil
                 let head = done.isEmpty ? "" : (lang == .vi ? "Đã dọn: " : "Cleaned up: ") + done.joined(separator: ", ")
-                self.toast = ([head] + other).filter { !$0.isEmpty }.joined(separator: " · ")
+                self.toast = Toast(text: ([head] + other).filter { !$0.isEmpty }.joined(separator: " · "), failed: !other.isEmpty)
                 self.page = .main
                 self.refresh()
             }
@@ -411,12 +486,21 @@ final class HogModel: ObservableObject {
 
     // MARK: Settings
 
-    var launchAtLogin: Bool {
-        get { SMAppService.mainApp.status == .enabled }
-        set {
-            do { if newValue { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() } }
-            catch { toast = t("Không đổi được \"mở cùng máy\": \(error.localizedDescription)", "Could not change \"open at login\": \(error.localizedDescription)") }
-            objectWillChange.send()
+    /// macOS keeps it, and asking takes a while: read when the settings open, not whenever they are drawn.
+    @Published private(set) var launchAtLogin = false
+
+    private func readLaunchAtLogin() {
+        guard live else { return }
+        Task { @MainActor in
+            let on = await Task.detached { SMAppService.mainApp.status == .enabled }.value
+            if launchAtLogin != on { launchAtLogin = on }
         }
+    }
+
+    func setLaunchAtLogin(_ on: Bool) {
+        launchAtLogin = on
+        do { if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() } }
+        catch { toast = Toast(text: t("Không đổi được \"mở cùng máy\": \(error.localizedDescription)", "Could not change \"open at login\": \(error.localizedDescription)"), failed: true) }
+        readLaunchAtLogin()
     }
 }

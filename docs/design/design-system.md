@@ -67,7 +67,7 @@ thêm tiến trình mới, phía trên đầu của mèo sẽ có badge theo s�
 | --- | --- |
 | Chạy chậm → nhanh (0,55 → 2,75 sải mỗi giây) | tải máy: thứ căng hơn giữa CPU cả máy và RAM (`MachineLoad`, làm mượt 3 s) |
 | Đỏ | hog không nhận thêm lệnh nặng nào, hoặc macOS báo rất căng / rất nóng; giữ 3 s mới đổi để không nhấp nháy |
-| Cam | macOS báo căng bộ nhớ hoặc nóng |
+| Cam | macOS báo nóng. macOS báo căng bộ nhớ thì hog thôi nhận lệnh nên mèo đã đỏ; cam vì bộ nhớ chỉ còn lúc tạm ngưng điều phối |
 | Số trên đầu | số lệnh đang chờ; 0 thì ẩn, quá 9 là "9+". Có số thì mèo thu nhỏ một chút để đầu không bị che |
 
 - Vẽ bằng mã theo nhịp phi, không dùng hình của ai; đơn sắc theo thanh menu sáng / tối. 8 dáng mỗi sải lúc chậm, bớt dần còn 4 lúc nhanh, để hình đổi tối đa khoảng 11 lần mỗi giây.
@@ -91,18 +91,30 @@ không làm cả trang nhảy dưới con trỏ. Mỗi dòng: trạng thái · l
 
 | Trạng thái | Biểu tượng | Nút |
 | --- | --- | --- |
-| Tạm dừng (đứng đầu) | `pause.circle.fill` cam | Dừng hẳn · **Chạy tiếp** |
-| Đang chạy | `play.circle.fill` xanh | **Dừng** (đỏ: dừng thật ngay) |
-| Đang chờ | số thứ tự | Huỷ · **Chạy trước** (không có ở dòng đầu hàng) |
+| Tạm dừng (đứng đầu) | `pause.circle.fill` cam | trái: Dừng hẳn… · phải: **Chạy tiếp** |
+| Đang chạy | `play.circle.fill` xanh | trái: Dừng… |
+| Đang chờ | số thứ tự | trái: Huỷ · phải: **Chạy trước** (không có ở dòng đầu hàng) |
+
+- Danh sách tự đổi mỗi giây, kể cả đúng lúc người dùng bấm, nên chỗ của nút là luật chứ không phải bố cục (`QueueButton`, `QueueLocks` ở HogCore): nút phá huỷ luôn ở bên trái, bên phải chỉ có
+  Chạy tiếp / Chạy trước; trạng thái hoặc thứ tự của dòng vừa đổi thì mọi nút của dòng khoá 1 giây.
+- Dừng làm mất việc dở nên hỏi lại một bước bằng hộp chung của app (`QueueStopSheet` trong `Sheet`, nút đỏ chỉ có ở đó). Huỷ lệnh đang chờ thì không hỏi: chưa chạy gì.
+- Tạm ngưng điều phối lúc còn lệnh chờ hoặc tạm dừng cũng hỏi lại (`QueueOffSheet`), nói rõ mấy lệnh sẽ chạy ngay; không còn lệnh nào thì tắt luôn.
+- Tên lệnh là lời Claude mô tả thì ghi "Lời mô tả của Claude: …" bằng chữ thường; chữ máy (`monospaced`) chỉ dành cho lệnh thật.
+- Phần nền tắt: nói cách bật lại (khởi động lại máy, vẫn tắt thì chạy lại bộ cài). Lệnh do phần nền canh khi đó không có nút dừng vì không ai nghe; đang tạm dừng thì vẫn cho chạy tiếp được.
 
 - Đầu khối (`QueueState`): "Còn chỗ cho 4,6 GB nữa" (xám), hoặc vì sao hết chỗ (đỏ): "Chưa đủ RAM cho lệnh nặng mới", "CPU đang kín…", "Ổ đĩa sắp đầy…", "Hết chỗ…". Không viết "máy đầy": hàng
   chừa sẵn RAM cho máy, nên máy vẫn ổn mà hog đã thôi nhận. Đang tạm ngưng (cam): còn bao nhiêu phút + nút "Bật lại".
 - Đọc và ghi hàng chờ đều ngoài luồng chính, không liệt kê tiến trình (macOS có lúc treo việc đó cả phút khi máy nghẽn). Lần quét đầu chưa xong thì mục này vẫn hiện, vẫn dừng được lệnh.
-- Bấm nút xong, chỗ của nút hiện "Đang dừng…" cùng chiều cao, không nhảy bố cục. Hơn 5 lệnh thì "Xem cả N lệnh" mở trang riêng.
-- Thông báo của macOS khi hog tự tạm dừng, dừng hẳn, hoặc chặn một lệnh; tối đa mỗi 10 s một thông báo, gộp những gì xảy ra từ lần trước; bấm vào thì mở menu.
+- Bấm nút xong, chỗ của nút hiện "Đang dừng…" / "Đang huỷ…" cùng chiều cao, không nhảy bố cục. Không gửi được, hoặc 15 s sau lệnh vẫn chưa làm theo: báo ở `ToastBar`. Hơn 5 lệnh thì "Xem cả N lệnh" mở trang riêng.
+- Thông báo của macOS khi hog tự tạm dừng, dừng hẳn, hoặc chặn một lệnh (người bấm dừng thì không báo lại); bấm vào thì mở menu. Tiêu đề là loại việc + dự án ("Chạy test · web-app"), nội dung là một
+  câu cho người đọc, theo mã lý do `why` của nhật ký, không bao giờ in `note` (lời dặn Claude). Luật ở `QueueDigest`: tối đa mỗi 10 s một thông báo, gộp những gì xảy ra từ lần trước; một lệnh báo tạm
+  dừng, hay cùng một lệnh bị chặn, chỉ báo một lần trong 10 phút; mã định danh cố định theo lệnh + loại nên tin mới thay tin cũ. Chưa được macOS cho phép thì tin nằm chờ, không mất.
 
 ## Luật dùng
 
+- Menu không cao hơn màn hình: `CappedColumn` cho trang (`Scrolls`) cuộn khi không đủ chỗ, `ToastBar` ở trên và chân trang ghim lại.
+- `ToastBar`: kết quả của lần bấm gần nhất, ở đầu mọi trang; ✓ khi được, ⚠ khi không được.
+- Thứ đổi mỗi giây nằm trong `QueueBoard`, chỉ phần hiện lệnh theo dõi nó; trang khác không vẽ lại mỗi giây. "Mở cùng máy" hỏi macOS lúc mở Cài đặt.
 - Menu đóng: **con mèo chạy** (mục trên); hog chỉ đọc hàng chờ, RAM, CPU, nhiệt mỗi 2 s. Mở menu: hiện lần quét gần nhất ngay, quét lại nền (vòng quay
   nhỏ ở chân); hàng chờ đọc mỗi giây.
 - Trạng thái: nặng = áp lực đỏ hoặc nhiệt rất nóng; hơi nặng = áp lực vàng; nóng = nhiệt nóng; "ổn, CPU bận" = CPU cả máy ≥ 80 %.

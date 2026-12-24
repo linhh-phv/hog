@@ -11,7 +11,7 @@ public actor QueueWatch {
         public var pressure: Pressure?
         /// What hog did on its own since the last look.
         public var news: [QueueNews.Item] = []
-        /// The always-on part was installed and does not answer.
+        /// The always-on part does not answer, though it is installed or a command is left in its care.
         public var keeperDown = false
 
         public init(queue: QueueOverview, load: Double?, pressure: Pressure?, news: [QueueNews.Item] = [], keeperDown: Bool = false) {
@@ -52,7 +52,7 @@ public actor QueueWatch {
         let queue = QueueOverview.make(tickets: tickets, machine: machine, policy: policy, at: now, offUntil: QueueControl(store: store).offUntil(now: now), lang: lang)
         let load = MachineLoad.level(cpuBusyPct: machine.cpuIdlePct.map { 100 - $0 }, freePct: machine.freePct, brakePct: policy.mode(at: now).limits.brakePct)
         return Look(queue: queue, load: load, pressure: SystemReader.pressure(machine.pressure.map(Int32.init(clamping:))), news: news(),
-                    keeperDown: KeeperPulse.isInstalled() && KeeperPulse.living(now: now.timeIntervalSince1970 * 1000) == nil)
+                    keeperDown: (KeeperPulse.isInstalled() || tickets.contains(where: \.isStray)) && KeeperPulse.living(now: now.timeIntervalSince1970 * 1000) == nil)
     }
 
     /// The log is read only when it changed; it is small (at most 256 KB) and rewritten when it grows past that.
