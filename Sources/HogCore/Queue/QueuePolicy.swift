@@ -1,0 +1,98 @@
+import Foundation
+
+/// Limits for heavy commands, in percent of the machine's RAM (run-queue design, section 3).
+public struct QueueLimits: Codable, Sendable, Equatable {
+    /// The most that running commands may reserve together.
+    public var budgetPct: Double
+    /// What must still be free after one more command is let in.
+    public var keepFreePct: Double
+    /// Below this while commands run, one of them gives way.
+    public var brakePct: Double
+
+    public init(budgetPct: Double, keepFreePct: Double, brakePct: Double) {
+        self.budgetPct = budgetPct; self.keepFreePct = keepFreePct; self.brakePct = brakePct
+    }
+}
+
+/// When heavy commands may run together. Read from `~/.config/hog/config.json` › `queue`; every missing key keeps its default,
+/// and a file that cannot be read never stops hog: it uses the defaults and says so.
+public struct QueuePolicy: Codable, Sendable, Equatable {
+    /// Hours a person sits at the machine: more is kept free then.
+    public struct BusyHours: Codable, Sendable, Equatable {
+        /// 0 = Sunday … 6 = Saturday.
+        public var days: [Int]
+        /// `["08:00", "11:15"]` pairs; the end is not included.
+        public var ranges: [[String]]
+        public init(days: [Int] = [], ranges: [[String]] = []) { self.days = days; self.ranges = ranges }
+    }
+
+    public var busyHours = BusyHours()
+    public var busy = QueueLimits(budgetPct: 25, keepFreePct: 30, brakePct: 20)
+    public var idle = QueueLimits(budgetPct: 60, keepFreePct: 20, brakePct: 15)
+    /// Reserved for a command that does not say how much it needs.
+    public var defaultRamGb = 3.0
+    /// With less idle CPU than this, a second command waits.
+    public var cpuIdlePct = 25.0
+    /// Memory overflows to the disk: with less free disk than this nothing heavy starts.
+    public var minDiskGb = 8.0
+    /// A command that uses no CPU for this long is treated as hung.
+    public var stuckMinutes = 10.0
+
+    /// The brake never sits lower than this, whatever a file says: a 16 GB machine has panicked while `freePct` read 12.
+    public static let lowestBrakePct = 15.0
+
+    public init() {}
+
+    enum CodingKeys: String, CodingKey { case busyHours, busy, idle, defaultRamGb, cpuIdlePct, minDiskGb, stuckMinutes }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = QueuePolicy()
+        busyHours = try c.decodeIfPresent(BusyHours.self, forKey: .busyHours) ?? d.busyHours
+        busy = try c.decodeIfPresent(QueueLimits.self, forKey: .busy) ?? d.busy
+        idle = try c.decodeIfPresent(QueueLimits.self, forKey: .idle) ?? d.idle
+        defaultRamGb = try c.decodeIfPresent(Double.self, forKey: .defaultRamGb) ?? d.defaultRamGb
+        cpuIdlePct = try c.decodeIfPresent(Double.self, forKey: .cpuIdlePct) ?? d.cpuIdlePct
+        minDiskGb = try c.decodeIfPresent(Double.self, forKey: .minDiskGb) ?? d.minDiskGb
+        stuckMinutes = try c.decodeIfPresent(Double.self, forKey: .stuckMinutes) ?? d.stuckMinutes
+    }
+
+    public enum Mode: String, Codable, Sendable { case busy, idle }
+
+    /// The mode and its limits at a moment, with the brake raised to `lowestBrakePct` when a file asks for less.
+    public func mode(at date: Date, calendar: Calendar = .current) -> (mode: Mode, limits: QueueLimits) {
+        let c = calendar.dateComponents([.weekday, .hour, .minute], from: date)
+        let hhmm = String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0)
+        let isBusy = busyHours.days.contains((c.weekday ?? 1) - 1)
+            && busyHours.ranges.contains { $0.count == 2 && hhmm >= $0[0] && hhmm < $0[1] }
+        var limits = isBusy ? busy : idle
+        limits.brakePct = max(limits.brakePct, Self.lowestBrakePct)
+        return (isBusy ? .busy : .idle, limits)
+    }
+
+    /// `HOG_QUEUE_POLICY` (a file, or the JSON itself), else `~/.config/hog/config.json` › `queue`, else the defaults.
+    public static func load(environment: [String: String] = ProcessInfo.processInfo.environment,
+                            home: String = NSHomeDirectory()) -> (policy: QueuePolicy, warning: String?) {
+        let given = environment["HOG_QUEUE_POLICY"].flatMap { $0.isEmpty ? nil : $0 }
+        let path = given ?? home + "/.config/hog/config.json"
+        let data: Data
+        if let given, given.hasPrefix("{") {
+            data = Data(given.utf8)
+        } else if let d = FileManager.default.contents(atPath: path) {
+            data = d
+        } else {
+            return (QueuePolicy(), given == nil ? nil : "cannot read \(Privacy.scrubPath(path, home: home))")
+        }
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return (QueuePolicy(), "\(given?.hasPrefix("{") == true ? "HOG_QUEUE_POLICY" : Privacy.scrubPath(path, home: home)) is not a JSON object")
+        }
+        // The config file holds other settings too: without a `queue` key there is nothing to read in it.
+        guard let section = object["queue"] ?? (given == nil ? nil : object) else { return (QueuePolicy(), nil) }
+        do {
+            let policy = try JSONDecoder().decode(QueuePolicy.self, from: JSONSerialization.data(withJSONObject: section))
+            return (policy, nil)
+        } catch {
+            return (QueuePolicy(), "queue settings ignored: \(error)")
+        }
+    }
+}

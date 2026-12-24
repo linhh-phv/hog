@@ -1,0 +1,180 @@
+import Foundation
+
+/// One heavy command in the queue. The JSON shape is shared with other tools that queue on the same machine (run-queue design,
+/// section 4): times are milliseconds since 1970, sizes are GB, and a reader ignores fields it does not know.
+public struct Ticket: Codable, Sendable, Equatable, Identifiable {
+    public enum State: String, Codable, Sendable { case waiting, running }
+
+    /// PID of the `hog run` that owns this ticket: when it is gone, so is the ticket.
+    public var id: Int32
+    public var state: State
+    /// 0 urgent · 1 normal · 2 lets others go first.
+    public var rank: Int
+    public var at: Double
+    public var ram: Double
+    public var alone: Bool
+    public var name: String
+    public var place: String
+    public var beat: Double
+    public var since: Double?
+    public var used: Double?
+    public var peak: Double?
+    public var why: String?
+    /// Paused because the machine ran short. The state stays `running`, so a reader that does not know the field still counts it.
+    public var frozen: Bool?
+    /// Which tool wrote the ticket.
+    public var by: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id, state, rank, at, ram, alone, name, place = "where", beat, since, used, peak, why, frozen, by
+    }
+
+    public init(id: Int32, state: State = .waiting, rank: Int = 1, at: Double, ram: Double, alone: Bool = false, name: String,
+                place: String = "", beat: Double = 0, since: Double? = nil, used: Double? = nil, peak: Double? = nil,
+                why: String? = nil, frozen: Bool? = nil, by: String? = nil) {
+        self.id = id; self.state = state; self.rank = rank; self.at = at; self.ram = ram; self.alone = alone; self.name = name
+        self.place = place; self.beat = beat; self.since = since; self.used = used; self.peak = peak; self.why = why
+        self.frozen = frozen; self.by = by
+    }
+
+    public var isFrozen: Bool { frozen == true }
+}
+
+/// What the machine looks like right now. `nil` = could not be measured, never "fine".
+public struct MachineState: Sendable, Equatable {
+    public var totalGb: Double
+    /// Share of RAM that is neither wired nor held by the compressor (`kern.memorystatus_level`).
+    public var freePct: Double?
+    /// 1 normal · 2 warning · 4 critical.
+    public var pressure: Int?
+    public var cpuIdlePct: Double?
+    public var diskFreeGb: Double?
+
+    public init(totalGb: Double, freePct: Double?, pressure: Int? = nil, cpuIdlePct: Double? = nil, diskFreeGb: Double? = nil) {
+        self.totalGb = totalGb; self.freePct = freePct; self.pressure = pressure; self.cpuIdlePct = cpuIdlePct; self.diskFreeGb = diskFreeGb
+    }
+}
+
+/// Why a command is not let in yet.
+public enum WaitReason: Sendable, Equatable {
+    case behind(Int)
+    case soloRunning(String)
+    case wantsSolo(Int)
+    case pausedFirst(String)
+    case budget(held: Double, asked: Double, budget: Double, busy: Bool)
+    case disk(free: Double, needed: Double)
+    case pressure
+    case room(asked: Double, room: Double, free: Double, kept: Double)
+    case cpu(idle: Double)
+    case unmeasured
+
+    /// The kind of reason: a waiting command speaks again only when this changes.
+    public var kind: String {
+        switch self {
+        case .behind(let n): "behind\(n)"
+        case .soloRunning, .wantsSolo: "solo"
+        case .pausedFirst: "paused"
+        case .budget: "budget"
+        case .disk: "disk"
+        case .pressure: "pressure"
+        case .room: "room"
+        case .cpu: "cpu"
+        case .unmeasured: "unmeasured"
+        }
+    }
+
+    public func text(_ lang: Lang) -> String {
+        let vi = lang == .vi
+        func gb(_ v: Double) -> String { QueueText.gb(v, lang) }
+        switch self {
+        case .behind(let n): return vi ? "đứng sau \(n) việc" : "behind \(n) other command\(n == 1 ? "" : "s")"
+        case .soloRunning(let name): return vi ? "chờ \"\(name)\" — việc đó xin chạy một mình" : "waiting for \"\(name)\", which asked to run alone"
+        case .wantsSolo(let n): return vi ? "xin chạy một mình nên chờ \(n) việc đang chạy xong" : "asked to run alone: \(n) still running"
+        case .pausedFirst(let name): return vi ? "\"\(name)\" đang tạm dừng vì máy thiếu RAM, việc đó chạy tiếp trước" : "\"\(name)\" is paused for lack of memory and goes first"
+        case .budget(let held, let asked, let budget, let busy):
+            return vi ? "việc đang chạy đã giữ \(gb(held)), thêm \(gb(asked)) là quá \(gb(budget)) dành cho việc nặng \(busy ? "lúc có người ngồi máy" : "lúc máy rảnh")"
+                : "running commands hold \(gb(held)); \(gb(asked)) more passes the \(gb(budget)) for heavy work \(busy ? "while someone is at the machine" : "while the machine is free")"
+        case .disk(let free, let needed):
+            return vi ? "ổ chỉ còn \(gb(free)) trống (cần ≥ \(gb(needed)): RAM đầy thì tràn ra ổ)" : "only \(gb(free)) of disk free (needs \(gb(needed)): memory overflows to the disk)"
+        case .pressure: return vi ? "macOS đang báo căng bộ nhớ" : "macOS reports memory pressure"
+        case .room(let asked, let room, let free, let kept):
+            return vi ? "cần \(gb(asked)), máy chỉ còn cho thêm được \(gb(room)) (trống \(gb(free)), chừa \(gb(kept)) cho máy)"
+                : "needs \(gb(asked)); the machine can give \(gb(room)) more (\(gb(free)) free, \(gb(kept)) kept back)"
+        case .cpu(let idle): return vi ? "CPU chỉ còn rảnh \(QueueText.whole(idle)) % — chờ việc đang chạy nhả bớt" : "only \(QueueText.whole(idle)) % of the CPU is idle"
+        case .unmeasured: return vi ? "không đo được RAM trống nên chỉ chạy từng việc một" : "free memory could not be measured, so commands run one at a time"
+        }
+    }
+}
+
+/// The queue's decisions. Pure: numbers in, a decision out — the same rules for every `hog run` on the machine, so each can decide
+/// for itself and all agree.
+public enum Admission {
+    static func before(_ a: Ticket, _ b: Ticket) -> Bool { (a.rank, a.at, Double(a.id)) < (b.rank, b.at, Double(b.id)) }
+
+    /// Waiting commands in the order they get in: urgent first, then first come, first served.
+    public static func waiting(_ tickets: [Ticket]) -> [Ticket] { tickets.filter { $0.state == .waiting }.sorted(by: before) }
+
+    /// Running commands (paused ones too), oldest first.
+    public static func running(_ tickets: [Ticket]) -> [Ticket] {
+        tickets.filter { $0.state == .running }.sorted { ($0.since ?? 0) < ($1.since ?? 0) }
+    }
+
+    /// Memory that could still be given out: free now, minus what is kept back, minus what running commands reserved but have not
+    /// used yet. Programs outside the queue count by themselves — they lower what is free.
+    public static func roomGb(_ tickets: [Ticket], totalGb: Double, freePct: Double, limits: QueueLimits) -> Double {
+        let pending = running(tickets).reduce(0) { $0 + max(0, $1.ram - ($1.used ?? 0)) }
+        return (freePct - limits.keepFreePct) / 100 * totalGb - pending
+    }
+
+    /// `nil` = go now.
+    public static func decide(_ me: Ticket, among tickets: [Ticket], machine: MachineState, policy: QueuePolicy,
+                              mode: QueuePolicy.Mode, limits: QueueLimits) -> WaitReason? {
+        let others = tickets.filter { $0.id != me.id }
+        let ahead = waiting(others).filter { before($0, me) }.count
+        if ahead > 0 { return .behind(ahead) }
+
+        let running = running(others)
+        if let solo = running.first(where: \.alone) { return .soloRunning(solo.name) }
+        if me.alone, !running.isEmpty { return .wantsSolo(running.count) }
+        if let paused = running.first(where: \.isFrozen) { return .pausedFirst(paused.name) }
+
+        let held = running.reduce(0) { $0 + $1.ram }
+        let budget = limits.budgetPct / 100 * machine.totalGb
+        if !running.isEmpty, held + me.ram > budget { return .budget(held: held, asked: me.ram, budget: budget, busy: mode == .busy) }
+        if let disk = machine.diskFreeGb, disk < policy.minDiskGb { return .disk(free: disk, needed: policy.minDiskGb) }
+        if let p = machine.pressure, p > 1 { return .pressure }
+        guard let free = machine.freePct else { return running.isEmpty ? nil : .unmeasured }
+        let room = roomGb(others, totalGb: machine.totalGb, freePct: free, limits: limits)
+        if room < me.ram {
+            return .room(asked: me.ram, room: max(0, room), free: free / 100 * machine.totalGb, kept: limits.keepFreePct / 100 * machine.totalGb)
+        }
+        if !running.isEmpty, let idle = machine.cpuIdlePct, idle < policy.cpuIdlePct { return .cpu(idle: idle) }
+        return nil
+    }
+
+    /// Who gives way when the machine runs short: the lowest rank, then whoever came in last. Every guard computes the same one.
+    public static func yielder(_ tickets: [Ticket]) -> Ticket? {
+        running(tickets).max { a, b in (a.rank, a.since ?? 0, Double(a.id)) < (b.rank, b.since ?? 0, Double(b.id)) }
+    }
+}
+
+/// Numbers in the queue's messages.
+public enum QueueText {
+    /// A rounded number for a message. Never traps: a measurement may be NaN or infinite.
+    public static func whole(_ v: Double) -> Int { v.isFinite ? Int(min(max(v, -1e9), 1e9).rounded()) : 0 }
+
+    public static func gb(_ v: Double, _ lang: Lang) -> String {
+        let s = String(format: "%.1f", v)
+        return (lang == .vi ? s.replacingOccurrences(of: ".", with: ",") : s) + " GB"
+    }
+
+    /// `42s` · `3p05s` / `3m05s` · `2g10p` / `2h10m`.
+    public static func span(ms: Double, _ lang: Lang) -> String {
+        guard ms.isFinite, ms > 0 else { return "0s" }
+        let s = Int(min(ms / 1000, 1e9).rounded())
+        let (h, m) = lang == .vi ? ("g", "p") : ("h", "m")
+        if s < 60 { return "\(s)s" }
+        if s < 3600 { return "\(s / 60)\(m)" + String(format: "%02ds", s % 60) }
+        return "\(s / 3600)\(h)" + String(format: "%02d", s % 3600 / 60) + m
+    }
+}
