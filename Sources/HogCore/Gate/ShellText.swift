@@ -1,72 +1,40 @@
 import Foundation
 
-/// Just enough shell to recognise what a line is going to run. Not a shell: nothing here is ever executed.
+/// Small helpers around words of a shell line; `ShellReader` takes the line itself apart.
 enum ShellText {
-    /// Replaces the body of every here-document with a mark: text in it is data, not commands.
-    static func stripHeredocs(_ s: String) -> String { heredoc.replace(s) { _ in "<<HEREDOC" } }
+    /// Every word of a line, for people to read: without the texts of here-documents, comments and operators.
+    static func words(_ line: String) -> [String] { words(ShellReader.read(line)) }
 
-    /// Takes the bodies out but keeps them: a body may be the script that runs next. The mark is `<<HEREDOC<n>`.
-    static func liftHeredocs(_ s: String) -> (text: String, bodies: [String]) {
-        var bodies: [String] = []
-        let text = heredoc.replace(s) { g in
-            bodies.append(g[4] ?? "")
-            return "<<HEREDOC\(bodies.count - 1)\(g[3] ?? "")"
+    private static func words(_ nodes: [ShellNode]) -> [String] {
+        nodes.flatMap { node -> [String] in
+            switch node {
+            case .command(let c): c.words.map { spelled($0.parts) }
+            case .group(let g): words(g.body)
+            }
         }
-        return (text, bodies)
     }
 
-    private static let heredoc = Rx(#"<<-?\s*(['"]?)([A-Za-z0-9_]+)\1([^\n]*)\n([\s\S]*?)\n[ \t]*\2[ \t]*(?=\n|$)"#)
-
-    /// Splits at `&&`, `||`, `;`, `|` and line ends that are not inside quotes. `\` at the end of a line continues it.
-    static func segments(_ s: String) -> [String] {
-        let c = Array(s.unicodeScalars)
-        var out: [String] = [], cur = String.UnicodeScalarView(), quote: Unicode.Scalar?, i = 0
-        func next(_ i: Int) -> Unicode.Scalar? { i + 1 < c.count ? c[i + 1] : nil }
-        while i < c.count {
-            let ch = c[i]
-            if let q = quote {
-                cur.append(ch)
-                if ch == "\\", q == "\"", let n = next(i) { cur.append(n); i += 1 } else if ch == q { quote = nil }
-            } else if ch == "\\", let n = next(i) {
-                cur.append(ch); cur.append(n); i += 1
-            } else if ch == ";" || ch == "\n" || ch == "|" || (ch == "&" && next(i) == "&") {
-                out.append(String(cur)); cur = .init()
-                if (ch == "&" || ch == "|") && next(i) == ch { i += 1 }
-            } else {
-                if ch == "\"" || ch == "'" { quote = ch }
-                cur.append(ch)
+    private static func spelled(_ parts: [ShellWord.Part]) -> String {
+        parts.map { part in
+            switch part {
+            case .text(let s, _): s
+            case .variable(let v): v.raw
+            case .run(let nodes, _): "$(" + words(nodes).joined(separator: " ") + ")"
+            case .file(let nodes): "<(" + words(nodes).joined(separator: " ") + ")"
+            case .array(let items): "(" + items.map { spelled($0.parts) }.joined(separator: " ") + ")"
             }
-            i += 1
-        }
-        out.append(String(cur))
-        return out.filter { $0.contains { !$0.isWhitespace } }
+        }.joined()
     }
 
-    /// Words, with quotes and backslashes taken off.
-    static func words(_ s: String) -> [String] {
-        let c = Array(s.unicodeScalars)
-        var out: [String] = [], cur = String.UnicodeScalarView(), started = false, quote: Unicode.Scalar?, i = 0
-        while i < c.count {
-            let ch = c[i]
-            if let q = quote {
-                if ch == q { quote = nil } else if ch == "\\", q == "\"", i + 1 < c.count { i += 1; cur.append(c[i]) } else { cur.append(ch) }
-            } else if ch == "\"" || ch == "'" {
-                quote = ch
-                started = true
-            } else if ch == "\\", i + 1 < c.count {
-                i += 1
-                if c[i] != "\n" { cur.append(c[i]); started = true }
-            } else if ch.properties.isWhitespace {
-                if started { out.append(String(cur)) }
-                (cur, started) = (.init(), false)
-            } else {
-                cur.append(ch)
-                started = true
-            }
-            i += 1
-        }
-        if started { out.append(String(cur)) }
-        return out
+    static func isName(_ s: some StringProtocol) -> Bool {
+        guard let first = s.utf8.first, !(0x30...0x39).contains(first) else { return false }
+        return s.utf8.allSatisfy(ShellReader.isNameByte)
+    }
+
+    /// `NAME=value`, once the shell has worked it out.
+    static func assignment(_ word: String) -> (name: String, value: String)? {
+        guard let at = word.firstIndex(of: "="), isName(word[..<at]) else { return nil }
+        return (String(word[..<at]), String(word[word.index(after: at)...]))
     }
 
     /// One word as it has to be typed.
@@ -76,13 +44,16 @@ enum ShellText {
     }
 
     /// `/a/b/x` → `x`.
-    static func base(_ path: String) -> String { path.split(separator: "/").last.map(String.init) ?? path }
+    static func base(_ path: String) -> String {
+        let slash = UInt8(ascii: "/")
+        return path.utf8.contains(slash) ? path.utf8.split(separator: slash).last.map { String(Substring($0)) } ?? path : path
+    }
 
     /// Where `path` leads from `cwd`, `.` and `..` taken out. Nothing on disk is asked.
     static func resolve(_ cwd: String, _ path: String, home: String) -> String {
         let p = path == "~" || path.hasPrefix("~/") ? home + path.dropFirst() : path
         var parts: [Substring] = []
-        for part in (p.hasPrefix("/") ? p : cwd + "/" + p).split(separator: "/") where part != "." {
+        for part in (p.hasPrefix("/") ? p : cwd + "/" + p).utf8.split(separator: UInt8(ascii: "/")).map(Substring.init) where part != "." {
             if part == ".." { _ = parts.popLast() } else { parts.append(part) }
         }
         return "/" + parts.joined(separator: "/")

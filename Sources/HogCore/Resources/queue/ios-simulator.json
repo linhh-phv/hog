@@ -10,7 +10,7 @@
     { "name": "simctl", "first": ["boot"] },
     {
       "name": "open",
-      "args_match": "\\bSimulator\\b"
+      "args_match": "(^| )-[A-Za-z]*a (\\S*/)?Simulator(\\.app)?/?( |$)|(^|/)Simulator\\.app/?( |$)|(^| )-[A-Za-z]*b com\\.apple\\.iphonesimulator( |$)"
     }
   ]
 }

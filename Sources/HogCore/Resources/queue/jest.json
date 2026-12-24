@@ -2,8 +2,24 @@
   "id": "jest",
   "ram_gb": 3,
   "programs": [
-    { "name": "jest" },
-    { "name": "vitest" }
+    {
+      "name": "jest",
+      "names_files": true,
+      "value_flags": ["-c", "--config", "-w", "--maxWorkers", "--workerIdleMemoryLimit", "--testTimeout", "-t", "--testNamePattern", "--reporters", "--outputFile", "--rootDir", "--roots", "--projects", "--selectProjects",
+        "--shard", "--coverageProvider", "--coverageReporters", "--coverageDirectory", "--collectCoverageFrom", "--env", "--setupFilesAfterEach", "--globalSetup", "--cacheDirectory", "--changedSince"]
+    },
+    {
+      "name": "vitest",
+      "names_files": true,
+      "groups": ["run", "watch", "bench", "related"],
+      "value_flags": ["-c", "--config", "-r", "--root", "-t", "--testNamePattern", "--reporter", "--outputFile", "--pool", "--maxWorkers", "--project", "--shard", "--environment", "--dir"]
+    },
+    {
+      "name": "node",
+      "with": ["--test"],
+      "whole_tree": true,
+      "value_flags": ["-r", "--require", "--import", "--loader", "--test-name-pattern", "--test-reporter", "--test-reporter-destination", "--test-concurrency", "--test-timeout"]
+    }
   ],
   "script_words": ["test", "tests", "coverage"]
 }

@@ -41,7 +41,7 @@ import Testing
         let e = try box.entry(typed, input: ["command": typed, "description": "Run the cart's tests", "timeout": 300_000])
         let parts = e.command.split(separator: "\n", maxSplits: 1).map(String.init)
         #expect(parts.count == 2 && parts[1] == typed, "word for word: \(e.command)")
-        #expect(parts[0] == #"'/opt/hog tools/hog' enter --for $$ --soft --ram 3 --wait 240 --kind jest --where web-app --name 'Run the cart'\''s tests'; case $? in 75|130|137|143) exit;; esac"#, "\(parts[0])")
+        #expect(parts[0] == #"'/opt/hog tools/hog' enter --for $$ --soft --ram 3 --wait 240 --kind jest:part --where web-app --name 'Run the cart'\''s tests'; case $? in 75|130|137|143) exit;; esac"#, "\(parts[0])")
         #expect(!e.background && e.context == nil && e.timeoutMs == nil)
         #expect(box.gate().answer(GateCall(command: e.command, cwd: "/")) == .silent, "asked once is enough")
         #expect(!HeavyScanTests().hits("yarn jest && hog enter --for $$ --ram 2").isEmpty, "what comes before it has no turn")
@@ -153,13 +153,64 @@ import Testing
         func ran(_ kind: String, _ place: String, _ peak: Double, code: Int32? = nil, seconds: Double = 60) {
             box.log.append(.init(event: "end", ticket: Ticket(id: 1, at: 0, ram: 3, name: "x", place: place), peak: peak, seconds: seconds, code: code, kind: kind))
         }
-        for p in [6.0, 1.0, 1.5, 1.2, 1.1, 1.4] { ran("jest", "web-app", p) }  // the first is too long ago to count
-        ran("jest", "other", 5); ran("eslint", "web-app", 5); ran("jest", "web-app", 0.1, seconds: 1); ran("jest", "web-app", 9, code: QueueCode.cancelled)
-        #expect(box.log.usualPeak(kind: "jest", place: "web-app") == 1.5)
+        for p in [6.0, 1.0, 1.5, 1.2, 1.1, 1.4] { ran("jest:all", "web-app", p) }  // the first is too long ago to count
+        ran("jest:all", "other", 5); ran("eslint:all", "web-app", 5); ran("jest:all", "web-app", 0.1, seconds: 1); ran("jest:all", "web-app", 9, code: QueueCode.cancelled)
+        #expect(box.log.usualPeak(kind: "jest:all", place: "web-app") == .init(gb: 1.5, ofSuchRuns: true))
         #expect(try box.entry("yarn jest").command.contains("--ram 1.8 "))
-        ran("eslint", "shop/search", 2)
-        #expect(box.log.usualPeak(kind: "eslint", place: "shop/cart") == 2 && box.log.usualPeak(kind: "eslint", place: "bank") == nil)
-        #expect(try box.entry("yarn eslint . && yarn tsc").command.contains("--ram 3.5 --wait 240 --kind eslint+typescript "), "nothing known about the pair: the bigger family")
+        ran("eslint:all", "shop/search", 2)
+        #expect(box.log.usualPeak(kind: "eslint:all", place: "shop/cart")?.gb == 2 && box.log.usualPeak(kind: "eslint:all", place: "bank") == nil)
+        #expect(try box.entry("yarn eslint . && yarn tsc").command.contains("--ram 3.5 --wait 240 --kind eslint+typescript:all "), "nothing known about the pair: the bigger family")
+    }
+
+    /// Five quick runs of one test file once made hog give the whole suite half a gigabyte.
+    @Test func aFewFilesSayNothingAboutTheWholeSuite() throws {
+        let box = try Box()
+        func ran(_ kind: String, _ peak: Double, times: Int = 5) {
+            for _ in 0..<times { box.log.append(.init(event: "end", ticket: Ticket(id: 1, at: 0, ram: 3, name: "x", place: "web-app"), peak: peak, seconds: 7, kind: kind)) }
+        }
+        func ram(_ c: String) throws -> String { try #require(try box.entry(c).command.split(separator: " ").drop { $0 != "--ram" }.dropFirst().first.map(String.init)) }
+        ran("jest:files", 0.35)
+        #expect(try ram("yarn jest src/a.test.ts") == "0.5")
+        for c in ["yarn jest", "yarn test:all --coverage", "yarn jest src/ui"] { #expect(try ram(c) == "3", "\(c)") }
+        ran("jest:files", 4, times: 1)
+        #expect(try ram("yarn jest") == "4.8", "one file took more than usual: everything takes that at least")
+        ran("jest:part", 1)
+        #expect(try ram("yarn jest src/ui") == "1.2")
+        ran("jest:all", 2)
+        #expect(try ram("yarn jest") == "2.4" && ram("yarn jest src/a.test.ts") == "4.8")
+    }
+
+    /// Written down before runs were told apart: it may have been one file.
+    @Test func oldEntriesNeverLowerTheShare() throws {
+        let box = try Box()
+        func ran(_ peak: Double) { box.log.append(.init(event: "end", ticket: Ticket(id: 1, at: 0, ram: 3, name: "x", place: "web-app"), peak: peak, seconds: 60, kind: "jest")) }
+        ran(0.35)
+        for c in ["yarn jest", "yarn jest a.test.ts"] { #expect(try box.entry(c).command.contains("--ram 3 "), "\(c)") }
+        ran(5)
+        #expect(try box.entry("yarn jest").command.contains("--ram 6 "))
+    }
+
+    /// The container is there already; only its first start may be refused.
+    @Test func workInAContainerIsNeverRefused() throws {
+        let box = try Box()
+        for c in ["docker exec app yarn build", "docker compose exec web npm run build"] {
+            let e = try box.entry(c, freePct: 32)
+            #expect(e.command.contains("--ram 2 ") && e.command.contains("--kind containers "), "\(e.command)")
+        }
+        for c in ["docker logs build", "docker compose logs up", "docker build --help", "docker inspect build", "docker image ls build", "open ~/code/Simulator/README.md", "supabase start --help", "docker ps"] {
+            #expect(box.gate(freePct: 32).answer(GateCall(command: c, cwd: "/w")) == .silent, "\(c)")
+        }
+        for c in ["docker compose -f x.yml up -d", "docker build .", "docker buildx build .", "open -a Simulator", "supabase start"] {
+            guard case .deny = box.gate(freePct: 32).answer(GateCall(command: c, cwd: "/w")) else { Issue.record("\(c) passed"); continue }
+        }
+    }
+
+    /// A message that names a command must not wait for a turn: by then it may commit something else.
+    @Test func aCommitThatNamesACommandRunsAtOnce() throws {
+        let box = try Box()
+        for c in ["git commit -m 'fix `yarn test`'", "gh pr create --title x --body 'Ran `yarn lint`.'", "rg -n '`yarn jest`' docs", "git commit -m \"$(cat <<'EOF'\nfix: `yarn test`, don't `pkill -f node`\nEOF\n)\""] {
+            #expect(box.gate(freePct: 10).answer(GateCall(command: c, cwd: "/w")) == .silent, "\(c)")
+        }
     }
 
     @Test func placesAreNamedAfterTheProject() throws {
@@ -186,7 +237,8 @@ import Testing
         let pid = shell.processIdentifier, mark = try #require(ProcessMark(living: pid))
         let until = Date().addingTimeInterval(5)
         var tree = ProcessTree(mark), found = tree.members()
-        while found.count < 2, Date() < until { usleep(20_000); found = tree.members() }
+        // Its child is another `sh` for a moment, before it becomes `sleep`.
+        while !found.contains(where: { $0.name == "sleep" }), Date() < until { usleep(20_000); found = tree.members() }
         #expect(found.contains { $0.pid == pid } && found.contains { $0.name == "sleep" }, "\(found)")
         var other = ProcessTree(ProcessMark(pid: pid, sec: mark.sec - 1, usec: mark.usec))
         #expect(other.members().isEmpty)
@@ -195,8 +247,8 @@ import Testing
 
     @Test func hogKnowsWhatItIsAskedToRun() {
         let scan = HeavyScan(tools: HeavyScanTests.tools, home: "/Users/me") { _ in nil }
-        #expect(Gate.kind(of: ["yarn", "jest", "a b"], cwd: "/", scan: scan) == "jest")
-        #expect(Gate.kind(of: ["cd x && yarn tsc && yarn eslint ."], cwd: "/", scan: scan) == "eslint+typescript")
+        #expect(Gate.kind(of: ["yarn", "jest", "a b"], cwd: "/", scan: scan) == "jest:part")
+        #expect(Gate.kind(of: ["cd x && yarn tsc && yarn eslint ."], cwd: "/", scan: scan) == "eslint+typescript:all")
         #expect(Gate.kind(of: ["/bin/sleep", "1"], cwd: "/", scan: scan) == nil && Gate.kind(of: [], cwd: "/", scan: scan) == nil)
     }
 }

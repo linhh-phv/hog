@@ -41,8 +41,104 @@ import Testing
     @Test(arguments: ["find . -name x", "find ~ -maxdepth 2 -name x", "find ~/code/web-app -name x", "find . -path / -prune", "grep -rn / src", "grep -rn foo src", "grep foo /etc/hosts", "rg foo", "du -sh node_modules", "ls ~"])
     func aSearchOfOneFolderDoesNot(_ c: String) { #expect(hits(c).isEmpty, "\(c): \(hits(c))") }
 
-    /// `(cd tools && node --run check)`: a runner of package scripts hog does not count, like the other tool.
-    @Test func nodeRunIsNotCounted() { #expect(hits("(cd tools && node --run check)").isEmpty) }
+    /// What an independent look at the gate found it blind to, as it was typed there.
+    static let onceMissed: [String] = [
+        #"cat > package.json <<'E'\#n{"scripts":{"ci":"tsc && jest","check":"tsc","dev":"next dev","x":"jest"}}\#nE\#nnpm run ci"#,
+        #"cat > package.json <<'E'\#n{"scripts":{"ci":"tsc && jest","check":"tsc","dev":"next dev","x":"jest"}}\#nE\#nyarn ci"#,
+        #"cat > package.json <<'E'\#n{"scripts":{"ci":"tsc && jest","check":"tsc","dev":"next dev","x":"jest"}}\#nE\#nyarn run ci"#,
+        #"cat > package.json <<'E'\#n{"scripts":{"ci":"tsc && jest","check":"tsc","dev":"next dev","x":"jest"}}\#nE\#npnpm run ci"#,
+        #"cat > package.json <<'E'\#n{"scripts":{"ci":"tsc && jest","check":"tsc","dev":"next dev","x":"jest"}}\#nE\#nbun run ci"#,
+        #"cat > package.json <<'E'\#n{"scripts":{"ci":"tsc && jest","check":"tsc","dev":"next dev","x":"jest"}}\#nE\#nnode --run ci"#,
+        #"mkdir -p app; cat > app/package.json <<'E'\#n{"scripts":{"ci":"tsc && jest"}}\#nE\#ncd app && npm run ci"#, "(cd tools && node --run check)", "node --run test",
+        "node --test", "node --test test/", "yarn node node_modules/.bin/jest", "NODE_OPTIONS=--max-old-space-size=8192 node x.js",
+        "NODE_OPTIONS='--max-old-space-size=8192' yarn foo", "export NODE_OPTIONS=--max-old-space-size=8192; node x.js", "env NODE_OPTIONS=--max-old-space-size=8192 node x.js",
+        #"cat > run-all <<'E'\#n#!/bin/bash\#nyarn jest\#nE\#nchmod +x run-all; ./run-all"#,
+        #"cat > run.sh <<'EOF'\#n#!/bin/bash\#n# don't edit\#nyarn jest\#nEOF\#nbash run.sh"#, "poetry run pytest", "pipenv run pytest -v", "pytest -v", "cargo +nightly build",
+        "flutter build ios", "flutter test", "pod install", "bundle exec pod install", "npx nx test app", #"find . -name package.json -execdir yarn test \;"#,
+        "diff <(yarn test) old.txt", "case x in x) yarn test;; esac", "yarn test&", "sleep 1&yarn test", "yarn test 2>&1&", "/usr/bin/time -l yarn test",
+        #"# Let's run the checks\#ncd app\#nyarn test"#, #"cd app\#n# don't stop on errors\#nyarn tsc --noEmit\#nyarn jest\#necho done"#,
+        #"echo a\#n# don't\#nxcodebuild -scheme X build"#, #"rm -f x # say "hi\#nyarn jest"#, "echo a#b'c'; yarn jest", "echo ${#x} ${x#y}; yarn jest",
+        #"echo "ran `yarn test`""#, #"git commit -m "fix $(yarn test)""#, #"cat > x.md <<EOF\#n`yarn test`\#nEOF"#, #"cat > x.md <<'END-1'\#ntext\#nEND-1\#nyarn test"#,
+        #"cat <<A <<B\#nx\#nA\#ny\#nB\#nyarn test"#, #"echo $((1 << 3))\#nyarn test"#, "docker exec app yarn build", "docker compose exec web npm run build",
+        "x() { yarn test; }; x", "run() { yarn \"$@\"; }; run test", "for t in type-check lint; do yarn $t; done", "echo 'yarn test' | bash", "bash <(echo 'yarn test')", "bash <<< 'yarn test'", "cmd=(yarn test); \"${cmd[@]}\"",
+        "trap 'yarn test' EXIT", "RUN='nice -n 15 yarn'; $RUN test", "yarn --cwd app lint", "if ! (cd x && yarn test); then echo no; fi", "yarn test |& tail", "vitest run src/a.test.ts", "echo x | xargs -I{} yarn test {}",
+    ]
+
+    /// Names of heavy tools where nothing runs.
+    static let onceTakenForHeavy: [String] = [
+        "git commit -m 'fix `yarn test`'", "gh pr create --title x --body 'Ran `yarn lint`.'", "rg -n '`yarn jest`' docs", "git commit -m 'see $(yarn test)'",
+        #"echo "\`yarn test\`""#, #"echo "\$(yarn test)""#, "# yarn test", "ls # then yarn test", #"cat > x.md <<\EOF\#nyarn test\#nEOF"#,
+        #"cat > x.md <<'END-OF-FILE'\#nyarn test\#nEND-OF-FILE"#, #"cat > x.md <<"A.md"\#nyarn test\#nA.md"#, #"cat <<A <<B\#nyarn test\#nA\#nyarn jest\#nB"#,
+        #"cat <<-EOF\#n\#tyarn test\#n\#tEOF"#, #"cat > package.json <<'E'\#n{"scripts":{"ci":"tsc && jest","check":"tsc","dev":"next dev","x":"jest"}}\#nE\#nnpm ci"#,
+        #"cat > package.json <<'E'\#n{"scripts":{"ci":"tsc && jest","check":"tsc","dev":"next dev","x":"jest"}}\#nE\#nnpm run dev"#,
+        #"cat > package.json <<'E'\#n{"scripts":{"ci":"tsc && jest","check":"tsc","dev":"next dev","x":"jest"}}\#nE\#nnpm install"#, "node --run dev",
+        "node --test test/a.test.mjs", "node x.js", "NODE_OPTIONS=--enable-source-maps node x.js", "NODE_OPTIONS=--max-old-space-size=2048 node x.js", "command -v jest",
+        "cargo +nightly fmt", "flutter doctor", "pod --version", "npx nx graph", "case x in jest|tsc) echo y;; esac", "find . -name jest -exec ls {} +",
+        #"curl "http://localhost:3000/?a=1&b=2""#, "docker logs build", "docker compose logs up", "docker build --help", "docker inspect build", "docker image ls build",
+        "docker exec app ls", "open ~/code/Simulator/README.md", "supabase start --help",
+        "echo yarn test > notes.md", "x='yarn test'", "case $1 in yarn) ;; test|jest) ;; esac", "echo done; # it's `yarn test`", "[[ $x =~ ^(jest|tsc)$ ]] && ls", "npm run", "yarn up jest", "bash -n run.sh",
+    ]
+
+    @Test(arguments: onceMissed) func findsWhatItOnceMissed(_ c: String) { #expect(hits(c).contains { !$0.stays }, "\(c)") }
+    @Test(arguments: onceTakenForHeavy) func letsPassWhatOnlyNamesATool(_ c: String) { #expect(hits(c).isEmpty, "\(c): \(hits(c))") }
+
+    @Test func readsWhatAPackageScriptDoes() {
+        let files = ["/w/package.json": #"{"scripts":{"ci":"tsc && jest","dev":"next dev","loop":"npm run loop","preship":"yarn jest","ship":"echo ok"}}"#, "/w/packages/ui/package.json": #"{"scripts":{"all":"jest"}}"#,
+                     "/w/packages/ui/src/a.ts": ""]
+        let ci = hits("npm run ci", cwd: "/w", files: files)
+        #expect(ci.map(\.what) == ["tsc", "jest"] && ci.allSatisfy { $0.script == "package.json" && $0.folder == "/w" }, "\(ci)")
+        #expect(hits("yarn ci", cwd: "/w/src/deep", files: files).count == 2, "the nearest one above")
+        #expect(hits("cd packages/ui/src && pnpm all a.test.ts", cwd: "/w", files: files).first?.what == "jest a.test.ts", "with its arguments")
+        #expect(hits("yarn workspace @x/ui all", cwd: "/w", files: files).first?.folder == "/w/packages/ui" && hits("npm --prefix packages/ui run all", cwd: "/w", files: files).count == 1)
+        #expect(hits("npm run ship", cwd: "/w", files: files).first?.what == "jest", "what npm runs before it")
+        for c in ["npm ci", "npm run dev", "npm run loop", "yarn install", "npm run nothing", "docker exec app npm run ci"] { #expect(hits(c, cwd: "/w", files: files).isEmpty, "\(c)") }
+    }
+
+    @Test func aScriptMayHaveNoEnding() {
+        let files = ["/w/run-all": "#!/bin/bash\nyarn jest\n", "/w/tool": "#!/usr/bin/env node\nyarn jest\n", "/w/env-run": "#!/usr/bin/env bash\ncd \"$(dirname \"$0\")/app\"\nyarn \"$1\"\n", "/usr/bin/x": "#!/bin/sh\nyarn jest\n"]
+        #expect(hits("./run-all", cwd: "/w", files: files).first?.script == "run-all")
+        #expect(hits("/w/env-run test", cwd: "/", files: files).first?.folder == "/w/app")
+        for c in ["./tool", "/usr/bin/x", "./missing"] { #expect(hits(c, cwd: "/w", files: files).isEmpty, "\(c)") }
+    }
+
+    /// `source ~/.zprofile` reads a version manager with a hundred functions that call each other. What follows still counts.
+    @Test func aLibraryOfFunctionsDoesNotHideTheRest() {
+        let many = (0..<150).map { n in "lib_\(n)() { local x; x=$(lib_\((n * 7 + 1) % 150) \"$1\"); lib_\((n * 3 + 2) % 150) \"$x\" a; lib_\((n * 5 + 3) % 150) \"$@\"; }" }.joined(separator: "\n")
+        let files = ["/w/lib.sh": many + "\nheavy_one() { yarn jest; }\nlib_0 start\n", "/w/use.sh": ". ./lib.sh\nyarn lint\n"], start = Date()
+        #expect(hits("source ./lib.sh; yarn tsc", cwd: "/w", files: files).map(\.what) == ["yarn tsc"], "a function of a library that nobody calls does not run")
+        #expect(hits(". ./lib.sh; heavy_one", cwd: "/w", files: files).first?.what == "jest")
+        #expect(hits(". ./lib.sh; mine() { yarn \"$1\"; }; mine test", cwd: "/w", files: files).first?.what == "yarn test")
+        #expect(hits("bash use.sh", cwd: "/w", files: files).first?.what == "yarn lint")
+        #expect(Date().timeIntervalSince(start) < 5, "a debug build on a busy machine")
+    }
+
+    /// The same function with another setting is another call.
+    @Test func functionsAreFollowedWithTheirArgumentsAndSettings() {
+        #expect(hits("T=dev; go() { yarn $T; }; go; T=test; go").first?.what == "yarn test")
+        #expect(hits("go() { shift; yarn \"$@\"; }; go x test").first?.what == "yarn test")
+        #expect(hits("go() { cd \"$1\" && yarn jest; }; go app", cwd: "/w").first?.folder == "/w/app")
+        #expect(hits("F=$(mktemp); yarn eslint a.ts $F ${G:-b.ts}").isEmpty)
+    }
+
+    @Test func namesTheFilesAndNotTheSettings() { #expect(hits("yarn jest --config x.config.js --maxWorkers 2 src/a.test.ts").first?.what == "jest src/a.test.ts") }
+
+    /// Nothing is refused: the container runs already. Its memory is not in the tree hog can see.
+    @Test func aCommandInAContainerIsQueued() {
+        for c in ["docker exec app yarn build", "docker compose exec -T web npm run build", "docker run --rm -v /a:/b -w /b node:22 yarn test"] {
+            let h = hits(c)
+            #expect(h.count == 1 && !h[0].stays && h[0].family == "containers" && h[0].extent == nil, "\(c): \(h)")
+        }
+        #expect(Gate.kind(hits("docker exec app yarn build")) == "containers")
+        for c in ["docker exec app ls", "docker exec -it app bash", "docker run --rm x", "docker compose exec db psql -c 'select 1'"] { #expect(hits(c).isEmpty, "\(c)") }
+    }
+
+    @Test(arguments: [
+        ("yarn jest src/a.test.ts", "jest:files"), ("yarn jest --silent src/a.test.ts b.test.ts", "jest:files"), ("yarn jest", "jest:all"), ("yarn jest .", "jest:all"), ("yarn jest src/ui", "jest:part"), ("yarn jest a.test.ts src/ui", "jest:part"),
+        ("yarn jest -c jest.config.ts", "jest:all"), ("yarn jest --config x.js", "jest:all"), ("yarn jest 'src/**/*.test.ts'", "jest:all"), ("yarn test:all --coverage", "jest:all"), ("yarn test a.test.ts", "jest:files"),
+        ("yarn jest $F", "jest:part"), ("vitest run a.test.ts", "jest:files"), ("node --test", "jest:all"), ("python3 -m pytest tests/test_a.py::test_one", "pytest:files"), ("pytest -v", "pytest:all"), ("go test ./...", "go:all"),
+        ("go test ./cart", "go:part"), ("yarn eslint .", "eslint:all"), ("yarn eslint src", "eslint:part"), ("tsc -p tsconfig.json", "typescript:all"), ("swift test --filter X", "swift:all"), ("yarn jest a.test.ts && yarn tsc", "jest+typescript:all"),
+        ("playwright test cart.spec.ts", "browser-test:files"), ("yarn jest a1.ts a2.ts a3.ts a4.ts a5.ts a6.ts a7.ts a8.ts a9.ts a10.ts a11.ts", "jest:part"),
+    ]) func aRunOfAFewFilesIsAnotherKind(_ c: String, _ kind: String) { #expect(Gate.kind(hits(c)) == kind, "\(c)") }
 
     @Test func readsTheScriptThatIsCalled() {
         let files = [
@@ -70,7 +166,9 @@ import Testing
     }
 
     @Test func thingsThatStayAreNotCommandsToQueue() {
-        for (c, family) in [("xcrun simctl boot ABC", "ios-simulator"), ("open -a Simulator", "ios-simulator"), ("emulator -avd Pixel", "android-emulator"), ("supabase start", "supabase-local"), ("docker compose up -d", "containers")] {
+        for (c, family) in [("xcrun simctl boot ABC", "ios-simulator"), ("open -a Simulator", "ios-simulator"), ("emulator -avd Pixel", "android-emulator"), ("supabase start", "supabase-local"), ("docker compose up -d", "containers"),
+                            ("docker compose -f x.yml up -d", "containers"), ("docker build .", "containers"), ("docker buildx build .", "containers"), ("docker image build .", "containers"), ("docker-compose -f x.yml up", "containers"),
+                            ("docker compose --profile dev up", "containers"), ("open -a \"Simulator.app\"", "ios-simulator"), ("open /Applications/Xcode.app/Contents/Developer/Applications/Simulator.app", "ios-simulator")] {
             let h = hits(c)
             #expect(h.count == 1 && h[0].stays && h[0].family == family, "\(c): \(h)")
         }
@@ -92,18 +190,41 @@ import Testing
 
     /// Odd input must never trap or hang: whatever a session types goes through here.
     @Test func neverTrapsOnOddInput() {
-        let odd = ["", " ", "&", "&&", "'", "\"", "\\", "$(", "`", "$(yarn test", "))))((((", "cat <<E", "cat <<E\nx", "bash -c", "bash", "perl 5", "node", "python3 -m", "deno", "$@", "$*", "${", "\u{0}yarn test", "xargs", "nice -n",
-                   "timeout", "yarn", "npx", "npx -p", "make -C", ">", "> ", "cd", ". ", "source", "eval", "hog", "hog run", "x heavy", String(repeating: "(", count: 3000), String(repeating: "a ) ", count: 2000)]
+        let odd = ["", " ", "&", "&&", "'", "\"", "\\", "$(", "`", "$(yarn test", "))))((((", "cat <<E", "cat <<E\nx", "bash -c", "bash", "perl 5", "node", "python3 -m", "deno", "$@", "$*", "${", "\u{0}yarn test", "xargs", "xargs -I", "xargs -I{} sh -c", "<<", "<<<", "<", "<(", "=(", "x=(", "x=(a", "f()", "f() {", "function", "case", "case x in", "case x in x", "case x in x)", ";;", "${x", "${x:-", "${x[", "$'", "$'\\", "$((", "((1", "`echo \\`",
+                   "cat <<'", "cat <<-", "cat <<A <<B\nA", "}", "{", "{ {", "a(", "a(b", "[[ (", "#", "# '", "a |", "| a", "&>", "2>&", ">&", "\\\n", "find . -exec", "docker exec", "docker", "npm run", "node --run", "kill", "pkill -u", "killall -c", "kill -s", "ps -o",
+                   "for", "for x in", "shift 9", "printf", "read", "trap", "eval", "poetry run", "poetry", "nice -n",
+                   "timeout", "yarn", "npx", "npx -p", "make -C", ">", "> ", "cd", ". ", "source", "eval", "hog", "hog run", "x heavy", String(repeating: "(", count: 3000), String(repeating: "a ) ", count: 2000), String(repeating: "$(", count: 3000), String(repeating: "\\`", count: 3000), String(repeating: "{ ", count: 3000), String(repeating: "\"${x:-", count: 3000)]
         for c in odd { _ = hits(c); _ = KillRules.check(c) }
         #expect(!hits("yarn test '").isEmpty)
     }
 
     @Test func aScriptThatCallsItselfEnds() { #expect(hits("./a.sh", cwd: "/w", files: ["/w/a.sh": "./a.sh; ./a.sh; yarn test"]).first?.what == "yarn test") }
 
+    /// Whatever a line makes hog repeat, it ends, and soon: a function that calls itself, a script that starts itself many times.
+    @Test func neverGoesOnForEver() {
+        let start = Date()
+        _ = hits("f() { " + String(repeating: "f; ", count: 1000) + "}; f")
+        _ = hits("./a.sh", cwd: "/w", files: ["/w/a.sh": String(repeating: "./a.sh\n", count: 1000) + "yarn dev"])
+        _ = hits("x=ab; " + String(repeating: "x=$x$x; ", count: 60) + "a=(b c); " + String(repeating: "a=(${a[@]} ${a[@]}); ", count: 60) + "echo ab > f; " + String(repeating: "cat f >> f; ", count: 60) + "yarn $x")
+        _ = hits("for x in 1 2 3 4 5 6 7 8; do " + String(repeating: "echo $x $(", count: 15) + "echo $x" + String(repeating: ")", count: 15) + "; done")
+        _ = hits(String(repeating: "npx ", count: 5000) + "jest"); _ = hits(String(repeating: "perl 5 ", count: 5000) + "jest")
+        _ = hits(String(repeating: "echo a line of text that is only shown\n", count: 5000))
+        #expect(Date().timeIntervalSince(start) < 5)
+    }
+
+    /// Every command of every session waits for this. The body of a document costs its length once, whatever its end is called.
+    @Test(arguments: ["EOF", "'EOF'", "'END-1'", "\\EOF", "NONE-OF-THIS"]) func aLongDocumentIsReadInOnePass(_ end: String) {
+        let code = String(repeating: "std::cout << x << \"it's\" << std::endl; // don't (a)\n", count: 6000), word = end.filter { !"'\\".contains($0) }
+        let start = Date(), found = hits("cat > x.cpp <<\(end)\n\(code)\(word == "NONE-OF-THIS" ? "" : word + "\nyarn jest")")
+        #expect(Date().timeIntervalSince(start) < 2, "a debug build on a busy machine; 5 ms in the program people use")
+        #expect(found.isEmpty == (word == "NONE-OF-THIS"))
+    }
+
     @Test func quotingAndWords() {
-        #expect(ShellText.segments(#"echo 'a'\''b;c'; ls"#).count == 2)
+        #expect(ShellReader.read(#"echo 'a'\''b;c'; ls"#).count == 2)
         #expect(ShellText.words("yarn jest \\\n  --silent") == ["yarn", "jest", "--silent"])
-        #expect(ShellText.words(#"a "b c" '' "d\"e""#) == ["a", "b c", "", #"d"e"#])
+        #expect(ShellText.words(#"a "b c" '' "d\"e\n" $'x\ty'"#) == ["a", "b c", "", #"d"e\n"#, "x\ty"])
+        #expect(ShellText.words("a <<E b # c\n$x\nE\nd ${y:-z} $(e 'f g') # h") == ["a", "b", "d", "${y:-z}", "$(e f g)"], "\(ShellText.words("a <<E b # c\n$x\nE\nd ${y:-z} $(e 'f g') # h"))")
         for s in ["plain", "with space", "it's", "", "a\nb", "$x", "é"] { #expect(ShellText.words(ShellText.quote(s)) == [s], "\(s)") }
         #expect(ShellText.resolve("/a/b", "../c/./d", home: "/h") == "/a/c/d" && ShellText.resolve("/a", "~/x", home: "/h") == "/h/x" && ShellText.resolve("/a", "../../..", home: "/h") == "/")
     }
@@ -148,6 +269,68 @@ import Testing
         "echo shutdown", "git log --grep reboot",
     ]) func allowed(_ c: String) { #expect(KillRules.check(c).isEmpty, "\(c): \(KillRules.check(c))") }
 
+    /// What an independent look at the gate got past it, as it was typed there.
+    @Test(arguments: [
+        #"pkill -u "$(id -u)""#, "pkill -9 -u $USER", "killall -u $USER", "pkill -v x", "pkill -v foo", #"pkill -u "$(id -u)" -f $PATTERN"#, "pkill -f 'node|jest'",
+        "pkill -f /", "pkill -f '[n]ode'", "pkill -f /claude", #"pkill -f "hog keeper""#, "sleep 1 & pkill -f node", "sleep 1&pkill -f node", "pkill -f node&",
+        "timeout 5 pkill -f node", "sudo -u me pkill node", "sudo -n shutdown -h now", #"eval "pkill -f node""#, "f() { pkill -f node; }; f", "echo 'pkill -f node' | bash",
+        "echo node | xargs pkill -f", #"find . -name x -exec pkill -f node \;"#, #"echo "$(pkill -f node)""#, #"echo "`pkill -f node`""#, "cat <(pkill -f node)",
+        #"kill "$(pgrep node)""#, "kill $(pgrep node)", "kill `pgrep node`", "PIDS=$(pgrep -f node); kill $PIDS", #"PIDS=$(pgrep -f node); kill -9 "$PIDS""#,
+        "pgrep -f node | xargs kill", "ps aux | grep node | awk '{print $2}' | xargs kill -9", "ps aux | grep node | grep -v grep | awk '{print $2}' | xargs kill -9",
+        "kill $(ps aux | grep '[n]ode' | awk '{print $2}')", "ps aux | awk '/node/ {print $2}' | xargs kill", "ps aux | awk '{print $2}' | xargs kill",
+        "for p in $(pgrep node); do kill $p; done", "pgrep node | while read p; do kill $p; done", "while read p; do kill $p; done < <(pgrep node)", "kill $(pgrep hog)",
+        #"cat > stop.sh <<'E'\#npkill -f node\#nE\#nbash stop.sh"#, #"cat > package.json <<'E'\#n{"scripts":{"stop:all":"killall node"}}\#nE\#nnpm run stop:all"#,
+        #"# stop what's left\#npkill -f node\#nyarn dev"#, #"echo start\#n# it's shared\#nkillall node"#, #"# don't\#nsudo reboot"#, #"# don't\#npkill -f node"#,
+        #"rm -f x # don't care\#npkill -f node"#, #"echo $#\#npkill -f node"#, #"cat > x.md <<'END-1'\#ntext\#nEND-1\#npkill -f node"#,
+        #"cat <<A <<B\#nx\#nA\#ny\#nB\#npkill -f node"#, #"cat > x.md <<EOF\#n$(pkill -f node)\#nEOF"#,
+        "ps aux | sort -nrk 4 | head -5 | awk '{print $2}' | xargs kill", "ps -Ao pid,comm | sed -n '/node/p' | cut -d' ' -f1 | xargs kill", "pgrep node | xargs -I{} sh -c 'kill {}'", "pgrep node | { read p; kill $p; }", "for n in x node; do pkill -f $n; done",
+        "stop() { pkill -f \"$1\"; }; stop node", "trap 'killall node' EXIT", "osascript <<'E'\ntell application \"Safari\" to quit\nE", "bash -c 'kill $(pgrep node)'", "kill -9 -1 # it's all", "HOG_LIGHT='I know what it does' pkill -f node",
+    ]) func refusedNowToo(_ c: String) { #expect(!KillRules.check(c).isEmpty, "\(c)") }
+
+    /// `pgrep` only lists. It counts when what it found gets to `kill`.
+    @Test(arguments: [
+        "kill 123; sleep 1; pgrep -fl node", "kill 123; sleep 1; pgrep -fl 'node' | grep 3000", "kill $PID; pgrep -f node || echo gone",
+        "while kill -0 $PID; do sleep 1; done; pgrep -fl node", "while kill -0 $PID 2>/dev/null; do sleep 1; done; pgrep -fl node", "rg -n kill Sources; pgrep -fl swift",
+        "pgrep -fl node", #"kill 123 && echo "$(pgrep -fl node)""#, "if pgrep -f node; then kill 123; fi", "PIDS=$(pgrep -f node); echo $PIDS; kill 123",
+        #"osascript -e 'display notification "restart done"'"#, #"osascript -e 'display dialog "quit app \"X\"?"'"#, "echo 'pkill -f node'", #"echo "never pkill -f node""#,
+        "git commit -m 'docs: never `pkill -f node`'", #"git commit -m "$(cat <<'EOF'\#nfix: never `pkill -f node`\#nEOF\#n)""#, #"cat > x.md <<'EOF'\#npkill -f node\#nEOF"#,
+        #"cat > x.md <<\EOF\#npkill -f node\#nyarn test\#nEOF"#, #"cat > x.md <<'END-OF-FILE'\#npkill -f node\#nyarn test\#nEND-OF-FILE"#,
+        #"cat > x.md <<"A.md"\#npkill -f node\#nA.md"#, #"cat <<-EOF\#n\#tpkill -f node\#n\#tEOF"#, #"cat <<A <<B\#nx\#nA\#npkill -f node\#nB"#, "# pkill -f node",
+        "ls # pkill -f node", "ps aux | grep 'tmp/work/do.sh' | awk '{print $2}' | xargs kill", "ps aux | grep node | awk '{print $2}'", "kill $(lsof -ti:3000)",
+        "lsof -ti tcp:3000 | xargs kill -9", "kill $(cat server.pid)", #"pkill -f "tmp/work/node-server.js""#, "pkill -P $$", "kill -0 $(pgrep node)",
+        "docker exec app pkill -f node", "docker exec app yarn build", "docker compose exec web npm run build", "docker logs build", "docker compose logs up",
+        "docker build --help", "docker inspect build", "docker image ls build", "open ~/code/Simulator/README.md", "supabase start --help",
+        "pgrep -fl node | grep 3000 | awk '{print $1}' | xargs kill", "ps aux | awk '$2==123 {print $1}' | xargs kill", "ps -p 123 -o pid= | xargs kill", "ssh host pkill -f node", "kill $(jobs -p)", "pkill -F server.pid", "killall -s node",
+        "function stop { kill \"$1\"; }; stop 123", "P=$(mktemp -d); pkill -u \"$(id -u)\" -f \"$P/run\"",
+    ]) func allowedNow(_ c: String) { #expect(KillRules.check(c).isEmpty, "\(c): \(KillRules.check(c))") }
+
+    @Test func readsTheScriptThatIsCalled() {
+        let files = ["/w/stop.sh": "#!/bin/bash\n# don't ask\npkill -f node\n", "/w/clean": "#!/bin/sh\nkill $(pgrep node)\n", "/w/mine.sh": "kill \"$(cat server.pid)\"; pgrep -fl node\n", "/w/package.json": #"{"scripts":{"stop:all":"killall node"}}"#]
+        let scan = HeavyScan(tools: HeavyScanTests.tools, home: "/h") { files[$0] }
+        #expect(scan.look(at: "bash stop.sh", cwd: "/w").kills == [.inside("stop.sh", .broad("pkill", "node"))])
+        for c in ["./clean", "npm run stop:all", "hog run -- bash stop.sh", "cd / && . /w/stop.sh"] { #expect(!scan.look(at: c, cwd: "/w").kills.isEmpty, "\(c)") }
+        #expect(scan.look(at: "bash mine.sh", cwd: "/w").kills.isEmpty)
+        #expect(scan.look(at: "bash stop.sh", cwd: "/w").kills.first?.text(.vi).hasSuffix("(trong stop.sh)") == true)
+        #expect(scan.look(at: "kill 123; bash -c 'kill -9 456'", cwd: "/").stopped == [123, 456])
+    }
+
+    /// hog's own installer: stops the hog that runs, starts the new one.
+    @Test func aScriptMayPutInANewHog() {
+        let install = "running() { pgrep -x HogBar | while read -r p; do echo \"$p\"; done; }\nfor p in $(running || true); do kill \"$p\"; done\nL=io.example.hog.keeper\nlaunchctl bootout \"gui/$(id -u)/$L\" || true\nlaunchctl bootstrap x y\n"
+        let scan = HeavyScan(tools: HeavyScanTests.tools, home: "/h") { ["/w/install.sh": install, "/w/off.sh": "hog queue off"][$0] }
+        #expect(scan.look(at: "bash install.sh", cwd: "/w").kills.isEmpty)
+        #expect(!scan.look(at: "bash off.sh", cwd: "/w").kills.isEmpty, "the switch is for the person at the machine")
+        #expect(!KillRules.check(install).isEmpty, "typed in a session it is somebody stopping hog")
+        #expect(KillRules.check("export HOG_QUEUE_DIR=/tmp/try; hog queue off").isEmpty, "a queue somebody tries out")
+        #expect(KillRules.check("launchctl bootout gui/501/hog.my.test").isEmpty && KillRules.check("launchctl bootout gui/501/io.example.worthog").isEmpty)
+    }
+
+    @Test func howMuchAPatternMatches() {
+        for p in ["node", "/node", "^node$", "[n]ode", "(node)", "jest|node", "node.*", "Google Chrome"] { #expect(KillRules.reach(p) == .everybody, "\(p)") }
+        for p in ["", "node-server", "tmp/node/x.sh", "3000", "$P", "node server.js"] { #expect(KillRules.reach(p) == .narrow, "\(p)") }
+        #expect(KillRules.reach("/") == .anything && KillRules.reach(".*") == .anything && KillRules.reach("hog keeper") == .hog && KillRules.reach("hog-queue-test") == .narrow)
+    }
+
     @Test func saysWhyAndWhatToDo() {
         #expect(KillRules.check("pkill -f a-b-c -9") == [.lateFlag("pkill", "a-b-c", "-9")])
         #expect(KillRules.check("pkill -f a-b-c -9").first?.text(.en).contains("one more pattern") == true)
@@ -169,7 +352,7 @@ import Testing
         for l in try String(contentsOfFile: #require(Self.input), encoding: .utf8).split(separator: "\n") {
             guard let line = try? JSONDecoder().decode(Line.self, from: Data(l.utf8)) else { continue }
             let start = DispatchTime.now().uptimeNanoseconds
-            let hits = scan.hits(in: line.command, cwd: line.cwd), kills = KillRules.check(line.command)
+            let found = scan.look(at: line.command, cwd: line.cwd), hits = found.hits, kills = found.kills
             let ms = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6
             out += try encoder.encode(Answer(id: line.id, heavy: hits.filter { !$0.stays }.map(\.what), stays: hits.count { $0.stays }, kills: kills.count, ms: ms)) + Data("\n".utf8)
         }

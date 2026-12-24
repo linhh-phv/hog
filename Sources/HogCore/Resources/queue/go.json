@@ -2,6 +2,6 @@
   "id": "go",
   "ram_gb": 2,
   "programs": [
-    { "name": "go", "first": ["test", "build"] }
+    { "name": "go", "first": ["test", "build"], "names_files": true, "value_flags": ["-run", "-bench", "-timeout", "-count", "-o", "-tags", "-p"] }
   ]
 }

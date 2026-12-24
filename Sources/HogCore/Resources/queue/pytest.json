@@ -2,7 +2,12 @@
   "id": "pytest",
   "ram_gb": 2,
   "programs": [
-    { "name": "pytest" }
+    {
+      "name": "pytest",
+      "names_files": true,
+      "unless": ["--version", "-V", "--help", "-h", "--collect-only", "--co", "--fixtures", "--markers"],
+      "value_flags": ["-k", "-m", "-n", "-c", "-p", "-o", "--maxfail", "--tb", "--rootdir", "--durations"]
+    }
   ],
   "python_modules": ["pytest"]
 }

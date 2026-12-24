@@ -3,12 +3,21 @@ import Foundation
 /// A heavy command found in a shell line.
 public struct HeavyHit: Sendable, Equatable {
     public enum Note: Sendable, Equatable { case loadsLibrary, builtBinary, bigHeap }
+    /// How much of a project it looks at. A run of two files says nothing about the memory of a run of all.
+    public enum Extent: String, Sendable, CaseIterable, Comparable {
+        case files, part, all
+        public static func < (a: Extent, b: Extent) -> Bool { a.rank < b.rank }
+        private var rank: Int { Self.allCases.firstIndex(of: self) ?? 0 }
+    }
+
     public var family: String
     /// It leaves something running after it ends (see `HeavyFamily.stays`).
     public var stays = false
     /// How a person would name it: `jest src/ui`, `yarn test`, `deno run a.ts`.
     public var what: String
     public var note: Note?
+    /// `nil` = its memory is not its own, so nothing can be learned from it (a command in a container).
+    public var extent: Extent? = .all
     /// The script it is in, when it is not in the line itself.
     public var script: String?
     /// Why the caller says it is light (`HOG_LIGHT="…"`).
@@ -35,7 +44,7 @@ public struct HeavyHit: Sendable, Equatable {
 /// It leans towards finding too much: a false hit costs a turn, a miss can cost the machine. People and assistants rarely type
 /// `deno run x.ts`: the folder is in a variable, the work is in a script that takes file names as arguments, and the script is often
 /// written by the very line that runs it. So scripts are read, variables and arguments followed, and files that are about to be
-/// written are seen.
+/// written are seen (`ShellWalk`).
 public struct HeavyScan: Sendable {
     public var tools: HeavyTools
     public var home: String
@@ -53,76 +62,71 @@ public struct HeavyScan: Sendable {
     @Sendable static func fromDisk(_ path: String) -> String? {
         var st = stat()
         guard stat(path, &st) == 0, st.st_mode & S_IFMT == S_IFREG, st.st_size <= maxFileBytes,
-              let data = try? DataSource.read(URL(fileURLWithPath: path)) else { return nil }
+              let data = try? DataSource.read(URL(fileURLWithPath: path)), !data.prefix(512).contains(0) else { return nil }
         return String(decoding: data, as: UTF8.self)
     }
 
-    public func hits(in command: String, cwd: String) -> [HeavyHit] {
-        var sh = Shell(cwd: cwd, vars: ["HOME": home], args: [], files: Files(), depth: 0)
-        var out: [HeavyHit] = []
-        for h in scan(command, &sh) where !out.contains(h) { out.append(h) }
-        return out
+    /// Everything the gate wants to know about a line, from one walk through it.
+    struct Findings {
+        var hits: [HeavyHit] = []
+        /// Why it has to be refused.
+        var kills: [KillRules.Reason] = []
+        /// Numbers given to `kill`.
+        var stopped: [Int32] = []
     }
 
-    // MARK: - What the shell knows at this point
-
-    final class Files { var text: [String: String] = [:] }
-
-    struct Shell {
-        var cwd: String
-        var vars: [String: String]
-        var args: [String]
-        /// Written by here-documents earlier in the same line.
-        let files: Files
-        var depth: Int
-
-        /// A sub-shell (`$(…)`, `bash x.sh`) sees everything; what it changes stays inside.
-        func inner(_ args: [String]? = nil) -> Shell { Shell(cwd: cwd, vars: vars, args: args ?? self.args, files: files, depth: depth + 1) }
+    func look(at command: String, cwd: String) -> Findings {
+        let walk = ShellWalk(self)
+        var sh = ShellWalk.Shell(cwd: cwd, vars: ["HOME": .init(words: [home])], args: [])
+        walk.text(command, &sh)
+        return Findings(hits: walk.hits.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }, kills: walk.kills.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }, stopped: walk.stopped)
     }
 
-    static let keywords: Set<String> = ["if", "then", "else", "elif", "do", "while", "until", "{", "(", "!", "exec", "command", "builtin", "time"]
-    /// Programs that run the command after them: their flags that take a value, and how many words of their own follow.
-    static let wrappers: [String: (flags: Set<String>, skip: Int)] = [
-        "env": (["-u", "-C", "-P"], 0), "nice": (["-n"], 0), "nohup": ([], 0), "sudo": (["-u", "-g"], 0), "caffeinate": (["-t", "-w"], 0),
-        "timeout": (["-s", "-k"], 1), "gtimeout": (["-s", "-k"], 1), "lockf": (["-t"], 1), "taskpolicy": (["-c", "-d", "-g", "-m", "-t", "-l"], 0),
-        "xargs": (["-n", "-P", "-I", "-L", "-s"], 0), "corepack": ([], 0), "xcrun": (["--sdk", "--toolchain", "-sdk"], 0), "arch": ([], 0),
+    public func hits(in command: String, cwd: String) -> [HeavyHit] { look(at: command, cwd: cwd).hits }
+
+    // MARK: - What the words in front of a program mean
+
+    static let keywords: Set<String> = ["if", "then", "else", "elif", "do", "while", "until", "{", "(", "!", "exec", "command", "builtin", "noglob", "nocorrect", "coproc"]
+
+    /// Programs that run the command after them: their flags that take a value, how many words of their own follow, and the word that
+    /// has to come first (`poetry run`, not `poetry add`).
+    struct Wrapper: Sendable {
+        var flags: Set<String> = []
+        var skip = 0
+        var word: String?
+    }
+
+    static let wrappers: [String: Wrapper] = [
+        "env": Wrapper(flags: ["-u", "-C", "-P"]), "nice": Wrapper(flags: ["-n"]), "nohup": Wrapper(), "sudo": Wrapper(flags: ["-u", "-g", "-h", "-p", "-C", "-D", "-R", "-T", "-U"]),
+        "caffeinate": Wrapper(flags: ["-t", "-w"]), "timeout": Wrapper(flags: ["-s", "-k"], skip: 1), "gtimeout": Wrapper(flags: ["-s", "-k"], skip: 1),
+        "lockf": Wrapper(flags: ["-t"], skip: 1), "taskpolicy": Wrapper(flags: ["-c", "-d", "-g", "-m", "-t", "-l"]), "xargs": Wrapper(flags: ["-n", "-P", "-I", "-J", "-L", "-R", "-S", "-E", "-s", "-d"]),
+        "corepack": Wrapper(), "xcrun": Wrapper(flags: ["--sdk", "--toolchain", "-sdk"]), "arch": Wrapper(), "time": Wrapper(flags: ["-o", "-f"]), "gtime": Wrapper(flags: ["-o", "-f"]),
+        "stdbuf": Wrapper(flags: ["-i", "-o", "-e"]), "setsid": Wrapper(),
+        "poetry": Wrapper(flags: ["-C", "-P", "--directory", "--project"], word: "run"), "pipenv": Wrapper(word: "run"), "bundle": Wrapper(word: "exec"),
+        "uv": Wrapper(flags: ["-p", "--python", "--with", "--extra", "--group", "--project", "--directory", "--env-file"], word: "run"),
+        "conda": Wrapper(flags: ["-n", "--name", "-p", "--prefix"], word: "run"),
     ]
     static let shells: Set<String> = ["bash", "sh", "zsh", "dash"]
     static let runners: Set<String> = ["yarn", "npm", "pnpm", "bun", "npx", "bunx", "pnpx"]
-    static let runnerWords: Set<String> = ["run", "run-script", "exec", "dlx", "x", "workspaces", "foreach"]
-    static let runnerValueFlags: Set<String> = ["-C", "--dir", "--cwd", "--prefix", "--filter", "-F", "--workspace", "-p", "--package"]
     static let info: Set<String> = ["--version", "-v", "-V", "--help", "-h", "--init", "--showConfig", "--listTests", "--clearCache", "--print-config", "--stdin", "--status", "--stop"]
-
-    private static let assignment = Rx(#"^([A-Za-z_][A-Za-z0-9_]*)=([\s\S]*)$"#)
-    private static let endsInBracket = Rx(#"[)({]$"#)
-    private static let variable = Rx(#"\$\{([A-Za-z0-9_]+)\}|\$([A-Za-z0-9_]+)"#)
-    private static let substitution = Rx(#"\$\(([^()]*)\)|`([^`]*)`"#)
-    private static let closing = Rx(#"\)+(?=\s*(?:(?:\d*|&)(?:>>?|<)\s*\S+\s*)*$)"#)
-    private static let redirect = Rx(#"^(\d*|&)(>>?|<)([\s\S]*)$"#)
-    private static let mark = Rx(#"^<<HEREDOC(\d+)$"#)
-    private static let shellFlagC = Rx(#"^-[a-z]*c$"#)
-    private static let scriptFile = Rx(#"\.(ba|z)?sh$"#)
-    private static let swiftProduct = Rx(#"/\.build/.*(debug|release)/"#)
-    private static let codeFile = Rx(#"\.(m|c)?[jt]sx?$|\.py$|/bin/[A-Za-z0-9_]+$"#)
-    private static let jsFile = Rx(#"\.[jt]sx?$"#)
-    private static let heap = Rx(#"max[-_]old[-_]space[-_]size=(\d+)"#)
-    private static let python = Rx(#"^python[\d.]*$"#)
-    private static let imports = Rx(#"(?:from|import)\s*\(?\s*['"](?:file://)?(\.{0,2}/[^'"]+)['"]"#)
-    /// The script puts its own work in the queue: it starts itself again, or runs what it was given, through it.
-    private static let queuesItself = Rx(#"(?:\bheavy\b|\bhog\b["'}]?\s+run\b|\bHOG\}?["']?\s+run\b)[^\n]*(\$0|\$\{?BASH_SOURCE|\$@)"#)
-    /// `HOG_LIGHT="why"`, or the same for another tool: `<NAME>_LIGHT`. The reason has to be a sentence.
-    private static let light = Rx(#"^[A-Z]+_LIGHT=([\s\S]{8,})$"#)
 
     static func isDigits(_ s: String) -> Bool { !s.isEmpty && s.unicodeScalars.allSatisfy { ("0"..."9").contains($0) } }
 
-    /// Where the real program is: after assignments, keywords, `case` labels, function names and programs that only wrap another.
+    /// Where the real program is: after assignments, keywords and programs that only wrap another.
     static func program(_ t: [String]) -> Int {
         var i = 0
         while true {
-            while i < t.count, keywords.contains(t[i]) || assignment.test(t[i]) || endsInBracket.test(t[i]) { i += 1 }
+            while i < t.count, keywords.contains(t[i]) || ShellText.assignment(t[i]) != nil { i += 1 }
             guard i < t.count, let w = wrappers[ShellText.base(t[i])] else { return i }
+            let start = i
+            func flags() { while i < t.count, t[i].hasPrefix("-") { i += w.flags.contains(t[i]) ? 2 : 1 } }
             i += 1
-            while i < t.count, t[i].hasPrefix("-") { i += w.flags.contains(t[i]) ? 2 : 1 }
+            flags()
+            if let word = w.word {
+                guard i < t.count, t[i] == word else { return start }
+                i += 1
+                flags()
+            }
             i += w.skip
         }
     }
@@ -150,250 +154,312 @@ public struct HeavyScan: Sendable {
         return i + 1 < words.count && ShellText.base(words[i]) == "hog" && words[i + 1] == "enter" && words.contains("--for")
     }
 
-    // MARK: - Reading a line
+    // MARK: - Small questions
 
-    private func expand(_ word: String, _ sh: Shell) -> [String] {
-        if word == "$@" || word == "$*", !sh.args.isEmpty { return sh.args }
-        guard word.contains("$") else { return [word] }
-        return [Self.variable.replace(word) { g in
-            let name = g[1] ?? g[2] ?? "", all = g[0] ?? ""
-            if Self.isDigits(name) { return Int(name).flatMap { $0 >= 1 && $0 <= sh.args.count ? sh.args[$0 - 1] : nil } ?? all }
-            return sh.vars[name] ?? all
-        }]
+    private static let heap = Rx(#"max[-_]old[-_]space[-_]size=(\d+)"#)
+
+    static func isBigHeap(_ options: String) -> Bool { heap.groups(options)?[1].flatMap { Int($0) }.map { $0 >= 3000 } ?? false }
+
+    /// `NODE_OPTIONS=--max-old-space-size=8192 x`: said for this very command, whatever it is; said before (`export`), for node and the
+    /// runners of packages.
+    static func asksForBigHeap(_ prog: String, _ words: [String], _ env: [String: String], exported: String?) -> Bool {
+        guard !words.contains(where: { info.contains($0) }) else { return false }
+        if let own = env["NODE_OPTIONS"] { return isBigHeap(own) }
+        return (prog == "node" || runners.contains(prog)) && exported.map(isBigHeap) ?? false
+    }
+}
+
+// MARK: - Is this command heavy?
+
+extension ShellWalk {
+    private static let runnerWords: Set<String> = ["run", "run-script", "exec", "dlx", "x", "workspaces", "foreach"]
+    private static let runnerValueFlags: Set<String> = ["-C", "--dir", "--cwd", "--prefix", "--filter", "-F", "--workspace", "-p", "--package"]
+    /// Said without `run`, these are commands of the runner itself and not scripts of the project; so is `ci`, but not to `yarn`. `npm`
+    /// takes no script without `run`, but for a few.
+    private static let runnerOwn: Set<String> = ["install", "i", "add", "remove", "up", "update", "upgrade", "link", "pack", "publish", "why", "audit", "config", "init", "create", "outdated", "list",
+                                                 "info", "cache", "version", "import", "rebuild", "dedupe", "node", "set", "plugin", "constraints", "patch", "store", "prune", "fetch", "root", "bin"]
+    private static let npmShort: Set<String> = ["test", "start", "stop", "restart"]
+
+    private static let shellFlagC = Rx(#"^-[a-z]*c$"#)
+    private static let scriptEndings = [".sh", ".bash", ".zsh"]
+    private static let shebang = Rx(#"^#![^\n]*\b(ba|z|da|k)?sh\b"#)
+    private static let swiftProduct = Rx(#"/\.build/.*(debug|release)/"#)
+    private static let codeFile = Rx(#"\.(m|c)?[jt]sx?$|\.py$|(^|/)\.?bin/[A-Za-z0-9_.-]+$"#)
+    private static let jsFile = Rx(#"\.[mc]?[jt]sx?$"#)
+    private static let python = Rx(#"^python[\d.]*$"#)
+    private static let imports = Rx(#"(?:from|import)\s*\(?\s*['"](?:file://)?(\.{0,2}/[^'"]+)['"]"#)
+    private static let installed = Rx(#"/(node_modules|\.?bin)/"#)
+    /// The script puts its own work in the queue: it starts itself again, or runs what it was given, through it.
+    private static let queuesItself = Rx(#"(?:\bheavy\b|\bhog\b["'}]?\s+run\b|\bHOG\}?["']?\s+run\b)[^\n]*(\$0|\$\{?BASH_SOURCE|\$@)"#)
+    private static let fileExtension = Rx(#"\.[A-Za-z0-9_]+$"#)
+    /// Named like a source file, but it only says how to run.
+    private static let settings = Rx(#"(?i)\.(json|xml|toml|ini|cfg|ya?ml|lock)$|\.config\.|setup\."#)
+    /// Programs that come with the machine are not scripts of a project.
+    private static let systemFolders = ["/bin/", "/sbin/", "/usr/", "/opt/homebrew/", "/System/", "/Library/", "/Applications/"]
+
+    private static func withoutEnding(_ name: String) -> String {
+        for end in [".cjs", ".mjs", ".js"] where name.hasSuffix(end) { return String(name.dropLast(end.count)) }
+        return name
     }
 
-    /// `> file` and `<<HEREDOC<n>` are not arguments, but they say which file is about to be written, and with what.
-    private func redirects(_ words: [String]) -> (args: [String], body: Int?, target: String?) {
-        var args: [String] = [], body: Int?, target: String?, i = 0
-        while i < words.count {
-            if let m = Self.mark.groups(words[i]) {
-                body = m[1].flatMap { Int($0) }
-            } else if let m = Self.redirect.groups(words[i]) {
-                var to = m[3] ?? ""
-                if to.isEmpty { i += 1; to = i < words.count ? words[i] : "" }
-                if m[2] != "<", (m[1] ?? "").isEmpty || m[1] == "1" { target = to }
-            } else { args.append(words[i]) }
-            i += 1
-        }
-        return (args, body, target)
+    private func heavy(_ family: String, _ what: String, _ sh: Shell, _ extent: HeavyHit.Extent? = .all, _ note: HeavyHit.Note? = nil) {
+        add(HeavyHit(family: family, what: what, note: note, extent: extent), sh)
     }
 
-    private func scan(_ command: String, _ sh: inout Shell) -> [HeavyHit] {
-        guard sh.depth <= 4 else { return [] }
-        let (text, bodies) = ShellText.liftHeredocs(command)
-        var hits: [HeavyHit] = [], inside: [HeavyHit] = []
-        // `$(…)` runs too; it is looked at on its own, then a mark takes its place so its words are not taken for arguments.
-        let here = sh
-        let flat = !text.contains("$(") && !text.contains("`") ? text : Self.substitution.replace(text) { g in
-            var inner = here.inner()
-            inside += scan(g[1] ?? g[2] ?? "", &inner)
-            return "$_"
-        }
-        for segment in ShellText.segments(flat) {
-            var bare = segment.drop { $0.isWhitespace || $0 == "(" || $0 == "{" }
-            if bare.first == "#" && segment.drop(while: \.isWhitespace).first == "#" { continue }
-            // The brackets of a sub-shell: `(cd x && yarn lint) 2>&1`.
-            if bare.contains(")") {
-                var first = true
-                bare = Self.closing.replace(String(bare)) { g in defer { first = false }; return first ? "" : g[0] ?? "" }[...]
-            }
-            for words in ShellText.words(String(bare)).split(separator: "&", omittingEmptySubsequences: true) {
-                // From here on this shell has its turn, and so does all it starts.
-                if Self.entersQueue(Array(words)) { return hits }
-                hits += one(Array(words), bodies, &sh)
-            }
-        }
-        return inside + hits
+    /// One program with its arguments, everything around it taken off.
+    func inspect(_ all: [ShellArg], _ env: [String: String], _ stdin: ShellStream, _ sh: inout Shell) {
+        // `HOG_LIGHT="why"`, or the same for another tool: `<NAME>_LIGHT`. The reason has to be a sentence.
+        let light = env.isEmpty ? nil : env.first { $0.key.hasSuffix("_LIGHT") && $0.key.dropLast(6).allSatisfy { $0.isASCII && $0.isUppercase } && $0.key.count > 6 && $0.value.count >= 8 }?.value
+        believing(light) { judge(all, stdin, &sh) }
     }
 
-    /// One command: first what it does to the shell (`cd`, assignments, files), then whether it is heavy.
-    private func one(_ raw: [String], _ bodies: [String], _ sh: inout Shell) -> [HeavyHit] {
-        let (t, body, target) = redirects(raw)
-        let start = ["export", "local", "readonly", "declare"].contains(t.first ?? "") ? 1 : 0
-        let i = start + Self.program(Array(t.dropFirst(start)))
-        guard i < t.count else {
-            for x in t {
-                guard let m = Self.assignment.groups(x), let name = m[1], let value = m[2] else { continue }
-                if value.hasPrefix("(") { sh.vars[name] = nil } else { sh.vars[name] = expand(value, sh).joined(separator: " ") }
-            }
-            return []
-        }
-        let words = t[i...].flatMap { expand($0, sh) }
-        if Self.queued(words) != nil { return [] }
-        let text = body.flatMap { $0 < bodies.count ? bodies[$0] : nil }
-        if words.first == "cd" {
-            if words.count > 1, words[1] != "-" { sh.cwd = ShellText.resolve(sh.cwd, words[1], home: home) }
-            return []
-        }
-        if let target, let text { sh.files.text[ShellText.resolve(sh.cwd, expand(target, sh).joined(separator: " "), home: home)] = text }
-        let light = t[..<i].lazy.compactMap { Self.light.groups($0)?[1] }.first
-        return inspect(words, &sh, stdin: text).map { h in
-            var h = h
-            if let light { h.light = light }
-            h.folder = h.folder ?? sh.cwd
-            return h
-        }
-    }
+    private func judge(_ all: [ShellArg], _ stdin: ShellStream, _ sh: inout Shell) {
+        guard let head = all.first?.text, sh.nest <= Self.maxNest else { return }
+        sh.nest += 1
+        defer { sh.nest -= 1 }
+        let prog = Self.withoutEnding(ShellText.base(head)), rest = Array(all.dropFirst()), args = rest.map(\.text)
 
-    private func heavy(_ family: String, _ what: String, _ note: HeavyHit.Note? = nil) -> [HeavyHit] { [HeavyHit(family: family, what: what, note: note)] }
-
-    private func inspect(_ t: [String], _ sh: inout Shell, stdin: String?) -> [HeavyHit] {
-        guard let head = t.first else { return [] }
-        var prog = ShellText.base(head)
-        for end in [".cjs", ".mjs", ".js"] where prog.hasSuffix(end) { prog = String(prog.dropLast(end.count)); break }
-        let args = Array(t.dropFirst())
-
-        if prog == "." || prog == "source" { return script(args.first, &sh) }
-        if Self.shells.contains(prog) {
-            if args.first == "-n" { return [] }  // only checks the syntax
-            if let c = args.firstIndex(where: { Self.shellFlagC.test($0) }) {
-                var inner = sh.inner(Array(args.dropFirst(c + 3)))
-                return scan(c + 1 < args.count ? args[c + 1] : "", &inner)
-            }
-            guard let k = args.firstIndex(where: { !$0.hasPrefix("-") }) else {
-                var inner = sh.inner()
-                return scan(stdin ?? "", &inner)
-            }
-            var inner = sh.inner(Array(args.dropFirst(k + 1)))
-            return script(args[k], &inner)
+        if prog == "." || prog == "source" {
+            sh.depth += 1
+            defer { sh.depth -= 1 }
+            return script(args.first, &sh, isLibrary: true)
         }
-        if prog == "eval" {
-            var inner = sh.inner()
-            return scan(args.joined(separator: " "), &inner)
-        }
-        if Self.scriptFile.test(head) {
-            var inner = sh.inner(args)
+        if HeavyScan.shells.contains(prog) { return shell(rest, stdin, sh) }
+        if Self.scriptEndings.contains(where: { head.hasSuffix($0) }) {
+            var inner = sh.inside(args: rest, name: head)
             return script(head, &inner)
         }
-        if Self.swiftProduct.test(head) { return heavy("swift", prog, .builtBinary) }
+        if head.contains("/.build/"), Self.swiftProduct.test(head) { return heavy("swift", prog, sh, .all, .builtBinary) }
 
-        if let m = tools.programs[prog] {
-            guard counts(m, args) else { return [] }
-            if tools.families[m.family]?.stays == true { return [HeavyHit(family: m.family, stays: true, what: Self.label(prog, args))] }
-            return heavy(m.family, Self.label(prog, args))
+        if let m = scan.tools.programs[prog] {
+            if let inner = m.program.inside(rest) { return container(m, prog, inner, sh) }
+            if m.counts(args) {
+                let what = Self.label(prog, m.program.withoutValues(args))
+                if scan.tools.families[m.family]?.stays == true { return add(HeavyHit(family: m.family, stays: true, what: what), sh) }
+                return heavy(m.family, what, sh, Self.extent(m.program, args))
+            }
+            // `node --test` belongs to a family, every other `node` is looked at below.
+            guard prog == "node" else { return }
         }
-        if Self.runners.contains(prog) { return runner(prog, args, &sh) }
+        if HeavyScan.runners.contains(prog) { return runner(prog, rest, &sh) }
         if ["make", "just", "task"].contains(prog) {
             for (i, a) in args.enumerated() where !a.hasPrefix("-") && !a.contains("=") && !(i > 0 && ["-C", "-f"].contains(args[i - 1])) {
-                if let f = tools.family(ofScript: a) { return heavy(f, "\(prog) \(a)") }
+                if let f = scan.tools.family(ofScript: a) { return heavy(f, "\(prog) \(a)", sh) }
             }
-            return []
+            return
         }
-        if prog == "uv", args.first == "run" { return inspect(args.dropFirst().filter { !$0.hasPrefix("-") }, &sh, stdin: stdin) }
-        // `perl -e 'alarm shift; exec @ARGV' 600 yarn jest`, `perl limit.pl 600 …`: macOS has no `timeout`, so this is how it is done.
-        if prog == "perl" {
-            guard let n = args.firstIndex(where: Self.isDigits) else { return [] }
-            return inspect(Array(args.dropFirst(n + 1)), &sh, stdin: stdin)
+        if prog == "node" || prog == "deno" || prog.hasPrefix("python") && Self.python.test(prog) { return interpreter(prog, rest, stdin, &sh) }
+        // `./run-all`: a script may have no ending.
+        if head.contains("/"), !Self.systemFolders.contains(where: head.hasPrefix), let text = read(ShellText.resolve(sh.cwd, head, home: scan.home), sh), Self.shebang.test(text) {
+            var inner = sh.inside(args: rest, name: head)
+            script(head, &inner)
         }
-        if prog == "node" || prog == "deno" || Self.python.test(prog) { return interpreter(prog, args, &sh, stdin: stdin) }
-        return []
     }
 
-    /// Does this call count, by the family's rules?
-    private func counts(_ m: HeavyTools.Match, _ args: [String]) -> Bool {
-        let p = m.program
-        if let words = p.first { return words.contains(args.first { !$0.hasPrefix("-") } ?? "") }
-        if let with = p.with { return args.contains { with.contains($0) } }
-        if let pattern = m.args { return pattern.test(args.joined(separator: " ")) }
-        if let unless = p.unless { return !args.contains { unless.contains($0) } }
-        if args.contains(where: { Self.info.contains($0) }) { return false }
-        guard p.wholeTree == true else { return true }
-        let valued = Set(p.valueFlags ?? [])
-        let targets = args.enumerated().filter { i, a in !a.hasPrefix("-") && !(i > 0 && valued.contains(args[i - 1])) }.map(\.element)
-        return targets.isEmpty || targets.contains { $0.contains("*") || !($0.hasPrefix("$") || Self.hasExtension($0)) }
-    }
-
-    private static let fileExtension = Rx(#"\.[A-Za-z0-9_]+$"#)
-    private static func hasExtension(_ s: String) -> Bool { fileExtension.test(s) }
-
-    private func runner(_ prog: String, _ args: [String], _ sh: inout Shell) -> [HeavyHit] {
+    /// `bash x.sh a b`, `bash -c '…'`, `bash <<E`.
+    private func shell(_ args: [ShellArg], _ stdin: ShellStream, _ sh: Shell) {
         var k = 0
-        while k < args.count {
-            if Self.runnerValueFlags.contains(args[k]) || args[k] == "workspace" { k += 1 } else if !args[k].hasPrefix("-"), !Self.runnerWords.contains(args[k]) { break }
-            k += 1
+        while k < args.count, args[k].text.hasPrefix("-") || args[k].text.hasPrefix("+") {
+            let flag = args[k].text
+            if flag == "-n" { return }  // only checks the syntax
+            if Self.shellFlagC.test(flag) {
+                var inner = sh.inside(args: Array(args.dropFirst(k + 3)), name: args.dropFirst(k + 2).first?.text)
+                if k + 1 < args.count { text(args[k + 1].text, &inner) }
+                return
+            }
+            k += ["-o", "+o", "-O", "+O", "--rcfile", "--init-file"].contains(flag) ? 2 : 1
         }
-        guard k < args.count, !args[k].isEmpty else { return [] }
-        let sub = args[k]
-        if !prog.hasSuffix("x") {
-            if let f = tools.family(ofScript: sub) { return heavy(f, "\(prog) \(sub)") }
-            if prog == "npm", ["t", "tst"].contains(sub) { return heavy(tools.family(ofScript: "test") ?? "script", "npm \(sub)") }
+        guard k < args.count else {
+            var inner = sh.inside(args: [], name: nil)
+            text(stdin.text ?? "", &inner)
+            return
         }
-        // `jest@29` → `jest`, `@scope/tool@1` → `@scope/tool`.
-        var name = sub
-        if let at = sub.lastIndex(of: "@"), at != sub.startIndex, !sub[at...].contains("/") { name = String(sub[..<at]) }
-        return inspect([name] + args.dropFirst(k + 1), &sh, stdin: nil)
+        var inner = sh.inside(args: Array(args.dropFirst(k + 1)), name: args[k].text)
+        script(args[k].text, &inner)
+    }
+
+    /// `docker exec app yarn build`: the container runs already, so nothing is refused, but the work is as heavy as anywhere. The memory
+    /// is the virtual machine's: hog sees none of it, and learns nothing from it.
+    private func container(_ m: HeavyTools.Match, _ prog: String, _ inner: [ShellArg], _ sh: Shell) {
+        let walk = ShellWalk(scan)
+        var there = sh.inside(args: [], name: nil)
+        (there.elsewhere, there.queued) = (true, false)
+        walk.call(inner, in: &there)
+        if let first = walk.hits.first(where: { !$0.stays }) { heavy(m.family, "\(prog) … \(first.what)", sh, nil) }
     }
 
     private static func label(_ prog: String, _ args: [String]) -> String {
-        let word = args.first { a in !isDigits(a) && (a.unicodeScalars.first.map { $0.isASCII && ($0.properties.isAlphabetic || $0.properties.numericType != nil || "_@./".unicodeScalars.contains($0)) } ?? false) }
+        let word = args.first { a in !HeavyScan.isDigits(a) && (a.unicodeScalars.first.map { $0.isASCII && ($0.properties.isAlphabetic || $0.properties.numericType != nil || "_@./".unicodeScalars.contains($0)) } ?? false) }
         guard let word, word.count < 60 else { return prog }
         return "\(prog) \(word)"
     }
 
-    /// node, deno, python: heavy when they run a heavy tool, ask for a big heap, or the file they run loads a heavy library.
-    private func interpreter(_ prog: String, _ args: [String], _ sh: inout Shell, stdin: String?) -> [HeavyHit] {
-        let isPython = prog.hasPrefix("python"), signatures = isPython ? tools.python : tools.js
+    /// `files` only for a handful of files named one by one; anything hog is not sure about counts as more.
+    private static func extent(_ p: HeavyFamily.Program?, _ args: [String]) -> HeavyHit.Extent {
+        guard let p, p.namesFiles == true || p.wholeTree == true else { return .all }
+        var files = 0, others = 0
+        for raw in p.targets(args) {
+            // `tests/test_a.py::test_one`
+            let a = raw.range(of: "::").map { String(raw[..<$0.lowerBound]) } ?? raw
+            if a.contains("*") || a.allSatisfy({ "./".contains($0) }) { return .all }
+            if settings.test(a) || HeavyScan.isDigits(a) || p.first?.contains(a) == true { continue }
+            if !a.hasPrefix("$"), fileExtension.test(a) { files += 1 } else { others += 1 }
+        }
+        return others > 0 || files > 10 ? .part : files > 0 ? .files : .all
+    }
+
+    // MARK: Package scripts
+
+    private func runner(_ prog: String, _ args: [ShellArg], _ sh: inout Shell) {
+        var k = 0, folder = sh.cwd, workspace: String?, said: Set<String> = []
+        while k < args.count {
+            let a = args[k].text, parts = a.hasPrefix("--") ? a.split(separator: "=", maxSplits: 1).map(String.init) : [a]
+            if Self.runnerValueFlags.contains(parts[0]) || a == "workspace" || (prog == "npm" && a == "-w") {
+                if parts.count == 1 { k += 1 }
+                let value = parts.count > 1 ? parts[1] : k < args.count ? args[k].text : ""
+                switch parts[0] {
+                case "-C", "--dir", "--cwd", "--prefix": folder = ShellText.resolve(folder, value, home: scan.home)
+                case "-p", "--package": break
+                default: workspace = value
+                }
+            } else if !a.hasPrefix("-") {
+                guard Self.runnerWords.contains(a) else { break }
+                said.insert(a)
+            }
+            k += 1
+        }
+        guard k < args.count, !args[k].text.isEmpty else { return }
+        let sub = args[k].text, rest = Array(args.dropFirst(k + 1))
+        if !prog.hasSuffix("x"), said.isDisjoint(with: ["exec", "dlx", "x"]) {
+            let named = said.contains("run") || said.contains("run-script") || (prog == "npm" ? Self.npmShort.contains(sub) : !Self.runnerOwn.contains(sub) && (sub != "ci" || prog == "yarn"))
+            let short = prog == "npm" && ["t", "tst"].contains(sub)
+            if packageScript("\(prog) \(sub)", short ? "test" : sub, rest, folder, workspace, sh, exists: named || short) { return }
+        }
+        if prog == "bun", Self.jsFile.test(sub) { return interpreter("node", Array(args.dropFirst(k)), .unknown, &sh) }
+        // `jest@29` → `jest`, `@scope/tool@1` → `@scope/tool`.
+        var tool = args[k]
+        if let at = sub.lastIndex(of: "@"), at != sub.startIndex, !sub[at...].contains("/") { tool.text = String(sub[..<at]) }
+        judge([tool] + rest, .unknown, &sh)
+    }
+
+    /// A script of the project by its name, or else by what `package.json` says it does. False = neither.
+    private func packageScript(_ what: String, _ name: String, _ args: [ShellArg], _ folder: String, _ workspace: String?, _ sh: Shell, exists: Bool) -> Bool {
+        let family = scan.tools.family(ofScript: name), extra = args.map(\.text).filter { $0 != "--" }
+        if let family {
+            let program = scan.tools.families[family]?.programs?.first { $0.namesFiles == true || $0.wholeTree == true }
+            heavy(family, what, sh, program == nil ? .all : Self.extent(program, extra))
+        }
+        guard exists, let package = package(folder, workspace, sh), let line = package.scripts[name] else { return family != nil }
+        var inner = sh.inside(args: [], name: nil)
+        (inner.cwd, inner.queued) = (package.folder, inner.queued || family != nil)
+        naming("package.json") {
+            for before in [package.scripts["pre" + name], ([line] + extra.map(ShellText.quote)).joined(separator: " "), package.scripts["post" + name]].compactMap({ $0 }) { text(before, &inner) }
+        }
+        return true
+    }
+
+    /// The nearest `package.json` above a folder; for a workspace, its own when it is where most projects keep them.
+    private func package(_ folder: String, _ workspace: String?, _ sh: Shell) -> (folder: String, scripts: [String: String])? {
+        guard !sh.elsewhere, !folder.contains("$") else { return nil }
+        if let workspace, !workspace.contains("$") {
+            for place in [workspace, "packages/" + ShellText.base(workspace), "apps/" + ShellText.base(workspace)] {
+                let own = ShellText.resolve(folder, place, home: scan.home)
+                if let scripts = scripts(in: own, sh) { return (own, scripts) }
+            }
+        }
+        var at = folder
+        while true {
+            if let scripts = scripts(in: at, sh) { return (at, scripts) }
+            guard at.count > 1 else { return nil }
+            at = (at as NSString).deletingLastPathComponent
+        }
+    }
+
+    private func scripts(in folder: String, _ sh: Shell) -> [String: String]? {
+        let path = (folder == "/" ? "" : folder) + "/package.json"
+        if let known = packages[path] { return known }
+        guard let text = read(path, sh), let object = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] else { return nil }
+        let scripts = (object["scripts"] as? [String: Any] ?? [:]).compactMapValues { $0 as? String }
+        packages[path] = scripts
+        return scripts
+    }
+
+    // MARK: node, deno, python
+
+    /// Heavy when they run a heavy tool, ask for a big heap, or the file they run loads a heavy library.
+    private func interpreter(_ prog: String, _ all: [ShellArg], _ stdin: ShellStream, _ sh: inout Shell) {
+        let args = all.map(\.text), isPython = prog.hasPrefix("python"), signatures = isPython ? scan.tools.python : scan.tools.js
         func loads(_ text: String) -> String? { signatures.first { $0.pattern.test(text) }?.family }
-        if let mb = Self.heap.groups(args.joined(separator: " "))?[1].flatMap({ Int($0) }), mb >= 3000 { return heavy("js-in-memory", prog, .bigHeap) }
+        if HeavyScan.isBigHeap(args.joined(separator: " ")) { return heavy("js-in-memory", prog, sh, .all, .bigHeap) }
         if isPython, args.first == "-m" {
             let module = args.count > 1 ? args[1] : "", top = module.split(separator: ".").first.map(String.init) ?? ""
-            return tools.pythonModules[top].map { heavy($0, "python -m \(module)") } ?? []
+            if let f = scan.tools.pythonModules[top] { heavy(f, "python -m \(module)", sh, Self.extent(scan.tools.programs[top]?.program, Array(args.dropFirst(2)))) }
+            return
         }
         let at = args.firstIndex { !$0.hasPrefix("-") && Self.codeFile.test($0) }
+        if prog == "node", let r = args[..<(at ?? args.count)].firstIndex(where: { $0 == "--run" || $0.hasPrefix("--run=") }) {
+            let own = args[r].split(separator: "=", maxSplits: 1).dropFirst().first.map(String.init), rest = all.dropFirst(own == nil ? r + 2 : r + 1)
+            if let name = own ?? args.dropFirst(r + 1).first { _ = packageScript("node --run \(name)", name, Array(rest), sh.cwd, nil, sh, exists: true) }
+            return
+        }
         // Flags after the file belong to the file (`node …/tsc -p .`), not to node.
         if prog != "deno", let code = args[..<(at ?? args.count)].firstIndex(where: { ["-e", "-c", "-p", "--eval"].contains($0) }) {
-            return loads(code + 1 < args.count ? args[code + 1] : "").map { heavy($0, prog, .loadsLibrary) } ?? []
+            if let f = loads(code + 1 < args.count ? args[code + 1] : "") { heavy(f, prog, sh, .files, .loadsLibrary) }
+            return
         }
         if prog == "deno" {
             switch args.first {
-            case "test", "bench": return heavy("deno", "deno \(args[0])")
-            case "task": return args.count > 1 && tools.family(ofScript: args[1]) != nil ? heavy("deno", "deno task \(args[1])") : []
+            case "test", "bench": return heavy("deno", "deno \(args[0])", sh, args.dropFirst().contains(where: Self.jsFile.test) ? .files : .all)
+            case "task":
+                if args.count > 1, scan.tools.family(ofScript: args[1]) != nil { heavy("deno", "deno task \(args[1])", sh) }
+                return
             case "run": break
-            default: if !Self.jsFile.test(args.first { !$0.hasPrefix("-") } ?? "") { return [] }  // check, fmt, lint, eval…
+            default: if !Self.jsFile.test(args.first { !$0.hasPrefix("-") } ?? "") { return }  // check, fmt, lint, eval…
             }
         }
         guard let at else {
-            if let stdin, let f = loads(stdin) { return heavy(f, prog, .loadsLibrary) }
-            return prog == "deno" && stdin == nil && args.count > 1 ? heavy("deno", "deno run") : []
+            if let text = stdin.text, let f = loads(text) { return heavy(f, prog, sh, .files, .loadsLibrary) }
+            if prog == "deno", stdin.text == nil, args.count > 1 { heavy("deno", "deno run", sh, .files) }
+            return
         }
-        let file = args[at]
-        var tool = ShellText.base(file)
-        for end in [".cjs", ".mjs", ".js"] where tool.hasSuffix(end) { tool = String(tool.dropLast(end.count)); break }
-        if file.contains("/expo/bin/cli") { tool = "expo" }
-        if prog == "node", Self.installed.test("/" + file), tools.programs[tool] != nil { return inspect([tool] + args.dropFirst(at + 1), &sh, stdin: nil) }
-        let path = ShellText.resolve(sh.cwd, file, home: home)
-        if let f = loadsHeavy(path, signatures, sh, hops: isPython ? 0 : 3) { return heavy(f, "\(prog) \(ShellText.base(file))", .loadsLibrary) }
+        let file = args[at], tool = file.contains("/expo/bin/cli") ? "expo" : Self.withoutEnding(ShellText.base(file))
+        if prog == "node", Self.installed.test("/" + file), scan.tools.programs[tool] != nil { return judge([ShellArg(text: tool)] + all.dropFirst(at + 1), .unknown, &sh) }
+        let path = ShellText.resolve(sh.cwd, file, home: scan.home)
+        if let f = loadsHeavy(path, signatures, sh, hops: isPython ? 0 : 3) { return heavy(f, "\(prog) \(ShellText.base(file))", sh, .files, .loadsLibrary) }
         // A deno script nobody can read is taken for heavy: it is mostly used to run a database in memory.
-        return prog == "deno" && read(path, sh) == nil ? heavy("deno", "deno run \(ShellText.base(file))") : []
+        if prog == "deno", read(path, sh) == nil { heavy("deno", "deno run \(ShellText.base(file))", sh, .files) }
     }
 
-    private static let installed = Rx(#"/(node_modules|\.?bin)/"#)
-
     /// What is about to be written by this very line comes before what is on disk.
-    private func read(_ path: String, _ sh: Shell) -> String? { sh.files.text[path] ?? readFile(path) }
+    private func read(_ path: String, _ sh: Shell) -> String? { files[path] ?? (sh.elsewhere ? nil : onDisk(path)?.text) }
 
     /// Does the file, or one it imports from this machine up to `hops` steps away, load a heavy library?
     private func loadsHeavy(_ path: String, _ signatures: [(family: String, pattern: Rx)], _ sh: Shell, hops: Int) -> String? {
+        // Files import each other in circles: once is enough, unless it is reached with more steps left.
+        guard searched[path, default: -1] < hops, searched.count < Self.maxSearched else { return nil }
+        searched[path] = hops
         guard let text = read(path, sh) else { return nil }
-        if let s = signatures.first(where: { $0.pattern.test(text) }) { return s.family }
+        if let s = signatures.first(where: { $0.pattern.test(text) }) { searched[path] = nil; return s.family }
         guard hops > 0 else { return nil }
         let folder = (path as NSString).deletingLastPathComponent
         for m in Self.imports.all(text).prefix(30) {
-            if let next = m[1], let f = loadsHeavy(ShellText.resolve(folder, next, home: home), signatures, sh, hops: hops - 1) { return f }
+            if let next = m[1], let f = loadsHeavy(ShellText.resolve(folder, next, home: scan.home), signatures, sh, hops: hops - 1) { searched[path] = nil; return f }
         }
         return nil
     }
 
-    /// The heavy commands inside a script. `source` hands in the running shell itself (what the script sets is used later),
-    /// `bash x.sh` a sub-shell.
-    private func script(_ path: String?, _ sh: inout Shell) -> [HeavyHit] {
-        guard let path, !path.contains("$"), let text = read(ShellText.resolve(sh.cwd, path, home: home), sh), !Self.queuesItself.test(text) else { return [] }
-        let name = ShellText.base(path)
-        return scan(text, &sh).map { h in
-            var h = h
-            h.script = name
-            return h
-        }
+    // MARK: Scripts
+
+    /// Goes through a script. `source` hands in the running shell itself (what the script sets is used later), `bash x.sh` one of its own.
+    private func script(_ path: String?, _ sh: inout Shell, isLibrary: Bool = false) {
+        guard let path, !path.contains("$") else { return }
+        let file = ShellText.resolve(sh.cwd, path, home: scan.home), outer = sh.queued
+        guard let line = read(file, sh) else { return }
+        let own = queueing[file] ?? Self.queuesItself.test(line)
+        queueing[file] = own
+        sh.queued = outer || own
+        naming(ShellText.base(path)) { text(line, &sh, path: file, isLibrary: isLibrary) }
+        sh.queued = outer
     }
 }
 

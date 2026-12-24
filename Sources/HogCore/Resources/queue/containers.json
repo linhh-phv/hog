@@ -9,15 +9,29 @@
   "programs": [
     {
       "name": "docker",
-      "args_match": "(^| )(up|build)( |$)"
+      "first": ["up", "build"],
+      "groups": ["compose", "buildx", "image", "builder"],
+      "inside": ["exec", "run"],
+      "value_flags": ["-f", "--file", "-H", "--host", "-c", "--context", "-p", "--publish", "--project-name", "--project-directory", "--profile", "--env-file", "--config", "-l", "--label", "--log-level", "--ansi", "--progress",
+        "--parallel", "--builder", "-e", "--env", "-u", "--user", "-w", "--workdir", "--index", "-v", "--volume", "--volumes-from", "--mount", "--name", "--network", "--net", "-m", "--memory", "--cpus", "--gpus",
+        "--entrypoint", "--platform", "-h", "--hostname", "--add-host", "--shm-size", "--ulimit", "--restart", "--pull", "--detach-keys"]
     },
     {
       "name": "docker-compose",
-      "args_match": "(^| )(up|build)( |$)"
+      "first": ["up", "build"],
+      "inside": ["exec", "run"],
+      "value_flags": ["-f", "--file", "-H", "--host", "-c", "--context", "-p", "--publish", "--project-name", "--project-directory", "--profile", "--env-file", "--config", "-l", "--label", "--log-level", "--ansi", "--progress",
+        "--parallel", "--builder", "-e", "--env", "-u", "--user", "-w", "--workdir", "--index", "-v", "--volume", "--volumes-from", "--mount", "--name", "--network", "--net", "-m", "--memory", "--cpus", "--gpus",
+        "--entrypoint", "--platform", "-h", "--hostname", "--add-host", "--shm-size", "--ulimit", "--restart", "--pull", "--detach-keys"]
     },
     {
       "name": "podman",
-      "args_match": "(^| )(up|build)( |$)"
+      "first": ["up", "build"],
+      "groups": ["compose", "image"],
+      "inside": ["exec", "run"],
+      "value_flags": ["-f", "--file", "-H", "--host", "-c", "--context", "-p", "--publish", "--project-name", "--project-directory", "--profile", "--env-file", "--config", "-l", "--label", "--log-level", "--ansi", "--progress",
+        "--parallel", "--builder", "-e", "--env", "-u", "--user", "-w", "--workdir", "--index", "-v", "--volume", "--volumes-from", "--mount", "--name", "--network", "--net", "-m", "--memory", "--cpus", "--gpus",
+        "--entrypoint", "--platform", "-h", "--hostname", "--add-host", "--shm-size", "--ulimit", "--restart", "--pull", "--detach-keys"]
     }
   ]
 }

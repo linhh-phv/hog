@@ -2,7 +2,12 @@
   "id": "browser-test",
   "ram_gb": 3,
   "programs": [
-    { "name": "playwright", "first": ["test"] },
+    {
+      "name": "playwright",
+      "first": ["test"],
+      "names_files": true,
+      "value_flags": ["-c", "--config", "-g", "--grep", "--project", "--reporter", "-j", "--workers", "--shard", "--retries", "--timeout"]
+    },
     { "name": "cypress", "first": ["run", "open"] },
     { "name": "maestro", "first": ["test", "record"] }
   ],

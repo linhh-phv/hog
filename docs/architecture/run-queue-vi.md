@@ -186,17 +186,31 @@ của nhân, chỉ giữ stderr), tiến trình đó giữ phiếu từ lúc ch�
 - Phiên bỏ cuộc lúc còn đang chờ thì phiếu tự rút.
 - Lúc phải dừng (137) hog nói lý do trước rồi mới dừng: shell mất thì không còn ai đọc.
 
-**Nhận ra lệnh nặng.** Đọc câu lệnh như shell đọc: `cd`, biến, `$(…)`, heredoc, vòng lặp, lệnh bọc ngoài (`nice`, `timeout`, `xargs`…), script được gọi và cả script do chính câu lệnh đó sắp ghi ra. Nghiêng về
-bắt nhầm: nhầm thì tốn một lượt chờ, sót thì có thể mất máy. Tên công cụ, từ khoá trong `package.json`, thư viện nặng và RAM mặc định của từng họ là dữ liệu: `Resources/queue/*.json`, thêm hoặc sửa ở
-`~/.config/hog/queue.d/`. Tìm trên cả ổ (`find /`, `grep -r … ~`) cũng vào hàng: gần như không tốn RAM nhưng ăn vài nhân CPU cả phút, người khác cần thấy nó. Đo trên 18.449 lệnh thật của một ngày: 733 lệnh nặng, khớp với bộ nhận ra đã chạy thật trước đó; giữa 0,5 ms, lâu nhất 0,17 giây.
-Cả vòng hỏi cửa (mở `hog gate`, đọc, trả lời) khoảng 16 ms lúc máy đang bận. Người canh của một shell: 4 MB RAM, 0,12 giây CPU trong 6 giây đầu.
+**Đọc câu lệnh.** Một bộ đọc duy nhất (`ShellReader`) cho cả hai câu hỏi *nặng không* và *dừng quá rộng không*: nháy, `\`, chú thích, heredoc với mọi kiểu dấu kết thúc, `$(…)` / backtick / `<(…)` ở đúng
+chỗ shell chạy chúng (trong nháy đơn là chữ, trong nháy kép và heredoc không nháy là lệnh), `&` dính liền chữ, nhóm, hàm, `case`. Đọc một lượt, chi phí theo độ dài: câu 300 KB mất 2–20 ms. `ShellWalk` đi theo câu
+lệnh như shell đi: `cd`, biến, mảng, đối số, vòng `for` (thử từng giá trị), hàm, `eval`, `bash -c`, `find -exec`, `xargs`, lệnh bọc ngoài (`nice`, `timeout`, `sudo -u`, `poetry run`…), script được gọi (có đuôi `.sh`, hoặc
+dòng đầu là `#!…sh`), script do chính câu lệnh đó sắp ghi ra, và `scripts` trong `package.json` gần nhất (`npm run ci`, `yarn ci`, `node --run ci`). Không chạy gì, chỉ đọc file nhỏ, và có chặn trên (số lệnh, số byte, số tầng).
 
-**Xin bao nhiêu.** Đỉnh lớn nhất trong 5 lượt gần nhất cùng họ công cụ, cùng chỗ (không có thì cùng dự án) trong nhật ký, nhân 1,2. Chưa có thì theo họ. `hog run` cũng ghi họ, nên cửa học được từ cả hai lối vào.
+**Nhận ra lệnh nặng.** Nghiêng về bắt nhầm: nhầm thì tốn một lượt chờ, sót thì có thể mất máy. Chữ chỉ *nhắc tên* lệnh (`git commit -m 'sửa `yarn test`'`) thì không tính: commit mà phải chờ lượt thì lúc chạy có thể gom nhầm thứ khác.
+`NODE_OPTIONS=--max-old-space-size=8192` tính như `node` tự xin heap lớn. Lệnh chạy trong container đang có sẵn (`docker exec app yarn build`) thì vào hàng chứ không bị từ chối; RAM của nó nằm trong máy ảo nên hog không học gì từ nó.
+Tên công cụ, từ khoá trong `package.json`, thư viện nặng và RAM mặc định của từng họ là dữ liệu: `Resources/queue/*.json`, thêm hoặc sửa ở
+`~/.config/hog/queue.d/`. Tìm trên cả ổ (`find /`, `grep -r … ~`) cũng vào hàng: gần như không tốn RAM nhưng ăn vài nhân CPU cả phút, người khác cần thấy nó. Đo trên 20.347 lệnh thật của một ngày: 657 lệnh nặng; giữa 0,07 ms, 99 % dưới 16 ms, lâu nhất 0,07 giây.
+Cả vòng hỏi cửa (mở `hog gate`, đọc, trả lời) khoảng 15 ms, với một heredoc 300 KB là 30 ms. Cố ý không theo: `make` không nêu đích, lệnh gửi đi máy khác (`ssh`) hay vào `tmux`, và lệnh nằm trong chuỗi của Python hay Node; phần nền vẫn thấy cây tiến trình khi nó lên 1 GB. Người canh của một shell: 4 MB RAM, 0,12 giây CPU trong 6 giây đầu.
+
+**Xin bao nhiêu.** Đỉnh lớn nhất trong 5 lượt gần nhất **cùng loại**, cùng chỗ (không có thì cùng dự án) trong nhật ký, nhân 1,2. Chưa có thì theo họ. Loại = họ công cụ + chạy trên bao nhiêu: `jest:files` (nêu đích danh vài file),
+`jest:part` (một thư mục, một mẫu), `jest:all` (cả bộ). Năm lượt chạy một file (0,35 GB) không nói gì về cả bộ (3 GB): học lẫn nhau thì nhiều bộ test lớn vào cùng lúc. Lượt hẹp hơn, và dòng nhật ký cũ chưa ghi loại, chỉ được nâng phần xin
+lên trên mặc định của họ, không bao giờ hạ xuống. `hog run` cũng ghi họ, nên cửa học được từ cả hai lối vào.
 
 **Người gọi nói "nhẹ thôi":** `HOG_LIGHT="lý do" <lệnh>`. Tin khi máy còn dư, ghi vào nhật ký; máy chật thì vẫn xếp hàng. (`<TÊN>_LIGHT` của công cụ khác cùng hàng cũng nhận.)
 
-**Dừng quá rộng.** Trên macOS mọi thứ sau mẫu của `pkill` đều là một mẫu nữa: `pkill -f '<mẫu>' -u $(id -u)` khớp cả `--user-data-dir`, đã từng đóng trình soạn thảo cùng mọi phiên trong đó. Từ chối: mẫu chung
-(`node`, `code`, `zsh`…), cờ sau mẫu, `kill $(pgrep <mẫu chung>)`, `kill -1` cho tất cả, `shutdown` / `reboot`, `osascript … quit`. `kill <số>` thì cho qua, trừ khi số đó là hog.
+**Dừng quá rộng.** Trên macOS mọi thứ sau mẫu của `pkill` đều là một mẫu nữa: `pkill -f '<mẫu>' -u $(id -u)` khớp cả `--user-data-dir`, đã từng đóng trình soạn thảo cùng mọi phiên trong đó. Từ chối:
+
+- mẫu chung (`node`, `code`, `zsh`…), kể cả viết `node|jest`, `[n]ode`, `/node`, và mẫu gần như khớp mọi thứ (`/`, `.*`);
+- cờ sau mẫu; chỉ nêu người dùng mà không có mẫu (`pkill -u "$(id -u)"`, `killall -u $USER`), hoặc mẫu là một biến chưa biết giá trị; `pkill -v`; `kill -1` cho tất cả;
+- danh sách tiến trình quá rộng **đi tới** `kill`: `kill $(pgrep node)`, `PIDS=$(pgrep -f node); kill $PIDS`, `ps aux | grep node | awk … | xargs kill`, `while read p; do kill $p; done`. `pgrep` tự nó chỉ liệt kê: `kill 123; pgrep -fl node` thì cho qua;
+- `shutdown` / `reboot`, `osascript … quit` (chữ chỉ để hiện ra, như `display notification "restart xong"`, thì không tính), dừng chính hog.
+
+Nằm trong script, `eval`, hàm hay sau `&` cũng vậy; lời từ chối nói rõ nằm trong script nào. `kill <số>` thì cho qua, trừ khi số đó là hog.
 
 **hog hỏng thì lệnh vẫn chạy.** `hog gate` lỗi thì thoát 1 và không in gì, để lớp sau nó (nếu có) hỏi tiếp; quá 5 giây thì tự thoát, còn kẹt hẳn trong nhân thì Claude Code bỏ nó sau hạn 10 giây. Trong dòng xin lượt, mã 75 (chưa tới lượt) và 130 (bị huỷ) giữ lệnh lại; hog không còn trên máy, hay hỏng
 kiểu khác, thì lệnh chạy như chưa có hog. Hai mã 137 và 143 cũng giữ lệnh lại: có người vừa tắt hog, mà mọi lệnh đang chờ cùng chạy một lúc thì đúng là kiểu sập ở mục 1. Người canh chết lúc còn chờ thì
