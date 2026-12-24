@@ -208,7 +208,9 @@ import HogCore
         let box = try RunTests.Sandbox()
         for i in 0..<12 {
             let job = try box.start(["run", "--ram", "0.5", "--", "/usr/bin/true"])
-            #expect(job.code(within: 5) == 0, "round \(i): \(job.err)")
+            let code = job.code(within: 5)
+            #expect(code == 0, "round \(i): \(job.err)")
+            if code != 0 { break }
         }
     }
 }
