@@ -7,12 +7,12 @@ import Testing
 @Suite(.serialized) struct GateCommandTests {
     typealias Sandbox = RunTests.Sandbox
 
-    func gate(_ box: Sandbox, _ sent: String?, keepOpen: Bool = false) throws -> (code: Int32?, out: String) {
+    func gate(_ box: Sandbox, _ sent: String?, keepOpen: Bool = false, _ more: [String: String] = [:]) throws -> (code: Int32?, out: String) {
         let p = Process(), stdin = Pipe(), out = box.dir + "/gate-\(UUID().uuidString)"
         FileManager.default.createFile(atPath: out, contents: nil)
         p.executableURL = URL(fileURLWithPath: Sandbox.binary)
         p.arguments = ["gate"]
-        p.environment = ["PATH": "/usr/bin:/bin", "HOG_LANG": "en", "HOG_QUEUE_DIR": box.store.directory, "HOG_QUEUE_LOG": box.log, "HOG_QUEUE_POLICY": "{}", "HOG_QUEUE_TEST": box.machine]
+        p.environment = ["PATH": "/usr/bin:/bin", "HOG_LANG": "en", "HOG_QUEUE_DIR": box.store.directory, "HOG_QUEUE_LOG": box.log, "HOG_QUEUE_POLICY": "{}", "HOG_QUEUE_TEST": box.machine].merging(more) { $1 }
         p.standardInput = stdin
         p.standardOutput = try FileHandle(forWritingTo: URL(fileURLWithPath: out))
         p.standardError = FileHandle.nullDevice
@@ -49,6 +49,13 @@ import Testing
             let (code, out) = try gate(box, sent)
             #expect(code == 0 && out.isEmpty, "\(sent): \(out)")
         }
+    }
+
+    @Test func withNoRoomItKnowsWhichSessionsCanBeToldLater() throws {
+        let box = try Sandbox(freePct: 20)
+        #expect(try gate(box, call("yarn test")).out.contains(#""run_in_background":true"#))
+        let once = try gate(box, call("yarn test"), ["CLAUDE_CODE_ENTRYPOINT": "sdk-cli"]).out
+        #expect(!once.contains("run_in_background") && once.contains(#""timeout":600000"#), "\(once)")
     }
 
     /// Whatever stands behind hog can tell "no objection" from "hog does not work".

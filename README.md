@@ -83,14 +83,15 @@ limit the kernel enforces, for tools that may ask for one huge block at once.
 Several sessions on one machine do not know about each other. Make `hog gate` their hook, in `~/.claude/settings.json`:
 
 ```json
-{ "hooks": { "PreToolUse": [ { "matcher": "Bash", "hooks": [ { "type": "command", "command": "\"$HOME/.local/bin/hog\" gate", "timeout": 10 } ] } ] } }
+{ "hooks": { "PreToolUse": [ { "matcher": "Bash", "hooks": [ { "type": "command", "command": "\"$HOME/.local/bin/hog\" gate || exit 1", "timeout": 10 } ] } ] } }
 ```
 
 Light commands pass untouched. A heavy one (tests, builds, type checks, also inside scripts) gets one line in front that asks for a
 turn, in the session's own shell, so `cd`, functions and exit codes stay what they were. With no room it waits in the background, and
 the session is told its place in line and why. How much it needs is learnt from earlier runs; that number is hog's guess, so passing it
 never stops the command. Commands that would stop everybody's processes (`pkill -f node`, `kill -9 -1`, `reboot`) are refused, with
-the way to do it. If hog itself does not work, commands run as if it were not there.
+the way to do it. If hog itself does not work, commands run as if it were not there; keep the `|| exit 1`, because exit code 2 of a
+hook means "refuse", and that is what a hog without `gate` answers.
 
 A command is wrongly taken for heavy? Say why it is light: `HOG_LIGHT="only prints the config" make test`. Off for an hour:
 `hog queue off`. Permission rules like `Bash(yarn test:*)` see the command with the added line.

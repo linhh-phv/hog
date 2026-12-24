@@ -74,6 +74,8 @@ public struct Gate: Sendable {
     public var lang: Lang
     /// This program, as the session's shell can call it.
     public var hogPath: String
+    /// The session goes on after its answer, so it can be told later that a command in the background is done.
+    public var sessionGoesOn = true
 
     /// A sub-agent waits in the foreground: as long as the tool allows, and a little less for hog, so the answer comes from hog.
     static let agentTimeoutMs = 600_000
@@ -84,6 +86,12 @@ public struct Gate: Sendable {
         self.scan = scan; self.store = store; self.policy = policy; self.probe = probe; self.log = log; self.lang = lang; self.hogPath = hogPath
     }
 
+    /// `claude -p` ends with its answer, and what it left in the background ends with it. With background tasks switched off there
+    /// are none to begin with.
+    public static func sessionGoesOn(_ environment: [String: String]) -> Bool {
+        environment["CLAUDE_CODE_ENTRYPOINT"] != "sdk-cli" && !["1", "true"].contains((environment["CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"] ?? "").lowercased())
+    }
+
     func t(_ vi: String, _ en: String) -> String { lang == .vi ? vi : en }
     func gb(_ v: Double) -> String { QueueText.gb(v, lang) }
 
@@ -91,6 +99,9 @@ public struct Gate: Sendable {
         if QueueControl(store: store).offUntil(now: now) != nil { return .silent }
         let kills = KillRules.check(call.command) + hogProcesses(in: call.command)
         if !kills.isEmpty {
+            // The menu tells the person at the machine about it.
+            let typed = Privacy.scrubArgs(ShellText.words(ShellText.stripHeredocs(call.command))), why = kills.map { $0.text(lang) }.joined(separator: "; ")
+            log.append(.init(event: "blocked", ticket: ticket(ram: 0, name: typed, place: Self.place(call.cwd), now: now), note: Privacy.scrubArgs(why.split(separator: " ").map(String.init))))
             return .deny(t("hog: chặn lệnh dừng tiến trình quá rộng.", "hog: refused, this stops too much.") + "\n- " + kills.map { $0.text(lang) }.joined(separator: "\n- ") + "\n" + KillRules.hint(lang))
         }
         let hits = scan.hits(in: call.command, cwd: call.cwd)
@@ -129,7 +140,8 @@ public struct Gate: Sendable {
         var entry = GateAnswer.Entry(command: "")
         if let wait {
             let line = Admission.waiting(tickets).filter { Admission.before($0, me) }.count + 1, why = wait.text(lang), last = heavy.count > 1 ? " +\(heavy.count - 1)" : ""
-            if call.agent != nil {
+            let inPlace = (call.agent != nil || !sessionGoesOn) && (call.input["run_in_background"] as? Bool) != true
+            if inPlace {
                 minutes = Self.agentWaitMinutes
                 entry.timeoutMs = max(Self.agentTimeoutMs, (call.input["timeout"] as? NSNumber)?.intValue ?? 0)
                 // Read together with the result, when the waiting is over.
@@ -181,7 +193,7 @@ public struct Gate: Sendable {
         guard let path = ProcessReader.pidPath(pid) else { return false }
         switch ShellText.base(path) {
         case "HogBar": return true
-        case "hog": return ProcessReader.procArgs2(pid)?.argv.dropFirst().first == "daemon"
+        case "hog": return ProcessReader.procArgs2(pid)?.argv.dropFirst().first == "keeper"
         default: return false
         }
     }

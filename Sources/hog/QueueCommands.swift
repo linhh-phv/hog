@@ -167,8 +167,9 @@ enum QueueCommands {
         guard let call = GateCall(json: data) else { return 0 }
         let tools = HeavyTools.load()
         guard !tools.families.isEmpty, let own = ownPath() else { return 1 }
-        let gate = Gate(scan: HeavyScan(tools: tools), store: .standard(env), policy: QueuePolicy.load(environment: env).policy, probe: MachineProbe(env), log: .standard(env), lang: lang,
+        var gate = Gate(scan: HeavyScan(tools: tools), store: .standard(env), policy: QueuePolicy.load(environment: env).policy, probe: MachineProbe(env), log: .standard(env), lang: lang,
                         hogPath: env["HOG_GATE_PATH"] ?? own)
+        gate.sessionGoesOn = Gate.sessionGoesOn(env)
         let answer = gate.answer(call)
         guard answer != .silent else { return 0 }
         guard let out = answer.json(for: call), (try? FileHandle.standardOutput.write(contentsOf: out + Data("\n".utf8))) != nil else { return 1 }

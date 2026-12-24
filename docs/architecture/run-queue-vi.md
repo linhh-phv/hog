@@ -49,7 +49,8 @@ Mỗi lệnh là một file `<pid>.json` trong một thư mục chung của ngư
   thì ai nhận lại phiếu cũng biết phải cho cái gì chạy tiếp.
 - `<pid>.cancel` là lời xin dừng: tiến trình giữ phiếu tự thấy, tự dọn cây của mình. `<pid>.first` xin lên đầu hàng, `<pid>.resume` xin chạy tiếp ngay.
 - `off` là công tắc tạm ngưng điều phối, tự hết hạn: mọi lệnh chạy thẳng, cửa ở mục 10 im lặng.
-- Nhật ký `~/.local/state/hog/queue.jsonl` sống qua lần khởi động lại ⇒ máy sập thì biết lúc đó đang chạy gì.
+- Nhật ký `~/.local/state/hog/queue.jsonl` sống qua lần khởi động lại ⇒ máy sập thì biết lúc đó đang chạy gì. Ngoài `start`, `end`, `timeout`, `pause`, `resume` còn có hai dòng của cửa (mục 10): `light` là
+  người gọi nói "nhẹ thôi" và được tin, `blocked` là một lệnh dừng quá rộng bị từ chối (tên lệnh đã che thứ bí mật, kèm lý do).
 
 ## 5. Vào lượt
 
@@ -126,7 +127,7 @@ Claude Code gọi một hook trước mỗi lệnh. `hog gate` là hook đó: đ
 | nhẹ, hoặc đã ở trong hàng (`hog run`, `hog enter`, `<công cụ> heavy …`) | im lặng: chạy đúng như đã gõ |
 | nặng, máy còn chỗ | thêm một dòng xin lượt ở trước, lệnh gốc nguyên văn ở dòng sau |
 | nặng, máy hết chỗ, phiên chính | như trên và cho chạy nền. Phiên được báo: đứng thứ mấy, vì sao chờ, xong sẽ có thông báo |
-| nặng, máy hết chỗ, agent phụ | như trên nhưng chờ tại chỗ, tối đa 10 phút: việc nền của agent phụ có thể mất khi nó kết thúc |
+| nặng, máy hết chỗ, agent phụ hoặc phiên một lượt (`claude -p`) | như trên nhưng chờ tại chỗ, tối đa 10 phút: chúng trả lời xong là hết, việc để ở nền mất theo |
 | bật thứ ở lại lâu (máy ảo, container) mà thiếu RAM | từ chối, kèm cần bao nhiêu và đang trống bao nhiêu |
 | dừng tiến trình quá rộng, tắt máy, đóng app của người dùng, dừng chính hog | từ chối, kèm cách làm đúng |
 | nặng, trong Monitor | từ chối, kèm cách gọi `hog run`: Claude Code không cho hook sửa lệnh của Monitor |
@@ -152,6 +153,7 @@ của nhân, chỉ giữ stderr), tiến trình đó giữ phiếu từ lúc ch�
 **Nhận ra lệnh nặng.** Đọc câu lệnh như shell đọc: `cd`, biến, `$(…)`, heredoc, vòng lặp, lệnh bọc ngoài (`nice`, `timeout`, `xargs`…), script được gọi và cả script do chính câu lệnh đó sắp ghi ra. Nghiêng về
 bắt nhầm: nhầm thì tốn một lượt chờ, sót thì có thể mất máy. Tên công cụ, từ khoá trong `package.json`, thư viện nặng và RAM mặc định của từng họ là dữ liệu: `Resources/queue/*.json`, thêm hoặc sửa ở
 `~/.config/hog/queue.d/`. Tìm trên cả ổ (`find /`, `grep -r … ~`) cũng vào hàng: gần như không tốn RAM nhưng ăn vài nhân CPU cả phút, người khác cần thấy nó. Đo trên 18.449 lệnh thật của một ngày: 733 lệnh nặng, khớp với bộ nhận ra đã chạy thật trước đó; giữa 0,5 ms, lâu nhất 0,17 giây.
+Cả vòng hỏi cửa (mở `hog gate`, đọc, trả lời) khoảng 16 ms lúc máy đang bận. Người canh của một shell: 4 MB RAM, 0,12 giây CPU trong 6 giây đầu.
 
 **Xin bao nhiêu.** Đỉnh lớn nhất trong 5 lượt gần nhất cùng họ công cụ, cùng chỗ (không có thì cùng dự án) trong nhật ký, nhân 1,2. Chưa có thì theo họ. `hog run` cũng ghi họ, nên cửa học được từ cả hai lối vào.
 
@@ -160,14 +162,15 @@ bắt nhầm: nhầm thì tốn một lượt chờ, sót thì có thể mất m
 **Dừng quá rộng.** Trên macOS mọi thứ sau mẫu của `pkill` đều là một mẫu nữa: `pkill -f '<mẫu>' -u $(id -u)` khớp cả `--user-data-dir`, đã từng đóng trình soạn thảo cùng mọi phiên trong đó. Từ chối: mẫu chung
 (`node`, `code`, `zsh`…), cờ sau mẫu, `kill $(pgrep <mẫu chung>)`, `kill -1` cho tất cả, `shutdown` / `reboot`, `osascript … quit`. `kill <số>` thì cho qua, trừ khi số đó là hog.
 
-**hog hỏng thì lệnh vẫn chạy.** `hog gate` lỗi thì thoát 1 và không in gì, để lớp sau nó (nếu có) hỏi tiếp; quá 5 giây thì tự thoát. Trong dòng xin lượt, mã 75 (chưa tới lượt) và 130 (bị huỷ) giữ lệnh lại; hog không còn trên máy, hay hỏng
+**hog hỏng thì lệnh vẫn chạy.** `hog gate` lỗi thì thoát 1 và không in gì, để lớp sau nó (nếu có) hỏi tiếp; quá 5 giây thì tự thoát, còn kẹt hẳn trong nhân thì Claude Code bỏ nó sau hạn 10 giây. Trong dòng xin lượt, mã 75 (chưa tới lượt) và 130 (bị huỷ) giữ lệnh lại; hog không còn trên máy, hay hỏng
 kiểu khác, thì lệnh chạy như chưa có hog. Hai mã 137 và 143 cũng giữ lệnh lại: có người vừa tắt hog, mà mọi lệnh đang chờ cùng chạy một lúc thì đúng là kiểu sập ở mục 1. Người canh chết lúc còn chờ thì
 `hog enter` mở người canh khác, tối đa ba lần; vẫn không được thì chỉ cho chạy khi máy còn dư. Người canh bị xin dừng (`SIGTERM`) lúc lệnh đang chạy thì buông lệnh ra chứ không dừng nó, và để lại phiếu cho ai canh tiếp.
 
 **Đặt cửa** (mọi phiên Claude Code của người dùng), trong `~/.claude/settings.json`:
 
 ```json
-{ "hooks": { "PreToolUse": [ { "matcher": "Bash", "hooks": [ { "type": "command", "command": "\"$HOME/.local/bin/hog\" gate", "timeout": 10 } ] } ] } }
+{ "hooks": { "PreToolUse": [ { "matcher": "Bash", "hooks": [ { "type": "command", "command": "\"$HOME/.local/bin/hog\" gate || exit 1", "timeout": 10 } ] } ] } }
 ```
 
+Giữ nguyên `|| exit 1`: với hook này mã 2 nghĩa là chặn lệnh, mà bản hog chưa có `gate` lại thoát đúng mã 2, tức là chặn mọi lệnh của mọi phiên. Muốn có lớp dự phòng thì giữ lại stdin rồi thay `exit 1` bằng lớp đó.
 Từ bản 2.1.314, `matcher` là `Bash` cũng gọi hook cho Monitor. Luật quyền kiểu `Bash(yarn test:*)` so với lệnh **sau** khi thêm dòng xin lượt.

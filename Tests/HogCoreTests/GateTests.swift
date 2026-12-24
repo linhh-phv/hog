@@ -83,6 +83,19 @@ import Testing
         #expect(e.context?.contains("waited right here") == true)
         let room = try box.entry("yarn test", agent: "a1")
         #expect(room.timeoutMs == nil && room.context == nil)
+        let own = try box.entry("yarn test", freePct: 20, agent: "a1", input: ["command": "yarn test", "run_in_background": true])
+        #expect(own.background && own.timeoutMs == nil, "it chose the background itself")
+    }
+
+    /// `claude -p` is gone after its answer, and what it left in the background with it.
+    @Test func aSessionOfOneAnswerWaitsWhereItIsToo() throws {
+        let box = try Box()
+        var gate = box.gate(freePct: 20)
+        gate.sessionGoesOn = false
+        guard case .enter(let e) = gate.answer(GateCall(command: "yarn test", cwd: "/")) else { Issue.record("not queued"); return }
+        #expect(!e.background && e.timeoutMs == 600_000)
+        #expect(!Gate.sessionGoesOn(["CLAUDE_CODE_ENTRYPOINT": "sdk-cli"]) && !Gate.sessionGoesOn(["CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1"]))
+        #expect(Gate.sessionGoesOn([:]) && Gate.sessionGoesOn(["CLAUDE_CODE_ENTRYPOINT": "claude-vscode", "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "0"]))
     }
 
     @Test func aMonitorCommandCannotBeChangedSoItIsRefusedWithTheWay() throws {
@@ -99,6 +112,20 @@ import Testing
             #expect(why.contains("kill \"$pid\""), "says what to do instead")
         }
         #expect(!Gate.keepsWatch(getpid()) && !Gate.keepsWatch(1) && !Gate.keepsWatch(999_999))
+    }
+
+    /// The menu reads these to tell the person at the machine.
+    @Test func whatWasRefusedIsWrittenDown() throws {
+        let box = try Box(), decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        _ = box.gate().answer(GateCall(command: "echo hi\npkill -f node --token 's3cret value' <<'E'\nbody\nE", cwd: "/no/such/web-app"))
+        _ = box.gate(freePct: 30).answer(GateCall(command: "xcrun simctl boot ABC", cwd: "/"))
+        _ = box.gate().answer(GateCall(tool: "Monitor", command: "yarn test", cwd: "/"))
+        let lines = try String(contentsOfFile: box.log.file, encoding: .utf8).split(separator: "\n")
+        #expect(lines.count == 1, "no room and Monitor are not news: \(lines)")
+        let e = try decoder.decode(QueueLog.Entry.self, from: Data(try #require(lines.first).utf8))
+        #expect(e.event == "blocked" && e.place == "web-app" && e.name.contains("pkill -f node") && e.note?.contains("matches processes of other sessions") == true, "\(e)")
+        #expect(!lines[0].contains("s3cret") && !lines[0].contains("body"))
     }
 
     @Test func aReasonIsBelievedWhileThereIsPlenty() throws {
