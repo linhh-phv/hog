@@ -35,13 +35,21 @@ public struct ProcessTree: Sendable {
     struct Row: Sendable { var id: Identity; var ppid: Int32 }
 
     public let root: Int32
+    /// For a root that is not hog's own child: once it has ended, its number can go to another process.
+    private let start: Identity?
     var seen: Set<Identity> = []
 
-    public init(root: Int32) { self.root = root }
+    public init(root: Int32) { self.root = root; start = nil }
+
+    public init(_ root: ProcessMark) {
+        self.root = 0
+        start = Identity(pid: root.pid, sec: root.sec, usec: root.usec)
+    }
 
     /// Everything still alive, with memory (`phys_footprint`: also what is compressed, swapped out or held by the GPU) and CPU.
     public mutating func members() -> [TreeMember] {
         let rows = Self.table()
+        if let start { seen.insert(start) }
         let found = Self.select(root: root, rows: rows, seen: &seen)
         return found.map { row in
             let r = ProcessReader.rusage(row.id.pid)

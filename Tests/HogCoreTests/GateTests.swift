@@ -1,0 +1,171 @@
+import Foundation
+import Testing
+@testable import HogCore
+
+/// What the gate answers to a session's command. Fake machine numbers, own queue folder.
+@Suite struct GateTests {
+    final class Box {
+        let dir = NSTemporaryDirectory() + "hog-gate-test-\(UUID().uuidString)"
+        let store: TicketStore, log: QueueLog
+        init() throws {
+            store = TicketStore(directory: dir + "/queue"); log = QueueLog(file: dir + "/log.jsonl")
+            try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+            #expect(store.prepare())
+        }
+        deinit { try? FileManager.default.removeItem(atPath: dir) }
+
+        func gate(freePct: Double = 80, lang: Lang = .en, files: [String: String] = [:]) -> Gate {
+            Gate(scan: HeavyScan(tools: HeavyScanTests.tools, home: "/Users/me") { files[$0] }, store: store, policy: QueuePolicy(),
+                 probe: MachineProbe(["HOG_QUEUE_TEST": #"{"freePct":\#(freePct)}"#]), log: log, lang: lang, hogPath: "/opt/hog tools/hog")
+        }
+
+        func entry(_ command: String, freePct: Double = 80, agent: String? = nil, input: [String: Any]? = nil, tool: String = "Bash", files: [String: String] = [:]) throws -> GateAnswer.Entry {
+            let a = gate(freePct: freePct, files: files).answer(GateCall(tool: tool, command: command, cwd: "/Users/me/code/web-app", agent: agent, input: input))
+            guard case .enter(let e) = a else { throw Unexpected(answer: a) }
+            return e
+        }
+    }
+    struct Unexpected: Error { var answer: GateAnswer }
+
+    @Test func lightCommandsPassUntouched() throws {
+        let box = try Box()
+        for c in ["ls -la", "git status", "yarn eslint src/a.ts", "hog run --ram 2 -- yarn test", "./box heavy yarn test", "hog queue", "kill 999999",
+                  "cd app && hog enter --for $$ --ram 2 && x=$(yarn test) && yarn jest"] {
+            #expect(box.gate().answer(GateCall(command: c, cwd: "/")) == .silent, "\(c)")
+        }
+        #expect(!FileManager.default.fileExists(atPath: box.log.file), "nothing is written down about them")
+    }
+
+    @Test func aHeavyCommandAsksForATurnAndStaysAsTyped() throws {
+        let box = try Box(), typed = "cd src/web-app && yarn jest 'a b' <<'E'\n$x\nE\necho \"$?\""
+        let e = try box.entry(typed, input: ["command": typed, "description": "Run the cart's tests", "timeout": 300_000])
+        let parts = e.command.split(separator: "\n", maxSplits: 1).map(String.init)
+        #expect(parts.count == 2 && parts[1] == typed, "word for word: \(e.command)")
+        #expect(parts[0] == #"'/opt/hog tools/hog' enter --for $$ --soft --ram 3 --wait 240 --kind jest --where web-app --name 'Run the cart'\''s tests'; case $? in 75|130) exit;; esac"#, "\(parts[0])")
+        #expect(!e.background && e.context == nil && e.timeoutMs == nil)
+        #expect(box.gate().answer(GateCall(command: e.command, cwd: "/")) == .silent, "asked once is enough")
+        #expect(!HeavyScanTests().hits("yarn jest && hog enter --for $$ --ram 2").isEmpty, "what comes before it has no turn")
+    }
+
+    @Test func theAnswerGivesEveryFieldBack() throws {
+        let box = try Box(), input: [String: Any] = ["command": "yarn test", "description": "d", "timeout": 1234, "dangerouslyDisableSandbox": true]
+        let json: [String: Any] = ["tool_name": "Bash", "cwd": "/w", "tool_input": input, "session_id": "s"]
+        let sent = try JSONSerialization.data(withJSONObject: json)
+        let call = try #require(GateCall(json: sent))
+        let bytes = try #require(box.gate(freePct: 10).answer(call).json(for: call))
+        let out = try JSONSerialization.jsonObject(with: bytes) as? [String: Any]
+        let h = try #require(out?["hookSpecificOutput"] as? [String: Any]), updated = try #require(h["updatedInput"] as? [String: Any])
+        #expect(h["hookEventName"] as? String == "PreToolUse" && h["permissionDecision"] == nil, "whether it may run at all is not hog's to say")
+        #expect(updated["description"] as? String == "d" && updated["timeout"] as? Int == 1234 && updated["dangerouslyDisableSandbox"] as? Bool == true)
+        #expect(updated["run_in_background"] as? Bool == true && (updated["command"] as? String)?.hasSuffix("\nyarn test") == true)
+        #expect((h["additionalContext"] as? String)?.contains("number 1 in line") == true)
+        for junk in ["", "{", "[]", "{}", #"{"tool_input":{}}"#, #"{"tool_input":{"command":5}}"#] { #expect(GateCall(json: Data(junk.utf8)) == nil, "\(junk)") }
+    }
+
+    @Test func noRoomSendsItToTheBackgroundAndSaysWhy() throws {
+        let box = try Box()
+        box.store.save(Ticket(id: getppid(), state: .running, at: 1, ram: 8, name: "tests", since: 1, used: 8))
+        let e = try box.entry("yarn test")
+        #expect(e.background && e.timeoutMs == nil)
+        #expect(e.context?.contains("running commands hold 8.0 GB") == true && e.context?.contains("do not call it again") == true, "\(e.context ?? "")")
+        let already = try box.entry("yarn test", input: ["command": "yarn test", "run_in_background": true])
+        #expect(already.background && already.context != nil)
+    }
+
+    /// What a sub-agent leaves in the background may be gone when it ends.
+    @Test func aSubAgentWaitsWhereItIs() throws {
+        let box = try Box(), e = try box.entry("yarn test", freePct: 20, agent: "a1", input: ["command": "yarn test", "timeout": 60_000])
+        #expect(!e.background && e.timeoutMs == 600_000 && e.command.contains("--wait 9.5 "))
+        #expect(e.context?.contains("waits right here") == true)
+        let room = try box.entry("yarn test", agent: "a1")
+        #expect(room.timeoutMs == nil && room.context == nil)
+    }
+
+    @Test func aMonitorCommandCannotBeChangedSoItIsRefusedWithTheWay() throws {
+        let box = try Box()
+        guard case .deny(let why) = box.gate(lang: .vi).answer(GateCall(tool: "Monitor", command: "yarn test --watch", cwd: "/w")) else { Issue.record("not refused"); return }
+        #expect(why.contains("run --ram 3 --"), "\(why)")
+        #expect(box.gate().answer(GateCall(tool: "Monitor", command: "tail -f log", cwd: "/w")) == .silent)
+    }
+
+    @Test func whatStopsEverybodyIsRefused() throws {
+        let box = try Box()
+        for c in ["pkill -f node", "killall Code", "kill -9 -1", "hog queue off", "yarn test; pkill -f node", "hog run -- pkill -f node"] {
+            guard case .deny(let why) = box.gate().answer(GateCall(command: c, cwd: "/")) else { Issue.record("\(c) passed"); continue }
+            #expect(why.contains("kill \"$pid\""), "says what to do instead")
+        }
+        #expect(!Gate.keepsWatch(getpid()) && !Gate.keepsWatch(1) && !Gate.keepsWatch(999_999))
+    }
+
+    @Test func aReasonIsBelievedWhileThereIsPlenty() throws {
+        let box = try Box(), c = #"HOG_LIGHT="runs in the cloud" make test"#
+        #expect(box.gate().answer(GateCall(command: c, cwd: "/w")) == .silent)
+        #expect(try String(contentsOfFile: box.log.file, encoding: .utf8).contains(#""event":"light""#), "and written down")
+        _ = try box.entry(c, freePct: 15)
+    }
+
+    @Test func aVirtualDeviceNeedsRoomThatStaysFree() throws {
+        let box = try Box()
+        #expect(box.gate().answer(GateCall(command: "xcrun simctl boot ABC", cwd: "/")) == .silent)
+        guard case .deny(let why) = box.gate(freePct: 30, lang: .vi).answer(GateCall(command: "xcrun simctl boot ABC", cwd: "/")) else { Issue.record("passed"); return }
+        #expect(why.contains("bật máy ảo iOS"), "\(why)")
+    }
+
+    @Test func switchedOffItSaysNothing() throws {
+        let box = try Box()
+        #expect(QueueControl(store: box.store).turnOff())
+        for c in ["yarn test", "pkill -f node"] { #expect(box.gate(freePct: 5).answer(GateCall(command: c, cwd: "/")) == .silent) }
+    }
+
+    @Test func theShareComesFromWhatSuchCommandsReallyTook() throws {
+        let box = try Box()
+        func ran(_ kind: String, _ place: String, _ peak: Double, code: Int32? = nil, seconds: Double = 60) {
+            box.log.append(.init(event: "end", ticket: Ticket(id: 1, at: 0, ram: 3, name: "x", place: place), peak: peak, seconds: seconds, code: code, kind: kind))
+        }
+        for p in [6.0, 1.0, 1.5, 1.2, 1.1, 1.4] { ran("jest", "web-app", p) }  // the first is too long ago to count
+        ran("jest", "other", 5); ran("eslint", "web-app", 5); ran("jest", "web-app", 0.1, seconds: 1); ran("jest", "web-app", 9, code: QueueCode.cancelled)
+        #expect(box.log.usualPeak(kind: "jest", place: "web-app") == 1.5)
+        #expect(try box.entry("yarn jest").command.contains("--ram 1.8 "))
+        ran("eslint", "shop/search", 2)
+        #expect(box.log.usualPeak(kind: "eslint", place: "shop/cart") == 2 && box.log.usualPeak(kind: "eslint", place: "bank") == nil)
+        #expect(try box.entry("yarn eslint . && yarn tsc").command.contains("--ram 3.5 --wait 240 --kind eslint+typescript "), "nothing known about the pair: the bigger family")
+    }
+
+    @Test func placesAreNamedAfterTheProject() throws {
+        #expect(Gate.place("/Users/me/hub/worktrees/shop/search/app/src") == "shop/search")
+        #expect(Gate.place("/no/such/web-app") == "web-app" && Gate.place("/") == "/" && Gate.place("/no/such/web-app/$W/src") == "web-app")
+        let box = try Box()
+        try FileManager.default.createDirectory(atPath: box.dir + "/web-app/.git", withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(atPath: box.dir + "/web-app/src/ui", withIntermediateDirectories: true)
+        #expect(Gate.place(box.dir + "/web-app/src/ui") == "web-app")
+        // Where the command goes, not where the session sits.
+        let e = try box.entry("cd ../../hub/worktrees/shop/search/app && (cd src; yarn jest) && cd /elsewhere")
+        #expect(e.command.contains(" --where shop/search "), "\(e.command)")
+    }
+}
+
+/// A shell that asked for a turn is not hog's child: once it is gone, its number can belong to anybody.
+@Suite struct BorrowedRootTests {
+    @Test func anotherProcessWithTheSameNumberIsNotTheShell() throws {
+        let shell = Process()
+        shell.executableURL = URL(fileURLWithPath: "/bin/sh")
+        shell.arguments = ["-c", "/bin/sleep 20 & wait"]
+        try shell.run()
+        defer { shell.terminate() }
+        let pid = shell.processIdentifier, mark = try #require(ProcessMark(living: pid))
+        let until = Date().addingTimeInterval(5)
+        var tree = ProcessTree(mark), found = tree.members()
+        while found.count < 2, Date() < until { usleep(20_000); found = tree.members() }
+        #expect(found.contains { $0.pid == pid } && found.contains { $0.name == "sleep" }, "\(found)")
+        var other = ProcessTree(ProcessMark(pid: pid, sec: mark.sec - 1, usec: mark.usec))
+        #expect(other.members().isEmpty)
+        for m in found where m.pid != pid { ProcessTree.send(SIGKILL, to: m) }
+    }
+
+    @Test func hogKnowsWhatItIsAskedToRun() {
+        let scan = HeavyScan(tools: HeavyScanTests.tools, home: "/Users/me") { _ in nil }
+        #expect(Gate.kind(of: ["yarn", "jest", "a b"], cwd: "/", scan: scan) == "jest")
+        #expect(Gate.kind(of: ["cd x && yarn tsc && yarn eslint ."], cwd: "/", scan: scan) == "eslint+typescript")
+        #expect(Gate.kind(of: ["/bin/sleep", "1"], cwd: "/", scan: scan) == nil && Gate.kind(of: [], cwd: "/", scan: scan) == nil)
+    }
+}

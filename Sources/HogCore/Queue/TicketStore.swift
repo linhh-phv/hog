@@ -124,10 +124,12 @@ public struct QueueLog: Sendable {
         public var seconds: Double?
         public var code: Int32?
         public var note: String?
+        /// Which family of tools (`HeavyFamily`), when hog knows: what the next one like it will need is read from these.
+        public var kind: String?
 
-        public init(event: String, ticket: Ticket, waited: Double? = nil, peak: Double? = nil, seconds: Double? = nil, code: Int32? = nil, note: String? = nil) {
+        public init(event: String, ticket: Ticket, waited: Double? = nil, peak: Double? = nil, seconds: Double? = nil, code: Int32? = nil, note: String? = nil, kind: String? = nil) {
             self.event = event; id = ticket.id; place = ticket.place; name = ticket.name; ram = ticket.ram
-            self.waited = waited; self.peak = peak; self.seconds = seconds; self.code = code; self.note = note
+            self.waited = waited; self.peak = peak; self.seconds = seconds; self.code = code; self.note = note; self.kind = kind
         }
     }
 

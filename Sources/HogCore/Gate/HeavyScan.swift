@@ -13,6 +13,8 @@ public struct HeavyHit: Sendable, Equatable {
     public var script: String?
     /// Why the caller says it is light (`HOG_LIGHT="…"`).
     public var light: String?
+    /// Where it runs, after every `cd` before it.
+    public var folder: String?
 
     public func text(_ lang: Lang) -> String {
         let vi = lang == .vi
@@ -142,6 +144,12 @@ public struct HeavyScan: Sendable {
         return command.count == 1 ? command[0] : command.map(ShellText.quote).joined(separator: " ")
     }
 
+    /// `hog enter --for $$ …`
+    static func entersQueue(_ words: [String]) -> Bool {
+        let i = program(words)
+        return i + 1 < words.count && ShellText.base(words[i]) == "hog" && words[i + 1] == "enter" && words.contains("--for")
+    }
+
     // MARK: - Reading a line
 
     private func expand(_ word: String, _ sh: Shell) -> [String] {
@@ -173,12 +181,12 @@ public struct HeavyScan: Sendable {
     private func scan(_ command: String, _ sh: inout Shell) -> [HeavyHit] {
         guard sh.depth <= 4 else { return [] }
         let (text, bodies) = ShellText.liftHeredocs(command)
-        var hits: [HeavyHit] = []
+        var hits: [HeavyHit] = [], inside: [HeavyHit] = []
         // `$(…)` runs too; it is looked at on its own, then a mark takes its place so its words are not taken for arguments.
         let here = sh
         let flat = !text.contains("$(") && !text.contains("`") ? text : Self.substitution.replace(text) { g in
             var inner = here.inner()
-            hits += scan(g[1] ?? g[2] ?? "", &inner)
+            inside += scan(g[1] ?? g[2] ?? "", &inner)
             return "$_"
         }
         for segment in ShellText.segments(flat) {
@@ -189,9 +197,13 @@ public struct HeavyScan: Sendable {
                 var first = true
                 bare = Self.closing.replace(String(bare)) { g in defer { first = false }; return first ? "" : g[0] ?? "" }[...]
             }
-            for words in ShellText.words(String(bare)).split(separator: "&", omittingEmptySubsequences: true) { hits += one(Array(words), bodies, &sh) }
+            for words in ShellText.words(String(bare)).split(separator: "&", omittingEmptySubsequences: true) {
+                // From here on this shell has its turn, and so does all it starts.
+                if Self.entersQueue(Array(words)) { return hits }
+                hits += one(Array(words), bodies, &sh)
+            }
         }
-        return hits
+        return inside + hits
     }
 
     /// One command: first what it does to the shell (`cd`, assignments, files), then whether it is heavy.
@@ -218,6 +230,7 @@ public struct HeavyScan: Sendable {
         return inspect(words, &sh, stdin: text).map { h in
             var h = h
             if let light { h.light = light }
+            h.folder = h.folder ?? sh.cwd
             return h
         }
     }

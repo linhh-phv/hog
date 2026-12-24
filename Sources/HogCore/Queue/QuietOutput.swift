@@ -21,4 +21,12 @@ public enum QuietOutput {
             }
         }
     }
+
+    /// Lets go of the standard error it inherited: whoever reads it sees the end, and nothing hog says reaches it any more.
+    public static func silence() {
+        let null = open("/dev/null", O_WRONLY)
+        guard null >= 0 else { close(2); return }
+        dup2(null, 2)
+        if null > 2 { close(null) }
+    }
 }

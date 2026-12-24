@@ -148,3 +148,24 @@ import Testing
         #expect(KillRules.hint(.vi).contains("TRƯỚC mẫu") && KillRules.hint(.en).contains("BEFORE"))
     }
 }
+
+/// Compares this scanner with another tool's answers on real lines, which stay out of the repository. Off unless both are set:
+/// `HOG_SCAN_IN` (JSON lines with `id`, `command`, `cwd`) and `HOG_SCAN_OUT`.
+@Suite struct ScanComparison {
+    static let input = ProcessInfo.processInfo.environment["HOG_SCAN_IN"], output = ProcessInfo.processInfo.environment["HOG_SCAN_OUT"]
+
+    @Test(.enabled(if: input != nil && output != nil)) func answersForAFile() throws {
+        struct Line: Decodable { var id: String; var command: String; var cwd: String }
+        struct Answer: Encodable { var id: String; var heavy: [String]; var stays: Int; var kills: Int; var ms: Double }
+        let scan = HeavyScan(tools: HeavyScanTests.tools), encoder = JSONEncoder()
+        var out = Data()
+        for l in try String(contentsOfFile: #require(Self.input), encoding: .utf8).split(separator: "\n") {
+            guard let line = try? JSONDecoder().decode(Line.self, from: Data(l.utf8)) else { continue }
+            let start = DispatchTime.now().uptimeNanoseconds
+            let hits = scan.hits(in: line.command, cwd: line.cwd), kills = KillRules.check(line.command)
+            let ms = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6
+            out += try encoder.encode(Answer(id: line.id, heavy: hits.filter { !$0.stays }.map(\.what), stays: hits.count { $0.stays }, kills: kills.count, ms: ms)) + Data("\n".utf8)
+        }
+        try out.write(to: URL(fileURLWithPath: #require(Self.output)))
+    }
+}

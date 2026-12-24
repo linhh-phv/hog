@@ -1,0 +1,158 @@
+import Darwin
+import Foundation
+import Testing
+@testable import hog
+@testable import HogCore
+
+/// `hog enter`: a shell that is running already asks for a turn. Real processes started by the test, fake machine numbers.
+@Suite(.serialized) struct EnterTests {
+    typealias Sandbox = RunTests.Sandbox
+    let hog = "'\(RunTests.Sandbox.binary)'"
+
+    /// The line the gate puts in front, and then `rest`, the way Claude Code runs it.
+    func start(_ box: Sandbox, _ flags: String, _ rest: String) throws -> RunTests.Job {
+        try box.start(shell: "\(hog) enter --for $$ \(flags); case $? in 75|130) exit;; esac\n\(rest)")
+    }
+
+    func eventually(_ s: Double = 8, _ ready: () -> Bool) -> Bool {
+        let until = Date().addingTimeInterval(s)
+        while Date() < until { if ready() { return true }; usleep(10_000) }
+        return ready()
+    }
+
+    func lines(_ path: String) -> [String] { ((try? String(contentsOfFile: path, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init) }
+
+    @Test func theCommandRunsInItsOwnShellAndKeepsItsExitCode() throws {
+        let box = try Sandbox()
+        let job = try start(box, "--soft --ram 1 --kind jest --where web-app --name tests", "cd /private/tmp && f() { echo \"f in $PWD\"; } && f\ncat <<'E'\nfrom a here-document\nE\n(exit 7)")
+        #expect(job.code() == 7)
+        #expect(job.out == "f in /private/tmp\nfrom a here-document\n")
+        #expect(job.err.contains("running now"), "\(job.err)")
+        #expect(eventually { box.store.all().isEmpty })
+        let end = try box.end()
+        #expect(end["kind"] as? String == "jest" && end["place"] as? String == "web-app" && end["code"] == nil, "\(end)")
+    }
+
+    @Test func itWaitsForItsTurnAndThenGoesOn() throws {
+        let box = try Sandbox(), mark = box.dir + "/ran"
+        let first = try box.start(["run", "--ram", "8", "--", "/bin/sleep", "1.2"])
+        #expect(eventually { box.ticket(first)?.state == .running })
+        let second = try start(box, "--ram 8", "touch '\(mark)'")
+        #expect(eventually { box.store.all().contains { $0.state == .waiting } })
+        usleep(300_000)
+        #expect(access(mark, F_OK) != 0 && first.process.isRunning)
+        #expect(second.code() == 0 && access(mark, F_OK) == 0)
+        #expect(second.err.contains("waiting (number"), "\(second.err)")
+    }
+
+    @Test func refusedMeansNothingRuns() throws {
+        let box = try Sandbox(freePct: 20), mark = box.dir + "/ran"
+        let job = try start(box, "--ram 3 --wait 0", "touch '\(mark)'")
+        #expect(job.code() == QueueCode.notYet && access(mark, F_OK) != 0 && job.err.contains("NOTHING was run"), "\(job.err)")
+        let waiting = try start(box, "--ram 3", "touch '\(mark)'")
+        #expect(eventually { box.store.all().first?.state == .waiting })
+        let id = try #require(box.store.all().first?.id)
+        #expect(try box.start(["queue", "cancel", "\(id)"]).code() == 0)
+        #expect(waiting.code() == QueueCode.cancelled && access(mark, F_OK) != 0)
+    }
+
+    /// hog itself does not work: the command runs all the same.
+    @Test func aBrokenHogDoesNotStopTheCommand() throws {
+        let box = try Sandbox()
+        #expect(try box.start(shell: "/no/such/hog enter --for $$; case $? in 75|130) exit;; esac\necho ran").out(when: 0) == "ran\n")
+        #expect(try start(box, "--no-such-flag", "echo ran").out(when: 0) == "ran\n")
+        #expect(try box.start(["enter", "--for", "1"]).code() == QueueCode.usage)
+    }
+
+    @Test func aGuessGrowsInsteadOfStoppingTheCommand() throws {
+        let grow = #"/usr/bin/perl -e 'my @a; for (1..30) { push @a, "x" x 10485760; select(undef,undef,undef,0.01) } select(undef,undef,undef,0.5); print "whole\n"'"#
+        let box = try Sandbox()
+        #expect(try start(box, "--soft --ram 0.1", grow).out(when: 0) == "whole\n")
+        #expect(eventually { box.store.all().isEmpty })
+        let share = try #require(box.end()["ram"] as? Double)
+        #expect(share > 0.25, "the share followed what it used")
+        // The caller's own number is a promise.
+        let strict = try start(box, "--ram 0.1", grow + "; echo after")
+        #expect(strict.code() == SIGKILL && strict.process.terminationReason == .uncaughtSignal, "a shell cannot be told to exit: 128 + 9 is 137")
+        #expect(!strict.out.contains("whole") && !strict.out.contains("after"), "\(strict.out)")
+        #expect(strict.err.contains("STOPPED (exit 137)"), "said before the shell is gone: \(strict.err)")
+    }
+
+    @Test func pausedAndResumedNothingIsLost() throws {
+        let box = try Sandbox(freePct: 80, #","graceMs":8000"#), file = box.dir + "/lines"
+        let job = try start(box, "--soft --ram 1", "i=0; while [ $i -lt 40 ]; do echo $i >> '\(file)'; i=$((i+1)); sleep 0.03; done")
+        #expect(eventually { lines(file).count >= 3 })
+        try box.setMachine(freePct: 14, #","graceMs":8000"#)
+        #expect(eventually { box.store.all().first?.isFrozen == true })
+        usleep(150_000)
+        let ticket = try #require(box.store.all().first), held = lines(file).count
+        #expect(ticket.root?.pid == job.process.processIdentifier && ticket.held?.contains { $0.pid == job.process.processIdentifier } == true, "another hog could let it go again")
+        usleep(400_000)
+        #expect(lines(file).count == held && held < 40)
+        try box.setMachine(freePct: 80)
+        #expect(job.code() == 0 && lines(file) == (0..<40).map(String.init))
+    }
+
+    /// `nohup … &`: the shell ends, the work does not.
+    @Test func whatTheShellLeavesRunningIsStillWatched() throws {
+        let box = try Sandbox()
+        let big = #"/usr/bin/perl -e 'my $x = "x" x (350*1024*1024); sleep 20'"#
+        let job = try start(box, "--soft --ram 1", "nohup \(big) > /dev/null 2>&1 &\nsleep 0.7; echo gone")
+        #expect(job.out(when: 0) == "gone\n", "nobody waits for hog")
+        #expect(eventually { (box.store.all().first?.used ?? 0) > 0.3 }, "\(box.store.all())")
+        let id = try #require(box.store.all().first?.id)
+        #expect(try box.start(["queue", "cancel", "\(id)"]).code() == 0)
+        #expect(eventually { box.store.all().isEmpty })
+        // Something small is let go, not stopped.
+        let small = try start(box, "--soft --ram 1", "/bin/sleep 6 & echo $!")
+        let pid = try #require(Int32(small.out(when: 0).trimmingCharacters(in: .whitespacesAndNewlines)))
+        #expect(eventually { box.store.all().isEmpty } && TicketStore.alive(pid))
+        kill(pid, SIGKILL)
+    }
+
+    /// Whoever reads the shell's output sees the end as soon as the shell is done.
+    @Test func thePipeIsNotKeptOpen() throws {
+        let box = try Sandbox(), start = Date()
+        let job = try box.start(shell: "/bin/sh -c '\(hog.replacingOccurrences(of: "'", with: "")) enter --for $$ --soft --ram 1; /bin/sleep 5 >/dev/null 2>&1 & exit 0' 2>&1 | /bin/cat > /dev/null; echo read")
+        #expect(job.out(when: 0) == "read\n" && Date().timeIntervalSince(start) < 3)
+    }
+
+    @Test func aRunInsideAnEnteredShellDoesNotQueueAgain() throws {
+        let box = try Sandbox()
+        let job = try start(box, "--ram 8", "\(hog) run --ram 8 --wait 0 -- /bin/echo inside; \(hog) enter --for $$ --ram 8 --wait 0; echo $?")
+        #expect(job.out(when: 0) == "inside\n0\n", "\(job.err)")
+    }
+
+    /// The session gives up while the command still waits.
+    @Test func aShellThatIsGoneLeavesTheLine() throws {
+        let box = try Sandbox(freePct: 20)
+        let job = try start(box, "--ram 3", "echo no")
+        #expect(eventually { box.store.all().first?.state == .waiting })
+        kill(job.process.processIdentifier, SIGKILL)
+        #expect(eventually { box.store.all().isEmpty }, "\(box.store.all())")
+    }
+}
+
+extension RunTests.Sandbox {
+    /// A shell line, as Claude Code runs one.
+    func start(shell line: String) throws -> RunTests.Job {
+        let p = Process(), out = dir + "/out-\(UUID().uuidString)", err = dir + "/err-\(UUID().uuidString)"
+        for f in [out, err] { FileManager.default.createFile(atPath: f, contents: nil) }
+        p.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        p.arguments = ["-fc", "eval \"$1\"", "zsh", line]
+        p.currentDirectoryURL = URL(fileURLWithPath: dir)
+        p.environment = ["PATH": "/usr/bin:/bin", "HOG_LANG": "en", "HOG_QUEUE_DIR": store.directory, "HOG_QUEUE_LOG": log, "HOG_QUEUE_POLICY": "{}", "HOG_QUEUE_TEST": machine]
+        p.standardInput = FileHandle.nullDevice
+        p.standardOutput = try FileHandle(forWritingTo: URL(fileURLWithPath: out))
+        p.standardError = try FileHandle(forWritingTo: URL(fileURLWithPath: err))
+        try p.run()
+        return RunTests.Job(process: p, outFile: out, errFile: err)
+    }
+}
+
+extension RunTests.Job {
+    func out(when expected: Int32) -> String {
+        let c = code()
+        return c == expected ? out : "exit \(c.map(String.init) ?? "none"): \(out) \(err)"
+    }
+}

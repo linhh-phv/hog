@@ -291,7 +291,8 @@ import Testing
                                      log: QueueLog(file: dir + "/log.jsonl"), lang: .en, environment: ["PATH": "/usr/bin:/bin"], say: { _ in })
             runner.afterSpawn = { usleep(300_000) }
             var me = Ticket(id: getpid(), state: .running, at: TicketStore.nowMs(), ram: 1, name: "true")
-            code = runner.watch(&me, command: ["/bin/sh", "-c", "exit 6"], capGb: nil)
+            let request = RunRequest(command: ["/bin/sh", "-c", "exit 6"])
+            code = runner.watch(&me, command: request.command, request)
             done.signal()
         }
         #expect(done.wait(timeout: .now() + 5) == .success, "hog hung on a command that had already ended")

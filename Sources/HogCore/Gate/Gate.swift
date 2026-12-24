@@ -1,0 +1,225 @@
+import Darwin
+import Foundation
+
+/// One tool call of a Claude Code session, as its `PreToolUse` hook receives it.
+public struct GateCall: @unchecked Sendable {
+    public var tool: String
+    public var command: String
+    public var cwd: String
+    /// Set for a sub-agent. What it leaves in the background may be gone when it ends, so it has to wait where it is.
+    public var agent: String?
+    /// Everything the tool was called with: an answer that changes the command has to give all of it back.
+    public var input: [String: Any]
+
+    public init(tool: String = "Bash", command: String, cwd: String, agent: String? = nil, input: [String: Any]? = nil) {
+        self.tool = tool; self.command = command; self.cwd = cwd; self.agent = agent; self.input = input ?? ["command": command]
+    }
+
+    /// `nil` when this is not a call with a command.
+    public init?(json: Data) {
+        guard let o = try? JSONSerialization.jsonObject(with: json) as? [String: Any], let input = o["tool_input"] as? [String: Any],
+              let command = input["command"] as? String else { return nil }
+        self.init(tool: o["tool_name"] as? String ?? "Bash", command: command, cwd: o["cwd"] as? String ?? "/",
+                  agent: (o["agent_id"] as? String).flatMap { $0.isEmpty ? nil : $0 }, input: input)
+    }
+}
+
+/// What the gate tells the session.
+public enum GateAnswer: Sendable, Equatable {
+    /// Nothing: the command runs as it was typed.
+    case silent
+    /// Refused, with the reason the session reads.
+    case deny(String)
+    /// Runs, but asks for a turn first.
+    case enter(Entry)
+
+    public struct Entry: Sendable, Equatable {
+        public var command: String
+        /// No room now: it waits in the background and the session goes on with something else.
+        public var background = false
+        public var timeoutMs: Int?
+        /// Read by the session next to the result.
+        public var context: String?
+    }
+
+    /// The hook's output; `nil` = print nothing.
+    public func json(for call: GateCall) -> Data? {
+        var out: [String: Any] = ["hookEventName": "PreToolUse"]
+        switch self {
+        case .silent: return nil
+        case .deny(let why):
+            out["permissionDecision"] = "deny"
+            out["permissionDecisionReason"] = why
+        case .enter(let e):
+            var input = call.input
+            input["command"] = e.command
+            if e.background { input["run_in_background"] = true }
+            if let ms = e.timeoutMs { input["timeout"] = ms }
+            out["updatedInput"] = input
+            if let c = e.context { out["additionalContext"] = c }
+        }
+        return try? JSONSerialization.data(withJSONObject: ["hookSpecificOutput": out], options: [.sortedKeys, .withoutEscapingSlashes])
+    }
+}
+
+/// The gate every command of every Claude Code session passes (run-queue design, section 8). Light commands pass untouched. A
+/// heavy one gets a line in front that asks for a turn, in the shell it was going to run in: `cd`, functions and quoting stay what
+/// they were. One that would stop everybody's processes is refused.
+public struct Gate: Sendable {
+    public var scan: HeavyScan
+    public var store: TicketStore
+    public var policy: QueuePolicy
+    public var probe: MachineProbe
+    public var log: QueueLog
+    public var lang: Lang
+    /// This program, as the session's shell can call it.
+    public var hogPath: String
+
+    /// A sub-agent waits in the foreground: as long as the tool allows, and a little less for hog, so the answer comes from hog.
+    static let agentTimeoutMs = 600_000
+    static let agentWaitMinutes = 9.5
+    static let sessionWaitMinutes = 240.0
+
+    public init(scan: HeavyScan, store: TicketStore, policy: QueuePolicy, probe: MachineProbe, log: QueueLog, lang: Lang, hogPath: String) {
+        self.scan = scan; self.store = store; self.policy = policy; self.probe = probe; self.log = log; self.lang = lang; self.hogPath = hogPath
+    }
+
+    func t(_ vi: String, _ en: String) -> String { lang == .vi ? vi : en }
+    func gb(_ v: Double) -> String { QueueText.gb(v, lang) }
+
+    public func answer(_ call: GateCall, now: Date = Date()) -> GateAnswer {
+        if QueueControl(store: store).offUntil(now: now) != nil { return .silent }
+        let kills = KillRules.check(call.command) + hogProcesses(in: call.command)
+        if !kills.isEmpty {
+            return .deny(t("hog: chặn lệnh dừng tiến trình quá rộng.", "hog: refused, this stops too much.") + "\n- " + kills.map { $0.text(lang) }.joined(separator: "\n- ") + "\n" + KillRules.hint(lang))
+        }
+        let hits = scan.hits(in: call.command, cwd: call.cwd)
+        guard !hits.isEmpty else { return .silent }
+
+        let machine = probe.full(cpu: false), mode = policy.mode(at: now)
+        let free = machine.freePct.map { $0 / 100 * machine.totalGb }, keep = mode.limits.keepFreePct / 100 * machine.totalGb
+        for h in hits where h.stays {
+            guard let family = scan.tools.families[h.family], let free, free - family.ramGb < keep else { continue }
+            let what = family.what?.text(lang) ?? h.what
+            return .deny(t("hog: máy không còn đủ RAM để \(what) (cần khoảng \(gb(family.ramGb)), đang trống \(gb(free)), phải chừa \(gb(keep))). Chờ lệnh nặng đang chạy xong (`hog queue`), hoặc tắt thứ chính phiên này đã bật mà không còn dùng, rồi gọi lại.",
+                           "hog: not enough memory to \(what) (about \(gb(family.ramGb)) needed, \(gb(free)) free, \(gb(keep)) kept back). Wait for the heavy commands to end (`hog queue`), or stop what this session started and no longer needs, then call again."))
+        }
+        // "It is light" is believed only while there is plenty, and written down to be checked.
+        let heavy = hits.filter { h in !h.stays && !(h.light != nil && (free.map { $0 > keep } ?? false)) }
+        guard !heavy.isEmpty else {
+            for h in hits { if let why = h.light { log.append(.init(event: "light", ticket: ticket(ram: 0, name: h.text(lang), place: Self.place(h.folder ?? call.cwd), now: now), note: why, kind: h.family)) } }
+            return .silent
+        }
+
+        let kind = Self.kind(heavy), place = Self.place(heavy[0].folder ?? call.cwd)
+        let usual = heavy.map { scan.tools.ramGb($0.family, or: policy.defaultRamGb) }.max() ?? policy.defaultRamGb
+        let ram = log.usualPeak(kind: kind, place: place).map { min(max(($0 * 1.2 * 10).rounded(.up) / 10, 0.5), max(usual * 2, 8)) } ?? usual
+        let named = (call.input["description"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? heavy[0].text(lang)
+        guard call.tool != "Monitor" else {
+            return .deny(t("hog: lệnh nặng (\(heavy[0].text(lang))) phải vào hàng của máy, mà lệnh của Monitor thì hog không tự thêm được. Gọi lại với lệnh nặng bọc bằng: \(hogPath) run --ram \(Self.number(ram)) -- <lệnh>",
+                           "hog: a heavy command (\(heavy[0].text(lang))) needs a turn, and hog cannot add that to a Monitor command by itself. Call again with the heavy part wrapped in: \(hogPath) run --ram \(Self.number(ram)) -- <command>"))
+        }
+
+        let tickets = store.all(), me = ticket(ram: ram, name: named, place: place, now: now)
+        let wait = Admission.decide(me, among: tickets, machine: machine, policy: policy, mode: mode.mode, limits: mode.limits)
+        var minutes = Self.sessionWaitMinutes
+        var entry = GateAnswer.Entry(command: "")
+        if let wait {
+            let line = Admission.waiting(tickets).count + 1, why = wait.text(lang), last = heavy.count > 1 ? " +\(heavy.count - 1)" : ""
+            if call.agent != nil {
+                minutes = Self.agentWaitMinutes
+                entry.timeoutMs = max(Self.agentTimeoutMs, (call.input["timeout"] as? NSNumber)?.intValue ?? 0)
+                entry.context = t("hog: máy đang hết chỗ cho lệnh nặng (\(heavy[0].text(lang))\(last)): \(why). Lệnh vào hàng, đứng thứ \(line), và chờ ngay tại đây tối đa 10 phút; tới lượt thì tự chạy. Đừng gọi lại lệnh này. Xem hàng: hog queue.",
+                                  "hog: no room for a heavy command now (\(heavy[0].text(lang))\(last)): \(why). It is number \(line) in line and waits right here, 10 minutes at most; it starts by itself. Do not call it again. See: hog queue.")
+            } else {
+                entry.background = true
+                entry.context = t("hog: máy đang hết chỗ cho lệnh nặng (\(heavy[0].text(lang))\(last)): \(why). Lệnh đã vào hàng, đứng thứ \(line), và chạy nền: tới lượt thì tự chạy, xong sẽ có thông báo. Làm việc khác trong lúc chờ, đừng gọi lại lệnh này. Xem hàng: hog queue.",
+                                  "hog: no room for a heavy command now (\(heavy[0].text(lang))\(last)): \(why). It is number \(line) in line, in the background: it starts by itself and you are told when it is done. Do something else meanwhile, do not call it again. See: hog queue.")
+            }
+        }
+        entry.command = entering(call.command, ram: ram, kind: kind, name: named, place: place, minutes: minutes)
+        return .enter(entry)
+    }
+
+    /// The line that asks for a turn, then the command exactly as it was typed. Only "not your turn" and "cancelled" keep it from
+    /// running; if hog itself fails the command runs, unwatched.
+    func entering(_ command: String, ram: Double, kind: String, name: String, place: String, minutes: Double) -> String {
+        let name = String(name.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(100))
+        let words = [hogPath, "enter", "--for", "$$", "--soft", "--ram", Self.number(ram), "--wait", Self.number(minutes), "--kind", kind, "--where", place, "--name", name]
+        return words.map { $0 == "$$" ? $0 : ShellText.quote($0) }.joined(separator: " ") + "; case $? in 75|130) exit;; esac\n" + command
+    }
+
+    static func number(_ v: Double) -> String { v == v.rounded() ? String(QueueText.whole(v)) : String(format: "%.1f", v) }
+
+    func ticket(ram: Double, name: String, place: String, now: Date) -> Ticket {
+        Ticket(id: getpid(), at: (now.timeIntervalSince1970 * 1000).rounded(), ram: ram, name: name, place: place, by: "hog")
+    }
+
+    /// `kill 123` is fine, unless 123 is what keeps the machine alive.
+    func hogProcesses(in command: String) -> [KillRules.Reason] {
+        guard command.contains("kill") || command.contains("queue") else { return [] }
+        var out: [KillRules.Reason] = []
+        for segment in ShellText.segments(ShellText.stripHeredocs(command)) {
+            let t = ShellText.words(segment), i = HeavyScan.program(t)
+            guard i < t.count else { continue }
+            let prog = ShellText.base(t[i]), args = Array(t[(i + 1)...])
+            // The switch is for the person at the machine, in hog's menu.
+            if prog == "hog", args.first == "queue", args.contains("off") { out.append(.hogItself("hog queue off")) }
+            if prog == "kill" {
+                for a in args { if let pid = Int32(a), pid > 1, Self.keepsWatch(pid) { out.append(.hogItself("kill \(pid)")) } }
+            }
+        }
+        return out
+    }
+
+    static func keepsWatch(_ pid: Int32) -> Bool {
+        guard let path = ProcessReader.pidPath(pid) else { return false }
+        switch ShellText.base(path) {
+        case "HogBar": return true
+        case "hog": return ProcessReader.procArgs2(pid)?.argv.dropFirst().first == "daemon"
+        default: return false
+        }
+    }
+
+    /// The families in a line, for the log: commands of the same kind in the same place need about the same memory.
+    static func kind(_ hits: [HeavyHit]) -> String { Set(hits.map(\.family)).sorted().joined(separator: "+") }
+
+    /// For a command given to `hog run`; `nil` when hog does not know what it is.
+    public static func kind(of command: [String], cwd: String = FileManager.default.currentDirectoryPath, scan: HeavyScan? = nil) -> String? {
+        let line = command.count == 1 ? command[0] : command.map(ShellText.quote).joined(separator: " ")
+        let hits = (scan ?? HeavyScan(tools: .load())).hits(in: line, cwd: cwd).filter { !$0.stays }
+        return hits.isEmpty ? nil : kind(hits)
+    }
+
+    /// What to call the place a command runs in: the project folder; for a checkout kept as `worktrees/<project>/<work>/…`, both.
+    public static func place(_ cwd: String) -> String {
+        // `cd "$SOMEWHERE"`: as far as it is known.
+        let parts = cwd.split(separator: "/").prefix { !$0.contains("$") }.map(String.init), cwd = "/" + parts.joined(separator: "/")
+        if let w = parts.lastIndex(of: "worktrees"), parts.count > w + 2 { return "\(parts[w + 1])/\(parts[w + 2])" }
+        var folder = cwd
+        while folder.count > 1 {
+            if access(folder + "/.git", F_OK) == 0 { return ShellText.base(folder) }
+            folder = (folder as NSString).deletingLastPathComponent
+        }
+        return parts.last ?? "/"
+    }
+}
+
+extension QueueLog {
+    /// The highest peak of the last few commands of this kind in this place, or else in the same project (`shop/search` and
+    /// `shop/cart` are two checkouts of one); `nil` when there were none worth learning from.
+    public func usualPeak(kind: String, place: String, last: Int = 5) -> Double? {
+        guard let data = FileManager.default.contents(atPath: file), data.count <= Self.maxBytes * 2 else { return nil }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let project = place.split(separator: "/").first
+        var peaks: [Double] = [], near: [Double] = []
+        for line in data.split(separator: 0x0A).reversed() where peaks.count < last {
+            // Cheap first: most lines are about something else.
+            guard line.range(of: Data(#""event":"end""#.utf8)) != nil, let e = try? decoder.decode(Entry.self, from: line),
+                  e.kind == kind, e.code != QueueCode.cancelled, let p = e.peak, p > 0, (e.seconds ?? 0) >= 5 || p >= 0.5 else { continue }
+            if e.place == place { peaks.append(p) } else if near.count < last, project != nil, e.place.split(separator: "/").first == project { near.append(p) }
+        }
+        return peaks.max() ?? near.max()
+    }
+}

@@ -2,14 +2,15 @@ import Darwin
 import Foundation
 import HogCore
 
-/// `hog run` and `hog queue`. Parsed apart from the other commands: everything after hog's own flags belongs to the command
+/// `hog run`, `hog enter`, `hog gate` and `hog queue`. Parsed apart from the other commands: everything after hog's own flags belongs to the command
 /// that is run and must reach it untouched.
 enum QueueCommands {
-    static func handles(_ argv: [String]) -> Bool { ["run", "queue", "__exec"].contains(argv.first ?? "") }
+    static func handles(_ argv: [String]) -> Bool { ["run", "enter", "gate", "queue", "__exec", "guard"].contains(argv.first ?? "") }
 
     static func main(_ argv: [String], environment: [String: String] = ProcessInfo.processInfo.environment) -> Int32 {
         // `hog run … 2>&1 | head -1`: the reader leaves, hog stays. Dying here would leave a command unwatched — or paused for ever.
         // Not for `__exec`, which becomes the command itself.
+        // Not for `enter` either: it only waits for an answer, and the shell it belongs to must be able to end it.
         if argv.first != "__exec" { signal(SIGPIPE, SIG_IGN) }
         var lang = Args.defaultLang(environment)
         if argv.count > 1, ["-h", "--help"].contains(argv[1]), let args = try? Args(["help"], environment: environment) {
@@ -19,8 +20,14 @@ enum QueueCommands {
         do {
             switch argv.first {
             case "run":
-                let request = try parseRun(Array(argv.dropFirst()), lang: &lang)
+                var request = try parseRun(Array(argv.dropFirst()), lang: &lang)
+                // What it is and where: the gate learns from it how much the next one like it will need.
+                if request.kind == nil { request.kind = Gate.kind(of: request.command) }
+                if request.place == nil { request.place = Gate.place(FileManager.default.currentDirectoryPath) }
                 return runner(environment, lang).run(request)
+            case "enter": return try enter(Array(argv.dropFirst()), environment, &lang)
+            case "guard": return try guardShell(Array(argv.dropFirst()), environment, &lang)
+            case "gate": return gate(environment, lang)
             case "queue":
                 return try queue(Array(argv.dropFirst()), environment, &lang)
             default:
@@ -54,7 +61,14 @@ enum QueueCommands {
 
     /// hog's flags come first; `--` or the first word that is not a flag starts the command.
     static func parseRun(_ argv: [String], lang: inout Lang) throws -> RunRequest {
-        var r = RunRequest(command: [])
+        let r = try parse(argv, lang: &lang).request
+        if r.command.isEmpty { throw UsageError(description: "hog run [--ram GB] [--name text] [--urgent | --yield] [--alone] [--wait minutes] [--cap GB] -- command…") }
+        return r
+    }
+
+    /// `shell` is what `--for` says: a PID, or `pid.sec.usec` for the watcher.
+    static func parse(_ argv: [String], lang: inout Lang) throws -> (request: RunRequest, shell: String?) {
+        var r = RunRequest(command: []), shell: String?
         var rest = argv[...]
         func value(_ flag: String, _ inline: String?) throws -> String {
             if let inline { return inline }
@@ -80,6 +94,9 @@ enum QueueCommands {
             case "--wait": r.waitMinutes = try number(flag, inline, 0...1440)
             case "--name": r.name = try value(flag, inline)
             case "--where": r.place = try value(flag, inline)
+            case "--for": shell = try value(flag, inline)
+            case "--kind": r.kind = try value(flag, inline)
+            case "--soft": r.soft = true
             case "--urgent": r.rank = 0
             case "--yield": r.rank = 2
             case "--alone": r.alone = true
@@ -90,8 +107,59 @@ enum QueueCommands {
             }
         }
         r.command = Array(rest)
-        if r.command.isEmpty { throw UsageError(description: "hog run [--ram GB] [--name text] [--urgent | --yield] [--alone] [--wait minutes] [--cap GB] -- command…") }
-        return r
+        return (r, shell)
+    }
+
+    // MARK: hog enter
+
+    /// `hog enter --for $$ …`, called by a shell: waits until that shell has its turn, leaves a watcher behind and returns 0. The
+    /// watcher does the waiting too: the ticket then has one owner from beginning to end.
+    static func enter(_ argv: [String], _ env: [String: String], _ lang: inout Lang) throws -> Int32 {
+        let (request, target) = try parse(argv, lang: &lang)
+        guard request.command.isEmpty, let pid = target.flatMap(Int32.init), let shell = ProcessMark(living: pid) else {
+            throw UsageError(description: "hog enter --for $$ [--ram GB] [--soft] [--name text] [--urgent | --yield] [--alone] [--wait minutes]")
+        }
+        // Only a shell that called hog: a wrong number must not make hog watch, and perhaps stop, something else.
+        guard Ancestry.contains(pid, above: getppid()) else { throw UsageError(description: "--for \(pid): not the shell this was called from") }
+        guard let own = ownPath() else { return Exit.error.rawValue }
+        let cwd = FileManager.default.currentDirectoryPath
+        var args = [own, "guard", "--for", "\(shell.pid).\(shell.sec).\(shell.usec)", "--lang", lang.rawValue, "--wait", "\(request.waitMinutes)",
+                    "--where", request.place ?? Gate.place(cwd), "--name", request.name ?? "shell \(pid)"]
+        if let ram = request.ramGb { args += ["--ram", "\(ram)"] }
+        if let kind = request.kind { args += ["--kind", kind] }
+        if request.soft { args.append("--soft") }
+        if request.alone { args.append("--alone") }
+        if request.rank != 1 { args.append(request.rank == 0 ? "--urgent" : "--yield") }
+        return Watcher.start(args, environment: env) ?? Exit.error.rawValue
+    }
+
+    /// The process `hog enter` leaves behind.
+    static func guardShell(_ argv: [String], _ env: [String: String], _ lang: inout Lang) throws -> Int32 {
+        let (request, target) = try parse(argv, lang: &lang)
+        let parts = (target ?? "").split(separator: ".").compactMap { Int64($0) }
+        guard parts.count == 3, let pid = Int32(exactly: parts[0]) else { throw UsageError(description: "guard is started by hog enter") }
+        let parent = getppid()
+        return runner(env, lang).enter(request, shell: ProcessMark(pid: pid, sec: parts[1], usec: parts[2]), wanted: { getppid() == parent && parent > 1 }, answer: Watcher.answer)
+    }
+
+    // MARK: hog gate
+
+    /// A `PreToolUse` hook of Claude Code. Prints an answer or nothing. Anything wrong with hog itself is exit code 1 and no output:
+    /// the command then runs as if hog were not there, or whatever stands behind hog is asked.
+    static func gate(_ env: [String: String], _ lang: Lang) -> Int32 {
+        // Every command of every session waits for this: never longer than a few seconds.
+        signal(SIGALRM) { _ in _exit(1) }
+        alarm(5)
+        guard let data = try? FileHandle.standardInput.readToEnd(), (try? JSONSerialization.jsonObject(with: data)) is [String: Any] else { return 1 }
+        guard let call = GateCall(json: data) else { return 0 }
+        let tools = HeavyTools.load()
+        guard !tools.families.isEmpty, let own = ownPath() else { return 1 }
+        let gate = Gate(scan: HeavyScan(tools: tools), store: .standard(env), policy: QueuePolicy.load(environment: env).policy, probe: MachineProbe(env), log: .standard(env), lang: lang,
+                        hogPath: env["HOG_GATE_PATH"] ?? own)
+        let answer = gate.answer(call)
+        guard answer != .silent else { return 0 }
+        guard let out = answer.json(for: call), (try? FileHandle.standardOutput.write(contentsOf: out + Data("\n".utf8))) != nil else { return 1 }
+        return 0
     }
 
     static func exec(_ argv: [String]) throws -> Int32 {

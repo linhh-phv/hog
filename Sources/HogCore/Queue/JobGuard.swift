@@ -54,7 +54,7 @@ public enum QueueCode {
 /// Order when memory runs short: **pause** first (nothing is lost, and what stops growing can be compressed), resume when there
 /// is room, and only stop when the machine is still short after that.
 public struct JobGuard: Sendable {
-    public enum Action: Sendable, Equatable { case none, pause, resume, stop(StopReason) }
+    public enum Action: Sendable, Equatable { case none, pause, resume, raise(Double), stop(StopReason) }
 
     public struct Input: Sendable {
         public var ms: Double
@@ -76,7 +76,10 @@ public struct JobGuard: Sendable {
     }
 
     public let me: Int32
-    public let askedGb: Double
+    public private(set) var askedGb: Double
+    /// The share was hog's own guess, not the caller's word: growing past it raises the share instead of stopping the command. Only
+    /// the machine itself running short pauses or stops it.
+    let soft: Bool
     let stuckMinutes: Double
     /// Short this long before acting; half of it when macOS says critical.
     let brakeMs: Double
@@ -98,8 +101,8 @@ public struct JobGuard: Sendable {
     static let leaveAloneMs = 60_000.0
     private var near = true
 
-    public init(me: Int32, askedGb: Double, startedMs: Double, stuckMinutes: Double = 10, brakeMs: Double = 3000, graceMs: Double = 10_000, tickMs: Double = 250) {
-        self.me = me; self.askedGb = askedGb; self.startedMs = startedMs; self.stuckMinutes = stuckMinutes
+    public init(me: Int32, askedGb: Double, soft: Bool = false, startedMs: Double, stuckMinutes: Double = 10, brakeMs: Double = 3000, graceMs: Double = 10_000, tickMs: Double = 250) {
+        self.me = me; self.askedGb = askedGb; self.soft = soft; self.startedMs = startedMs; self.stuckMinutes = stuckMinutes
         self.brakeMs = brakeMs; self.graceMs = graceMs; self.tickMs = tickMs
         stir = (startedMs, 0)
     }
@@ -121,6 +124,10 @@ public struct JobGuard: Sendable {
                 return .resume
             }
             if i.switchedOff { return .none }
+        }
+        if soft, i.usedGb > askedGb {
+            askedGb = i.usedGb * 1.2
+            return .raise(askedGb)
         }
         if i.usedGb > askedGb * 1.1 { return .stop(.overAsked(used: i.usedGb, asked: askedGb, biggest: i.biggest, biggestGb: i.biggestGb)) }
 
