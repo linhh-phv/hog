@@ -168,6 +168,7 @@ public struct QueueLog: Sendable {
         public var note: String?
         /// Which family of tools (`HeavyFamily`), when hog knows: what the next one like it will need is read from these.
         public var kind: String?
+        public var why: String?
 
         public init(event: String, ticket: Ticket, waited: Double? = nil, peak: Double? = nil, seconds: Double? = nil, code: Int32? = nil, note: String? = nil, kind: String? = nil) {
             self.event = event; id = ticket.id; place = ticket.place; name = ticket.name; ram = ticket.ram

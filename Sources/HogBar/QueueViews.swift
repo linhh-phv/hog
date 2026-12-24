@@ -5,11 +5,12 @@ import SwiftUI
 /// there when there is something to say (`HogModel.showsQueue`). A line opens in place: the whole command, why, and its buttons.
 struct QueueModule: View {
     @EnvironmentObject var model: HogModel
+    @EnvironmentObject var board: QueueBoard
     /// Lines on the main page; the rest are one click away.
     static let lines = 5
 
     var body: some View {
-        let all = QueueList.order(model.queue)
+        let all = QueueList.order(board.queue)
         VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .firstTextBaseline) {
                 Text(model.t("Lệnh của Claude", "Claude's commands")).font(.headline)
@@ -40,9 +41,10 @@ struct QueueModule: View {
 /// Is there room, or why not: grey with room, red when nothing more gets in, orange while hog does not coordinate (then: how long).
 struct QueueState: View {
     @EnvironmentObject var model: HogModel
+    @EnvironmentObject var board: QueueBoard
     var body: some View {
-        let q = model.queue
-        Text(q.offLeft(at: model.queueAt, model.lang) ?? q.headline(model.lang)).font(.caption).monospacedDigit().lineLimit(1)
+        let q = board.queue
+        Text(q.offLeft(at: board.at, model.lang) ?? q.headline(model.lang)).font(.caption).monospacedDigit().lineLimit(1)
             .foregroundStyle(q.offUntil != nil ? Color.orange : q.accepting ? Color.secondary : Color.red)
     }
 }
@@ -50,8 +52,9 @@ struct QueueState: View {
 /// Who coordinates when it is not hog: nobody for a while (with the way back), or the backup tool.
 struct QueueSwitch: View {
     @EnvironmentObject var model: HogModel
+    @EnvironmentObject var board: QueueBoard
     var body: some View {
-        let q = model.queue
+        let q = board.queue
         if q.offUntil != nil {
             HStack(spacing: Theme.s2) {
                 Group {
@@ -66,8 +69,8 @@ struct QueueSwitch: View {
         } else if q.byBackup {
             Text(model.t("Công cụ dự phòng đang xếp hàng thay hog.", "The backup tool is running the queue for hog.")).font(.caption).foregroundStyle(.secondary)
         } else if model.keeperDown {
-            Text(model.t("Phần chạy nền của hog đang tắt. Lệnh vẫn xếp hàng và được canh, chỉ thiếu phần cứu lệnh lọt lưới.",
-                         "hog's background part is not running. Commands still queue and are watched; only what falls through is missed."))
+            Text(model.t("Phần chạy nền của hog đang tắt. Lệnh vẫn xếp hàng và được canh. Khởi động lại máy là nó bật lại; vẫn tắt thì chạy lại bộ cài hog.",
+                         "hog's background part is off. Commands still queue and are watched. Restarting the Mac starts it again; if it stays off, run hog's installer again."))
                 .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -93,14 +96,15 @@ struct QueueList: View {
 /// One command: state · what it does · where · memory; opened: the command itself, the reason, the buttons that make sense now.
 struct QueueRow: View {
     @EnvironmentObject var model: HogModel
+    @EnvironmentObject var board: QueueBoard
     let c: QueueOverview.Command
     static let icon: CGFloat = 16, height: CGFloat = 36
 
-    var open: Bool { model.openCommand == c.id }
+    var open: Bool { board.opened == c.id }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Button { withAnimation(.easeOut(duration: 0.15)) { model.openCommand = open ? nil : c.id } } label: {
+            Button { withAnimation(.easeOut(duration: 0.15)) { board.opened = open ? nil : c.id } } label: {
                 HStack(spacing: Theme.s2) {
                     Image(systemName: symbol).font(.title3).foregroundStyle(tone).frame(width: Self.icon).accessibilityLabel(stateWord)
                     VStack(alignment: .leading, spacing: 0) {
@@ -146,7 +150,7 @@ struct QueueRow: View {
 
     var line: String {
         let place = c.place.isEmpty ? "" : c.place + " · "
-        let time = Format.duration(Int64(max(0, min(model.queueAt.timeIntervalSince(c.since), 1e9))), model.lang)
+        let time = Format.duration(Int64(max(0, min(board.at.timeIntervalSince(c.since), 1e9))), model.lang)
         return switch c.state {
         case .running: place + time
         case .paused: place + model.t("tạm dừng vì thiếu RAM", "paused, not enough memory")
@@ -164,19 +168,32 @@ struct QueueRow: View {
 
     var detail: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(c.name).font(.caption.monospaced()).lineLimit(3).truncationMode(.tail).textSelection(.enabled)
-            Text(explanation).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: Theme.s2) {
-                Spacer()
-                if let asked = model.asked[c.id] {
-                    ProgressView().controlSize(.mini)
-                    Text(working(asked.what)).font(.caption).foregroundStyle(.secondary)
+            Group {
+                if c.isDescribed {
+                    Text(model.t("Lời mô tả của Claude: “\(c.name)”", "Claude's description: “\(c.name)”"))
                 } else {
-                    buttons
+                    Text(c.name).font(.caption.monospaced())
                 }
             }
-            .controlSize(.small)
-            .frame(minHeight: 24)  // the same height with buttons and without: nothing jumps after a click
+            .font(.caption).lineLimit(3).truncationMode(.tail).textSelection(.enabled)
+            Text(explanation).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            let all = QueueButton.all(for: c, keeperDown: model.keeperDown), asked = board.asked[c.id]
+            if asked != nil || !all.isEmpty {
+                HStack(spacing: Theme.s2) {
+                    if let asked {
+                        Spacer()
+                        ProgressView().controlSize(.mini)
+                        Text(working(asked.what)).font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        buttons(all.filter { $0.side == .leading })
+                        Spacer()
+                        buttons(all.filter { $0.side == .trailing })
+                    }
+                }
+                .disabled(board.locked.contains(c.id))
+                .controlSize(.small)
+                .frame(minHeight: 24)  // the same height with buttons and without: nothing jumps after a click
+            }
         }
         .padding(.leading, Self.icon + Theme.s2).padding(.bottom, Theme.s2)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -184,18 +201,21 @@ struct QueueRow: View {
 
     var explanation: String {
         switch c.state {
+        case .running where c.rescued && model.keeperDown:
+            model.t("Lệnh này do phần chạy nền của hog canh, mà phần đó đang tắt nên không dừng được từ đây.",
+                    "hog's background part looks after it, and that part is off, so it cannot be stopped from here.")
         case .running where c.isOutside:
-            model.t("Lệnh này đang thay đổi thứ ở ngoài máy (cơ sở dữ liệu, kho mã, máy chủ), nên thiếu RAM hog cũng không cho nó nghỉ. Dừng ngang có thể để lại việc dở dang.",
-                    "It is changing something outside this machine (a database, a repository, a server), so hog does not pause it. Stopping it now may leave that half done.")
+            model.t("Lệnh này đang thay đổi thứ ở ngoài máy (cơ sở dữ liệu, kho mã, máy chủ), nên thiếu RAM hog cũng không cho nó nghỉ.",
+                    "It is changing something outside this machine (a database, a repository, a server), so hog does not pause it.")
         case .running where c.rescued:
-            model.t("hog canh hộ lệnh này vì không ai canh nó. Máy thiếu RAM thì nó nghỉ trước. Dừng thì phần đang làm dở sẽ mất.",
-                    "hog looks after it because nobody else does. If memory runs short it is paused first. If you stop it, unfinished work is lost.")
+            model.t("hog canh hộ lệnh này vì không ai canh nó. Máy thiếu RAM thì nó nghỉ trước.",
+                    "hog looks after it because nobody else does. If memory runs short it is paused first.")
         case .running where c.guessed:
-            model.t("hog dành sẵn \(QueueText.gb(c.askedGb, .vi)) cho lệnh này, cần thêm thì tự tăng. Dừng thì Claude biết, phần đang làm dở sẽ mất.",
-                    "hog keeps \(QueueText.gb(c.askedGb, .en)) for it, and more if it needs more. If you stop it, Claude is told and unfinished work is lost.")
+            model.t("hog dành sẵn \(QueueText.gb(c.askedGb, .vi)) cho lệnh này, cần thêm thì tự tăng.",
+                    "hog keeps \(QueueText.gb(c.askedGb, .en)) for it, and more if it needs more.")
         case .running:
-            model.t("Được dùng tối đa \(QueueText.gb(c.askedGb, .vi)). Dừng thì Claude biết, phần đang làm dở sẽ mất.",
-                    "May use up to \(QueueText.gb(c.askedGb, .en)). If you stop it, Claude is told and unfinished work is lost.")
+            model.t("Được dùng tối đa \(QueueText.gb(c.askedGb, .vi)).",
+                    "May use up to \(QueueText.gb(c.askedGb, .en)).")
         case .paused:
             model.t("Máy thiếu RAM nên hog cho lệnh này nghỉ. Đủ chỗ thì nó tự chạy tiếp, không mất gì.",
                     "The machine ran short of memory, so hog paused it. It goes on by itself when there is room; nothing is lost.")
@@ -205,25 +225,83 @@ struct QueueRow: View {
         }
     }
 
-    /// Only what works right now.
-    @ViewBuilder var buttons: some View {
-        switch c.state {
-        case .running:
-            Button(model.t("Dừng", "Stop")) { model.ask(.cancel, c) }.glassButton(prominent: true).tint(.red)
-        case .paused:
-            Button(model.t("Dừng hẳn", "Stop for good")) { model.ask(.cancel, c) }.glassButton()
-            Button(model.t("Chạy tiếp", "Go on")) { model.ask(.resume, c) }.glassButton(prominent: true)
-        case .waiting(let n):
-            Button(model.t("Huỷ", "Cancel")) { model.ask(.cancel, c) }.glassButton()
-            if n > 1 { Button(model.t("Chạy trước", "Run first")) { model.ask(.first, c) }.glassButton(prominent: true) }
+    func buttons(_ some: [QueueButton]) -> some View {
+        ForEach(some, id: \.ask) { b in Button(word(b)) { model.press(b, c) }.glassButton(prominent: b.side == .trailing) }
+    }
+
+    /// Dots where one more question follows, like "Dừng…" everywhere else in the menu.
+    func word(_ b: QueueButton) -> String {
+        switch (b.ask, c.state) {
+        case (.cancel, .waiting): model.t("Huỷ", "Cancel")
+        case (.cancel, .paused): model.t("Dừng hẳn…", "Stop for good…")
+        case (.cancel, .running): model.t("Dừng…", "Stop…")
+        case (.resume, _): model.t("Chạy tiếp", "Go on")
+        case (.first, _): model.t("Chạy trước", "Run first")
         }
     }
 
     func working(_ what: QueueControl.Ask) -> String {
-        switch what {
-        case .cancel: model.t("Đang dừng…", "Stopping…")
-        case .first: model.t("Đang đưa lên đầu…", "Moving to the front…")
-        case .resume: model.t("Đang cho chạy tiếp…", "Going on…")
+        switch (what, c.state) {
+        case (.cancel, .waiting): model.t("Đang huỷ…", "Cancelling…")
+        case (.cancel, _): model.t("Đang dừng…", "Stopping…")
+        case (.first, _): model.t("Đang đưa lên đầu…", "Moving to the front…")
+        case (.resume, _): model.t("Đang cho chạy tiếp…", "Going on…")
+        }
+    }
+}
+
+/// "Dừng…" on a command's line: what is lost, then the button that really stops it.
+struct QueueStopSheet: View {
+    @EnvironmentObject var model: HogModel
+    @EnvironmentObject var board: QueueBoard
+    let c: QueueOverview.Command
+
+    /// The command as it is now: it may have been paused, or gone on, since the question came up.
+    var now: QueueOverview.Command { QueueList.order(board.queue).first { $0.id == c.id } ?? c }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.s2) {
+            Text(model.t("Dừng hẳn lệnh này?", "Stop this command for good?")).font(.headline)
+            Text((c.kind ?? c.name) + (c.place.isEmpty ? "" : " · " + c.place)).font(.callout).lineLimit(2)
+            Points(text: cost).font(.callout).foregroundStyle(.secondary)
+            HStack(spacing: Theme.s2) {
+                Spacer()
+                Button(model.t("Không dừng", "Keep it")) { model.question = nil }.keyboardShortcut(.cancelAction).glassButton()
+                Button(model.t("Dừng hẳn", "Stop")) { model.confirmStopCommand(c) }
+                    .glassButton(prominent: true).tint(.red).disabled(board.locked.contains(c.id))
+            }
+            .padding(.top, 4)
+        }
+    }
+
+    var cost: String {
+        let lost = model.t("Phần đang làm dở sẽ mất. Claude được báo là lệnh đã bị dừng.", "Unfinished work is lost. Claude is told that it was stopped.")
+        if now.state == .paused { return lost + "\n" + model.t("Cứ để yên thì khi đủ RAM nó tự chạy tiếp, không mất gì.", "Left alone it goes on by itself when there is room, and nothing is lost.") }
+        if now.isOutside {
+            return lost + "\n" + model.t("Nó đang thay đổi thứ ở ngoài máy (cơ sở dữ liệu, kho mã, máy chủ): dừng ngang có thể để lại việc dở dang.",
+                                         "It is changing something outside this machine (a database, a repository, a server): stopping now may leave that half done.")
+        }
+        return lost
+    }
+}
+
+/// The switch "Tạm ngưng điều phối" while commands wait or are paused.
+struct QueueOffSheet: View {
+    @EnvironmentObject var model: HogModel
+    @EnvironmentObject var board: QueueBoard
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.s2) {
+            Text(model.t("Tạm ngưng điều phối?", "Stop coordinating?")).font(.headline)
+            Points(text: (board.queue.offWarning(model.lang) ?? model.t("Giờ không còn lệnh nào đang chờ.", "No command waits any more.")) + "\n"
+                   + model.t("Sau 1 giờ hog tự điều phối lại.", "After an hour hog coordinates again by itself."))
+                .font(.callout).foregroundStyle(.secondary)
+            HStack(spacing: Theme.s2) {
+                Spacer()
+                Button(model.t("Để như cũ", "Leave it on")) { model.question = nil }.keyboardShortcut(.cancelAction).glassButton()
+                Button(model.t("Vẫn tạm ngưng", "Switch it off")) { model.setCoordinating(false) }.glassButton(prominent: true).tint(.red)
+            }
+            .padding(.top, 4)
         }
     }
 }
@@ -231,9 +309,10 @@ struct QueueRow: View {
 /// Every command, when there are more than the main page shows.
 struct QueuePage: View {
     @EnvironmentObject var model: HogModel
+    @EnvironmentObject var board: QueueBoard
 
     var body: some View {
-        let all = QueueList.order(model.queue)
+        let all = QueueList.order(board.queue)
         VStack(alignment: .leading, spacing: Theme.s2) {
             BackButton()
             HStack(alignment: .firstTextBaseline) {

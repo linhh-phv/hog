@@ -11,7 +11,7 @@ struct HogBarApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            MenuView().environmentObject(model)
+            MenuView().environmentObject(model).environmentObject(model.board)
                 .background(WindowReader { model.menuWindow = $0 })
                 .onAppear { model.page = .main; model.toast = nil; model.copied = nil; model.refresh(); model.menu(open: true) }
                 .onDisappear { model.menu(open: false) }
@@ -77,10 +77,10 @@ enum Renderer {
             first.overrideLang = model.overrideLang
             first.scanning = true
             first.take(Self.sampleQueue(lang: model.lang, few: true), at: Self.sampleNow)
-            first.queueAt = Self.sampleNow
+            first.board.at = Self.sampleNow
             write(first, dir, "menu-queue-first-light")
             model.take(Self.sampleQueue(lang: model.lang, few: true), at: Self.sampleNow)
-            model.queueAt = Self.sampleNow
+            model.board.at = Self.sampleNow
         }
 
         write(model, dir, "menu-main-light")
@@ -112,15 +112,37 @@ enum Renderer {
             // The queue in every state, on a machine short of memory: one paused, two running, a line; each kind of line opened.
             model.load(Self.sampleSnapshot(lang: model.lang, tight: true))
             model.take(Self.sampleQueue(lang: model.lang), at: Self.sampleNow)
-            for (name, id) in [("menu-queue-running-light", 7201), ("menu-queue-paused-light", 7203), ("menu-queue-waiting-light", 7212)] as [(String, Int32)] {
-                model.openCommand = id
+            for (name, id) in [("menu-queue-running-light", 7201), ("menu-queue-paused-light", 7203), ("menu-queue-waiting-light", 7212), ("menu-queue-first-in-line-light", 7211)] as [(String, Int32)] {
+                model.board.opened = id
                 write(model, dir, name)
             }
             write(model, dir, "menu-queue-waiting-dark", dark: true)
+            if let c = model.queue.running.first {
+                model.question = .stop(c)
+                write(model, dir, "menu-queue-stop-light")
+            }
+            model.tallest = 640  // a low screen: the middle scrolls, the foot stays
+            model.question = nil
+            write(model, dir, "menu-queue-low-screen-light")
+            model.tallest = .infinity
+            model.page = .settings
+            model.question = .turnOff
+            write(model, dir, "menu-queue-off-ask-light")
+            model.question = nil
             model.page = .queue
             write(model, dir, "menu-queue-all-light")
             model.page = .main
-            model.openCommand = nil
+            model.toast = .init(text: model.t("Không gửi được yêu cầu tới lệnh này. Thử lại.", "Could not send the request to this command. Try again."), failed: true)
+            write(model, dir, "menu-queue-failed-light")
+            model.toast = nil
+            // The always-on part is gone, and with it whoever looked after one of the commands.
+            var alone = Self.sampleQueue(lang: model.lang, few: true)
+            alone.keeperDown = true
+            alone.queue.running[0].rescued = true
+            for s in [-11.0, 0] { model.take(alone, at: Self.sampleNow.addingTimeInterval(s)) }
+            model.board.opened = alone.queue.running[0].id
+            write(model, dir, "menu-queue-keeper-off-light")
+            model.board.opened = nil
             model.load(snapshot)
             var off = Self.sampleQueue(lang: model.lang, few: true)
             off.queue.offUntil = Self.sampleNow.addingTimeInterval(42 * 60)
@@ -141,7 +163,7 @@ enum Renderer {
     /// Lays the menu out in a real (off-screen) AppKit window, like the menu bar panel: unlike `ImageRenderer`, this draws
     /// `ScrollView` content. The menu's material is drawn as the window background colour (materials need a screen).
     static func write(_ model: HogModel, _ dir: URL, _ name: String, dark: Bool = false) {
-        let view = MenuView().environmentObject(model)
+        let view = MenuView().environmentObject(model).environmentObject(model.board)
             .background(Color(nsColor: .windowBackgroundColor))
             .environment(\.colorScheme, dark ? .dark : .light)
         let host = NSHostingView(rootView: view)
@@ -198,7 +220,7 @@ enum Renderer {
         let budget = vi ? "việc đang chạy đã giữ 7,0 GB, thêm 3,0 GB là quá 9,6 GB dành cho việc nặng" : "running commands hold 7.0 GB; 3.0 GB more passes the 9.6 GB for heavy work"
         let some = [t(7201, "node node_modules/jest/bin/jest.js --maxWorkers=2", "web-app", ram: 3.5, used: 1.4, ago: 130), t(7211, "swift test", "api", ram: 3, ago: 40, why: budget)]
         let many = [t(7203, "npx tsc --noEmit", "web-app", ram: 2, used: 1.8, ago: 300, frozen: true), some[0], t(7202, "yarn lint", "api", ram: 1.5, used: 0.9, ago: 25), some[1]]
-            + (1...4).map { t(7211 + Int32($0), ["yarn build", "yarn test", "swift build", "python3 -m pytest"][$0 - 1], ["shop", "web-app", "api", "tools"][$0 - 1], ram: 3, ago: Double(40 - $0 * 8), why: behind($0)) }
+            + (1...4).map { t(7211 + Int32($0), ["Build the shop for a preview", "yarn test", "swift build", "python3 -m pytest"][$0 - 1], ["shop", "web-app", "api", "tools"][$0 - 1], ram: 3, ago: Double(40 - $0 * 8), why: behind($0)) }
         let machine = MachineState(totalGb: 16, freePct: few ? 62 : 21, pressure: 1, cpuIdlePct: 60, diskFreeGb: 80)
         return QueueWatch.Look(queue: .make(tickets: few ? some : many, machine: machine, policy: QueuePolicy(), at: sampleNow, lang: lang), load: 0.5, pressure: .normal)
     }

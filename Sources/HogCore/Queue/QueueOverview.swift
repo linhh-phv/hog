@@ -10,6 +10,8 @@ public struct QueueOverview: Sendable, Equatable {
         public var kind: String?
         /// The command without its wrappers and folders ("jest --shard=1/3").
         public var name: String
+        /// `name` is what somebody said the command is for, not the command itself.
+        public var isDescribed = false
         public var place: String
         public var state: State
         public var askedGb: Double
@@ -81,7 +83,7 @@ public struct QueueOverview: Sendable, Equatable {
     static func command(_ t: Ticket, _ state: Command.State, _ lang: Lang) -> Command {
         let (name, kind) = CommandWords.read(t.name, lang)
         let waits = if case .waiting = state { true } else { false }
-        return Command(id: t.id, kind: kind, name: name, place: t.place, state: state, askedGb: t.ram, usedGb: t.used, guessed: t.soft == true, rescued: t.isStray, isOutside: t.firm == true,
+        return Command(id: t.id, kind: kind, name: name, isDescribed: !t.isStray && CommandWords.isDescription(t.name), place: t.place, state: state, askedGb: t.ram, usedGb: t.used, guessed: t.soft == true, rescued: t.isStray, isOutside: t.firm == true,
                        since: Date(timeIntervalSince1970: (waits ? t.at : t.since ?? t.at) / 1000), why: waits ? t.why : nil)
     }
 
@@ -108,6 +110,16 @@ public struct QueueOverview: Sendable, Equatable {
         let left = max(1, Int((offUntil.timeIntervalSince(now) / 60).rounded(.up).clamped(to: 0...10_000)))
         return lang == .vi ? "còn \(left) phút" : "\(left) min left"
     }
+
+    /// What switching the coordination off sets loose at once; `nil` when nothing waits, so there is nothing to ask about.
+    public func offWarning(_ lang: Lang) -> String? {
+        let vi = lang == .vi
+        let parts = [(waiting.count, vi ? "đang chờ" : "waiting"), (paused.count, vi ? "đang tạm dừng" : "paused")].filter { $0.0 > 0 }
+            .map { n, what in vi ? "\(n) lệnh \(what)" : "\(n) \(what) command\(n == 1 ? "" : "s")" }
+        guard !parts.isEmpty else { return nil }
+        return vi ? parts.joined(separator: " và ") + " sẽ lần lượt chạy ngay, hog chỉ còn can thiệp khi máy sắp cạn hẳn RAM."
+            : parts.joined(separator: " and ") + " will start right away, one after another. hog then only steps in when memory is about to run out."
+    }
 }
 
 /// Turns a command line into something a person can read at a glance.
@@ -120,13 +132,37 @@ public enum CommandWords {
 
     /// What common tools do. First match wins; every word must appear in the readable name.
     static let kinds: [(words: [String], vi: String, en: String)] = [
-        (["test"], "Chạy test", "Running tests"), (["jest"], "Chạy test", "Running tests"), (["vitest"], "Chạy test", "Running tests"),
+        (["test"], "Chạy test", "Running tests"), (["tests"], "Chạy test", "Running tests"), (["jest"], "Chạy test", "Running tests"), (["vitest"], "Chạy test", "Running tests"),
         (["pytest"], "Chạy test", "Running tests"), (["xctest"], "Chạy test", "Running tests"), (["maestro"], "Chạy test", "Running tests"),
         (["eslint"], "Soát mã", "Checking code"), (["lint"], "Soát mã", "Checking code"), (["tsc"], "Kiểm kiểu dữ liệu", "Checking types"),
         (["typecheck"], "Kiểm kiểu dữ liệu", "Checking types"), (["type-check"], "Kiểm kiểu dữ liệu", "Checking types"),
         (["xcodebuild"], "Dựng app", "Building an app"), (["gradle"], "Dựng app", "Building an app"), (["gradlew"], "Dựng app", "Building an app"),
         (["build"], "Dựng bản", "Building"), (["export"], "Đóng gói", "Packaging"), (["bundle"], "Đóng gói", "Packaging"), (["push"], "Đẩy mã lên", "Pushing code"),
     ]
+
+    /// The same for a family of tools in the log (`HeavyFamily`), where one name leaves no doubt what it does.
+    static let families: [String: (vi: String, en: String)] = [
+        "jest": ("Chạy test", "Running tests"), "pytest": ("Chạy test", "Running tests"), "browser-test": ("Chạy test", "Running tests"),
+        "eslint": ("Soát mã", "Checking code"), "typescript": ("Kiểm kiểu dữ liệu", "Checking types"), "xcode": ("Dựng app", "Building an app"),
+        "gradle": ("Dựng app", "Building an app"), "web-build": ("Dựng bản", "Building"), "whole-disk-search": ("Tìm trên cả ổ đĩa", "Searching the whole disk"),
+    ]
+
+    /// `kind` as the log has it: one family, or several with `+`.
+    static func family(_ kind: String?, _ lang: Lang) -> String? {
+        kind?.split(separator: "+").lazy.compactMap { families[String($0)] }.first.map { lang == .vi ? $0.vi : $0.en }
+    }
+
+    /// Words of a sentence that no command line has.
+    private static let prose: Set<String> = ["the", "a", "an", "and", "for", "with", "of", "to"]
+
+    /// Did somebody say what it does ("Run the unit tests"), or is this the command itself (`swift test`)? In doubt it is a command.
+    static func isDescription(_ raw: String) -> Bool {
+        let words = raw.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard words.count > 1, let first = words.first, !first.contains("="), !first.contains("/") else { return false }
+        if raw.unicodeScalars.contains(where: { $0.properties.isAlphabetic && !$0.isASCII }) || first.first?.isUppercase == true { return true }
+        guard !words.contains(where: { $0.hasPrefix("-") || $0.contains("/") || ["&&", "||", "|", ";"].contains($0) }) else { return false }
+        return first.hasSuffix(":") || words.contains { prose.contains($0) }
+    }
 
     public static func read(_ raw: String, _ lang: Lang) -> (name: String, kind: String?) {
         let name = short(raw)

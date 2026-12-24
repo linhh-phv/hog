@@ -2,15 +2,19 @@ import AppKit
 import HogCore
 import UserNotifications
 
-/// Tells a person what hog did to a command on its own. At most one banner every ten seconds, for everything since the last one.
+/// Tells a person what hog did to a command on its own. What is told, and how often, is up to `QueueDigest`.
 @MainActor
 final class QueueNotifier: NSObject, UNUserNotificationCenterDelegate {
     /// Outside an app bundle (`swift run HogBar`) there is no notification centre: asking for it ends the program.
     private let center: UNUserNotificationCenter? = Bundle.main.bundleIdentifier == nil ? nil : .current()
-    private var pending: [QueueNews.Item] = []
-    private var lastPost = Date.distantPast
-    private var asked = false
-    static let quietS = 10.0
+    private var digest = QueueDigest()
+    /// `nil` = not asked, or no answer yet.
+    private var allowed: Bool?
+    /// One question at a time: while macOS waits for the person's answer, the news waits too.
+    private var asking = false
+    private var askedAt = Date.distantPast
+    /// After a "no" macOS is asked again this often, and only when there is news: the person may have allowed it in System Settings.
+    private static let askAgainS = 60.0
     /// Opens the menu.
     var open: () -> Void = {}
 
@@ -19,22 +23,34 @@ final class QueueNotifier: NSObject, UNUserNotificationCenterDelegate {
         center?.delegate = self
     }
 
-    /// macOS asks the person once. Only when commands really go through the queue: before that the question makes no sense.
-    func prepare() {
-        guard !asked, let center else { return }
-        asked = true
-        center.requestAuthorization(options: [.alert]) { _, _ in }
+    /// macOS shows its question once and afterwards only says what was answered. Called when commands really go through the queue
+    /// or there is something to tell: before that the question makes no sense.
+    func prepare(now: Date = Date()) {
+        guard allowed != true, !asking, now.timeIntervalSince(askedAt) >= Self.askAgainS || now < askedAt, let center else { return }
+        (asking, askedAt) = (true, now)
+        center.requestAuthorization(options: [.alert]) { @Sendable [weak self] granted, _ in
+            Task { @MainActor in
+                self?.allowed = granted
+                self?.asking = false
+            }
+        }
     }
 
+    /// Called at every look at the queue, also without news: what could not be told yet is told later.
     func add(_ news: [QueueNews.Item], _ lang: Lang, now: Date = Date()) {
-        pending += news
-        guard !pending.isEmpty, now.timeIntervalSince(lastPost) >= Self.quietS || now < lastPost, let m = QueueNews.message(pending, lang) else { return }
-        (pending, lastPost) = ([], now)
+        digest.add(news, at: now)
+        guard let center, let m = digest.due(lang, at: now) else { return }
+        guard allowed == true else { return prepare(now: now) }
+        digest.posted(at: now)
         let content = UNMutableNotificationContent()
         content.title = m.title
         content.body = m.body
         content.threadIdentifier = "queue"
-        center?.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+        // The same identifier takes the place of the older notification.
+        center.add(UNNotificationRequest(identifier: m.id, content: content, trigger: nil)) { @Sendable [weak self] error in
+            // Switched off in System Settings since: ask macOS again before the next one.
+            if error != nil { Task { @MainActor in self?.allowed = nil } }
+        }
     }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions { [.banner, .list] }

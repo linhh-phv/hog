@@ -32,7 +32,8 @@ public struct QueueControl: Sendable {
         return FileManager.default.createFile(atPath: switchFile, contents: Data(String(Int(until)).utf8), attributes: [.posixPermissions: 0o600])
     }
 
-    public func turnOn() { unlink(switchFile) }
+    @discardableResult
+    public func turnOn() -> Bool { unlink(switchFile) == 0 || errno == ENOENT }
 
     /// `nil` = coordinating.
     public func offUntil(now: Date = Date()) -> Date? {
