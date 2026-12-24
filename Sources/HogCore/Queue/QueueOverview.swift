@@ -16,8 +16,8 @@ public struct QueueOverview: Sendable, Equatable {
         public var state: State
         public var askedGb: Double
         public var usedGb: Double?
-        /// `askedGb` is what hog sets aside and follows what the command uses, not a limit somebody promised.
-        public var guessed = false
+        /// It uses more than was planned for it, so of its kind it is the first to give way.
+        public var isOver = false
         /// The keeper watches it: it did not come through the queue, or whoever watched it is gone.
         public var rescued = false
         /// It is changing something outside this machine right now, so it is the last one to give way.
@@ -83,7 +83,7 @@ public struct QueueOverview: Sendable, Equatable {
     static func command(_ t: Ticket, _ state: Command.State, _ lang: Lang) -> Command {
         let (name, kind) = CommandWords.read(t.name, lang)
         let waits = if case .waiting = state { true } else { false }
-        return Command(id: t.id, kind: kind, name: name, isDescribed: !t.isStray && CommandWords.isDescription(t.name), place: t.place, state: state, askedGb: t.ram, usedGb: t.used, guessed: t.soft == true, rescued: t.isStray, isOutside: t.firm == true,
+        return Command(id: t.id, kind: kind, name: name, isDescribed: !t.isStray && CommandWords.isDescription(t.name), place: t.place, state: state, askedGb: t.ram, usedGb: t.used, isOver: t.over == true, rescued: t.isStray, isOutside: t.firm == true,
                        since: Date(timeIntervalSince1970: (waits ? t.at : t.since ?? t.at) / 1000), why: waits ? t.why : nil)
     }
 

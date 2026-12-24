@@ -206,7 +206,7 @@ import Testing
         let one = try #require(QueueNews.message(read([line("10:00:02", "pause", note: "12 %")]), .vi))
         #expect(one.title == "Chạy test · web-app" && one.body == "Máy thiếu RAM nên hog cho lệnh này nghỉ. Đủ chỗ thì nó tự chạy tiếp, không mất gì.")
         var bodies: Set<String> = []
-        for why in ["memory", "share", "paused", "stuck", nil] {
+        for why in ["memory", "share", "burst", "paused", nil] {
             let m = try #require(QueueNews.message(read([line("10:00:02", "end", code: 137, note: "use `--ram`", why: why)]), .vi))
             #expect(m.title == "Chạy test · web-app" && !m.body.contains("--ram") && m.body.hasSuffix("Claude đã được báo."))
             bodies.insert(m.body)

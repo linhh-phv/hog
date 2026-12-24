@@ -7,7 +7,7 @@ public enum QueueNews {
         public enum Kind: String, Sendable, Equatable { case paused, stopped, blocked }
         /// Why it was stopped; `nil` = the log does not say.
         public enum Cause: String, Sendable, Equatable {
-            case share, memory, stuck
+            case share, memory, burst
             case pausedTooLong = "paused"
         }
         public var kind: Kind
@@ -43,10 +43,10 @@ public enum QueueNews {
                 return (vi ? "Máy hết RAM nên hog dừng hẳn lệnh này." : "The machine ran out of memory, so hog stopped it for good.") + told
             case (.stopped, .share?):
                 return (vi ? "Lệnh này dùng quá phần RAM đã xin nên hog dừng hẳn." : "It used more memory than it had asked for, so hog stopped it for good.") + told
+            case (.stopped, .burst?):
+                return (vi ? "Lệnh này phình quá nhanh so với chỗ còn lại của máy nên hog dừng hẳn." : "It grew too fast for what the machine had left, so hog stopped it for good.") + told
             case (.stopped, .pausedTooLong?):
                 return (vi ? "Lệnh này đã nghỉ hơn 15 phút mà máy vẫn thiếu RAM nên hog dừng hẳn." : "It was paused for more than 15 minutes and memory was still short, so hog stopped it for good.") + told
-            case (.stopped, .stuck?):
-                return (vi ? "Lệnh này đứng yên quá lâu nên hog coi là bị treo và dừng hẳn." : "It did nothing for too long, so hog took it for stuck and stopped it for good.") + told
             case (.stopped, nil):
                 return (vi ? "hog đã dừng hẳn lệnh này." : "hog stopped it for good.") + told
             }

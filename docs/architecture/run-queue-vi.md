@@ -44,8 +44,8 @@ Mỗi lệnh là một file `<pid>.json` trong một thư mục chung của ngư
 - Phiếu chết theo tiến trình giữ nó; `/tmp` sạch sau khi khởi động lại ⇒ không có khoá mồ côi.
 - Ghi ra file phụ rồi đổi tên ⇒ không ai đọc phải phiếu viết dở. Lúc xét lượt giữ thư mục `lock` vài mili giây; khoá quá 5 giây là của tiến trình đã chết.
 - Khuôn phiếu là **hợp đồng với công cụ khác** cùng xếp hàng trên máy: `id, state, rank, at, ram, alone, name, where, beat, since, used, peak, why`; thời gian là mili giây, dung lượng là GB, trường lạ
-  thì bỏ qua. `front` (không bắt buộc) là lúc bắt đầu đứng đầu hàng mà chưa vào được. `frozen`, `soft`, `firm`, `leaving`, `orphans` và `by` là của riêng hog; lệnh đang tạm dừng vẫn ghi `state: running` để bên kia vẫn tính phần
-  của nó, `soft` là phần xin do hog đoán, `firm` là lệnh đang giữ gì đó ở ngoài máy nên nhường sau cùng, `leaving` là lúc hog bắt đầu dừng hẳn nó (mục 6), `orphans` là những tiến trình của lệnh mà cha đã thoát (không ai nhìn cây mà đoán được chúng của ai), `by: keeper` là lệnh phần nền đang
+  thì bỏ qua. `front` (không bắt buộc) là lúc bắt đầu đứng đầu hàng mà chưa vào được. `frozen`, `soft`, `over`, `quiet`, `firm`, `leaving`, `orphans` và `by` là của riêng hog; lệnh đang tạm dừng vẫn ghi `state: running` để bên kia vẫn tính phần
+  của nó, `soft` là phần xin do hog đoán, `over` là lệnh đang dùng quá phần người gọi đã xin, hoặc từng phình như điên, nên nhường trước những lệnh cùng hạng, `quiet` là lệnh lâu rồi không dùng CPU nên không giữ chỗ nào, `firm` là lệnh đang giữ gì đó ở ngoài máy nên nhường sau cùng, `leaving` là lúc hog bắt đầu dừng hẳn nó (mục 6), `orphans` là những tiến trình của lệnh mà cha đã thoát (không ai nhìn cây mà đoán được chúng của ai), `by: keeper` là lệnh phần nền đang
   canh hộ.
 - `root` là gốc cây của lệnh, `held` là mọi tiến trình đang bị giữ lại lúc tạm dừng (PID + giờ khởi chạy). `held` ghi ra đĩa **trước** khi gửi `SIGSTOP`, chờ đĩa tối đa 30 ms: người canh có chết
   thì ai nhận lại phiếu cũng biết phải cho cái gì chạy tiếp. `beside` là chương trình không thuộc lệnh mà phải đứng một chút lúc dừng hẳn: cũng được đánh thức như vậy, nhưng không bao giờ bị nhận nhầm là lệnh. `root` phải là tiến trình còn sống: gốc xong mà việc nó mở còn chạy thì người canh đổi `root` sang một tiến trình còn sống trong cây.
@@ -56,9 +56,10 @@ Mỗi lệnh là một file `<pid>.json` trong một thư mục chung của ngư
   kiểu sập cộng dồn ở mục 1. Còn lại đúng một cái phanh: máy sắp cạn hẳn RAM (dưới 2/3 mức phanh) thì vẫn tạm dừng, vì người tắt điều phối không hề muốn máy sập.
 - Lời xin (`.cancel`, `.first`, `.resume`) chỉ ghi khi phiếu còn đó, và lệnh mới xoá lời xin cũ mang đúng số của mình trước khi vào hàng: số tiến trình được dùng lại, lệnh sau không được chịu lời xin dành cho lệnh
   trước. Hai lệnh cùng được đưa lên đầu thì người bấm sau đứng trước.
-- Nhật ký `~/.local/state/hog/queue.jsonl` sống qua lần khởi động lại ⇒ máy sập thì biết lúc đó đang chạy gì. Ngoài `start`, `end`, `timeout`, `pause`, `resume` còn có hai dòng của cửa (mục 11): `light` là
-  người gọi nói "nhẹ thôi" và được tin, `blocked` là một lệnh dừng quá rộng bị từ chối (tên lệnh đã che thứ bí mật, kèm lý do). Dòng `end` và `pause` có `why` khi hog là bên quyết: `cancelled`, `share` (quá phần đã
-  xin), `memory`, `paused` (nghỉ quá lâu), `stuck`, `signal`; `note` là cùng lý do viết thành lời cho bên gọi, app thì tự đặt câu cho người đọc từ `why`.
+- Nhật ký `~/.local/state/hog/queue.jsonl` sống qua lần khởi động lại ⇒ máy sập thì biết lúc đó đang chạy gì. Ngoài `start`, `end`, `timeout`, `pause`, `resume`, `idle` (mục 6), `adopt` (mục 9) còn có hai dòng của cửa (mục 11): `light` là
+  người gọi nói "nhẹ thôi" và được tin, `blocked` là một lệnh dừng quá rộng bị từ chối (tên lệnh đã che thứ bí mật, kèm lý do). Dòng `end` và `pause` có `why` khi hog là bên quyết: `cancelled`, `share` (vượt phần đã xin
+  trên máy không đo được RAM trống), `burst` (phình như điên mà máy không đủ chỗ cho nó phình nữa), `memory`, `paused` (nghỉ quá lâu), `signal`; `note` là cùng lý do viết thành lời cho bên gọi, app thì tự đặt câu cho người đọc từ `why`. Dòng `start` và `timeout` có `waits`: đã chờ vì gì, bao nhiêu
+  giây mỗi loại. Chỉ nhìn vào đó mới biết hàng đang cẩn thận quá mức ở chỗ nào.
 
 ## 5. Vào lượt
 
@@ -77,37 +78,62 @@ Lệnh đang tạm dừng đi trước mọi lệnh mới. Gọi `hog run` bên 
   khi máy còn trống gần 10 GB). Lệnh nào về sau phình lại thì đã có tạm dừng đỡ. Chỉ áp cho lệnh do hog canh: công cụ khác cùng hàng không biết tạm dừng nên giữ nguyên phần của nó.
 - **Lệnh vừa chỗ chen qua lệnh đứng đầu đang kẹt**, tối đa 3 phút kể từ lúc lệnh đó lên đầu hàng. Sau đó không ai chen được nữa, việc đang chạy vơi dần và nó tới lượt: không lệnh nào bị bỏ đói. Tính từ
   lúc lên đầu chứ không từ lúc vào hàng, nếu không thì hàng càng đông luật này càng mất tác dụng. Lệnh được người đưa lên đầu thì không ai chen.
+- **Thiếu một chút thì không bắt cả hàng đợi.** Đứng đầu hàng quá một phút mà vẫn thiếu thì lệnh đó được lấn nửa khoảng giữa mức chừa và phanh (lúc máy rảnh: chừa 17,5 % thay vì 20 %). Ca thật: một lệnh
+  xin 5,5 GB, máy cho được 4,7, và cả hàng đứng 8 phút sau nó trong khi thứ đang giữ phần còn lại là một phiên máy ảo sẽ mở hàng giờ. Chỉ áp cho phiếu của hog (công cụ khác không tự lấn thì không ai phải đợi nó), và không
+  dùng để vượt một lệnh gấp hơn đang đứng trước.
 - **Chỉ giữ chỗ khi chờ thì có ích.** Tính thử: việc trong hàng xong hết thì lệnh đó vừa chỗ không? RAM do app chiếm thì chờ bao lâu cũng vậy, nên không bắt ai chờ theo: một lệnh xin 8 GB trên máy chỉ cho
   được 4 không được khoá cả hàng.
-- **Việc ở lại lâu không phải việc sắp xong.** Lệnh phần nền canh hộ, và lệnh có phần xin do hog đoán đã chạy quá nửa giờ (một máy chủ để mở cả ngày), không chiếm phần của hàng, không giữ chân lệnh
-  `--alone`, không ai chờ nó xong. RAM của nó đã nằm trong số đo.
+- **Việc ở lại lâu không phải việc sắp xong.** Lệnh phần nền canh hộ, lệnh đang đứng yên (mục 6), và lệnh có phần xin do hog đoán đã chạy quá nửa giờ (một máy chủ để mở cả ngày) thì không chiếm phần của hàng, không giữ chân
+  lệnh `--alone`, không ai chờ nó xong. RAM của nó đã nằm trong số đo.
 
 ## 6. Canh lệnh đang chạy
 
 Cộng `phys_footprint` của cả cây (gồm phần đã nén, đã ra ổ, bộ nhớ GPU). Cây nhận bằng PID + giờ khởi chạy, giữ cả con có cha đã thoát. Chỉ dùng lời gọi hệ thống: lúc cạn RAM thì chính việc mở một
 lệnh phụ là thứ bị treo.
 
-**Nhịp:** 250 ms; 50 ms khi vừa chạy, phình nhanh, quá 60 % phần xin, hoặc máy gần phanh. Một nhịp tốn khoảng 1 ms CPU. Đo với chương trình phình 13 GB/s, trần 0,3 GB: nhịp 250 / 100 / 50 ms thì dừng
-được ở 1,2 / 1,1 / 0,6 GB.
+**Nhịp:** 50 ms khi vừa chạy, phình nhanh, hoặc máy gần phanh. Còn lại thì theo chỗ trống của máy: đủ dày để một tiến trình đột ngột phình hết cỡ (đo được 13 GB/s) bị thấy trước khi nó lấy mất một phần ba chỗ còn lại,
+thưa nhất là 250 ms. Trống 60 % thì khoảng 200 ms, 40 % thì 120, 30 % thì 80. Một nhịp tốn khoảng 1 ms CPU. Đo với chương trình phình 13 GB/s, trần 0,3 GB: nhịp 250 / 100 / 50 ms thì dừng được ở 1,2 / 1,1 / 0,6 GB.
 
 **Cây gồm những ai.** Con cháu theo cha, giữ cả con có cha đã thoát. Shell của phiên Claude đứng đầu một nhóm tiến trình riêng, nên mọi thứ trong nhóm đó cũng thuộc cây: `(x &)`, hay `nohup x &` ở dòng cuối, mất
 cha trước khi ai kịp nhìn. Lệnh của `hog run` chung nhóm với người gọi nên chỉ theo cha; thứ lọt ra thì phần nền nhặt (mục 9). Ba thứ mà cha đã thoát thì thuộc về người khác, không thuộc lệnh đã mở nó: app đã cài, phiên Claude, và dịch vụ cả máy dùng chung mà danh mục đã biết (Watchman, máy chủ của `adb`, `tmux`; Gradle daemon
 thì không, nó làm việc cho chính bản dựng đã gọi nó). App đã cài nhận bằng đường dẫn (`Applications/X.app/Contents/MacOS/X` và các tiến trình phụ của nó), không phải mọi thứ nằm trong một gói `.app`: `python3` của Xcode là
 `Python.app` ở trong `Xcode.app`, trình duyệt của bộ test và Electron của dự án cũng là `.app`, và chúng là việc của lệnh.
 
-**Vượt 110 % phần xin:** dừng hẳn, tiến trình lớn nhất bị cắt ngay. Mã 137.
+**Vượt phần xin không phải lý do để dừng.** Trước đây vượt 110 % là dừng hẳn. Đếm một buổi tối: 14 trên 420 lệnh bị dừng như vậy, đa số chỉ vượt 10–25 %, có lần đã chạy được bốn phút và không có lệnh nào khác đang chạy.
+Mỗi lần là một lượt test phải chạy lại, và ai cũng xin dư cho chắc (đỉnh thật chỉ bằng 62 % phần xin), nên lệnh sau phải chờ. Giờ thì:
 
-**Phần xin do hog đoán** (`--soft`, cửa ở mục 11 dùng) thì vượt không phải lỗi của ai, nên nó **đi theo mức dùng thật**, còn tạm dừng hay dừng thì chỉ khi máy cạn:
+- vượt thì phần giữ cho nó nâng lên đỉnh × 1,2, để lệnh đang chờ tính đúng, và nó được chạy tiếp. Hai phút liền không cần tới nữa thì hạ về đúng phần đã xin: vọt lên một lần không được giữ chỗ của người khác hàng giờ;
+- máy thiếu RAM thì trong những lệnh cùng hạng, lệnh vượt phần xin quá 10 % **nhường trước** (`over`), và lệnh từng phình như điên (bên dưới) cũng vậy, dù phần xin do hog đoán. Người khai sát, hay chỉ vào sau, không phải chịu thay;
+- chạy xong mà vượt thì hog nói lần sau nên xin bao nhiêu;
+- chỉ khi máy không đo được mức trống thì vượt mới là dừng (mã 137), vì không còn gì khác giữ nó lại.
 
-- vượt thì nâng lên đỉnh × 1,2, để các lệnh sau tính đúng;
-- sau 2 phút mà dùng ít hơn hẳn thì hạ xuống đỉnh × 1,2: một máy chủ mở để thử, một bản dựng chạy xong còn đứng đó, không giữ chỗ của lệnh khác hàng giờ;
-- đứng yên 10 phút không dùng CPU: không dừng, chỉ hạ xuống mức đang dùng;
+**Phình như điên thì cho đứng ngay**, không đợi tới lượt, không đợi mức trống tụt: đây là kiểu "một khối khổng lồ" ở mục 1. Xét bằng chính mức phình của lệnh, vì mức trống macOS báo chỉ tụt sau khi RAM của chương trình khác đã bị nén.
+Lệnh phải vừa lấy thêm quá 0,5 GB (và quá 30 % mức nó đang dùng), rồi một trong hai điều:
+
+- thêm một giây như **giây vừa rồi** là máy chạm phanh;
+- thêm một giây ở tốc độ của **chính nhịp này** là máy cạn hẳn (tới 2/3 mức phanh). Điều này không đợi nhìn thêm cho chắc: nhịp kế có thể tới trễ, và trễ nửa giây ở 13 GB/s là 6 GB. Bản nháp đầu chỉ có điều trên, và một nhịp trễ 300 ms là đủ
+  để máy 16 GB cạn sạch (mô phỏng).
+
+Phần đã giữ sẵn cho nó thì trong phút đầu nó được lấy nhanh tuỳ ý, trừ khi nhanh hơn 5 GB/s; sau phút đầu thì lệnh khác có thể đã được vào trên phần nó chưa dùng. Đứng lại không mất gì.
+
+Nhưng lần chạy tiếp nào của nó cũng là một lần đánh cược, nên nó chỉ được chạy tiếp khi máy **còn đủ chỗ cho một cú như vậy nữa**, tính từ mức sắp cạn. Một cú như vậy là: tất cả những gì nó đã bùng thêm ở các lần trước cộng lại, nhưng không
+quá tốc độ của nó × 0,3 giây (hai nhịp nhìn, một nhịp trễ, và tín hiệu). Chỉ tính phần vượt mức cao nhất nó từng dùng: trả lại rồi lấy lại thì không phải là phình.
+
+- Chương trình nạp một khối 0,75 GB trong tích tắc: cần đúng 0,75 GB, không khác gì lệnh thường.
+- Thứ bùng mãi ở 13 GB/s: lần đầu cần khoảng 1 GB, sau ba bốn lần thì cần 3,9 GB, là trống 34 %. Không có, mà cũng không còn lệnh nào đang chạy để mà trả thêm, thì sau 30 giây nghỉ nó bị dừng hẳn (`burst`), lúc máy vẫn còn dư.
+
+Đã thử hai cách khác. Cho chạy tiếp như lệnh thường: mô phỏng thấy máy xuống 0,2 %. Đòi đủ chỗ theo tốc độ ngay từ lần đầu: chạy lại các lệnh thật của một buổi tối thì một lệnh nạp khối lớn bị dừng đi dừng lại cả trăm lần.
+
+**Phần xin do hog đoán** (`--soft`, cửa ở mục 11 dùng) thì không có lời hứa nào để mà vượt. Nó cũng đi theo mức dùng thật, thêm hai điều:
+
+- sau 2 phút mà dùng ít hơn hẳn thì hạ xuống đỉnh × 1,2: một máy chủ mở để thử, một bản dựng chạy xong còn đứng đó, không giữ chỗ của lệnh khác hàng giờ. Phần người gọi khai thì không tự hạ: họ có thể biết bước nặng còn ở phía sau;
 - máy không trống tới mức đoán thì vào với phần đang có (từ 1 GB): sau 1 phút nếu việc đang chạy có xong hết cũng không đủ, sau 3 phút nếu đã có được quá nửa. Máy mở nhiều app có thể không bao giờ trống
   tới con số đoán.
 
-**Máy thiếu RAM thì các lệnh nhường nhau theo một hàng duy nhất**, người canh nào cũng tính ra cùng thứ tự: hạng thấp nhất trước, rồi lệnh vào sau cùng; lệnh đang giữ gì đó ở ngoài máy (bên dưới) thì sau tất cả.
+**Máy thiếu RAM thì các lệnh nhường nhau theo một hàng duy nhất**, người canh nào cũng tính ra cùng thứ tự: hạng thấp nhất trước, cùng hạng thì lệnh dùng quá dự tính (`over`), rồi lệnh vào sau cùng; lệnh đang giữ gì đó ở ngoài máy (bên
+dưới) thì sau tất cả.
 **Lệnh dưới 0,5 GB không đứng trong hàng và không bao giờ bị đụng**, bất kể nó làm gì và phình nhanh cỡ nào: đụng cũng không được gì cho máy, mà một chương trình lạ đang làm dở việc trên máy chủ thì hầu như luôn nhỏ như
-vậy. Qua 0,5 GB thì nhịp kế tiếp (50 ms) đã xét tới nó.
+vậy. Qua 0,5 GB thì nhịp kế tiếp (50 ms) đã xét tới nó. Lệnh vượt phần đã xin thì tính từ 0,25 GB: bảy lệnh cùng xin 0,1 rồi cùng phình tới 0,49 là 3 GB mà không ai đứng trong hàng.
 
 | Máy | Khi nào | hog làm gì |
 | --- | --- | --- |
@@ -125,18 +151,21 @@ vậy. Qua 0,5 GB thì nhịp kế tiếp (50 ms) đã xét tới nó.
 - **Mức trống của macOS chậm hơn sự thật.** `kern.memorystatus_level` chỉ trừ phần ghim và phần nén, nên một lệnh vừa bị dừng trả lại 0,8 GB mà con số gần như không nhúc nhích. hog đọc thêm số trang không ai dùng
   (`vm.page_free_count`): có từ 0,6 GB thì chưa phải thiếu, và lệnh đang nghỉ được chạy tiếp khi có đủ nửa phần nó phải lấy lại. Không có số này thì hog dừng oan lệnh kế.
 - Đủ chỗ trở lại liền 3 giây thì **chạy tiếp** (`SIGCONT`), từng lệnh một, cũ trước, lệnh kế lại đợi đủ 3 giây: hai lệnh không được cùng tính một khoảng trống. Không mất gì. Đủ là trên phanh 6 điểm, hoặc 2 điểm khi không còn
-  lệnh lớn nào đang chạy để mà trả thêm; **nghỉ quá 30 giây thì chỉ cần 2 và 0 điểm**. Mọi lệnh cùng nghỉ ở mức 16 % thì không còn gì tự thay đổi nữa: để vậy thì đúng 15 phút sau chúng bị dừng vô ích (mô phỏng: 4 trên 10 lần
+  lệnh lớn nào đang chạy để mà trả thêm; **nghỉ cộng lại quá 30 giây thì chỉ cần 2 và 0 điểm** (chạy yên được một phút thì đếm lại từ đầu). Mọi lệnh cùng nghỉ ở mức 16 % thì không còn gì tự thay đổi nữa: để vậy thì đúng 15 phút sau chúng bị dừng vô ích (mô phỏng: 4 trên 10 lần
   dừng là vì thế). Chạy tiếp thì hoặc nó xong, hoặc máy lại thiếu và có một lệnh nhường hẳn. Tạm dừng quá 15 phút thì dừng hẳn, để phiên gọi nó không treo mãi. Lệnh đang nghỉ mà phần lớn của nó đã bị ai đó tắt (còn dưới
   0,25 GB) thì chạy tiếp ngay.
 - **Lệnh đang nghỉ xét theo mức trung bình 3 giây**, không theo từng số đo. hog cho nghỉ đúng lúc mức trống chạm phanh, nên nó nằm lại ngay đó và nhấp nháy giữa 14 và 15: xét từng số thì không bao giờ thiếu đủ lâu, cũng không bao
   giờ đủ chỗ đủ lâu. Riêng mức sắp cạn vẫn xét theo từng số đo.
-- **Máy vừa ngủ dậy hay vừa nghẹt lâu** thì phiếu nào cũng cũ như nhau, ai cũng tưởng những người khác đã bỏ đi. Nên sau một khoảng hở dài, mọi người canh đợi thêm vài giây cho phiếu được ghi lại rồi mới xét tới lượt ai.
+- **Máy vừa ngủ dậy hay vừa nghẹt lâu** thì phiếu nào cũng cũ như nhau, ai cũng tưởng những người khác đã bỏ đi. Nên sau một khoảng hở dài, mọi người canh đợi thêm vài giây cho phiếu được ghi lại rồi mới xét tới lượt ai. Đợi rồi thì
+  phải nhìn đều được 3 giây mới được đợi lần nữa: trên một máy nghẹt tới mức cứ 20 giây mới kịp nhìn một, hai lần, lần nào cũng đợi thì không bao giờ có ai dừng. Hở quá 2 phút thì chắc chắn là máy ngủ, nên luôn được đợi.
 - Giờ có người ngồi máy thì phanh là 20 %, nhưng lệnh đang chạy từ trước **giữ mức phanh lúc nó vào**: việc chạy qua đêm không bị dừng chỉ vì đồng hồ điểm 8 giờ.
 - Trong lúc tạm dừng, nhịp nào cũng soát lại: thứ gì trong cây còn chạy (vừa sinh ra, lỡ mất tín hiệu vì đang đổi sang chương trình khác, hay bị ai cho chạy tiếp) thì dừng lại lần nữa; thứ đã bị cho đứng mà không còn thuộc
   lệnh (một app nó mở, cha vừa mất) thì được thả ngay. Dừng thì cha trước con sau, chạy
   tiếp thì con trước cha sau: `zsh` thấy con trong `( )` đứng lại sẽ tự đánh thức nó, còn shell có điều khiển việc thấy con đứng thì coi là bị treo và đi tiếp dòng sau.
 
-**Đứng yên** 10 phút không dùng CPU: lệnh tự khai phần xin mà giữ từ 0,5 GB (hoặc xin chạy một mình) thì coi như treo, dừng. Lệnh nhỏ thì không: nó có thể đang đợi một bản dựng ở máy khác. CPU tính cả phần của những con đã xong, nên một lệnh gồm nhiều bước ngắn không bị tưởng là đứng yên.
+**Đứng yên** 10 phút không dùng CPU: có thể nó treo, cũng có thể nó đang đợi máy ảo, điện thoại, một bản dựng ở máy khác hay một câu trả lời, và nhìn từ đây thì giống hệt nhau. Nên hog **không dừng nó**, chỉ thôi giữ chỗ (`quiet`): từ đó phần của nó là
+mức đang dùng × 1,2, không chiếm phần của hàng, xin chạy một mình cũng thôi, tới khi nó làm việc lại; và lệnh gọi được báo một câu (treo thật thì `hog queue cancel`). Trước đây lệnh như vậy bị dừng; lần duy nhất luật đó chạy trong buổi tối ấy là dừng một phiên máy ảo còn đang dùng, người gọi phải mở lại ngay.
+CPU tính cả phần của những con đã xong, nên một lệnh gồm nhiều bước ngắn không bị tưởng là đứng yên.
 
 **Cả lệnh, hoặc không gì cả.** Tạm dừng, chạy tiếp, dừng hẳn đều áp cho cả cây. Đã thử tách một lệnh ra (cho phần nặng nghỉ, chừa phần đang ghi ra ngoài) và lần nào cũng vỡ ở chỗ khác, vì phần được chừa sống nhờ
 phần kia: dừng `tee` ở đầu ra thì `psql` chết theo, dừng một bước nặng thì shell đi tiếp dòng sau và đổ dữ liệu dở vào bảng.
@@ -147,7 +176,8 @@ Tìm theo ống chứ không theo nhóm tiến trình: một script có chung m�
 
 - nó **nhường sau cùng**, kể cả sau những lệnh đang nghỉ;
 - nó **không bị cho nghỉ lâu**: chỉ khi máy sắp cạn hẳn liền 1 giây mà không còn ai khác để nhường (hoặc chính nó đang phình nhanh), từ 1 tới 3 giây, rồi chạy tiếp hoặc dừng hẳn;
-- vượt phần xin không phải lý do để dừng nó, và chờ máy chủ mà không dùng CPU không phải là đứng yên.
+- phình như điên thì cũng phải đứng, và máy không đủ chỗ cho một cú nữa thì sau 3 giây bị dừng hẳn: máy sập thì chẳng giữ được giao dịch nào;
+- chờ máy chủ mà không dùng CPU thì không phải là đứng yên.
 
 Thứ không giữ khoá của ai (`git push`, `npm publish`, đẩy bản web…) **không** nằm trong danh sách: đứt giữa chừng thì phần đã gửi vẫn đúng, chạy lại là xong, còn chúng hay kéo theo cả bộ test hay bản dựng ngay bên dưới. Nhận
 theo **tên**, và hỏi lại mỗi giây với chương trình thông dịch (`poetry run alembic` là một Python biến thành Python khác, cùng tiến trình, cùng tên): một script tự viết nối thẳng tới cơ sở dữ liệu ở máy khác thì hog không biết. Không nhận theo kết nối đang mở, vì dev server nào cũng giữ sẵn vài kết nối.

@@ -79,9 +79,10 @@ the memory measured free, minus what is kept back and what running commands have
 outside the queue count by themselves: they lower what is free. There is no server: each command is a small file in a folder all
 callers share, and every `hog run` applies the same rules.
 
-While it runs, hog watches the whole process tree. A command that passes what it asked for is stopped. When the machine itself runs
-short, the last one in is **paused**, goes on when there is room, and is stopped only if that was not enough. `--cap <GB>` adds a
-limit the kernel enforces, for tools that may ask for one huge block at once.
+While it runs, hog watches the whole process tree. When the machine runs short, one command after the other is **paused**, goes on when
+there is room, and is stopped only if that was not enough. `--ram` is what is kept for a command, not a limit: one that needs more
+goes on, but gives way first. Something that is about to take all the memory within a second is held at once, whoever's turn it is.
+`--cap <GB>` adds a limit the kernel enforces, for tools that may ask for one huge block.
 
 Commands that use less than half a gigabyte are left alone whatever they do. A bigger one that holds something open outside the machine is treated with
 care: a `psql` paused in the middle of a transaction would keep the tables of a server locked for everyone, so it gives way after everybody else and is
@@ -100,8 +101,8 @@ Several sessions on one machine do not know about each other. Make `hog-gate`, a
 
 Light commands pass untouched. A heavy one (tests, builds, type checks, also inside scripts) gets one line in front that asks for a
 turn, in the session's own shell, so `cd`, functions and exit codes stay what they were. With no room it waits in the background, and
-the session is told its place in line and why. How much it needs is learnt from earlier runs; that number is hog's guess, so passing it
-never stops the command. Commands that would stop everybody's processes (`pkill -f node`, `kill -9 -1`, `reboot`) are refused, with
+the session is told its place in line and why. How much it needs is learnt from earlier runs, so nobody
+has to say it. Commands that would stop everybody's processes (`pkill -f node`, `kill -9 -1`, `reboot`) are refused, with
 the way to do it.
 
 `hog-gate` asks `hog gate`. When hog is missing, broken or hangs, it asks the command written in `~/.config/hog/gate-fallback` instead, if

@@ -200,6 +200,54 @@ private func == (a: (policy: QueuePolicy, warning: String?), b: (QueuePolicy, St
         #expect(Admission.first([huge, next, small], machine: machine(80), limits: QueuePolicy().idle, now: 1e9)?.id == 2)
     }
 
+    /// 5.5 GB asked for, 5.2 to give, and what keeps the rest may run for hours.
+    @Test func aHairIsNoReasonToHoldTheLine() {
+        var session = t(1, ago: 2640, ram: 2, running: true, peak: 1.1), big = t(2, ago: 90, ram: 5.5)
+        session.used = 0.4
+        #expect(ask(big, [session, big], free: 59)?.kind == "room")
+        big.front = 1e9 - 59_000
+        #expect(ask(big, [session, big], free: 59)?.kind == "room")
+        big.front = 1e9 - 60_000
+        #expect(ask(big, [session, big], free: 59) == nil, "half of what is kept back above the brake")
+        #expect(ask(big, [session, big], free: 56)?.kind == "room", "a hair, not half a gigabyte")
+        #expect(Admission.limits(QueueLimits(budgetPct: 60, keepFreePct: 10, brakePct: 15), for: big, now: 1e9).keepFreePct == 10, "never more than usual")
+
+        // Another tool does not take what it is not offered: nobody waits for it to.
+        var foreign = t(2, ago: 200, ram: 6.4, by: "js")
+        foreign.front = 1e9 - 200_000
+        let small = t(3, ago: 1, ram: 1)
+        #expect(ask(small, [foreign, small], free: 59) == nil && ask(small, [{ var h = foreign; h.by = "hog"; return h }(), small], free: 59) == .behind(1))
+
+        // An urgent one of the same size that has just come is not overtaken.
+        var waits = t(4, ago: 90, ram: 5.9), urgent = t(5, ago: 1, ram: 5.9, rank: 0)
+        (waits.front, urgent.front) = (1e9 - 90_000, 1e9 - 1000)
+        #expect(ask(waits, [waits], free: 55) == nil)
+        #expect(ask(waits, [waits, urgent], free: 55)?.kind == "room" && ask(urgent, [waits, urgent], free: 55)?.kind == "room")
+        #expect(ask(urgent, [waits, urgent], free: 57) == nil && ask(waits, [waits, urgent], free: 57) == .behind(1))
+    }
+
+    /// It does nothing, and may go on doing nothing for hours. It holds memory, which is measured, and no place.
+    @Test func nobodyWaitsForOneThatDoesNothing() {
+        var quiet = t(1, ago: 660, ram: 8.5, running: true, peak: 7)
+        quiet.quiet = true
+        let solo = t(2, ago: 1, ram: 1, alone: true), next = t(3, ago: 1, ram: 3)
+        #expect(ask(solo, [quiet, solo], free: 50) == nil && ask(next, [quiet, next], free: 50) == nil)
+        quiet.quiet = nil
+        #expect(ask(solo, [quiet, solo], free: 50)?.kind == "solo" && ask(next, [quiet, next], free: 50)?.kind == "budget", "at work again")
+    }
+
+    @Test func whoeverTakesMoreThanItSaidGivesWayBeforeItsLike() {
+        func r(_ id: Int32, since: Double, rank: Int = 1, over: Bool = false, firm: Bool = false) -> Ticket {
+            var r = Ticket(id: id, state: .running, rank: rank, at: 1, ram: 2, name: "c\(id)", since: since, used: 2)
+            (r.over, r.firm) = (over ? true : nil, firm ? true : nil)
+            return r
+        }
+        var all = [r(1, since: 10, over: true), r(2, since: 20), r(3, since: 30, rank: 0, over: true), r(4, since: 5, rank: 2), r(5, since: 40, over: true, firm: true), r(6, since: 15, over: true)]
+        #expect(Admission.givingWay(all).map(\.id) == [4, 6, 1, 2, 3, 5])
+        (all[0].used, all[1].used, all[5].used) = (0.3, 0.3, 0.2)
+        #expect(Admission.givingWay(all).map(\.id) == [4, 1, 3, 5], "small ones are left alone, those that take more than they said only when they are really small")
+    }
+
     @Test func aServerLeftOpenDoesNotKeepOthersOut() {
         func server(_ minutes: Double, soft: Bool = true) -> Ticket {
             var s = t(1, ago: minutes * 60, ram: 7, running: true, peak: 6)

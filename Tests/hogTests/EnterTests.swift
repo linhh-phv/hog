@@ -71,11 +71,18 @@ import Testing
         #expect(eventually { box.store.all().isEmpty })
         let share = try #require(box.end()["ram"] as? Double)
         #expect(share > 0.25, "the share followed what it used")
-        // The caller's own number is a promise.
-        let strict = try start(box, "--ram 0.1", grow + "; echo after")
-        #expect(strict.code() == QueueCode.stopped)
-        #expect(!strict.out.contains("whole") && !strict.out.contains("after"), "\(strict.out)")
-        #expect(strict.err.contains("STOPPED (exit 137)"), "said before the shell is gone: \(strict.err)")
+    }
+
+    @Test func theShellIsStoppedWithWhatExplodesInIt() throws {
+        let box = try Sandbox(freePct: 80, RunTests.tight), go = box.dir + "/go"
+        let job = try start(box, "--ram 0.1", RunTests.explosion(after: go))
+        try RunTests().squeeze(box)
+        FileManager.default.createFile(atPath: go, contents: nil)
+        #expect(eventually { box.store.all().first?.isFrozen == true })
+        try box.setMachine(freePct: 12)
+        #expect(job.code() == QueueCode.stopped)
+        #expect(!job.out.contains("after"), "\(job.out)")
+        #expect(job.err.contains("STOPPED (exit 137)"), "said before the shell is gone: \(job.err)")
     }
 
     /// On a machine with a lot open, what hog guesses may never be free.

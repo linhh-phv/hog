@@ -292,7 +292,7 @@ struct CLI {
 
         MÃ THOÁT
           0 xong · 1 lỗi · 2 dùng sai · 3 cần người đồng ý · 4 bị cổng an toàn chặn
-          hog run: mã của lệnh, hoặc 75 chưa tới lượt · 127 không chạy được · 130 bị huỷ · 137 bị dừng vì RAM / treo
+          hog run: mã của lệnh, hoặc 75 chưa tới lượt · 127 không chạy được · 130 bị huỷ · 137 bị dừng vì RAM
         """, """
         hog \(Hog.version) — what is eating the machine, who owns it, and whether to stop it
 
@@ -322,7 +322,7 @@ struct CLI {
 
         EXIT CODES
           0 done · 1 error · 2 usage · 3 needs a person's agreement · 4 blocked by a safety gate
-          hog run: the command's own code, or 75 no turn yet · 127 cannot run it · 130 cancelled · 137 stopped for memory / hung
+          hog run: the command's own code, or 75 no turn yet · 127 cannot run it · 130 cancelled · 137 stopped for memory
         """)
     }
 }

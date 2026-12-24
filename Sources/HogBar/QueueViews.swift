@@ -210,12 +210,12 @@ struct QueueRow: View {
         case .running where c.rescued:
             model.t("hog canh hộ lệnh này vì không ai canh nó. Máy thiếu RAM thì nó nghỉ trước.",
                     "hog looks after it because nobody else does. If memory runs short it is paused first.")
-        case .running where c.guessed:
+        case .running where c.isOver:
+            model.t("Lệnh này dùng nhiều RAM hơn dự tính. Máy còn chỗ thì cứ chạy, thiếu RAM thì nó nghỉ trước.",
+                    "It uses more memory than planned. That is fine while there is room; if memory runs short it is paused first.")
+        case .running:
             model.t("hog dành sẵn \(QueueText.gb(c.askedGb, .vi)) cho lệnh này, cần thêm thì tự tăng.",
                     "hog keeps \(QueueText.gb(c.askedGb, .en)) for it, and more if it needs more.")
-        case .running:
-            model.t("Được dùng tối đa \(QueueText.gb(c.askedGb, .vi)).",
-                    "May use up to \(QueueText.gb(c.askedGb, .en)).")
         case .paused:
             model.t("Máy thiếu RAM nên hog cho lệnh này nghỉ. Đủ chỗ thì nó tự chạy tiếp, không mất gì.",
                     "The machine ran short of memory, so hog paused it. It goes on by itself when there is room; nothing is lost.")

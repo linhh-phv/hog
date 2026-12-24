@@ -106,7 +106,7 @@ public struct TicketStore: Sendable {
         drop(t.id)
         unlink(claimed)
         guard t.state == .running, let root = ([t.root] + (t.held ?? [])).lazy.compactMap({ $0 }).first(where: { $0.pid != t.id && $0.isAlive }) else { return nil }
-        (next.id, next.root, next.by, next.soft, next.firm) = (root.pid, root, Self.heir, true, nil)
+        (next.id, next.root, next.by, next.soft, next.over, next.quiet, next.firm) = (root.pid, root, Self.heir, true, nil, nil, nil)
         return save(next) ? next : nil
     }
 
@@ -158,13 +158,15 @@ public struct QueueLog: Sendable {
 
     public struct Entry: Codable, Sendable, Equatable {
         public var at = Date()
-        /// `start` · `end` · `timeout` · `pause` · `resume`
+        /// `start` · `end` · `timeout` · `pause` · `resume` · `idle` · `adopt`, and from the gate `light` · `blocked`
         public var event: String
         public var id: Int32
         public var place: String
         public var name: String
         public var ram: Double
         public var waited: Double?
+        /// The seconds it waited, by reason (`WaitReason.kind`).
+        public var waits: [String: Double]?
         public var peak: Double?
         public var seconds: Double?
         public var code: Int32?
@@ -174,10 +176,10 @@ public struct QueueLog: Sendable {
         /// Why hog stopped or paused it (`StopReason.key`, `signal`). `note` says it in words, for the one who called.
         public var why: String?
 
-        public init(event: String, ticket: Ticket, waited: Double? = nil, peak: Double? = nil, seconds: Double? = nil, code: Int32? = nil, note: String? = nil, kind: String? = nil,
-                    why: String? = nil) {
+        public init(event: String, ticket: Ticket, waited: Double? = nil, waits: [String: Double]? = nil, peak: Double? = nil, seconds: Double? = nil, code: Int32? = nil, note: String? = nil,
+                    kind: String? = nil, why: String? = nil) {
             self.event = event; id = ticket.id; place = ticket.place; name = ticket.name; ram = ticket.ram
-            self.waited = waited; self.peak = peak; self.seconds = seconds; self.code = code; self.note = note; self.kind = kind; self.why = why
+            self.waited = waited; self.waits = waits; self.peak = peak; self.seconds = seconds; self.code = code; self.note = note; self.kind = kind; self.why = why
         }
     }
 

@@ -12,6 +12,7 @@ import Testing
         var store: TicketStore { TicketStore(directory: dir + "/queue") }
         var machine: String { dir + "/machine.json" }
         var log: String { dir + "/log.jsonl" }
+        var policy = "{}"
 
         static let binary = ProcessInfo.processInfo.environment["HOG_TEST_BINARY"]
             ?? URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent(".build/debug/hog").path
@@ -34,7 +35,7 @@ import Testing
             p.executableURL = URL(fileURLWithPath: Self.binary)
             p.arguments = args
             p.currentDirectoryURL = URL(fileURLWithPath: dir)
-            p.environment = ["PATH": "/usr/bin:/bin", "HOG_LANG": "en", "HOG_QUEUE_DIR": store.directory, "HOG_QUEUE_LOG": log, "HOG_QUEUE_POLICY": "{}", "HOG_QUEUE_TEST": machine]
+            p.environment = ["PATH": "/usr/bin:/bin", "HOG_LANG": "en", "HOG_QUEUE_DIR": store.directory, "HOG_QUEUE_LOG": log, "HOG_QUEUE_POLICY": policy, "HOG_QUEUE_TEST": machine]
             p.standardInput = FileHandle.nullDevice
             p.standardOutput = try FileHandle(forWritingTo: URL(fileURLWithPath: out))
             p.standardError = try FileHandle(forWritingTo: URL(fileURLWithPath: err))
@@ -96,16 +97,55 @@ import Testing
         #expect(box.store.all().isEmpty)
     }
 
-    /// Grows as fast as this machine can, up to 400 MB, having asked for 100 MB.
-    @Test func aProcessThatExplodesIsStoppedBeforeItGetsFar() throws {
-        let box = try Sandbox()
-        let grow = #"my @a; my $n = 10*1024*1024; for (1..40) { push @a, "x" x $n; select(undef,undef,undef,0.005) } sleep 20; print "survived""#
-        let job = try box.start(["run", "--ram", "0.1", "--", "/bin/sh", "-c", "/usr/bin/perl -e '\(grow)'; echo after"])
+    /// Takes more than two gigabytes a second, up to 1.2, once the file is there.
+    static func explosion(after file: String) -> String {
+        "/usr/bin/perl -e '$| = 1; select(undef,undef,undef,0.01) until -e q(\(file)); my @a; for (1..60) { push @a, q(x) x (20*1024*1024); select(undef,undef,undef,0.004) } print q(survived); sleep 20'; echo after"
+    }
+
+    /// 160 MB are left above the brake. The level falls to that so fast that the command is paused for a moment already; paused there it goes on only after a while.
+    static let tight = #","graceMs":300"#
+    func squeeze(_ box: Sandbox) throws {
+        #expect(eventually { box.store.all().first?.used != nil }, "looked at once: only then there is a fall to see")
+        try box.setMachine(freePct: 16)
+        #expect(eventually { box.store.all().first?.isFrozen == true })
+        #expect(eventually { box.store.all().first.map { !$0.isFrozen } == true })
+    }
+
+    @Test func aProcessThatExplodesIsHeldBeforeItGetsFar() throws {
+        let box = try Sandbox(freePct: 80, Self.tight), go = box.dir + "/go"
+        let job = try box.start(["run", "--ram", "0.1", "--", "/bin/sh", "-c", Self.explosion(after: go)])
+        try squeeze(box)
+        FileManager.default.createFile(atPath: go, contents: nil)
+        #expect(eventually { box.ticket(job)?.isFrozen == true })
+        // It has taken what there was: now the machine is short.
+        try box.setMachine(freePct: 12)
         #expect(job.code() == QueueCode.stopped)
-        #expect(job.err.contains("STOPPED (exit 137)") && job.err.contains("biggest: perl"), "\(job.err)")
-        #expect(!job.out.contains("survived") && !job.out.contains("after"), "the whole tree is stopped, not only the big one")
-        let peak = try #require(try box.end()["peak"] as? Double)
-        #expect(peak < 0.35, "stopped at \(peak) GB of the 0.4 it was going for")
+        #expect(job.err.contains("STOPPED (exit 137)") && job.err.contains("only 12 %") && job.err.contains("more than it asked for"), "\(job.err)")
+        #expect(!job.out.contains("after") && !job.out.contains("survived"), "held before it had all it was going for, and the whole tree is stopped, not only the big one")
+        #expect(try box.end()["why"] as? String == "memory")
+    }
+
+    /// The same with room for it: it took more than its caller said, and that is all.
+    @Test func moreThanItAskedForIsNoReasonToStopIt() throws {
+        let box = try Sandbox(), grow = "my @a; for (1..15) { push @a, q(x) x (20*1024*1024); select(undef,undef,undef,0.02) } select(undef,undef,undef,1); print q(whole)"
+        let job = try box.start(["run", "--ram", "0.1", "--", "/bin/sh", "-c", "/usr/bin/perl -e '\(grow)'; echo; echo after"])
+        #expect(eventually { box.ticket(job)?.over == true && (box.ticket(job)?.ram ?? 0) > 0.25 }, "those who wait know what it takes")
+        #expect(job.code() == 0 && job.out == "whole\nafter\n", "\(job.err)")
+        #expect(job.err.contains("of 0.1 GB — more than it asked for, next time `--ram 0.5`"), "\(job.err)")
+    }
+
+    /// It may hang, or wait for something elsewhere. Nobody has to wait for it, and it is not stopped for that.
+    @Test func aCommandThatDoesNothingGoesOnWithoutHoldingItsPlace() throws {
+        let box = try Sandbox(), mark = box.dir + "/ran"
+        box.policy = #"{"stuckMinutes":0.05}"#
+        let quiet = try box.start(["run", "--ram", "8", "--alone", "--", "/bin/sh", "-c", "/bin/sleep 9; echo done"])
+        #expect(eventually { box.ticket(quiet)?.state == .running })
+        let next = try box.start(["run", "--ram", "4", "--", "/usr/bin/touch", mark])
+        #expect(next.code(within: 8) == 0 && exists(mark) && quiet.process.isRunning, "\(next.err)")
+        #expect(box.ticket(quiet).map { $0.quiet == true && !$0.alone && $0.ram < 1 } == true)
+        #expect(quiet.code() == 0 && quiet.out == "done\n" && quiet.err.contains("it goes on"), "\(quiet.err)")
+        let start = try #require(try String(contentsOfFile: box.log, encoding: .utf8).split(separator: "\n").first { $0.contains(#""event":"start""#) && $0.contains("touch") })
+        #expect(start.contains(#""waits":{"solo":"#), "and the log says what the other one waited for: \(start)")
     }
 
     /// Nothing else is in the queue: another program took the memory.

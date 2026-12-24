@@ -21,6 +21,8 @@ import Testing
     struct Command {
         var ticket: Ticket, guardian: JobGuard
         let worksOutside: Bool, isStray: Bool, wants: Double, target: Double, perSecond: Double, lasts: Double, endsWithin: Double
+        /// What its caller said it needs; `nil` = hog guesses. Often too little.
+        let promised: Double?
         /// When it was let in.
         var begins = Double.infinity
         /// Ctrl-Z in its terminal: in this time the command stands still, and so does whoever watches it.
@@ -32,6 +34,10 @@ import Testing
 
     struct Outcome {
         var lowest = 100.0, below3 = 0.0, stoppedOutsideTooEarly = 0, atOnce = 0, forNothing = 0, longestOutsidePause = 0.0, left: [String] = [], stopped = 0, stoppedOutside = 0, paused = 0, tooLong = 0
+        /// Took more than their callers said, and ended by themselves all the same.
+        var overAndFine = 0
+        /// Took everything there was, faster than anybody could wait for its turn.
+        var ranAway = 0
         var stops: [Double] = []
     }
 
@@ -46,11 +52,14 @@ import Testing
         var commands = (1...Int32.random(in: 2...6, using: &random)).map { id in
             let wants = Double.random(in: 0...60_000, using: &random).rounded(), outside = Double.random(in: 0...1, using: &random) < 0.3
             let sleepsAt = Double.random(in: 0...60_000, using: &random), sleeps = Double.random(in: 0...1, using: &random) < 0.1
-            let isStray = Double.random(in: 0...1, using: &random) < 0.15
-            return Command(ticket: Ticket(id: id, rank: isStray ? 2 : 1, at: wants, ram: 3, name: "c\(id)", soft: true, by: isStray ? TicketStore.heir : "hog"),
-                           guardian: JobGuard(me: id, askedGb: 3, soft: true, startedMs: wants), worksOutside: outside, isStray: isStray, wants: wants,
-                           target: Double.random(in: 0.1...4, using: &random), perSecond: Double.random(in: 0.05...2.5, using: &random), lasts: Double.random(in: 10_000...90_000, using: &random),
-                           endsWithin: Double.random(in: 0...1, using: &random) < 0.8 ? 400 : 4000, asleep: sleeps ? sleepsAt...(sleepsAt + Double.random(in: 5000...60_000, using: &random)) : nil)
+            let isStray = Double.random(in: 0...1, using: &random) < 0.15, explodes = Double.random(in: 0...1, using: &random) < 0.04
+            let target = explodes ? 14 : Double.random(in: 0.1...4, using: &random), perSecond = explodes ? Double.random(in: 3...13, using: &random) : Double.random(in: 0.05...2.5, using: &random)
+            let promised = isStray || Double.random(in: 0...1, using: &random) < 0.4 ? nil : explodes ? 2 : max(0.2, target * Double.random(in: 0.5...1.6, using: &random))
+            return Command(ticket: Ticket(id: id, rank: isStray ? 2 : 1, at: wants, ram: promised ?? 3, name: "c\(id)", soft: promised == nil ? true : nil, by: isStray ? TicketStore.heir : "hog"),
+                           guardian: JobGuard(me: id, askedGb: promised ?? 3, soft: promised == nil, fromNothing: true, startedMs: wants), worksOutside: outside, isStray: isStray, wants: wants,
+                           target: target, perSecond: perSecond, lasts: Double.random(in: 10_000...90_000, using: &random),
+                           endsWithin: Double.random(in: 0...1, using: &random) < 0.8 ? 400 : 4000, promised: promised,
+                           asleep: sleeps ? sleepsAt...(sleepsAt + Double.random(in: 5000...60_000, using: &random)) : nil)
         }
         var ms = 0.0, lagging = 100.0, dipUntil = 0.0, dip = 0.0, lastSeconds: [Double] = [], urgentFor = 0.0
         // Where the person's apps leave no room nobody ever gets in: after a while no new ones.
@@ -71,25 +80,33 @@ import Testing
             // Who waits looks every two seconds, and after a while takes what there is (`QueueRunner.takeWhatThereIs`).
             for n in commands.indices where commands[n].begins == .infinity && commands[n].wants <= ms && ms < 1_500_000 && (commands[n].isStray || Int(ms) % 2000 == Int(commands[n].ticket.id) * 100) {
                 let tickets = commands.filter { $0.isAlive && $0.wants <= ms }.map(\.ticket), others = tickets.filter { $0.id != commands[n].ticket.id }
-                if ms - commands[n].wants > 60_000, let spare = Admission.spareGb(others, machine: machine, limits: limits, now: ms), spare >= 1 { commands[n].ticket.ram = max(1, min(3, spare * 0.8)) }
+                if commands[n].promised == nil, ms - commands[n].wants > 60_000, let spare = Admission.spareGb(others, machine: machine, limits: limits, now: ms), spare >= 1 {
+                    commands[n].ticket.ram = max(1, min(3, spare * 0.8))
+                }
                 if commands[n].isStray || Admission.decide(commands[n].ticket, among: tickets, machine: machine, policy: QueuePolicy(), mode: .idle, limits: limits, now: ms) == nil {
                     (commands[n].begins, commands[n].ticket.state, commands[n].ticket.since) = (ms, .running, ms)
-                    commands[n].guardian = JobGuard(me: commands[n].ticket.id, askedGb: 3, soft: true, startedMs: ms)
-                }
+                    commands[n].guardian = JobGuard(me: commands[n].ticket.id, askedGb: commands[n].promised ?? commands[n].ticket.ram, soft: commands[n].promised == nil, fromNothing: true, startedMs: ms)
+                } else if commands[n].ticket.front == nil, Admission.waiting(tickets).first?.id == commands[n].ticket.id { commands[n].ticket.front = ms }
             }
             for n in commands.indices where commands[n].isAlive && commands[n].begins <= ms {
                 if commands[n].asleep?.contains(ms) == true { continue }
                 if !commands[n].isPaused {
                     commands[n].used = min(commands[n].target, commands[n].used + commands[n].perSecond * Self.step / 1000)
                     commands[n].ran += Self.step
-                    if commands[n].ran >= commands[n].lasts { commands[n].goneAt = ms; continue }
+                    if commands[n].ran >= commands[n].lasts {
+                        commands[n].goneAt = ms
+                        if let promised = commands[n].promised, commands[n].used > promised * 1.1 { out.overAndFine += 1 }
+                        continue
+                    }
                 }
                 if ms - commands[n].written >= 1000 { (commands[n].ticket.used, commands[n].ticket.beat, commands[n].written) = (commands[n].used, max(ms, 1), ms) }
                 commands[n].ticket.firm = commands[n].worksOutside ? true : nil
                 let tickets = commands.filter { $0.begins <= ms && ($0.isAlive || $0.stopped && ($0.goneAt ?? 0) > ms) }.map(\.ticket)
                 var i = JobGuard.Input(ms: ms, usedGb: commands[n].used, cpuS: ms / 1000, machine: machine, limits: limits)
                 i.worksOutside = commands[n].worksOutside
-                switch commands[n].guardian.step(i, tickets: { tickets }) {
+                let action = commands[n].guardian.step(i, tickets: { tickets })
+                commands[n].ticket.over = commands[n].guardian.isOver ? true : nil
+                switch action {
                 case .pause:
                     out.paused += 1
                     (commands[n].isPaused, commands[n].pausedAt, commands[n].ticket.frozen, commands[n].written) = (true, ms, true, -.infinity)
@@ -97,11 +114,12 @@ import Testing
                     (commands[n].isPaused, commands[n].ticket.frozen, commands[n].written) = (false, nil, -.infinity)
                     commands[n].longestPause = max(commands[n].longestPause, ms - commands[n].pausedAt)
                 case .stop(let reason):
-                    if commands[n].worksOutside {
+                    if case .ranAway = reason { out.ranAway += 1 } else if commands[n].worksOutside {
                         out.stoppedOutside += 1
                         if commands.contains(where: { $0.isAlive && $0.begins <= ms && !$0.worksOutside && $0.used >= 0.6 && ms - $0.begins > 2000 && $0.asleep == nil }) { out.stoppedOutsideTooEarly += 1 }
                     }
-                    if commands.contains(where: { $0.ticket.id != commands[n].ticket.id && $0.stopped && ($0.goneAt ?? 0) > ms }) { out.atOnce += 1 }
+                    // With the machine about to go down the next one waits two seconds for the one before, not until it has cleaned up.
+                    if commands.contains(where: { $0.ticket.id != commands[n].ticket.id && $0.stopped && ($0.goneAt ?? 0) > ms && !(urgentFor > 0 && ms - ($0.ticket.leaving ?? ms) >= 2000) }) { out.atOnce += 1 }
                     // One bad number is no reason, nor is one that comes before the last stop can be seen in it.
                     if case .machineLow = reason {
                         let isShort = lastSeconds.reduce(0, +) / Double(lastSeconds.count) < limits.brakePct + 0.5 || urgentFor >= 900
@@ -109,6 +127,7 @@ import Testing
                         out.stops.append(ms)
                     }
                     if case .pausedTooLong = reason { out.tooLong += 1 }
+                    if case .overAsked = reason { Issue.record("nobody is stopped for taking more than was said") }
                     out.stopped += 1
                     commands[n].longestPause = commands[n].isPaused ? max(commands[n].longestPause, ms - commands[n].pausedAt) : commands[n].longestPause
                     // It takes a while to end; its ticket says so.
@@ -134,11 +153,12 @@ import Testing
         #expect(seeds { $0.forNothing > 0 }.isEmpty, "never for a number that only flickered: \(seeds { $0.forNothing > 0 })")
         #expect(seeds { zip($0.stops, $0.stops.dropFirst()).contains { $1 - $0 < 1000 } }.isEmpty, "each stop is seen before the next one")
         #expect(all.reduce(0) { $0 + $1.out.tooLong } == 0, "nobody stands still for 15 minutes only to be stopped then")
+        #expect(all.reduce(0) { $0 + $1.out.overAndFine } > 40, "\(all.reduce(0) { $0 + $1.out.overAndFine })")
         #expect(seeds { $0.longestOutsidePause > 3100 }.isEmpty, "never paused for long: \(all.map(\.out.longestOutsidePause).max() ?? 0)")
         // Apps alone can fill the machine; hog does not close those.
         #expect(seeds { $0.below3 > 3000 }.isEmpty, "\(seeds { $0.below3 > 3000 })")
         let touched = all.filter { $0.out.paused > 0 }.count, stopped = all.reduce(0) { $0 + $1.out.stopped }
         #expect(touched > 50 && stopped > 20, "the scenarios are hard enough to mean something: \(touched) machines short of memory, \(stopped) commands stopped")
-        print("simulated\(dips ? " with dips" : ""): \(touched) of \(all.count) machines ran short, \(all.reduce(0) { $0 + $1.out.paused }) pauses, \(stopped) stopped, \(all.reduce(0) { $0 + $1.out.stoppedOutside }) of them working outside, \(all.reduce(0) { $0 + $1.out.tooLong }) after a pause of 15 minutes, lowest \(all.map(\.out.lowest).min() ?? 0) %, below 3 % for \(all.map(\.out.below3).max() ?? 0) ms at most")
+        print("simulated\(dips ? " with dips" : ""): \(touched) of \(all.count) machines ran short, \(all.reduce(0) { $0 + $1.out.paused }) pauses, \(stopped) stopped, \(all.reduce(0) { $0 + $1.out.stoppedOutside }) of them working outside, \(all.reduce(0) { $0 + $1.out.ranAway }) that ran away, \(all.reduce(0) { $0 + $1.out.overAndFine }) took more than they said and ended by themselves, lowest \(all.map(\.out.lowest).min() ?? 0) %, below 3 % for \(all.map(\.out.below3).max() ?? 0) ms at most")
     }
 }

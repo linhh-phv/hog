@@ -242,9 +242,11 @@ public struct Keeper {
                                    machine: probe.memory(), limits: policy.mode(at: Date()).limits.keeping(brakePct: w.brakePct), cancelAsked: store.cancelAsked(w.ticket.id))
         input.resumeAsked = w.judge.isPaused && store.takeFlag(QueueControl.Ask.resume.rawValue, w.ticket.id)
         input.switchedOff = QueueControl(store: store).offUntil() != nil
-        input.worksOutside = worksOutside
+        (input.worksOutside, input.isFresh) = (worksOutside, w.tree.isFresh)
         (w.ticket.used, w.ticket.peak) = (used, w.peak)
-        switch w.judge.step(input, tickets: store.all) {
+        let action = w.judge.step(input, tickets: store.all)
+        (w.ticket.over, w.ticket.quiet) = (w.judge.isOver ? true : nil, w.judge.isQuiet ? true : nil)
+        switch action {
         case .none, .share, .idle:
             w.ticket.ram = w.judge.askedGb
         case .pause:

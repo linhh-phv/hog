@@ -45,7 +45,7 @@ public struct QueuePolicy: Codable, Sendable, Equatable {
     public var cpuIdlePct = 25.0
     /// Memory overflows to the disk: with less free disk than this nothing heavy starts.
     public var minDiskGb = 8.0
-    /// A command that uses no CPU for this long is treated as hung.
+    /// A command that uses no CPU for this long goes on, but nothing more is set aside for it than what it holds.
     public var stuckMinutes = 10.0
 
     /// The brake never sits lower than this, whatever a file says: a 16 GB machine has panicked while `freePct` read 12.
