@@ -1,0 +1,157 @@
+import Foundation
+
+/// The queue as a person reads it: which commands run, are paused or wait, and whether there is room for more. Pure: tickets and
+/// measurements in, words and numbers out; the menu bar app only draws it.
+public struct QueueOverview: Sendable, Equatable {
+    public struct Command: Sendable, Equatable, Identifiable {
+        public enum State: Sendable, Equatable { case running, paused, waiting(position: Int) }
+        public var id: Int32
+        /// What it does, in plain words ("Chạy test"), when hog can tell.
+        public var kind: String?
+        /// The command without its wrappers and folders ("jest --shard=1/3").
+        public var name: String
+        public var place: String
+        public var state: State
+        public var askedGb: Double
+        public var usedGb: Double?
+        /// When it started; when it was asked for while it waits.
+        public var since: Date
+        /// Why it waits, as the tool that wrote the ticket says it.
+        public var why: String?
+    }
+
+    public var running: [Command] = []
+    public var paused: [Command] = []
+    public var waiting: [Command] = []
+    /// Memory that could still be given out now; `nil` = not measured.
+    public var roomGb: Double?
+    /// Why not even a small new command gets in right now.
+    public enum Full: Sendable, Equatable { case memory, cpu, disk, held }
+    /// `nil`: there is room.
+    public var full: Full?
+    public var accepting: Bool { full == nil }
+    /// One command asked to run alone and does: the others wait, though the machine is not full.
+    public var alone = false
+    /// Coordination is switched off until then.
+    public var offUntil: Date?
+    /// Every command in the queue was let in by another tool that shares it: hog itself is not coordinating right now.
+    public var byBackup = false
+
+    public init() {}
+
+    public var isEmpty: Bool { running.isEmpty && paused.isEmpty && waiting.isEmpty }
+    public var total: Int { running.count + paused.count + waiting.count }
+
+    /// The smallest command worth queueing. "Full" means not even this fits; asking about a big one would call a machine full that
+    /// still takes work.
+    public static let smallestGb = 1.0
+
+    public static func make(tickets: [Ticket], machine: MachineState, policy: QueuePolicy, at now: Date, offUntil: Date? = nil, lang: Lang) -> QueueOverview {
+        var o = QueueOverview()
+        o.offUntil = offUntil
+        o.byBackup = !tickets.isEmpty && tickets.allSatisfy { $0.by != "hog" }
+        let running = Admission.running(tickets), (mode, limits) = policy.mode(at: now)
+        o.running = running.filter { !$0.isFrozen }.map { command($0, .running, lang) }
+        o.paused = running.filter(\.isFrozen).map { command($0, .paused, lang) }
+        o.waiting = Admission.waiting(tickets).enumerated().map { command($1, .waiting(position: $0 + 1), lang) }
+
+        if let free = machine.freePct {
+            let byMemory = Admission.roomGb(tickets, totalGb: machine.totalGb, freePct: free, limits: limits)
+            let byBudget = running.isEmpty ? .infinity : limits.budgetPct / 100 * machine.totalGb - running.reduce(0) { $0 + $1.ram }
+            o.roomGb = max(0, min(byMemory, byBudget))
+        }
+        let small = Ticket(id: 0, at: now.timeIntervalSince1970 * 1000, ram: smallestGb, name: "")
+        guard offUntil == nil else { return o }  // switched off: everything runs
+        // Only what runs decides: those who wait stand in line, that is not the machine being full.
+        switch Admission.decide(small, among: running, machine: machine, policy: policy, mode: mode, limits: limits) {
+        case .pressure, .room, .pausedFirst: o.full = .memory
+        case .cpu: o.full = .cpu
+        case .disk: o.full = .disk
+        case .budget: o.full = .held
+        case .soloRunning: o.alone = true
+        case nil, .behind, .wantsSolo, .unmeasured: break
+        }
+        return o
+    }
+
+    static func command(_ t: Ticket, _ state: Command.State, _ lang: Lang) -> Command {
+        let (name, kind) = CommandWords.read(t.name, lang)
+        let waits = if case .waiting = state { true } else { false }
+        return Command(id: t.id, kind: kind, name: name, place: t.place, state: state, askedGb: t.ram, usedGb: t.used,
+                       since: Date(timeIntervalSince1970: (waits ? t.at : t.since ?? t.at) / 1000), why: waits ? t.why : nil)
+    }
+
+    /// One line above the list: is there room, why not, and is hog coordinating at all. The machine may be fine and still have no
+    /// room for one more heavy command, so it never says the machine is in trouble.
+    public func headline(_ lang: Lang) -> String {
+        let vi = lang == .vi
+        if offUntil != nil { return vi ? "Đang tạm ngưng điều phối" : "Coordination is off" }
+        switch full {
+        case .memory?: return vi ? "Chưa đủ RAM cho lệnh nặng mới" : "Not enough memory for more"
+        case .cpu?: return vi ? "CPU đang kín, lệnh nặng chờ" : "CPU is busy, new ones wait"
+        case .disk?: return vi ? "Ổ đĩa sắp đầy, lệnh nặng chờ" : "Disk nearly full, others wait"
+        case .held?: return vi ? "Hết chỗ, lệnh nặng chờ" : "No room left, new ones wait"
+        case nil: break
+        }
+        if alone { return vi ? "Có lệnh xin chạy một mình" : "One asked to run alone" }
+        guard let roomGb else { return vi ? "Chưa đo được còn bao nhiêu chỗ" : "Free room not measured" }
+        return vi ? "Còn chỗ cho \(QueueText.gb(roomGb, lang)) nữa" : "Room for \(QueueText.gb(roomGb, lang)) more"
+    }
+
+    /// "còn 42 phút": until hog coordinates again; `nil` while it does.
+    public func offLeft(at now: Date, _ lang: Lang) -> String? {
+        guard let offUntil else { return nil }
+        let left = max(1, Int((offUntil.timeIntervalSince(now) / 60).rounded(.up).clamped(to: 0...10_000)))
+        return lang == .vi ? "còn \(left) phút" : "\(left) min left"
+    }
+}
+
+/// Turns a command line into something a person can read at a glance.
+public enum CommandWords {
+    /// Words that only start another program, with how many words of their own follow them.
+    static let wrappers: [String: Int] = ["bash": 0, "sh": 0, "zsh": 0, "node": 0, "env": 0, "nice": 0, "nohup": 0, "time": 0, "exec": 0, "command": 0,
+                                          "corepack": 0, "npx": 0, "caffeinate": 0, "timeout": 1, "gtimeout": 1, "xcrun": 0, "perl": 2, "sudo": 0]
+    /// Flags of those wrappers that take a value.
+    static let valueFlags: Set<String> = ["-n", "-u", "-s", "-k", "-t", "-w"]
+
+    /// What common tools do. First match wins; every word must appear in the readable name.
+    static let kinds: [(words: [String], vi: String, en: String)] = [
+        (["test"], "Chạy test", "Running tests"), (["jest"], "Chạy test", "Running tests"), (["vitest"], "Chạy test", "Running tests"),
+        (["pytest"], "Chạy test", "Running tests"), (["xctest"], "Chạy test", "Running tests"), (["maestro"], "Chạy test", "Running tests"),
+        (["eslint"], "Soát mã", "Checking code"), (["lint"], "Soát mã", "Checking code"), (["tsc"], "Kiểm kiểu dữ liệu", "Checking types"),
+        (["typecheck"], "Kiểm kiểu dữ liệu", "Checking types"), (["type-check"], "Kiểm kiểu dữ liệu", "Checking types"),
+        (["xcodebuild"], "Dựng app", "Building an app"), (["gradle"], "Dựng app", "Building an app"), (["gradlew"], "Dựng app", "Building an app"),
+        (["build"], "Dựng bản", "Building"), (["export"], "Đóng gói", "Packaging"), (["bundle"], "Đóng gói", "Packaging"), (["push"], "Đẩy mã lên", "Pushing code"),
+    ]
+
+    public static func read(_ raw: String, _ lang: Lang) -> (name: String, kind: String?) {
+        let name = short(raw)
+        let words = Set(name.lowercased().split { !($0.isLetter || $0.isNumber || $0 == "-") }.map(String.init))
+        let kind = kinds.first { $0.words.allSatisfy(words.contains) }
+        return (name, kind.map { lang == .vi ? $0.vi : $0.en })
+    }
+
+    /// `nice -n 15 node node_modules/jest/bin/jest.js --shard=1/3` → `jest --shard=1/3`. A name somebody typed stays as it is.
+    static func short(_ raw: String) -> String {
+        let words = raw.split(whereSeparator: \.isWhitespace).map(String.init)
+        var i = 0
+        while i < words.count {
+            let word = words[i]
+            if word.contains("="), let first = word.first, first.isLetter || first == "_", !word.hasPrefix("-") { i += 1; continue }  // VAR=value
+            guard let own = wrappers[(word as NSString).lastPathComponent] else { break }
+            i += 1
+            while i < words.count, words[i].hasPrefix("-") { i += valueFlags.contains(words[i]) ? 2 : 1 }
+            i += own
+        }
+        guard i < words.count else { return raw }
+        guard i > 0 || words[i].contains("/") else { return raw }
+        var program = (words[i] as NSString).lastPathComponent
+        for end in [".js", ".mjs", ".cjs"] where program.hasSuffix(end) { program = String(program.dropLast(end.count)) }
+        let rest = words[(i + 1)...].map { $0.contains("/") && !$0.contains("=") ? ($0 as NSString).lastPathComponent : $0 }
+        return ([program] + rest).joined(separator: " ")
+    }
+}
+
+private extension Double {
+    func clamped(to r: ClosedRange<Double>) -> Double { isFinite ? Swift.min(Swift.max(self, r.lowerBound), r.upperBound) : r.lowerBound }
+}
