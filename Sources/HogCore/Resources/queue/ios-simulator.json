@@ -1,0 +1,16 @@
+{
+  "id": "ios-simulator",
+  "ram_gb": 3,
+  "what": {
+    "vi": "bật máy ảo iOS",
+    "en": "start the iOS simulator"
+  },
+  "stays": true,
+  "programs": [
+    { "name": "simctl", "first": ["boot"] },
+    {
+      "name": "open",
+      "args_match": "\\bSimulator\\b"
+    }
+  ]
+}

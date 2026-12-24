@@ -1,0 +1,15 @@
+{
+  "id": "android-emulator",
+  "ram_gb": 4,
+  "what": {
+    "vi": "bật máy ảo Android",
+    "en": "start the Android emulator"
+  },
+  "stays": true,
+  "programs": [
+    {
+      "name": "emulator",
+      "args_match": "(^| )(-avd |@)"
+    }
+  ]
+}

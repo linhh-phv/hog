@@ -1,0 +1,5 @@
+{
+  "id": "js-in-memory",
+  "ram_gb": 4,
+  "js_modules": ["@electric-sql/pglite", "playwright", "puppeteer", "onnxruntime-node", "@tensorflow/"]
+}

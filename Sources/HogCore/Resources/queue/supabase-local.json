@@ -1,0 +1,12 @@
+{
+  "id": "supabase-local",
+  "ram_gb": 4,
+  "what": {
+    "vi": "bật Supabase trong máy",
+    "en": "start Supabase on this machine"
+  },
+  "stays": true,
+  "programs": [
+    { "name": "supabase", "first": ["start"] }
+  ]
+}

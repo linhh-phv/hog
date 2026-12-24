@@ -1,0 +1,9 @@
+{
+  "id": "local-llm",
+  "ram_gb": 8,
+  "programs": [
+    { "name": "ollama", "first": ["run", "serve"] },
+    { "name": "llama-cli" },
+    { "name": "llama-server" }
+  ]
+}

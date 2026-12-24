@@ -1,0 +1,8 @@
+{
+  "id": "swift",
+  "ram_gb": 2.5,
+  "programs": [
+    { "name": "swift", "first": ["test", "build", "run"] },
+    { "name": "xctest" }
+  ]
+}

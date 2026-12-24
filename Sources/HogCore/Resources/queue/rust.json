@@ -1,0 +1,7 @@
+{
+  "id": "rust",
+  "ram_gb": 4,
+  "programs": [
+    { "name": "cargo", "first": ["build", "test", "bench", "run", "clippy", "check"] }
+  ]
+}

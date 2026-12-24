@@ -1,0 +1,5 @@
+{
+  "id": "python-ml",
+  "ram_gb": 5,
+  "python_modules": ["torch", "coremltools", "tensorflow", "onnxruntime", "onnx", "mlx", "diffusers", "transformers", "jax"]
+}

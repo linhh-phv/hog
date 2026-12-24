@@ -1,0 +1,10 @@
+{
+  "id": "browser-test",
+  "ram_gb": 3,
+  "programs": [
+    { "name": "playwright", "first": ["test"] },
+    { "name": "cypress", "first": ["run", "open"] },
+    { "name": "maestro", "first": ["test", "record"] }
+  ],
+  "script_words": ["e2e"]
+}

@@ -1,0 +1,7 @@
+{
+  "id": "xcode",
+  "ram_gb": 6,
+  "programs": [
+    { "name": "xcodebuild", "unless": ["-version", "-list", "-showsdks", "-showBuildSettings", "-showdestinations", "-help", "-usage"] }
+  ]
+}

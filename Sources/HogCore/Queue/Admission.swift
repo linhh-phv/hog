@@ -24,17 +24,21 @@ public struct Ticket: Codable, Sendable, Equatable, Identifiable {
     public var frozen: Bool?
     /// Which tool wrote the ticket.
     public var by: String?
+    /// The process at the top of the command's tree and, while it is paused, everything that was stopped: with these another hog can
+    /// take over when the one watching dies.
+    public var root: ProcessMark?
+    public var held: [ProcessMark]?
 
     enum CodingKeys: String, CodingKey {
-        case id, state, rank, at, ram, alone, name, place = "where", beat, since, used, peak, why, frozen, by
+        case id, state, rank, at, ram, alone, name, place = "where", beat, since, used, peak, why, frozen, by, root, held
     }
 
     public init(id: Int32, state: State = .waiting, rank: Int = 1, at: Double, ram: Double, alone: Bool = false, name: String,
                 place: String = "", beat: Double = 0, since: Double? = nil, used: Double? = nil, peak: Double? = nil,
-                why: String? = nil, frozen: Bool? = nil, by: String? = nil) {
+                why: String? = nil, frozen: Bool? = nil, by: String? = nil, root: ProcessMark? = nil, held: [ProcessMark]? = nil) {
         self.id = id; self.state = state; self.rank = rank; self.at = at; self.ram = ram; self.alone = alone; self.name = name
         self.place = place; self.beat = beat; self.since = since; self.used = used; self.peak = peak; self.why = why
-        self.frozen = frozen; self.by = by
+        self.frozen = frozen; self.by = by; self.root = root; self.held = held
     }
 
     public var isFrozen: Bool { frozen == true }

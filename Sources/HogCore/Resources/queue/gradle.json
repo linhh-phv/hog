@@ -1,0 +1,8 @@
+{
+  "id": "gradle",
+  "ram_gb": 4,
+  "programs": [
+    { "name": "gradle" },
+    { "name": "gradlew" }
+  ]
+}

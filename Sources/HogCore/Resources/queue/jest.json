@@ -1,0 +1,9 @@
+{
+  "id": "jest",
+  "ram_gb": 3,
+  "programs": [
+    { "name": "jest" },
+    { "name": "vitest" }
+  ],
+  "script_words": ["test", "tests", "coverage"]
+}

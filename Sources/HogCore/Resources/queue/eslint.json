@@ -1,0 +1,12 @@
+{
+  "id": "eslint",
+  "ram_gb": 3.5,
+  "programs": [
+    {
+      "name": "eslint",
+      "whole_tree": true,
+      "value_flags": ["--max-warnings", "-c", "--config", "--ext", "--cache-location", "-f", "--format", "-o", "--output-file", "--rulesdir", "--ignore-pattern", "--ignore-path", "--rule", "--concurrency"]
+    }
+  ],
+  "script_words": ["lint"]
+}

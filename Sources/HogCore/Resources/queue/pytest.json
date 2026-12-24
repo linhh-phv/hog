@@ -1,0 +1,8 @@
+{
+  "id": "pytest",
+  "ram_gb": 2,
+  "programs": [
+    { "name": "pytest" }
+  ],
+  "python_modules": ["pytest"]
+}

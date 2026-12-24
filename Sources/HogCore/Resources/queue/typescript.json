@@ -1,0 +1,8 @@
+{
+  "id": "typescript",
+  "ram_gb": 3,
+  "programs": [
+    { "name": "tsc" }
+  ],
+  "script_words": ["typecheck", "tsc"]
+}

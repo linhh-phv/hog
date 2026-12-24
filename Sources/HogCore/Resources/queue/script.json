@@ -1,0 +1,5 @@
+{
+  "id": "script",
+  "ram_gb": 3,
+  "script_words": ["check", "bench", "drill", "fuzz", "gate", "verify"]
+}

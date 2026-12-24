@@ -1,0 +1,13 @@
+{
+  "id": "web-build",
+  "ram_gb": 3,
+  "programs": [
+    { "name": "next", "first": ["build"] },
+    { "name": "vite", "first": ["build"] },
+    { "name": "webpack" },
+    { "name": "rollup" },
+    { "name": "tsup" },
+    { "name": "turbo", "first": ["run", "build", "test"] }
+  ],
+  "script_words": ["build"]
+}

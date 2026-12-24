@@ -1,0 +1,23 @@
+{
+  "id": "containers",
+  "ram_gb": 2,
+  "what": {
+    "vi": "chạy container",
+    "en": "run containers"
+  },
+  "stays": true,
+  "programs": [
+    {
+      "name": "docker",
+      "args_match": "(^| )(up|build)( |$)"
+    },
+    {
+      "name": "docker-compose",
+      "args_match": "(^| )(up|build)( |$)"
+    },
+    {
+      "name": "podman",
+      "args_match": "(^| )(up|build)( |$)"
+    }
+  ]
+}
