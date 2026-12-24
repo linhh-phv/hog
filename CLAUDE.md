@@ -1,7 +1,9 @@
 # CLAUDE.md — hog
 
 hog tells a macOS developer what is eating the machine (RAM incl. compressed memory, CPU), who owns it (app, VS Code
-window, project, Claude session), explains every number in plain words, and stops things only through hard safety gates.
+window, project, Claude session), explains every number in plain words, and stops things only through hard safety gates. Commands
+handed to `hog run` are the exception: hog itself decides when they run, pauses them, and stops them
+([run-queue-vi.md](docs/architecture/run-queue-vi.md)).
 
 The design is the source of truth: [docs/architecture/design-vi.md](docs/architecture/design-vi.md) (Vietnamese). When the
 implementation has to differ from it, update the design in the same change.
@@ -9,6 +11,8 @@ implementation has to differ from it, update the design in the same change.
 ## Layout
 
 - `Sources/HogCore/` — everything: sensors, ownership, rules, catalog, explanations, stop planner + safety gates.
+- `Sources/HogCore/Queue/` — the run queue: rules (`Admission`, `JobGuard`: pure, no system calls), tickets on disk, probes, the
+  runner. The ticket format is a contract with other tools that share the queue: only add optional fields.
 - `Sources/hog/` — the CLI. Thin: parses arguments, calls `HogCore`, prints.
 - `Sources/HogBar/` — the menu bar app. Thin, like the CLI. UI tokens in `Theme.swift` mirror docs/design/design-system.md.
 - `scripts/` — `build-app.sh` (dist/Hog.app, ad-hoc signed) and `install.sh` (installs for the current user).
@@ -33,6 +37,8 @@ swift run hog        # run the CLI
 - The SMC (temperatures, fans) is only ever read: key info (9) and read key (5), never write (6) — no fan control.
 - External commands go through `Command.run` (own process group, timeout kills the group; the CLI forwards Ctrl-C).
 - Tests only signal processes the test itself spawned. Never touch real processes of the machine.
+- `hog run` must not crash or hang while a command runs: no force unwraps, no trapping conversions, no external command in the
+  waiting and watching loops. Its tests use fake machine numbers (`HOG_QUEUE_TEST`) and their own queue folder.
 - This repo is public: no real names, work emails, company or private project names, or machine paths in code, fixtures,
   docs or commit messages. Fixtures use fake user, project and path names (`me`, `web-app`).
 - Commits: Conventional Commits in English (`feat(core): …`, `test(sensors): …`, `docs: …`).

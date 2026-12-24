@@ -16,6 +16,9 @@ hog answers four questions, in this order:
 3. **Can I stop it, and what do I lose?** — suggestions backed by measurements, never guesses.
 4. **What does this number mean?** — every number has a plain-language explanation, with the Activity Monitor name.
 
+And one thing it does by itself: **decide when a heavy command may run.** Tests and builds started through `hog run` start at
+once when there is memory for them and wait in line when there is not, so many of them never run the machine into the ground.
+
 ![hog menu](docs/design/compact/app/menu-main-light.png)
 
 hog started as `lps` (list processes by listening port); `hog ports` keeps that view.
@@ -48,6 +51,8 @@ hog explain system           # measure macOS/system processes once with top (~2 
 hog ports | hog orphans      # listening ports grouped by project (the old lps view)
 hog stop <item|pid|port|container>
 hog stop --yes --plan <id>   # run a plan a person agreed to (valid 10 minutes)
+hog run --ram 3 -- swift test  # heavy command: now if there is memory, else when there is
+hog queue                    # what runs, what waits and why (--json); hog queue cancel <number>
 hog catalog list|show|check · hog rules list|check · hog version · hog help
 ```
 
@@ -57,11 +62,27 @@ Commands hog calls are looked up by absolute path (apps get no shell `PATH`); ad
 
 The first time the app looks at processes in Desktop, Documents or Downloads, macOS asks for access: hog reads
 `package.json` / `.git` there to name the project. Nothing is changed or sent anywhere.
-Exit codes: `0` done · `1` error · `2` usage · `3` needs a person's agreement · `4` blocked by a safety gate.
+Exit codes: `0` done · `1` error · `2` usage · `3` needs a person's agreement · `4` blocked by a safety gate. `hog run` returns the
+command's own code, or `75` no turn yet (nothing was run) · `127` cannot run it · `130` cancelled · `137` stopped.
+
+## Heavy commands
+
+`hog run --ram <GB> -- <command…>` asks for a turn. `--ram` is the peak of the command and everything it starts. It begins when
+the memory measured free, minus what is kept back and what running commands have reserved but not used yet, is enough. Programs
+outside the queue count by themselves: they lower what is free. There is no server: each command is a small file in a folder all
+callers share, and every `hog run` applies the same rules.
+
+While it runs, hog watches the whole process tree. A command that passes what it asked for is stopped. When the machine itself runs
+short, the last one in is **paused**, goes on when there is room, and is stopped only if that was not enough. `--cap <GB>` adds a
+limit the kernel enforces, for tools that may ask for one huge block at once.
+
+Limits live in `~/.config/hog/config.json` under `queue`; exit codes, limits and the reasons behind them are in the
+[design](docs/architecture/run-queue-vi.md) (Vietnamese).
 
 ## Safety
 
-Stopping always goes through the same gates, in the CLI, in the app and for Claude:
+hog decides on its own only about commands handed to it with `hog run`. For everything else it measures and explains, and a person
+decides. Stopping those always goes through the same gates, in the CLI, in the app and for Claude:
 
 - never hog itself or anything running it; never processes of other users or macOS itself; never `sudo`;
 - something owned by another window or Claude session needs a confirmation that names the owner;
@@ -111,6 +132,7 @@ swift run HogBar --render /tmp/hog-render --sample   # PNGs of the menu, light a
 ```
 
 Design (Vietnamese): [docs/architecture/design-vi.md](docs/architecture/design-vi.md) ·
+the queue: [docs/architecture/run-queue-vi.md](docs/architecture/run-queue-vi.md) ·
 UI: [docs/design/design-system.md](docs/design/design-system.md) · conventions: [CLAUDE.md](CLAUDE.md).
 
 ## License

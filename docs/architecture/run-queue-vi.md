@@ -1,0 +1,104 @@
+# hog — thiết kế hàng chờ (`hog run`)
+
+> Trạng thái: phần lõi đã có (luật, sổ phiếu, phần canh, `hog run` / `hog queue`). Chưa có: cửa đăng ký cho phiên Claude, phần nền luôn chạy, giao diện (mục 9).
+> Số đo trong tài liệu là đo trên một máy macOS 16 GB, tháng 12/2026.
+
+## 1. Bài toán
+
+Máy dev chạy nhiều phiên trợ lý cùng lúc, mỗi phiên tự mở test, build, kiểm kiểu. Từng lệnh thì vừa máy, cộng lại thì không: RAM đầy, macOS nén rồi đẩy ra ổ đĩa, không kịp nữa thì nhân
+không trả lời và máy khởi động lại (`watchdog timeout`). Đọc báo cáo panic thấy hai kiểu khác nhau:
+
+| Kiểu | Bộ nhớ lúc sập | Diễn biến |
+| --- | --- | --- |
+| cộng dồn | bộ nén giữ 10,6 GB, `kern.memorystatus_level` = 12 | nhiều lệnh nặng chạy cùng lúc, tụt trong nhiều phút |
+| một khối khổng lồ | 15,3 GB bị ghim, không nén được | một tiến trình xin ~15 GB bộ đệm ảnh trong khoảng 1,5 giây |
+
+Kiểu đầu cần **xếp hàng**. Kiểu sau không người canh nào kịp, cần **trần của nhân** (mục 7).
+
+## 2. Nguyên tắc đổi tới đâu
+
+Trước đây hog chỉ đo và giải thích, người quyết định. Từ nay có hai vùng, ranh giới là **ai mở**:
+
+- **Lệnh giao cho hog** (`hog run`): hog tự quyết chạy ngay hay chờ, tạm dừng, dừng hẳn. Người gọi đã đồng ý bằng cách gọi.
+- **Mọi thứ khác** (app, hệ thống, lệnh không qua hog): như cũ — nhìn, giải thích, dừng chỉ khi người bấm, qua đủ cổng G1–G8. RAM của chúng vẫn được tính, vì mức trống là số đo của cả máy.
+
+Máy được chạy tải cao. Máy không được sập.
+
+## 3. Giới hạn
+
+Phần trăm RAM của máy; đọc từ `~/.config/hog/config.json` › `queue`, thiếu khoá nào giữ mặc định khoá đó. File hỏng thì dùng mặc định và nói ra, không bao giờ dừng.
+
+| Khoá | Lúc máy rảnh | Lúc có người ngồi máy (`busyHours`) | Nghĩa |
+| --- | --- | --- | --- |
+| `budgetPct` | 60 | 25 | tổng phần các lệnh được xin cùng lúc |
+| `keepFreePct` | 20 | 30 | còn trống ít nhất chừng này sau khi cho vào |
+| `brakePct` | 15 | 20 | đang chạy mà thấp hơn thì có lệnh phải nhường |
+
+Chung: `defaultRamGb` 3 · `cpuIdlePct` 25 · `minDiskGb` 8 · `stuckMinutes` 10. **Phanh không bao giờ dưới 15** dù file ghi gì: đã có máy 16 GB sập khi mức này là 12.
+
+## 4. Sổ phiếu: không có máy chủ để mà sập
+
+Mỗi lệnh là một file `<pid>.json` trong một thư mục chung của người dùng (`/tmp/hog-queue-<uid>`, đổi bằng `HOG_QUEUE_DIR`). Mọi `hog run` đọc cùng thư mục, áp cùng một luật nên tự ra cùng kết quả.
+
+- Phiếu chết theo tiến trình giữ nó; `/tmp` sạch sau khi khởi động lại ⇒ không có khoá mồ côi.
+- Ghi ra file phụ rồi đổi tên ⇒ không ai đọc phải phiếu viết dở. Lúc xét lượt giữ thư mục `lock` vài mili giây; khoá quá 5 giây là của tiến trình đã chết.
+- Khuôn phiếu là **hợp đồng với công cụ khác** cùng xếp hàng trên máy: `id, state, rank, at, ram, alone, name, where, beat, since, used, peak, why`; thời gian là mili giây, dung lượng là GB, trường lạ
+  thì bỏ qua. `frozen` và `by` là của riêng hog; lệnh đang tạm dừng vẫn ghi `state: running` để bên kia vẫn tính phần của nó.
+- `<pid>.cancel` là lời xin dừng: tiến trình giữ phiếu tự thấy, tự dọn cây của mình.
+- Nhật ký `~/.local/state/hog/queue.jsonl` sống qua lần khởi động lại ⇒ máy sập thì biết lúc đó đang chạy gì.
+
+## 5. Vào lượt
+
+Đúng thứ tự đến; `--urgent` đứng trước, `--yield` đứng sau. Lệnh đầu hàng vào khi:
+
+```text
+trống đo được − mức chừa − (phần các lệnh đang chạy đã xin mà chưa dùng) ≥ phần lệnh này xin
+```
+
+và tổng phần đã xin không quá `budgetPct`, ổ còn đủ chỗ, macOS không báo căng, CPU còn rảnh (hai điều cuối của lệnh đầu tiên thì không xét CPU). Không đo được RAM trống ⇒ mỗi lúc một lệnh, không kẹt.
+Lệnh đang tạm dừng đi trước mọi lệnh mới. Gọi `hog run` bên trong một `hog run` thì chạy thẳng: phần của lệnh ngoài đã tính cho cả cây.
+
+## 6. Canh lệnh đang chạy
+
+Cộng `phys_footprint` của cả cây (gồm phần đã nén, đã ra ổ, bộ nhớ GPU). Cây nhận bằng PID + giờ khởi chạy, giữ cả con có cha đã thoát. Chỉ dùng lời gọi hệ thống: lúc cạn RAM thì chính việc mở một
+lệnh phụ là thứ bị treo.
+
+**Nhịp:** 250 ms; 50 ms khi vừa chạy, phình nhanh, quá 60 % phần xin, hoặc máy gần phanh. Một nhịp tốn khoảng 1 ms CPU. Đo với chương trình phình 13 GB/s, trần 0,3 GB: nhịp 250 / 100 / 50 ms thì dừng
+được ở 1,2 / 1,1 / 0,6 GB.
+
+**Vượt 110 % phần xin:** cắt ngay tiến trình lớn nhất, phần còn lại có 2,5 giây tự dọn. Mã 137.
+
+**Máy sắp cạn** (dưới phanh 3 giây, macOS báo nguy hiểm, hoặc đang tụt nhanh tới mức còn dưới 1 giây):
+
+1. **Tạm dừng** (`SIGSTOP`) cả cây của lệnh phải nhường: hạng thấp nhất, rồi lệnh vào sau cùng. Đang tụt rất nhanh thì lệnh đang phình tự dừng luôn, không đợi tới lượt nhường.
+2. Đủ chỗ trở lại thì **chạy tiếp** (`SIGCONT`), từng lệnh một, cũ trước. Không mất gì.
+3. Sau 10 giây vẫn cạn thì mới **dừng hẳn** một lệnh. Tạm dừng quá 15 phút cũng dừng hẳn, để phiên gọi nó không treo mãi.
+
+**Đứng yên** 10 phút không dùng CPU: coi như treo, dừng.
+
+## 7. Trần của nhân (`--cap`)
+
+`RLIMIT_AS` đặt thẳng một số nhỏ thì macOS từ chối, vì tiến trình nào cũng có sẵn khoảng 466 GB bản đồ địa chỉ. Đặt bằng *phần đang có + X* thì nhân chặn thật, con cháu thừa hưởng, và chặn được cả bộ đệm
+ảnh (`IOSurface`) — thứ đã làm sập máy ở mục 1. hog tự gọi lại chính nó (`hog __exec`) để đặt trần rồi biến thành lệnh thật.
+
+Trần tính theo địa chỉ, không theo RAM dùng thật, nên công cụ giữ chỗ trước (V8, WebAssembly) cần dư nhiều: đo thấy `node`, `git`, `python3` chạy được từ 1 GB, `node` có WebAssembly 16 GB, `deno` 64 GB. Vì
+vậy đây là lựa chọn của từng lệnh, không bật chung.
+
+## 8. hog hỏng thì sao
+
+- Mỗi lệnh có người canh riêng: một người canh chết không kéo theo lệnh khác, và phiếu của nó hết giá trị ngay.
+- Vòng chờ và vòng canh không ép kiểu, không chia hay đổi số có thể bẫy; đọc ghi hỏng thì bỏ qua nhịp đó.
+- Thư mục hàng không dùng được (bị thay bằng liên kết, của người khác): vẫn chạy, vẫn canh RAM, chỉ không xếp hàng.
+- `hog run` nhận `SIGINT` / `SIGTERM` / `SIGHUP` thì dọn cây của mình trước khi thoát: không để lệnh nào chạy tiếp mà không ai canh.
+
+## 9. Lệnh và mã thoát
+
+```text
+hog run [--ram GB] [--name chữ] [--where chữ] [--urgent | --yield] [--alone] [--wait phút] [--cap GB] -- <lệnh…>
+hog queue [--json]          hog queue cancel <số>
+```
+
+Một đối số có dấu cách là cả câu lệnh shell. Lời của hog chỉ ra stderr, stdout là của lệnh. Mã thoát là của lệnh, hoặc `75` chưa tới lượt (chưa chạy gì) · `127` không chạy được · `130` bị huỷ · `137` bị dừng ·
+`2` dùng sai / xin quá sức máy. Lệnh con thấy `HOG_RUN=<số>`; `HOG_RUN_ALIAS` đặt thêm một tên biến cho công cụ khác cùng hàng.
+
+**Chưa làm:** cửa đăng ký cho mọi phiên Claude (hook) · chặn lệnh dừng tiến trình quá rộng · phần nền luôn chạy, macOS tự bật lại · hiện hàng chờ trong app · học đỉnh RAM từ nhật ký.
