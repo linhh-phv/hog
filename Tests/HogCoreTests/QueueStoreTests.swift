@@ -87,6 +87,8 @@ import Testing
     @Test func aRequestIsReadOnceAndGoesWithTheTicket() throws {
         try withStore { store in
             let c = QueueControl(store: store), me = getpid()
+            #expect(!c.ask(.cancel, me) && !store.cancelAsked(me), "nothing has that number: the next one that gets it must not be stopped for it")
+            store.save(Ticket(id: me, at: 1, ram: 1, name: "x"))
             #expect(c.ask(.first, me) && store.takeFlag("first", me) && !store.takeFlag("first", me))
             #expect(c.ask(.resume, me) && c.ask(.cancel, me))
             store.drop(me)
@@ -331,6 +333,25 @@ import Testing
         var slow = JobGuard(me: 1, askedGb: 3, startedMs: 0)
         #expect(slow.step(input(0, free: 14), tickets: { [] }) == .none)
         #expect(slow.step(input(7000, free: 14), tickets: { [] }) == .pause)
+    }
+
+    @Test func switchedOffOnlyTheLastResortIsLeft() {
+        func off(_ ms: Double, used: Double = 1, free: Double? = 60) -> JobGuard.Input {
+            var i = input(ms, used: used, cpu: 0, free: free)
+            i.switchedOff = true
+            return i
+        }
+        var g = JobGuard(me: 1, askedGb: 1, startedMs: 0, stuckMinutes: 1, brakeMs: 500)
+        for ms in stride(from: 0.0, through: 120_000, by: 1000) { #expect(g.step(off(ms, used: 3, free: 12), tickets: { [] }) == .none, "over its share, quiet, below the brake: nobody minds") }
+        #expect(g.step(off(121_000, free: 6), tickets: { [] }) == .pause, "but the machine does not go down")
+        #expect(g.step(off(121_200, free: 12), tickets: { [] }) == .none)
+        #expect(g.step(off(121_600, free: 9), tickets: { [] }) == .none, "a little more than that has to be free")
+        #expect(g.step(off(121_800, free: 12), tickets: { [] }) == .resume)
+
+        var paused = JobGuard(me: 1, askedGb: 3, startedMs: 0, brakeMs: 100)
+        _ = paused.step(input(0, free: 14), tickets: { [] })
+        #expect(paused.step(input(100, free: 14), tickets: { [] }) == .pause)
+        #expect(paused.step(off(300, free: 14), tickets: { [] }) == .resume, "switched off while it was paused")
     }
 
     @Test func workOutsideTheMachineIsNotInterrupted() {

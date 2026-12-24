@@ -14,6 +14,11 @@ import Testing
         #expect(catalog.entries.values.filter { $0.detachedByDesign == true }.map(\.id).sorted() == ["gradle-daemon", "screen", "tmux-server"])
     }
 
+    @Test func servicesEverySessionUsesBelongToNoCommand() {
+        #expect(catalog.isShared(MatchSubject(exeName: "watchman")) && catalog.isShared(MatchSubject(exeName: "tmux")))
+        #expect(!catalog.isShared(MatchSubject(exeName: "node", args: "node node_modules/vite/bin/vite.js")) && !catalog.isShared(MatchSubject(exeName: "perl")))
+    }
+
     @Test func rulesLoadWithoutWarnings() {
         #expect(rules.warnings.isEmpty, "\(rules.warnings)")
         let ids = Set(rules.rules.map(\.id))

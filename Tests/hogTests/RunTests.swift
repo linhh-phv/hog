@@ -240,10 +240,45 @@ import Testing
 
         try box.setMachine(freePct: 5)
         #expect(try box.start(["run", "--wait", "0", "--", "/usr/bin/true"]).code() == QueueCode.notYet)
+        try box.setMachine(freePct: 10)
         #expect(try box.start(["queue", "off", "--minutes", "5"]).code() == 0)
         #expect(try box.start(["run", "--wait", "0", "--", "/bin/sleep", "0.6"]).code() == 0, "nothing waits and nothing is stopped while off")
         #expect(try box.start(["queue", "on"]).code() == 0)
         #expect(try box.start(["run", "--wait", "0", "--", "/usr/bin/true"]).code() == QueueCode.notYet)
+    }
+
+    /// Everything that waited, let go at once, is how a machine goes down.
+    @Test func switchedOffTheLineGoesOneAfterTheOther() throws {
+        let box = try Sandbox(freePct: 21), starts = box.dir + "/starts"
+        let jobs = try (0..<3).map { _ in try box.start(["run", "--ram", "3", "--", "/usr/bin/perl", "-MTime::HiRes=time", "-e", "open F, '>>', '\(starts)'; printf F qq(%.3f\\n), time; close F; sleep 1"]) }
+        #expect(eventually { box.store.all().filter { $0.state == .waiting }.count == 3 })
+        #expect(try box.start(["queue", "off"]).code() == 0)
+        for j in jobs { #expect(j.code() == 0) }
+        let at = try String(contentsOfFile: starts, encoding: .utf8).split(separator: "\n").compactMap { Double($0) }.sorted()
+        #expect(at.count == 3 && zip(at, at.dropFirst()).allSatisfy { $1 - $0 > 0.12 }, "\(at)")
+    }
+
+    @Test func twoPutFirstTheLaterOneWins() throws {
+        let box = try Sandbox(freePct: 21), order = box.dir + "/order"
+        let a = try box.start(["run", "--ram", "8", "--", "echo a >> '\(order)'; sleep 0.2"])
+        #expect(eventually { box.ticket(a)?.state == .waiting })
+        let b = try box.start(["run", "--ram", "8", "--", "echo b >> '\(order)'; sleep 0.2"])
+        #expect(eventually { box.ticket(b)?.state == .waiting })
+        for j in [a, b] {
+            #expect(try box.start(["queue", "first", "\(j.process.processIdentifier)"]).code() == 0)
+            #expect(eventually { (box.ticket(j)?.rank ?? 0) < 0 })
+        }
+        try box.setMachine(freePct: 90)
+        #expect(a.code() == 0 && b.code() == 0)
+        #expect(try String(contentsOfFile: order, encoding: .utf8) == "b\na\n")
+    }
+
+    @Test func aRequestForWhoeverHadTheNumberBeforeIsForgotten() throws {
+        let box = try Sandbox()
+        #expect(box.store.prepare())
+        // The shell writes the flags under its own number and then becomes hog.
+        let job = try box.start(shell: "touch '\(box.store.directory)/'$$.cancel '\(box.store.directory)/'$$.resume; exec '\(Sandbox.binary)' run --ram 1 -- /bin/echo ran")
+        #expect(job.out(when: 0) == "ran\n")
     }
 
     @Test func aPersonCanResumeAPausedCommand() throws {

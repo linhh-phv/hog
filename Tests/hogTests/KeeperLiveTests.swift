@@ -91,7 +91,8 @@ import Testing
         for given in [mark, "HOG_TEST_MARK=somebody-else"] {
             let other = try Sandbox(), p = Process(), parts = given.split(separator: "=").map(String.init)
             p.executableURL = URL(fileURLWithPath: "/bin/sh")
-            p.arguments = ["-c", "('\(Sandbox.binary)' run --ram 1 -- /bin/sleep 60 & echo $! >> '\(pids)')"]
+            // Without a terminal, as Claude Code runs its commands, also when somebody runs these tests in one.
+            p.arguments = ["-c", "(/usr/bin/perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' '\(Sandbox.binary)' run --ram 1 -- /bin/sleep 60 & echo $! >> '\(pids)')"]
             p.environment = ["PATH": "/usr/bin:/bin", "HOG_QUEUE_DIR": other.store.directory, "HOG_QUEUE_LOG": other.log, "HOG_QUEUE_POLICY": "{}", "HOG_QUEUE_TEST": #"{"freePct":80}"#, parts[0]: parts[1]]
             p.standardError = FileHandle.nullDevice
             try p.run()

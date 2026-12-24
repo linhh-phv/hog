@@ -51,9 +51,13 @@ Mỗi lệnh là một file `<pid>.json` trong một thư mục chung của ngư
 - Phiếu chờ mà `beat` cũ quá 20 giây (bình thường ghi lại mỗi 2 giây) là của một tiến trình đang bị dừng hay treo, vd bấm Ctrl-Z trong terminal: nó giữ chỗ trong sổ nhưng không giữ chân ai, tỉnh lại thì về
   đúng chỗ cũ.
 - `<pid>.cancel` là lời xin dừng: tiến trình giữ phiếu tự thấy, tự dọn cây của mình. `<pid>.first` xin lên đầu hàng, `<pid>.resume` xin chạy tiếp ngay.
-- `off` là công tắc tạm ngưng điều phối, tự hết hạn: mọi lệnh chạy thẳng, cửa ở mục 11 im lặng.
+- `off` là công tắc tạm ngưng điều phối, tự hết hạn: lệnh mới chạy thẳng, cửa ở mục 11 im lặng, không ai bị dừng. Lệnh đang chờ thì ra **lần lượt**, cách nhau 5 giây: cả hàng ùa ra trong một giây đúng là
+  kiểu sập cộng dồn ở mục 1. Còn lại đúng một cái phanh: máy sắp cạn hẳn RAM (dưới nửa mức phanh) thì vẫn tạm dừng, vì người tắt điều phối không hề muốn máy sập.
+- Lời xin (`.cancel`, `.first`, `.resume`) chỉ ghi khi phiếu còn đó, và lệnh mới xoá lời xin cũ mang đúng số của mình trước khi vào hàng: số tiến trình được dùng lại, lệnh sau không được chịu lời xin dành cho lệnh
+  trước. Hai lệnh cùng được đưa lên đầu thì người bấm sau đứng trước.
 - Nhật ký `~/.local/state/hog/queue.jsonl` sống qua lần khởi động lại ⇒ máy sập thì biết lúc đó đang chạy gì. Ngoài `start`, `end`, `timeout`, `pause`, `resume` còn có hai dòng của cửa (mục 11): `light` là
-  người gọi nói "nhẹ thôi" và được tin, `blocked` là một lệnh dừng quá rộng bị từ chối (tên lệnh đã che thứ bí mật, kèm lý do).
+  người gọi nói "nhẹ thôi" và được tin, `blocked` là một lệnh dừng quá rộng bị từ chối (tên lệnh đã che thứ bí mật, kèm lý do). Dòng `end` và `pause` có `why` khi hog là bên quyết: `cancelled`, `share` (quá phần đã
+  xin), `memory`, `paused` (nghỉ quá lâu), `stuck`, `signal`; `note` là cùng lý do viết thành lời cho bên gọi, app thì tự đặt câu cho người đọc từ `why`.
 
 ## 5. Vào lượt
 
@@ -154,7 +158,8 @@ Nó nhặt những thứ rơi qua kẽ, mỗi giây một lượt, không mở l
 - **Lệnh nặng của phiên Claude không qua cửa** (phiên mở từ trước khi lắp cửa, cửa hỏng, lệnh bộ nhận diện bỏ sót): cả cây giữ từ 1 GB trở lên thì được ghi vào sổ để người đang chờ biết, và nhường trước khi
   máy thiếu RAM. Nó không chiếm phần của hàng, không bắt lệnh `--alone` chờ: RAM của nó đã nằm trong số đo. Chỉ xét lệnh shell của phiên; máy chủ công cụ và tiến trình phụ của chính Claude thì để yên.
 - **Thứ lệnh của phiên bỏ lại** (`nohup … &`, `(… &)`), từ 1 GB: cha đã mất nên chỉ còn biến môi trường `CLAUDECODE=1` mà Claude Code đặt cho mọi lệnh là nói được nó từ đâu ra. macOS giấu môi trường của chương trình
-  hệ thống (shell chẳng hạn) nên hỏi cả những gì chạy bên dưới. App thì không bao giờ, kể cả khi do một lệnh mở. Lượt tìm này đi qua mọi tiến trình, tốn khoảng 1 ms, hai giây một lần.
+  hệ thống (shell chẳng hạn) nên hỏi cả những gì chạy bên dưới. Ba thứ không bao giờ nhận, kể cả khi do một lệnh mở: app, thứ gắn với một cửa sổ terminal, và dịch vụ cả máy dùng chung mà danh mục đã biết
+  (Watchman, Gradle daemon, `tmux`…). Lượt tìm này đi qua mọi tiến trình, tốn khoảng 1 ms, hai giây một lần.
 
 App do người mở (trình duyệt, editor…) không bao giờ bị đụng.
 

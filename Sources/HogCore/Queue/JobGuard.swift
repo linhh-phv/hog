@@ -18,6 +18,17 @@ public enum StopReason: Sendable, Equatable {
 
     public var code: Int32 { self == .cancelled ? QueueCode.cancelled : QueueCode.stopped }
 
+    /// For the log: whoever shows it to a person finds their own words.
+    public var key: String {
+        switch self {
+        case .cancelled: "cancelled"
+        case .overAsked: "share"
+        case .machineLow: "memory"
+        case .pausedTooLong: "paused"
+        case .stuck: "stuck"
+        }
+    }
+
     public func text(_ lang: Lang) -> String {
         let vi = lang == .vi
         func gb(_ v: Double) -> String { QueueText.gb(v, lang) }
@@ -73,7 +84,7 @@ public struct JobGuard: Sendable {
         public var cancelAsked = false
         /// A person said: go on now.
         public var resumeAsked = false
-        /// The queue is switched off: nothing is paused or stopped, except on request.
+        /// The queue is switched off: nothing is stopped, except on request, and paused only when memory is about to run out.
         public var switchedOff = false
         /// It is changing something outside this machine right now (see `OutsideWork`).
         public var isOutside = false
@@ -135,17 +146,15 @@ public struct JobGuard: Sendable {
         last = (i.ms, i.usedGb)
         if let free = i.machine.freePct { trend.add(ms: i.ms, freePct: free) }
         if i.cancelAsked { return .stop(.cancelled) }
-        if i.switchedOff || i.resumeAsked {
-            lowSince = nil
-            stir = (i.ms, i.cpuS)
+        if i.resumeAsked {
+            (lowSince, stir) = (nil, (i.ms, i.cpuS))
             if isPaused {
                 (pausedMs, roomSince) = (nil, nil)
-                if i.resumeAsked { leaveAloneUntilMs = i.ms + Self.leaveAloneMs }
+                leaveAloneUntilMs = i.ms + Self.leaveAloneMs
                 return .resume
             }
-            if i.switchedOff { return .none }
         }
-        if soft {
+        if soft, !i.switchedOff {
             peakGb = max(peakGb, i.usedGb)
             let fit = max(peakGb * 1.2, 0.1)
             if i.usedGb > askedGb || (!isPaused && i.ms - startedMs >= Self.guessMs && fit < askedGb * 0.9) {
@@ -154,6 +163,7 @@ public struct JobGuard: Sendable {
             }
         }
         let free = i.machine.freePct, critical = (i.machine.pressure ?? 1) >= 4
+        if i.switchedOff { return whileSwitchedOff(i, tickets: tickets) }
         let low = critical || free.map { $0 < i.limits.brakePct } ?? false
         let floor = i.limits.brakePct / 2
         let imminent = free.map { $0 < floor } ?? false || trend.seconds(until: floor).map { $0 < 1 } ?? false
@@ -191,6 +201,22 @@ public struct JobGuard: Sendable {
             return .idle
         }
         return .none
+    }
+
+    /// Nobody queues, no share counts, nothing is stopped. What stays is the last resort: whoever switched hog off did not mean the
+    /// machine to go down.
+    private mutating func whileSwitchedOff(_ i: Input, tickets: () -> [Ticket]) -> Action {
+        (lowSince, stir) = (nil, (i.ms, i.cpuS))
+        let floor = i.limits.brakePct / 2, free = i.machine.freePct
+        let imminent = free.map { $0 < floor } ?? false || trend.seconds(until: floor).map { $0 < 1 } ?? false
+        near = imminent || free.map { $0 < i.limits.brakePct } ?? true
+        if let since = pausedMs {
+            guard !imminent, free.map({ $0 >= floor + 3 }) ?? true, i.ms - since >= brakeMs else { return .none }
+            (pausedMs, roomSince) = (nil, nil)
+            return .resume
+        }
+        guard imminent, !(i.isOutside && i.usedGb < Self.outsideGb) else { turn = nil; return .none }
+        return growthPerSecond > 0.3 || giveWay(tickets(), paused: false, at: i.ms, patienceMs: brakeMs / 3) ? pause(i.ms) : .none
     }
 
     /// Further apart than this, two looks are not one watch.

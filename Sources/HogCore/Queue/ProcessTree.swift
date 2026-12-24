@@ -43,6 +43,8 @@ public struct ProcessTree: Sendable {
         var ppid: Int32
         var pgid: Int32 = 0
         var isStopped = false
+        /// Somebody sits, or sat, at a terminal it is attached to. What Claude Code runs has none.
+        var hasTerminal = false
         var mark: ProcessMark { ProcessMark(pid: id.pid, sec: id.sec, usec: id.usec) }
     }
 
@@ -120,7 +122,7 @@ public struct ProcessTree: Sendable {
             let size = Int32(MemoryLayout<proc_bsdinfo>.size)
             guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
             return Row(id: Identity(pid: pid, sec: Int64(info.pbi_start_tvsec), usec: Int64(info.pbi_start_tvusec)),
-                       ppid: Int32(bitPattern: info.pbi_ppid), pgid: Int32(bitPattern: info.pbi_pgid), isStopped: info.pbi_status == 4)  // SSTOP
+                       ppid: Int32(bitPattern: info.pbi_ppid), pgid: Int32(bitPattern: info.pbi_pgid), isStopped: info.pbi_status == 4, hasTerminal: info.e_tdev != UInt32.max)  // SSTOP, NODEV
         }
     }
 

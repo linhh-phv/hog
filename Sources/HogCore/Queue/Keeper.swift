@@ -32,6 +32,8 @@ public struct Keeper {
     public var commandMark: String?
     /// Claude Code sets it for every command it runs.
     public static let claudeMark = "CLAUDECODE=1"
+    /// Is this process a service that every session uses (see `Catalog.isShared`)?
+    public var isShared: (Int32) -> Bool = { _ in false }
     var wards: [Int32: Ward] = [:]
     private let table = Patient<[ProcessTree.Row]>([]) { ProcessTree.table() }
     private var knownShells: [ProcessMark: Bool] = [:]
@@ -69,11 +71,13 @@ public struct Keeper {
     /// Every process once: who started it, and on demand what it holds.
     struct Census {
         let rows: [ProcessTree.Row]
+        let atTerminals: Set<Int32>
         private let children: [Int32: [Int32]]
         private var sizes: [Int32: Double] = [:]
 
         init(_ rows: [ProcessTree.Row]) {
             self.rows = rows
+            atTerminals = Set(rows.lazy.filter(\.hasTerminal).map(\.id.pid))
             children = Dictionary(grouping: rows, by: \.ppid).mapValues { $0.map(\.id.pid) }
         }
 
@@ -101,7 +105,10 @@ public struct Keeper {
         var census = Census(rows.value)
         let spoken = Set(tickets.map(\.id) + tickets.compactMap { $0.root?.pid } + wards.keys + wards.values.compactMap { $0.ticket.root?.pid })
         let sessions = Set(sessions())
-        for t in strays(&census, sessions: sessions, spoken: spoken, now: now) + leftovers(&census, sessions: sessions, spoken: spoken, now: now) { take(t, now: now) }
+        for t in strays(&census, sessions: sessions, spoken: spoken, now: now) + leftovers(&census, sessions: sessions, spoken: spoken, now: now) {
+            store.clearFlags(t.id)
+            take(t, now: now)
+        }
     }
 
     /// Commands the sessions are running.
@@ -128,8 +135,9 @@ public struct Keeper {
             guard let t = book(row.mark, tree, spoken: spoken.union(sessions), now: now) else { continue }
             // macOS hides the environment of its own programs, a shell for example: then what runs under it says it.
             let marked = tree.prefix(8).lazy.compactMap { ProcessReader.startedWith(commandMark, $0.pid) }.first ?? false
-            // An app belongs to the person, also when a command opened it.
-            if marked, ProcessReader.pidPath(row.id.pid)?.contains(".app/Contents/MacOS/") != true { found.append(t) } else { strangers[row.mark] = now + 60_000 }
+            // An app belongs to the person, and so does what is attached to a terminal, also when a command opened it.
+            let isAPersons = ProcessReader.pidPath(row.id.pid)?.contains(".app/Contents/MacOS/") == true || tree.contains { census.atTerminals.contains($0.pid) }
+            if marked, !isAPersons, !isShared(row.id.pid) { found.append(t) } else { strangers[row.mark] = now + 60_000 }
         }
         return found
     }
@@ -138,9 +146,9 @@ public struct Keeper {
     private func book(_ root: ProcessMark, _ tree: [(pid: Int32, gb: Double)], spoken: Set<Int32>, now: Double) -> Ticket? {
         let used = tree.reduce(0) { $0 + $1.gb }
         guard used >= bigGb, !tree.contains(where: { spoken.contains($0.pid) }) else { return nil }
-        // Rank 2: it did not wait its turn, so it gives way first.
+        // Rank 2: it did not wait its turn, so it gives way first. It has been running since it was started, not since it was found.
         return Ticket(id: root.pid, state: .running, rank: 2, at: now, ram: used * 1.2, name: tree.first.map { ProcessTree.name($0.pid) } ?? "?",
-                      place: ProcessReader.cwd(root.pid).map { ($0 as NSString).lastPathComponent } ?? "", since: now, used: used, soft: true, by: TicketStore.heir, root: root)
+                      place: ProcessReader.cwd(root.pid).map { ($0 as NSString).lastPathComponent } ?? "", since: Double(root.sec) * 1000, used: used, soft: true, by: TicketStore.heir, root: root)
     }
 
     /// Claude Code starts every shell command with the session's saved environment (`…/shell-snapshots/…`). Its other children — helpers,
@@ -199,20 +207,21 @@ public struct Keeper {
         case .share, .idle:
             w.ticket.ram = w.judge.askedGb
         case .pause:
+            _ = store.takeFlag(QueueControl.Ask.resume.rawValue, w.ticket.id)
             // Written down before anything is stopped: if this process dies in between, the next one knows whom to wake.
             w.ticket.frozen = true
             w.ticket.held = members.map(\.mark)
             w.writer.save(w.ticket, waitMs: 30)
             w.tree.pause(members)
             w.ticket.held = Array(w.tree.held)
-            log.append(.init(event: "pause", ticket: w.ticket, peak: QueueRunner.short(w.peak), note: input.machine.freePct.map { "\(QueueText.whole($0)) %" }))
+            log.append(.init(event: "pause", ticket: w.ticket, peak: QueueRunner.short(w.peak), note: input.machine.freePct.map { "\(QueueText.whole($0)) %" }, why: "memory"))
         case .resume:
             w.tree.letGo()
             (w.ticket.frozen, w.ticket.held) = (nil, nil)
             log.append(.init(event: "resume", ticket: w.ticket))
         case .stop(let reason):
             w.tree.stop(urgent: reason.urgent)
-            leave(w, now: now, code: reason.code, note: reason.text(.en))
+            leave(w, now: now, code: reason.code, note: reason.text(.en), why: reason.key)
             return false
         }
         w.writer.save(w.ticket)
@@ -231,10 +240,10 @@ public struct Keeper {
         wards = [:]
     }
 
-    func leave(_ w: Ward, now: Double, code: Int32? = nil, note: String? = nil) {
+    func leave(_ w: Ward, now: Double, code: Int32? = nil, note: String? = nil, why: String? = nil) {
         w.writer.close()
         store.drop(w.ticket.id)
-        log.append(.init(event: "end", ticket: w.ticket, peak: QueueRunner.short(w.peak), seconds: ((now - (w.ticket.since ?? now)) / 1000).rounded(), code: code, note: note))
+        log.append(.init(event: "end", ticket: w.ticket, peak: QueueRunner.short(w.peak), seconds: ((now - (w.ticket.since ?? now)) / 1000).rounded(), code: code, note: note, why: why))
     }
 
     // MARK: who is a session

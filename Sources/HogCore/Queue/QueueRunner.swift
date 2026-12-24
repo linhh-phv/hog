@@ -68,6 +68,7 @@ public struct QueueRunner {
 
         guard var me = ticket(request) else { return QueueCode.usage }
         catchSignals()
+        store.clearFlags(me.id)
         store.save(me)
         defer { store.drop(me.id) }
 
@@ -85,6 +86,7 @@ public struct QueueRunner {
         if folderOk, isInsideTurn(shell.pid) { answer(0); return 0 }
         guard var me = ticket(request) else { answer(QueueCode.usage); return QueueCode.usage }
         catchSignals()
+        store.clearFlags(me.id)
         store.save(me)
         var letGo = false
         defer { if !letGo { store.drop(me.id) } }
@@ -195,12 +197,8 @@ public struct QueueRunner {
         if waiting.lookedAt > 0, at - waiting.lookedAt > Ticket.asleepMs { waiting.away += at - waiting.lookedAt }
         waiting.lookedAt = at
         // Asked for from the menu or the command line: in front of everything else that waits.
-        if store.takeFlag(QueueControl.Ask.first.rawValue, me.id) { me.rank = -1 }
-        if QueueControl(store: store).offUntil() != nil {
-            (me.state, me.since, me.why) = (.running, TicketStore.nowMs(), nil)
-            store.save(me)
-            return .go
-        }
+        if store.takeFlag(QueueControl.Ask.first.rawValue, me.id) { me.rank = min(0, Admission.waiting(store.all()).map(\.rank).min() ?? 0) - 1 }
+        if QueueControl(store: store).offUntil() != nil { return goUncoordinated(&me, folderOk: folderOk, at: at) }
         let peers = store.all()
         let mode = policy.mode(at: Date())
         var machine = probe.full(cpu: false)
@@ -241,6 +239,24 @@ public struct QueueRunner {
         }
         takeWhatThereIs(&me, request, answer?.reason, among: peers, machine: machine, limits: mode.limits, now: now, &waiting)
         return .again(ms: (probe.fake?.tickMs ?? 1000) * Double.random(in: 1.5...2.5))
+    }
+
+    /// Coordination is off: nobody waits for room. But all that stood in line do not start in the same second either — that is how a
+    /// machine goes down — they go one after the other, a few seconds apart.
+    private func goUncoordinated(_ me: inout Ticket, folderOk: Bool, at: Double) -> Turn {
+        var ticket = me
+        let gap = (probe.fake?.tickMs).map { $0 * 5 } ?? 5000
+        let decide = { () -> Bool in
+            let all = store.all(), last = Admission.running(all).filter { !$0.isStray }.compactMap(\.since).max() ?? 0
+            let next = Admission.waiting(all).first { !$0.isAsleep(now: at) }
+            let go = (next == nil || next?.id == ticket.id) && abs(TicketStore.nowMs() - last) >= gap
+            if go { (ticket.state, ticket.since, ticket.why, ticket.front) = (.running, TicketStore.nowMs(), nil, nil) }
+            store.save(ticket)
+            return go
+        }
+        let go = folderOk ? store.exclusively(decide) ?? false : true
+        me = ticket
+        return go ? .go : .again(ms: min(gap / 5, 1000))
     }
 
     /// The machine may never have as much free as hog guessed, and the caller never asked for that much. So a guess does not keep a
@@ -349,7 +365,7 @@ public struct QueueRunner {
                         writer.save(me, waitMs: 500)
                         return 128 + receivedSignal
                     }
-                    return end(&me, request, root, tree, code: 128 + receivedSignal, t("nhận tín hiệu dừng", "it was told to stop"), urgent: false, peak: peak, start: start)
+                    return end(&me, request, root, tree, code: 128 + receivedSignal, t("nhận tín hiệu dừng", "it was told to stop"), why: "signal", urgent: false, peak: peak, start: start)
                 }
                 if orphaned {
                     if members.isEmpty, tree.isFresh { return finish(me, request, code: nil, stop: nil, peak: peak, start: start, left: []) }
@@ -393,6 +409,7 @@ public struct QueueRunner {
                     (me.ram, me.used, me.peak, savedAt) = (judge.askedGb, used, peak, now)
                     writer.save(me)
                 case .pause:
+                    _ = store.takeFlag(QueueControl.Ask.resume.rawValue, me.id)  // one that came too late for the last pause is not meant for this one
                     // On disk first, so whoever takes over knows what to let go again; but not for long, memory is running out.
                     me.frozen = true
                     me.held = members.map(\.mark)
@@ -402,7 +419,7 @@ public struct QueueRunner {
                     writer.save(me)
                     let left = input.machine.freePct.map { "\(QueueText.whole($0)) %" } ?? "?"
                     say(t("tạm dừng: máy chỉ còn trống \(left) RAM. Đủ chỗ thì tự chạy tiếp, không mất gì.", "paused: only \(left) of the memory is free. It goes on by itself when there is room; nothing is lost."))
-                    log.append(.init(event: "pause", ticket: me, peak: Self.short(peak), note: left, kind: request.kind))
+                    log.append(.init(event: "pause", ticket: me, peak: Self.short(peak), note: left, kind: request.kind, why: "memory"))
                 case .resume:
                     tree.letGo()
                     (me.frozen, me.held) = (nil, nil)
@@ -412,7 +429,7 @@ public struct QueueRunner {
                 case .stop(.stuck) where orphaned:
                     return finish(me, request, code: nil, stop: nil, peak: peak, start: start, left: [])
                 case .stop(let reason):
-                    return end(&me, request, root, tree, code: reason.code, reason.text(lang), urgent: reason.urgent, peak: max(peak, used), start: start)
+                    return end(&me, request, root, tree, code: reason.code, reason.text(lang), why: reason.key, urgent: reason.urgent, peak: max(peak, used), start: start)
                 }
                 return nil
             }
@@ -421,14 +438,14 @@ public struct QueueRunner {
     }
 
     /// Stops the command, says why, and gives the exit code.
-    func end(_ me: inout Ticket, _ request: RunRequest, _ root: Root, _ tree: CommandTree, code: Int32, _ why: String, urgent: Bool, peak: Double, start: Double) -> Int32 {
+    func end(_ me: inout Ticket, _ request: RunRequest, _ root: Root, _ tree: CommandTree, code: Int32, _ text: String, why: String, urgent: Bool, peak: Double, start: Double) -> Int32 {
         guard case .shell(let shell) = root else {
             tree.stop(urgent: urgent)
             if case .child(let child) = root { _ = Self.reap(child) }
-            return finish(me, request, code: code, stop: why, peak: peak, start: start, left: tree.members())
+            return finish(me, request, code: code, stop: text, why: why, peak: peak, start: start, left: tree.members())
         }
         // Said before, not after: once the shell is gone nobody reads its output.
-        let end = finish(me, request, code: code, stop: why, peak: peak, start: start, left: [])
+        let end = finish(me, request, code: code, stop: text, why: why, peak: peak, start: start, left: [])
         // The shell first and at once, or it would go on with its next line.
         if let b = ProcessReader.bsdInfo(shell.pid), b.startSec == shell.sec, b.startUsec == shell.usec { kill(shell.pid, SIGKILL) }
         tree.stop(urgent: urgent)
@@ -436,9 +453,9 @@ public struct QueueRunner {
     }
 
     /// `code` is `nil` for a shell that ended by itself: its exit code belongs to whoever started it, and so does the last word.
-    func finish(_ me: Ticket, _ request: RunRequest, code: Int32?, stop: String?, peak: Double, start: Double, left: [TreeMember]) -> Int32 {
+    func finish(_ me: Ticket, _ request: RunRequest, code: Int32?, stop: String?, why: String? = nil, peak: Double, start: Double, left: [TreeMember]) -> Int32 {
         let took = TicketStore.nowMs() - start
-        log.append(.init(event: "end", ticket: me, peak: Self.short(peak), seconds: (took / 1000).rounded(), code: code, note: stop, kind: request.kind))
+        log.append(.init(event: "end", ticket: me, peak: Self.short(peak), seconds: (took / 1000).rounded(), code: code, note: stop, kind: request.kind, why: why))
         guard let code else { return 0 }
         if let stop {
             say(t("ĐÃ DỪNG (mã \(code)) sau \(span(took)): \(stop)", "STOPPED (exit \(code)) after \(span(took)): \(stop)"))

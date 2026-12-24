@@ -48,9 +48,12 @@ public struct TicketStore: Sendable {
         return true
     }
 
+    /// What was asked of a command that had this number before.
+    func clearFlags(_ id: Int32) { for ask in QueueControl.Ask.allCases { unlink(flagFile(ask.rawValue, id)) } }
+
     public func drop(_ id: Int32) {
         unlink(file(id))
-        for ask in QueueControl.Ask.allCases { unlink(flagFile(ask.rawValue, id)) }
+        clearFlags(id)
         unlink("\(directory)/.\(id).tmp")
     }
 
@@ -168,10 +171,13 @@ public struct QueueLog: Sendable {
         public var note: String?
         /// Which family of tools (`HeavyFamily`), when hog knows: what the next one like it will need is read from these.
         public var kind: String?
+        /// Why hog stopped or paused it (`StopReason.key`, `signal`). `note` says it in words, for the one who called.
+        public var why: String?
 
-        public init(event: String, ticket: Ticket, waited: Double? = nil, peak: Double? = nil, seconds: Double? = nil, code: Int32? = nil, note: String? = nil, kind: String? = nil) {
+        public init(event: String, ticket: Ticket, waited: Double? = nil, peak: Double? = nil, seconds: Double? = nil, code: Int32? = nil, note: String? = nil, kind: String? = nil,
+                    why: String? = nil) {
             self.event = event; id = ticket.id; place = ticket.place; name = ticket.name; ram = ticket.ram
-            self.waited = waited; self.peak = peak; self.seconds = seconds; self.code = code; self.note = note; self.kind = kind
+            self.waited = waited; self.peak = peak; self.seconds = seconds; self.code = code; self.note = note; self.kind = kind; self.why = why
         }
     }
 

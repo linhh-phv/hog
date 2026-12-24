@@ -18,13 +18,16 @@ public struct QueueControl: Sendable {
 
     @discardableResult
     public func ask(_ what: Ask, _ id: Int32) -> Bool {
+        // Just ended: a request left behind would hit whoever gets this number next.
+        guard access(store.file(id), F_OK) == 0 else { return false }
         if what == .resume, store.wakeIfNobodyWatches(id) { return true }
         return store.setFlag(what.rawValue, id)
     }
 
     // MARK: the switch
 
-    /// While off, commands run at once and unwatched; what ran is still logged. It ends by itself, so it cannot be forgotten.
+    /// While off, commands run without a turn and without a share, those in line one after the other; what ran is still logged, and a
+    /// command is still paused when memory is about to run out. It ends by itself, so it cannot be forgotten.
     @discardableResult
     public func turnOff(minutes: Double = 60, now: Date = Date()) -> Bool {
         guard store.prepare(), minutes.isFinite, minutes > 0 else { return false }
