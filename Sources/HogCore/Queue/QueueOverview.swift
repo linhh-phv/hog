@@ -14,6 +14,10 @@ public struct QueueOverview: Sendable, Equatable {
         public var state: State
         public var askedGb: Double
         public var usedGb: Double?
+        /// `askedGb` is what hog sets aside and follows what the command uses, not a limit somebody promised.
+        public var guessed = false
+        /// The keeper watches it: it did not come through the queue, or whoever watched it is gone.
+        public var rescued = false
         /// When it started; when it was asked for while it waits.
         public var since: Date
         /// Why it waits, as the tool that wrote the ticket says it.
@@ -49,21 +53,24 @@ public struct QueueOverview: Sendable, Equatable {
     public static func make(tickets: [Ticket], machine: MachineState, policy: QueuePolicy, at now: Date, offUntil: Date? = nil, lang: Lang) -> QueueOverview {
         var o = QueueOverview()
         o.offUntil = offUntil
-        o.byBackup = !tickets.isEmpty && tickets.allSatisfy { $0.by != "hog" }
+        let queued = tickets.filter { !$0.isStray }
+        o.byBackup = !queued.isEmpty && queued.allSatisfy { $0.by != "hog" }
+        let nowMs = now.timeIntervalSince1970 * 1000
         let running = Admission.running(tickets), (mode, limits) = policy.mode(at: now)
         o.running = running.filter { !$0.isFrozen }.map { command($0, .running, lang) }
         o.paused = running.filter(\.isFrozen).map { command($0, .paused, lang) }
         o.waiting = Admission.waiting(tickets).enumerated().map { command($1, .waiting(position: $0 + 1), lang) }
 
         if let free = machine.freePct {
-            let byMemory = Admission.roomGb(tickets, totalGb: machine.totalGb, freePct: free, limits: limits)
-            let byBudget = running.isEmpty ? .infinity : limits.budgetPct / 100 * machine.totalGb - running.reduce(0) { $0 + $1.ram }
+            let byMemory = Admission.roomGb(tickets, totalGb: machine.totalGb, freePct: free, limits: limits, now: nowMs)
+            let own = running.filter { !$0.isStray }
+            let byBudget = own.isEmpty ? .infinity : limits.budgetPct / 100 * machine.totalGb - own.reduce(0) { $0 + $1.reservedGb(now: nowMs) }
             o.roomGb = max(0, min(byMemory, byBudget))
         }
-        let small = Ticket(id: 0, at: now.timeIntervalSince1970 * 1000, ram: smallestGb, name: "")
+        let small = Ticket(id: 0, at: nowMs, ram: smallestGb, name: "")
         guard offUntil == nil else { return o }  // switched off: everything runs
         // Only what runs decides: those who wait stand in line, that is not the machine being full.
-        switch Admission.decide(small, among: running, machine: machine, policy: policy, mode: mode, limits: limits) {
+        switch Admission.decide(small, among: running, machine: machine, policy: policy, mode: mode, limits: limits, now: nowMs) {
         case .pressure, .room, .pausedFirst: o.full = .memory
         case .cpu: o.full = .cpu
         case .disk: o.full = .disk
@@ -77,7 +84,7 @@ public struct QueueOverview: Sendable, Equatable {
     static func command(_ t: Ticket, _ state: Command.State, _ lang: Lang) -> Command {
         let (name, kind) = CommandWords.read(t.name, lang)
         let waits = if case .waiting = state { true } else { false }
-        return Command(id: t.id, kind: kind, name: name, place: t.place, state: state, askedGb: t.ram, usedGb: t.used,
+        return Command(id: t.id, kind: kind, name: name, place: t.place, state: state, askedGb: t.ram, usedGb: t.used, guessed: t.soft == true, rescued: t.isStray,
                        since: Date(timeIntervalSince1970: (waits ? t.at : t.since ?? t.at) / 1000), why: waits ? t.why : nil)
     }
 

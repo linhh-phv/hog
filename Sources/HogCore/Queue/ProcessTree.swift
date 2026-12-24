@@ -96,10 +96,7 @@ public struct ProcessTree: Sendable {
         return n > 0 ? String(decoding: buf.prefix(Int(n)), as: UTF8.self) : "?"
     }
 
-    /// Sends a signal to a member only if the PID is still the same process.
+    /// Sends a signal only if the PID is still the same process.
     @discardableResult
-    static func send(_ signal: Int32, to m: TreeMember) -> Bool {
-        guard m.pid > 1, let now = ProcessReader.bsdInfo(m.pid), now.startSec == m.startSec, now.startUsec == m.startUsec else { return false }
-        return kill(m.pid, signal) == 0
-    }
+    static func send(_ signal: Int32, to m: ProcessMark) -> Bool { m.pid > 1 && m.isAlive && kill(m.pid, signal) == 0 }
 }

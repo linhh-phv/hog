@@ -65,6 +65,10 @@ struct QueueSwitch: View {
             .font(.callout).padding(.bottom, 2)
         } else if q.byBackup {
             Text(model.t("Công cụ dự phòng đang xếp hàng thay hog.", "The backup tool is running the queue for hog.")).font(.caption).foregroundStyle(.secondary)
+        } else if model.keeperDown {
+            Text(model.t("Phần chạy nền của hog đang tắt. Lệnh vẫn xếp hàng và được canh, chỉ thiếu phần cứu lệnh lọt lưới.",
+                         "hog's background part is not running. Commands still queue and are watched; only what falls through is missed."))
+                .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
         }
     }
 }
@@ -180,6 +184,12 @@ struct QueueRow: View {
 
     var explanation: String {
         switch c.state {
+        case .running where c.rescued:
+            model.t("hog canh hộ lệnh này vì không ai canh nó. Máy thiếu RAM thì nó nghỉ trước. Dừng thì phần đang làm dở sẽ mất.",
+                    "hog looks after it because nobody else does. If memory runs short it is paused first. If you stop it, unfinished work is lost.")
+        case .running where c.guessed:
+            model.t("hog dành sẵn \(QueueText.gb(c.askedGb, .vi)) cho lệnh này, cần thêm thì tự tăng. Dừng thì Claude biết, phần đang làm dở sẽ mất.",
+                    "hog keeps \(QueueText.gb(c.askedGb, .en)) for it, and more if it needs more. If you stop it, Claude is told and unfinished work is lost.")
         case .running:
             model.t("Được dùng tối đa \(QueueText.gb(c.askedGb, .vi)). Dừng thì Claude biết, phần đang làm dở sẽ mất.",
                     "May use up to \(QueueText.gb(c.askedGb, .en)). If you stop it, Claude is told and unfinished work is lost.")

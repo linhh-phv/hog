@@ -76,12 +76,12 @@ public struct TicketStore: Sendable {
         // Several readers may see the dead ticket at once: the rename lets one of them have it.
         let claimed = "\(directory)/.\(t.id).claimed"
         guard rename(file(t.id), claimed) == 0 else { return nil }
-        for m in t.held ?? [] where m.isAlive { kill(m.pid, SIGCONT) }
+        for m in t.held ?? [] { ProcessTree.send(SIGCONT, to: m) }
         drop(t.id)
         unlink(claimed)
         guard t.state == .running, let root = t.root, root.pid != t.id, root.isAlive else { return nil }
         var next = t
-        (next.id, next.by, next.frozen, next.held) = (root.pid, Self.heir, nil, nil)
+        (next.id, next.by, next.soft, next.frozen, next.held) = (root.pid, Self.heir, true, nil, nil)
         return save(next) ? next : nil
     }
 

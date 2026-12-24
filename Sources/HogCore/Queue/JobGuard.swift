@@ -156,16 +156,16 @@ public struct JobGuard: Sendable {
         if abs(i.cpuS - stir.cpuS) >= 1 { stir = (i.ms, i.cpuS) }
         if imminent {
             // No time to agree on one: whoever is growing stops growing, and so does the one whose turn it is to give way.
-            if growthPerSecond > 0.3 || giveWay(tickets(), paused: false) { return pause(i.ms) }
+            if growthPerSecond > 0.3 || giveWay(tickets(), paused: false, at: i.ms, patienceMs: brakeMs / 3) { return pause(i.ms) }
         } else if low, i.ms >= leaveAloneUntilMs {
             let since = lowSince ?? i.ms
             lowSince = since
             if i.ms - since >= (critical ? brakeMs / 2 : brakeMs) {
-                if giveWay(tickets(), paused: false) { return pause(i.ms) }
+                if giveWay(tickets(), paused: false, at: i.ms, patienceMs: brakeMs) { return pause(i.ms) }
                 lowSince = i.ms  // another one gives way first; look again if that was not enough
             }
         } else {
-            lowSince = nil
+            (lowSince, turn) = (nil, nil)
         }
         if i.ms - stir.ms > stuckMinutes * 60_000 {
             guard soft else { return .stop(.stuck(minutes: stuckMinutes)) }
@@ -183,7 +183,7 @@ public struct JobGuard: Sendable {
     }
 
     private mutating func pause(_ ms: Double) -> Action {
-        (pausedMs, lowSince, roomSince) = (ms, nil, nil)
+        (pausedMs, lowSince, roomSince, turn) = (ms, nil, nil, nil)
         return .pause
     }
 
@@ -191,7 +191,7 @@ public struct JobGuard: Sendable {
         if i.ms - since > Self.maxPauseMinutes * 60_000 { return .stop(.pausedTooLong(minutes: Self.maxPauseMinutes)) }
         if low {
             roomSince = nil
-            return i.ms - since >= graceMs && giveWay(tickets(), paused: true) ? .stop(.machineLow(freePct: i.machine.freePct)) : .none
+            return i.ms - since >= graceMs && giveWay(tickets(), paused: true, at: i.ms, patienceMs: brakeMs) ? .stop(.machineLow(freePct: i.machine.freePct)) : .none
         }
         let all = tickets()
         let othersRun = Admission.running(all).contains { $0.id != me && !$0.isFrozen }
@@ -206,10 +206,18 @@ public struct JobGuard: Sendable {
         return .resume
     }
 
-    /// Is it this command's turn to give way, among the paused or the not paused ones? A queue that cannot be read means yes.
-    private func giveWay(_ tickets: [Ticket], paused: Bool) -> Bool {
-        guard let y = Admission.yielder(tickets.filter { $0.isFrozen == paused }) else { return true }
-        return y.id == me
+    /// Whose turn it is to give way, and since when.
+    private var turn: (id: Int32, ms: Double)?
+
+    /// Is it this command's turn to give way, among the paused or the not paused ones? Each one gets `patienceMs` to do it; after that
+    /// the next one acts as well: a watcher that hangs must not keep the others from saving the machine. A queue that cannot be read
+    /// means yes.
+    private mutating func giveWay(_ tickets: [Ticket], paused: Bool, at ms: Double, patienceMs: Double) -> Bool {
+        let line = Admission.givingWay(tickets.filter { $0.isFrozen == paused })
+        guard let first = line.first else { return true }
+        if turn?.id != first.id { turn = (first.id, ms) }
+        let missed = (ms - (turn?.ms ?? ms)) / max(patienceMs, 1)
+        return line.prefix(1 + QueueText.whole(min(max(missed, 0), 1000).rounded(.down))).contains { $0.id == me }
     }
 
     /// How long to sleep before looking again. A process can take gigabytes in a second, so look twenty times a second while it

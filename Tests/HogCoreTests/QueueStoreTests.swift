@@ -171,6 +171,38 @@ import Testing
         #expect(second.isPaused)
     }
 
+    /// Number 3 came in last, but whoever watches it hangs.
+    @Test func aTurnNobodyTakesGoesToTheNextOne() {
+        let all = [job(1, since: 10), job(2, since: 20), job(3, since: 30)]
+        var first = JobGuard(me: 1, askedGb: 3, startedMs: 0), second = JobGuard(me: 2, askedGb: 3, startedMs: 0)
+        func both(_ ms: Double, _ tickets: [Ticket], free: Double = 14) -> [JobGuard.Action] {
+            [first.step(input(ms, free: free), tickets: { tickets }), second.step(input(ms, free: free), tickets: { tickets })]
+        }
+        for ms in stride(from: 0.0, through: 5500, by: 500) { #expect(both(ms, all) == [.none, .none], "number 3 has \(6000 - ms) ms left") }
+        #expect(both(6000, all) == [.none, .pause])
+        let rest = [all[0], job(2, since: 20, frozen: true), all[2]]
+        for ms in stride(from: 6500.0, through: 8500, by: 500) { #expect(first.step(input(ms, free: 14), tickets: { rest }) == .none) }
+        #expect(first.step(input(9000, free: 14), tickets: { rest }) == .pause, "still short: the one after that as well")
+    }
+
+    @Test func whoGivesWayInTimeIsNotFollowedByOthers() {
+        let before = [job(1, since: 10), job(2, since: 20), job(3, since: 30)]
+        let after = [before[0], before[1], job(3, since: 30, frozen: true)]
+        var second = JobGuard(me: 2, askedGb: 3, startedMs: 0)
+        for ms in stride(from: 0.0, through: 3000, by: 500) { #expect(second.step(input(ms, free: 14), tickets: { before }) == .none) }
+        #expect(second.step(input(3500, free: 16), tickets: { after }) == .none, "that was enough")
+        for ms in stride(from: 4000.0, through: 6500, by: 500) { #expect(second.step(input(ms, free: 14), tickets: { after }) == .none, "short again: counted from the start") }
+        #expect(second.step(input(7000, free: 14), tickets: { after }) == .pause)
+    }
+
+    @Test func withMemoryAboutToRunOutTheNextOneWaitsOnlyASecond() {
+        let all = [job(1, since: 10), job(2, since: 20)]
+        var first = JobGuard(me: 1, askedGb: 3, startedMs: 0)
+        #expect(first.step(input(0, free: 5), tickets: { all }) == .none)
+        #expect(first.step(input(900, free: 5), tickets: { all }) == .none)
+        #expect(first.step(input(1000, free: 5), tickets: { all }) == .pause)
+    }
+
     @Test func aShortDipIsIgnored() {
         var g = JobGuard(me: 1, askedGb: 3, startedMs: 0)
         #expect(g.step(input(0, free: 14), tickets: { [] }) == .none)

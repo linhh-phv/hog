@@ -1,0 +1,72 @@
+import Darwin
+import Foundation
+
+/// The processes of one command, for whoever watches it: read on a thread of their own (see `Patient`), so the loop that also watches
+/// the machine never waits for them, and paused, let go or stopped by number and start time, never by name.
+public final class CommandTree {
+    private final class Box: @unchecked Sendable {
+        var tree: ProcessTree
+        init(_ tree: ProcessTree) { self.tree = tree }
+    }
+
+    private let reader: Patient<[TreeMember]>
+    /// Whether the last list was read just now. An old one may name processes that are gone and miss new ones.
+    public private(set) var isFresh = false
+    /// What is paused at the moment.
+    public private(set) var held: Set<ProcessMark> = []
+
+    public init(_ tree: ProcessTree) {
+        let box = Box(tree)  // only the reader's thread touches it
+        reader = Patient([]) { box.tree.members() }
+    }
+
+    /// Everything alive that belongs to the command, or what did a moment ago when macOS does not answer in time.
+    public func members(withinMs ms: Double = 500) -> [TreeMember] {
+        let answer = reader.answer(withinMs: ms)
+        isFresh = answer.fresh
+        return answer.value
+    }
+
+    /// Stops members that are not stopped yet, the biggest first; true when there were any.
+    @discardableResult
+    public func hold(_ members: [TreeMember]) -> Bool {
+        var some = false
+        for m in members.sorted(by: { $0.footprintBytes > $1.footprintBytes }) where !held.contains(m.mark) {
+            if ProcessTree.send(SIGSTOP, to: m.mark) { some = true }
+            held.insert(m.mark)
+        }
+        return some
+    }
+
+    /// Pauses all of it. What is known already goes first, at once; then whatever it started in the meantime.
+    public func pause(_ known: [TreeMember]) {
+        hold(known)
+        for _ in 0..<3 { if !hold(members()) { break } }
+    }
+
+    /// Lets everything go on that was ever stopped here, whatever the latest list says.
+    public func letGo() {
+        for m in held.union(members().map(\.mark)) { ProcessTree.send(SIGCONT, to: m) }
+        held = []
+    }
+
+    /// Stops exactly these processes. The biggest one is killed at once when memory is running out; the others get 2.5 s to clean up.
+    public func stop(urgent: Bool) {
+        for (i, m) in members().sorted(by: { $0.footprintBytes > $1.footprintBytes }).enumerated() {
+            ProcessTree.send(urgent && i == 0 ? SIGKILL : SIGTERM, to: m.mark)
+        }
+        if !held.isEmpty { letGo() }  // a stopped process does not see SIGTERM
+        let until = Date().addingTimeInterval(2.5)
+        while Date() < until, !members().isEmpty { usleep(50_000) }
+        for _ in 0..<3 {
+            let left = members()
+            if left.isEmpty { break }
+            for m in left { ProcessTree.send(SIGKILL, to: m.mark) }
+            usleep(50_000)
+        }
+    }
+}
+
+extension TreeMember {
+    public var mark: ProcessMark { ProcessMark(pid: pid, sec: startSec, usec: startUsec) }
+}

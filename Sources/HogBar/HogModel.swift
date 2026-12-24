@@ -53,6 +53,9 @@ final class HogModel: ObservableObject {
     /// "Lệnh của Claude" is on the main page: something runs or waits, nothing more gets in (why the cat is red), or hog does not
     /// coordinate. Once there it stays until the menu closes, so the page does not jump under the pointer when the last command ends.
     @Published private(set) var showsQueue = false
+    /// The always-on part has been gone for a while: macOS should have started it again within seconds.
+    @Published private(set) var keeperDown = false
+    private var keeperGone = SteadyFlag(holdS: 10)
     /// The opened line of "Lệnh của Claude"; one at a time.
     @Published var openCommand: Int32?
     /// What a person just asked of a command, until it shows.
@@ -168,7 +171,9 @@ final class HogModel: ObservableObject {
     func take(_ seen: QueueWatch.Look, at now: Date) {
         if queue != seen.queue { queue = seen.queue }
         if menuOpen { queueAt = now }
-        let shows = !queue.isEmpty || !queue.accepting || queue.offUntil != nil || (menuOpen && showsQueue)
+        let down = keeperGone.add(seen.keeperDown, at: now)
+        if keeperDown != down { keeperDown = down }
+        let shows = !queue.isEmpty || !queue.accepting || queue.offUntil != nil || keeperDown || (menuOpen && showsQueue)
         if showsQueue != shows { showsQueue = shows }
         let commands = Dictionary(QueueList.order(queue).map { ($0.id, $0.state) }, uniquingKeysWith: { a, _ in a })
         let still = asked.filter { id, ask in

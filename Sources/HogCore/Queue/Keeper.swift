@@ -13,9 +13,9 @@ public struct Keeper {
     /// A command being watched for somebody else.
     struct Ward {
         var ticket: Ticket
-        var tree: ProcessTree
+        let tree: CommandTree
+        let writer: TicketWriter
         var judge: JobGuard
-        var held: Set<ProcessMark> = []
         var peak = 0.0
     }
 
@@ -28,6 +28,7 @@ public struct Keeper {
     /// An unregistered command is left alone below this.
     public var bigGb = 1.0
     var wards: [Int32: Ward] = [:]
+    private let table = Patient<[ProcessTree.Row]>([]) { ProcessTree.table() }
     private var knownShells: [ProcessMark: Bool] = [:]
 
     public init(store: TicketStore, policy: QueuePolicy, probe: MachineProbe, log: QueueLog, sessions: @escaping () -> [Int32]) {
@@ -41,9 +42,10 @@ public struct Keeper {
     /// One look at everything. Returns how long to sleep, in milliseconds.
     public mutating func look(at now: Double = TicketStore.nowMs()) -> Double {
         guard store.prepare() else { return 5000 }
-        let tickets = store.all(), rows = ProcessTree.table()
+        let tickets = store.all()
         for t in tickets where t.by == TicketStore.heir && wards[t.id] == nil { take(t, now: now) }
-        for t in strays(rows: rows, tickets: tickets, now: now) { take(t, now: now) }
+        let rows = table.answer(withinMs: 1000)
+        if rows.fresh { for t in strays(rows: rows.value, tickets: tickets, now: now) { take(t, now: now) } }
         var next = 1000.0
         for id in wards.keys.sorted() {
             guard var w = wards[id] else { continue }
@@ -75,7 +77,7 @@ public struct Keeper {
             let place = ProcessReader.cwd(mark.pid).map { ($0 as NSString).lastPathComponent } ?? ""
             // Rank 2: it did not wait its turn, so it gives way first.
             found.append(Ticket(id: mark.pid, state: .running, rank: 2, at: now, ram: used * 1.2, name: sizes.max { $0.1 < $1.1 }.map { ProcessTree.name($0.0) } ?? "?", place: place,
-                                since: now, used: used, by: TicketStore.heir, root: mark))
+                                since: now, used: used, soft: true, by: TicketStore.heir, root: mark))
         }
         knownShells = shells
         return found
@@ -90,8 +92,10 @@ public struct Keeper {
     mutating func take(_ t: Ticket, now: Double) {
         guard let root = t.root else { return }
         store.save(t)
-        wards[t.id] = Ward(ticket: t, tree: ProcessTree(root: root.pid),
-                           judge: JobGuard(me: t.id, askedGb: .greatestFiniteMagnitude / 4, startedMs: now, stuckMinutes: .greatestFiniteMagnitude / 1e6,
+        // Nobody promised how much it needs, or whoever did is gone: its share follows what it uses, and only the machine running
+        // short pauses it.
+        wards[t.id] = Ward(ticket: t, tree: CommandTree(ProcessTree(root)), writer: TicketWriter(store),
+                           judge: JobGuard(me: t.id, askedGb: max(t.ram, 0.1), soft: true, startedMs: now, stuckMinutes: policy.stuckMinutes,
                                            brakeMs: probe.fake?.brakeMs ?? 3000, graceMs: probe.fake?.graceMs ?? 10_000))
         log.append(.init(event: "adopt", ticket: t))
     }
@@ -99,64 +103,53 @@ public struct Keeper {
     /// False once the command is gone.
     mutating func watch(_ w: inout Ward, now: Double) -> Bool {
         let members = w.tree.members()
-        guard !members.isEmpty else {
-            log.append(.init(event: "end", ticket: w.ticket, peak: (w.peak * 100).rounded() / 100, seconds: ((now - (w.ticket.since ?? now)) / 1000).rounded()))
-            store.drop(w.ticket.id)
+        if members.isEmpty {
+            guard w.tree.isFresh else { return true }  // no answer in time
+            leave(w, now: now)
             return false
         }
         let used = members.reduce(0) { $0 + $1.gb }, big = members.max { $0.footprintBytes < $1.footprintBytes }
         w.peak = max(w.peak, used)
-        if w.judge.isPaused { Self.hold(members, &w.held) }
+        if w.judge.isPaused, members.contains(where: { !w.tree.held.contains($0.mark) }) {
+            w.ticket.held = members.map(\.mark)
+            w.writer.save(w.ticket, waitMs: 30)
+            w.tree.hold(members)
+        }
         var input = JobGuard.Input(ms: now, usedGb: used, cpuS: members.reduce(0) { $0 + Double($1.cpuNs) / 1e9 }, biggest: big?.name ?? "", biggestGb: big?.gb ?? 0,
                                    machine: probe.memory(), limits: policy.mode(at: Date()).limits, cancelAsked: store.cancelAsked(w.ticket.id))
         input.resumeAsked = w.judge.isPaused && store.takeFlag(QueueControl.Ask.resume.rawValue, w.ticket.id)
         input.switchedOff = QueueControl(store: store).offUntil() != nil
-        // Nobody said how much it needs: what it uses now is what the others must reckon with.
-        (w.ticket.used, w.ticket.peak, w.ticket.ram) = (used, w.peak, max(used * 1.1, 0.1))
+        (w.ticket.used, w.ticket.peak) = (used, w.peak)
         switch w.judge.step(input, tickets: store.all) {
         case .none:
             break
+        case .share, .idle:
+            w.ticket.ram = w.judge.askedGb
         case .pause:
             // Written down before anything is stopped: if this process dies in between, the next one knows whom to wake.
             w.ticket.frozen = true
             w.ticket.held = members.map(\.mark)
-            store.save(w.ticket)
-            for _ in 0..<4 { if !Self.hold(w.tree.members(), &w.held) { break } }
-            w.ticket.held = Array(w.held)
-            log.append(.init(event: "pause", ticket: w.ticket, peak: (w.peak * 100).rounded() / 100))
+            w.writer.save(w.ticket, waitMs: 30)
+            w.tree.pause(members)
+            w.ticket.held = Array(w.tree.held)
+            log.append(.init(event: "pause", ticket: w.ticket, peak: QueueRunner.short(w.peak), note: input.machine.freePct.map { "\(QueueText.whole($0)) %" }))
         case .resume:
-            for m in w.tree.members() { ProcessTree.send(SIGCONT, to: m) }
-            (w.ticket.frozen, w.ticket.held, w.held) = (nil, nil, [])
+            w.tree.letGo()
+            (w.ticket.frozen, w.ticket.held) = (nil, nil)
             log.append(.init(event: "resume", ticket: w.ticket))
         case .stop(let reason):
-            stop(&w, urgent: reason.urgent)
-            log.append(.init(event: "end", ticket: w.ticket, peak: (w.peak * 100).rounded() / 100, seconds: ((now - (w.ticket.since ?? now)) / 1000).rounded(),
-                             code: reason.code, note: reason.text(.en)))
-            store.drop(w.ticket.id)
+            w.tree.stop(urgent: reason.urgent)
+            leave(w, now: now, code: reason.code, note: reason.text(.en))
             return false
         }
-        store.save(w.ticket)
+        w.writer.save(w.ticket)
         return true
     }
 
-    @discardableResult
-    static func hold(_ members: [TreeMember], _ held: inout Set<ProcessMark>) -> Bool {
-        var fresh = false
-        for m in members where !held.contains(m.mark) {
-            if ProcessTree.send(SIGSTOP, to: m) { fresh = true }
-            held.insert(m.mark)
-        }
-        return fresh
-    }
-
-    func stop(_ w: inout Ward, urgent: Bool) {
-        for (i, m) in w.tree.members().sorted(by: { $0.footprintBytes > $1.footprintBytes }).enumerated() {
-            ProcessTree.send(urgent && i == 0 ? SIGKILL : SIGTERM, to: m)
-            if !w.held.isEmpty { ProcessTree.send(SIGCONT, to: m) }
-        }
-        let until = Date().addingTimeInterval(2.5)
-        while Date() < until, !w.tree.members().isEmpty { usleep(50_000) }
-        for m in w.tree.members() { ProcessTree.send(SIGKILL, to: m) }
+    func leave(_ w: Ward, now: Double, code: Int32? = nil, note: String? = nil) {
+        w.writer.close()
+        store.drop(w.ticket.id)
+        log.append(.init(event: "end", ticket: w.ticket, peak: QueueRunner.short(w.peak), seconds: ((now - (w.ticket.since ?? now)) / 1000).rounded(), code: code, note: note))
     }
 
     // MARK: who is a session
@@ -167,10 +160,6 @@ public struct Keeper {
         return names.compactMap { $0.hasSuffix(".json") ? Int32($0.dropLast(5)) : nil }
             .filter { pid in ProcessReader.pidPath(pid).map { ($0 as NSString).lastPathComponent == "claude" } == true }
     }
-}
-
-extension TreeMember {
-    var mark: ProcessMark { ProcessMark(pid: pid, sec: startSec, usec: startUsec) }
 }
 
 /// Says that the keeper is alive, in a file anyone can read without asking it anything.
@@ -187,6 +176,9 @@ public struct KeeperPulse: Codable, Sendable, Equatable {
     }
 
     public static func file(home: String = NSHomeDirectory()) -> String { home + "/.local/state/hog/keeper.json" }
+
+    /// What `scripts/install.sh` gives launchd: without it nobody promised that there is a keeper.
+    public static func isInstalled(home: String = NSHomeDirectory()) -> Bool { access(home + "/Library/LaunchAgents/io.github.linhh-phv.hog.keeper.plist", F_OK) == 0 }
 
     public func write(to file: String = file()) {
         try? FileManager.default.createDirectory(atPath: (file as NSString).deletingLastPathComponent, withIntermediateDirectories: true)

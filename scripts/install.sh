@@ -31,16 +31,18 @@ TRY=$(mktemp -d)
 got=$(HOG_QUEUE_DIR="$TRY/queue" HOG_QUEUE_LOG="$TRY/log" HOG_QUEUE_TEST='{"freePct":80}' "$NEW/Contents/MacOS/hog" run --ram 0.1 -- /bin/echo works 2>/dev/null || true)
 if [ "$got" != works ] || ! "$NEW/Contents/MacOS/hog" queue --json >/dev/null; then
   say "the new build does not run a command: nothing was changed" >&2
+  rm -rf "$DEST/.Hog.new.app" "$TRY"
   exit 1
 fi
+rm -rf "$TRY"
 
 # 2. Swap.
+# The menu bar app started from here; a build that is being tried somewhere else is left alone. It has nothing to save, and a plain signal,
+# unlike an Apple event, needs no permission that nobody may be there to give.
+running() { pgrep -x HogBar | while read -r p; do [ "$(ps -o comm= -p "$p" 2>/dev/null)" != "$APP/Contents/MacOS/HogBar" ] || echo "$p"; done; }
 was_open=no
-if pgrep -x HogBar >/dev/null; then
-  was_open=yes
-  osascript -e 'tell application id "io.github.linhh-phv.hog" to quit' >/dev/null 2>&1 || true
-  for _ in $(seq 1 50); do pgrep -x HogBar >/dev/null || break; sleep 0.1; done
-fi
+for p in $(running || true); do was_open=yes; kill "$p" 2>/dev/null || true; done
+for _ in $(seq 1 50); do [ -n "$(running || true)" ] || break; sleep 0.1; done
 first=yes
 if [ -d "$APP" ]; then first=no; mv "$APP" "$PREVIOUS"; fi
 mv "$NEW" "$APP"

@@ -44,7 +44,8 @@ Mỗi lệnh là một file `<pid>.json` trong một thư mục chung của ngư
 - Phiếu chết theo tiến trình giữ nó; `/tmp` sạch sau khi khởi động lại ⇒ không có khoá mồ côi.
 - Ghi ra file phụ rồi đổi tên ⇒ không ai đọc phải phiếu viết dở. Lúc xét lượt giữ thư mục `lock` vài mili giây; khoá quá 5 giây là của tiến trình đã chết.
 - Khuôn phiếu là **hợp đồng với công cụ khác** cùng xếp hàng trên máy: `id, state, rank, at, ram, alone, name, where, beat, since, used, peak, why`; thời gian là mili giây, dung lượng là GB, trường lạ
-  thì bỏ qua. `frozen` và `by` là của riêng hog; lệnh đang tạm dừng vẫn ghi `state: running` để bên kia vẫn tính phần của nó.
+  thì bỏ qua. `front` (không bắt buộc) là lúc bắt đầu đứng đầu hàng mà chưa vào được. `frozen`, `soft` và `by` là của riêng hog; lệnh đang tạm dừng vẫn ghi `state: running` để bên kia vẫn tính phần của
+  nó, `soft` là phần xin do hog đoán, `by: keeper` là lệnh phần nền đang canh hộ.
 - `root` là gốc cây của lệnh, `held` là mọi tiến trình đang bị giữ lại lúc tạm dừng (PID + giờ khởi chạy). `held` ghi ra đĩa **trước** khi gửi `SIGSTOP`, chờ đĩa tối đa 30 ms: người canh có chết
   thì ai nhận lại phiếu cũng biết phải cho cái gì chạy tiếp.
 - `<pid>.cancel` là lời xin dừng: tiến trình giữ phiếu tự thấy, tự dọn cây của mình. `<pid>.first` xin lên đầu hàng, `<pid>.resume` xin chạy tiếp ngay.
@@ -89,11 +90,16 @@ lệnh phụ là thứ bị treo.
 
 **Máy sắp cạn** (dưới phanh 3 giây, macOS báo nguy hiểm, hoặc đang tụt nhanh tới mức còn dưới 1 giây):
 
-1. **Tạm dừng** (`SIGSTOP`) cả cây của lệnh phải nhường: hạng thấp nhất, rồi lệnh vào sau cùng. Đang tụt rất nhanh thì lệnh đang phình tự dừng luôn, không đợi tới lượt nhường.
+1. **Tạm dừng** (`SIGSTOP`) cả cây của lệnh phải nhường: hạng thấp nhất, rồi lệnh vào sau cùng. Đang tụt rất nhanh thì lệnh đang phình tự dừng luôn, không đợi tới lượt nhường. Người canh nào tới lượt mà
+   3 giây không nhường (nó treo) thì lệnh kế cũng nhường, 1 giây nếu máy sắp cạn hẳn: một người canh hỏng không được giữ chân những người khác.
 2. Đủ chỗ trở lại thì **chạy tiếp** (`SIGCONT`), từng lệnh một, cũ trước. Không mất gì.
 3. Sau 10 giây vẫn cạn thì mới **dừng hẳn** một lệnh. Tạm dừng quá 15 phút cũng dừng hẳn, để phiên gọi nó không treo mãi.
 
 **Đứng yên** 10 phút không dùng CPU: lệnh tự khai phần xin thì coi như treo, dừng.
+
+**Không bao giờ chờ ai.** Vòng canh đọc mức RAM trống của máy trên luồng của nó; cây tiến trình thì hỏi ở một luồng riêng, quá nửa giây chưa trả lời thì dùng danh sách trước. Lý do: đo được macOS giữ lời gọi liệt
+kê mọi tiến trình (`KERN_PROC`, thứ `ps` dùng) từ 6 giây tới cả phút trong lúc một app đang được mở trong máy ảo iOS. Các lời gọi hog dùng (`proc_listallpids`, `proc_pidinfo`, `proc_pid_rusage`) không bị giữ theo,
+nhưng người canh thì không được sống nhờ điều đó. Ghi phiếu cũng ở luồng riêng: lúc máy tràn ra ổ, ghi một file nhỏ có thể mất vài giây.
 
 ## 7. Trần của nhân (`--cap`)
 
@@ -110,7 +116,8 @@ vậy đây là lựa chọn của từng lệnh, không bật chung.
 - Thư mục hàng không dùng được (bị thay bằng liên kết, của người khác): vẫn chạy, vẫn canh RAM, chỉ không xếp hàng.
 - `hog run` nhận `SIGINT` / `SIGTERM` / `SIGHUP` thì dọn cây của mình trước khi thoát: không để lệnh nào chạy tiếp mà không ai canh.
 - Lời nói không được làm hại việc canh: người đọc thông báo bỏ đi (`… 2>&1 | head`) hay ngừng đọc thì hog mất câu đó chứ không chết, không kẹt. Lệnh bên trong vẫn nhận tín hiệu đường ống như bình thường.
-- **Còn hở:** hog bị tắt cưỡng bức (`SIGKILL`) thì lệnh nó mở chạy tiếp không ai canh; nếu đúng lúc đang tạm dừng thì lệnh đứng yên. Phần nền luôn chạy sẽ nhận lại những cây như vậy.
+- hog bị tắt cưỡng bức (`SIGKILL`) thì lệnh chạy tiếp và **phần nền nhận canh** trong khoảng một giây (mục 9); nếu đúng lúc đang tạm dừng thì được cho chạy tiếp. Riêng `hog run` gõ trong một nhóm lệnh của terminal:
+  nhóm mất cha mà đang bị tạm dừng thì chính macOS gửi `SIGHUP` rồi `SIGCONT`, lệnh kết thúc chứ không đứng im.
 
 ## 9. Phần nền luôn sống (`hog keeper`)
 

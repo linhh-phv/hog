@@ -121,7 +121,7 @@ public struct QueueRunner {
         }
         let name = String((request.name ?? Privacy.scrubArgs(request.command)).split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(140))
         return Ticket(id: getpid(), rank: request.rank, at: TicketStore.nowMs(), ram: ram, alone: request.alone, name: name,
-                      place: request.place ?? (FileManager.default.currentDirectoryPath as NSString).lastPathComponent, by: "hog")
+                      place: request.place ?? (FileManager.default.currentDirectoryPath as NSString).lastPathComponent, soft: request.soft ? true : nil, by: "hog")
     }
 
     /// A signal the caller chose to ignore (`nohup`) stays ignored, for hog and for the command.
@@ -193,14 +193,21 @@ public struct QueueRunner {
             return .go
         }
         let peers = store.all()
-        // The CPU takes half a second to measure: only the first in line needs it, and only when something runs.
-        let first = Admission.waiting(peers).first?.id == me.id
-        let machine = probe.full(cpu: first && !Admission.running(peers).isEmpty)
         let mode = policy.mode(at: Date())
-        var ticket = me
+        var machine = probe.full(cpu: false)
+        // The CPU takes half a second to measure: only when nothing else keeps the command out, and only when something runs.
+        let near = Admission.decide(me, among: peers, machine: machine, policy: policy, mode: mode.mode, limits: mode.limits) == nil
+        if near, !Admission.running(peers).isEmpty { machine = probe.full(cpu: true) }
+        var ticket = me, again = false
         let decide = { () -> (go: Bool, reason: WaitReason?) in
-            let reason = Admission.decide(ticket, among: store.all(), machine: machine, policy: policy, mode: mode.mode, limits: mode.limits)
-            if reason == nil { ticket.state = .running; ticket.since = TicketStore.nowMs() }
+            let all = store.all(), reason = Admission.decide(ticket, among: all, machine: machine, policy: policy, mode: mode.mode, limits: mode.limits)
+            // Somebody left while this one was looking: there is room now, but the CPU has not been measured.
+            if reason == nil, !near { again = true; return (false, nil) }
+            if reason == nil {
+                (ticket.state, ticket.since, ticket.front) = (.running, TicketStore.nowMs(), nil)
+            } else if ticket.front == nil, Admission.waiting(all).first?.id == ticket.id {
+                ticket.front = TicketStore.nowMs()
+            }
             ticket.why = reason?.text(lang)
             store.save(ticket)
             return (reason == nil, reason)
@@ -208,6 +215,7 @@ public struct QueueRunner {
         let answer = folderOk ? store.exclusively(decide) : decide()
         me = ticket
         if let answer, answer.go { return .go }
+        if again { return .again(ms: 20) }
 
         let now = TicketStore.nowMs(), waited = now - me.at
         let why = answer?.reason?.text(lang) ?? t("hàng đang bận", "the queue is busy")
@@ -281,10 +289,9 @@ public struct QueueRunner {
         // The one thread that must run when the machine is at its worst.
         pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0)
         let fake = probe.fake
-        var tree = root.tree
+        let tree = CommandTree(root.tree)
         var judge = JobGuard(me: me.id, askedGb: me.ram, soft: request.soft, startedMs: start, stuckMinutes: policy.stuckMinutes, brakeMs: fake?.brakeMs ?? 3000,
                              graceMs: fake?.graceMs ?? 10_000, tickMs: fake?.tickMs ?? 250)
-        var paused = Set<TreeMember.Key>()
         var peak = 0.0, savedAt = 0.0
         /// The shell has ended, what it left running is still watched. Since when that is too little to bother.
         var orphaned = false, settled = false, smallSince: Double?
@@ -315,35 +322,35 @@ public struct QueueRunner {
                 if receivedSignal != 0 {
                     if case .shell = root {
                         // Somebody wants hog to go, not the command. Nothing stays paused, and the ticket stays for whoever watches next.
-                        for m in members where judge.isPaused { ProcessTree.send(SIGCONT, to: m) }
+                        if judge.isPaused { tree.letGo() }
                         (me.frozen, me.held, me.used, me.peak) = (nil, nil, used, max(peak, used))
                         writer.save(me, waitMs: 500)
                         return 128 + receivedSignal
                     }
-                    return end(&me, request, root, &tree, code: 128 + receivedSignal, t("nhận tín hiệu dừng", "it was told to stop"), urgent: false, wasPaused: judge.isPaused, peak: peak, start: start)
+                    return end(&me, request, root, tree, code: 128 + receivedSignal, t("nhận tín hiệu dừng", "it was told to stop"), urgent: false, peak: peak, start: start)
                 }
                 if orphaned {
-                    if members.isEmpty { return finish(me, request, code: nil, stop: nil, peak: peak, start: start, left: []) }
+                    if members.isEmpty, tree.isFresh { return finish(me, request, code: nil, stop: nil, peak: peak, start: start, left: []) }
                     if !settled {
                         settled = true
                         judge.settle(used)
                         (me.ram, me.used) = (judge.askedGb, used)
                         writer.save(me)
                     }
-                    if used >= Self.leftoverGb { smallSince = nil }
+                    if used >= Self.leftoverGb || !tree.isFresh { smallSince = nil }
                     let since = smallSince ?? now
                     smallSince = used < Self.leftoverGb ? since : nil
-                    if used < Self.leftoverGb, !judge.isPaused, now - since >= min(5000, judge.tickMs * 20) {
+                    if used < Self.leftoverGb, tree.isFresh, !judge.isPaused, now - since >= min(5000, judge.tickMs * 20) {
                         return finish(me, request, code: nil, stop: nil, peak: peak, start: start, left: [])
                     }
                 }
                 peak = max(peak, used)
                 let big = members.max { $0.footprintBytes < $1.footprintBytes }
                 // What it started while being paused is paused too.
-                if judge.isPaused, members.contains(where: { !paused.contains($0.key) }) {
+                if judge.isPaused, members.contains(where: { !tree.held.contains($0.mark) }) {
                     me.held = members.map(\.mark)
                     writer.save(me, waitMs: 30)
-                    hold(members, &paused)
+                    tree.hold(members)
                 }
 
                 var input = JobGuard.Input(ms: now, usedGb: used, cpuS: members.reduce(0) { $0 + Double($1.cpuNs) / 1e9 }, biggest: big?.name ?? "", biggestGb: big?.gb ?? 0,
@@ -366,15 +373,14 @@ public struct QueueRunner {
                     me.frozen = true
                     me.held = members.map(\.mark)
                     writer.save(me, waitMs: 30)
-                    for _ in 0..<4 { if !hold(tree.members(), &paused) { break } }
-                    me.held = paused.map { ProcessMark(pid: $0.pid, sec: $0.sec, usec: $0.usec) }
+                    tree.pause(members)
+                    me.held = Array(tree.held)
                     writer.save(me)
                     let left = input.machine.freePct.map { "\(QueueText.whole($0)) %" } ?? "?"
                     say(t("tạm dừng: máy chỉ còn trống \(left) RAM. Đủ chỗ thì tự chạy tiếp, không mất gì.", "paused: only \(left) of the memory is free. It goes on by itself when there is room; nothing is lost."))
                     log.append(.init(event: "pause", ticket: me, peak: Self.short(peak), note: left, kind: request.kind))
                 case .resume:
-                    for m in tree.members() { ProcessTree.send(SIGCONT, to: m) }
-                    paused.removeAll()
+                    tree.letGo()
                     (me.frozen, me.held) = (nil, nil)
                     writer.save(me)
                     say(t("chạy tiếp: máy đã đủ RAM.", "going on: there is enough memory again."))
@@ -382,7 +388,7 @@ public struct QueueRunner {
                 case .stop(.stuck) where orphaned:
                     return finish(me, request, code: nil, stop: nil, peak: peak, start: start, left: [])
                 case .stop(let reason):
-                    return end(&me, request, root, &tree, code: reason.code, reason.text(lang), urgent: reason.urgent, wasPaused: judge.isPaused, peak: max(peak, used), start: start)
+                    return end(&me, request, root, tree, code: reason.code, reason.text(lang), urgent: reason.urgent, peak: max(peak, used), start: start)
                 }
                 return nil
             }
@@ -391,46 +397,18 @@ public struct QueueRunner {
     }
 
     /// Stops the command, says why, and gives the exit code.
-    func end(_ me: inout Ticket, _ request: RunRequest, _ root: Root, _ tree: inout ProcessTree, code: Int32, _ why: String, urgent: Bool, wasPaused: Bool, peak: Double, start: Double) -> Int32 {
+    func end(_ me: inout Ticket, _ request: RunRequest, _ root: Root, _ tree: CommandTree, code: Int32, _ why: String, urgent: Bool, peak: Double, start: Double) -> Int32 {
         guard case .shell(let shell) = root else {
-            stop(&tree, urgent: urgent, wasPaused: wasPaused, root: root)
+            tree.stop(urgent: urgent)
+            if case .child(let child) = root { _ = Self.reap(child) }
             return finish(me, request, code: code, stop: why, peak: peak, start: start, left: tree.members())
         }
         // Said before, not after: once the shell is gone nobody reads its output.
         let end = finish(me, request, code: code, stop: why, peak: peak, start: start, left: [])
         // The shell first and at once, or it would go on with its next line.
         if let b = ProcessReader.bsdInfo(shell.pid), b.startSec == shell.sec, b.startUsec == shell.usec { kill(shell.pid, SIGKILL) }
-        stop(&tree, urgent: urgent, wasPaused: wasPaused, root: root)
+        tree.stop(urgent: urgent)
         return end
-    }
-
-    /// Stops members that are not stopped yet; true when there were any.
-    @discardableResult
-    func hold(_ members: [TreeMember], _ paused: inout Set<TreeMember.Key>) -> Bool {
-        var fresh = false
-        for m in members where !paused.contains(m.key) {
-            if ProcessTree.send(SIGSTOP, to: m) { fresh = true }
-            paused.insert(m.key)
-        }
-        return fresh
-    }
-
-    /// Stops exactly this command's processes, by number and start time, never by name. The biggest one is killed at once when
-    /// memory is running out; the others get 2.5 s to clean up.
-    func stop(_ tree: inout ProcessTree, urgent: Bool, wasPaused: Bool, root: Root) {
-        for (i, m) in tree.members().sorted(by: { $0.footprintBytes > $1.footprintBytes }).enumerated() {
-            ProcessTree.send(urgent && i == 0 ? SIGKILL : SIGTERM, to: m)
-            if wasPaused { ProcessTree.send(SIGCONT, to: m) }  // a stopped process does not see SIGTERM
-        }
-        let until = Date().addingTimeInterval(2.5)
-        while Date() < until, !tree.members().isEmpty { usleep(50_000) }
-        for _ in 0..<3 {
-            let left = tree.members()
-            if left.isEmpty { break }
-            for m in left { ProcessTree.send(SIGKILL, to: m) }
-            usleep(50_000)
-        }
-        if case .child(let child) = root { _ = Self.reap(child) }
     }
 
     /// `code` is `nil` for a shell that ended by itself: its exit code belongs to whoever started it, and so does the last word.
@@ -532,12 +510,6 @@ struct ExitWaiter {
         var out = kevent()
         if queue < 0 { nanosleep(&ts, nil) } else { _ = kevent(queue, nil, 0, &out, 1, &ts) }
     }
-}
-
-extension TreeMember {
-    struct Key: Hashable, Sendable { var pid: Int32; var sec: Int64; var usec: Int64 }
-    var key: Key { Key(pid: pid, sec: startSec, usec: startUsec) }
-    var mark: ProcessMark { ProcessMark(pid: pid, sec: startSec, usec: startUsec) }
 }
 
 /// Writes one ticket off the watching thread: with the disk choked by swapping a write can take seconds, and the watcher must not

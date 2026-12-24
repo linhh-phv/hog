@@ -190,7 +190,7 @@ import Testing
         #expect(found.contains { $0.pid == pid } && found.contains { $0.name == "sleep" }, "\(found)")
         var other = ProcessTree(ProcessMark(pid: pid, sec: mark.sec - 1, usec: mark.usec))
         #expect(other.members().isEmpty)
-        for m in found where m.pid != pid { ProcessTree.send(SIGKILL, to: m) }
+        for m in found where m.pid != pid { ProcessTree.send(SIGKILL, to: m.mark) }
     }
 
     @Test func hogKnowsWhatItIsAskedToRun() {

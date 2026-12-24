@@ -24,6 +24,8 @@ public struct Ticket: Codable, Sendable, Equatable, Identifiable {
     public var why: String?
     /// Paused because the machine ran short. The state stays `running`, so a reader that does not know the field still counts it.
     public var frozen: Bool?
+    /// `ram` is hog's guess and follows what the command uses; otherwise it is what the caller promised, and passing it ends the command.
+    public var soft: Bool?
     /// Which tool wrote the ticket.
     public var by: String?
     /// The process at the top of the command's tree and, while it is paused, everything that was stopped: with these another hog can
@@ -32,15 +34,15 @@ public struct Ticket: Codable, Sendable, Equatable, Identifiable {
     public var held: [ProcessMark]?
 
     enum CodingKeys: String, CodingKey {
-        case id, state, rank, at, ram, alone, name, place = "where", beat, since, front, used, peak, why, frozen, by, root, held
+        case id, state, rank, at, ram, alone, name, place = "where", beat, since, front, used, peak, why, frozen, soft, by, root, held
     }
 
     public init(id: Int32, state: State = .waiting, rank: Int = 1, at: Double, ram: Double, alone: Bool = false, name: String,
                 place: String = "", beat: Double = 0, since: Double? = nil, used: Double? = nil, peak: Double? = nil,
-                why: String? = nil, frozen: Bool? = nil, by: String? = nil, root: ProcessMark? = nil, held: [ProcessMark]? = nil) {
+                why: String? = nil, frozen: Bool? = nil, soft: Bool? = nil, by: String? = nil, root: ProcessMark? = nil, held: [ProcessMark]? = nil) {
         self.id = id; self.state = state; self.rank = rank; self.at = at; self.ram = ram; self.alone = alone; self.name = name
         self.place = place; self.beat = beat; self.since = since; self.used = used; self.peak = peak; self.why = why
-        self.frozen = frozen; self.by = by; self.root = root; self.held = held
+        self.frozen = frozen; self.soft = soft; self.by = by; self.root = root; self.held = held
     }
 
     public var isFrozen: Bool { frozen == true }
@@ -184,10 +186,13 @@ public enum Admission {
         return nil
     }
 
-    /// Who gives way when the machine runs short: the lowest rank, then whoever came in last. Every guard computes the same one.
-    public static func yielder(_ tickets: [Ticket]) -> Ticket? {
-        running(tickets).max { a, b in (a.rank, a.since ?? 0, Double(a.id)) < (b.rank, b.since ?? 0, Double(b.id)) }
+    /// Who gives way when the machine runs short, in that order: the lowest rank, then whoever came in last. Every guard computes the
+    /// same one.
+    public static func givingWay(_ tickets: [Ticket]) -> [Ticket] {
+        running(tickets).sorted { a, b in (a.rank, a.since ?? 0, Double(a.id)) > (b.rank, b.since ?? 0, Double(b.id)) }
     }
+
+    public static func yielder(_ tickets: [Ticket]) -> Ticket? { givingWay(tickets).first }
 }
 
 /// Numbers in the queue's messages.
