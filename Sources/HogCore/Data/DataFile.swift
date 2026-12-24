@@ -76,10 +76,13 @@ public struct DataSource: Sendable {
     /// Where the bundled data was found (shown by `hog version`).
     public static var resourcePath: String? { resourceBundle?.bundleURL.path }
 
-    /// The resource bundle. SwiftPM's `Bundle.module` looks at the *root* of an `.app` (which cannot be code-signed)
-    /// and crashes when the bundle is missing, so installed locations are tried first:
-    /// `Hog.app/Contents/Resources/`, next to the (symlink-resolved) executable, and `../Resources` from it — which
-    /// covers the `hog` CLI installed as a symlink into `Hog.app/Contents/MacOS/`. `Bundle.module` only for dev/tests.
+    private final class Anchor {}
+
+    /// The resource bundle, or `nil`: hog then knows less, but a command it watches must never lose its watcher because a file is
+    /// missing — an update may be replacing the app at that very moment. (SwiftPM's own `Bundle.module` ends the program instead, and
+    /// looks at the root of an `.app`, which cannot be code-signed.) Looked for in `Hog.app/Contents/Resources/`, next to the
+    /// (symlink-resolved) executable, in `../Resources` from it — which covers the `hog` CLI installed as a symlink into
+    /// `Hog.app/Contents/MacOS/` — and next to the bundle this code is linked into, for tests.
     static let resourceBundle: Bundle? = {
         var dirs: [URL] = []
         if let r = Bundle.main.resourceURL { dirs.append(r) }
@@ -88,11 +91,13 @@ public struct DataSource: Sendable {
             dirs.append(exe.deletingLastPathComponent())
             dirs.append(exe.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Resources"))
         }
+        let linked = Bundle(for: Anchor.self).bundleURL
+        dirs += [linked, linked.deletingLastPathComponent()]
         for d in dirs {
             let url = d.appendingPathComponent(bundleName)
             if FileManager.default.fileExists(atPath: url.path), let b = Bundle(url: url) { return b }
         }
-        return Bundle.module
+        return nil
     }()
 
     /// `(file name, data, isLocal)` for every `*.json`, bundled first, each group sorted by name. A file that cannot be

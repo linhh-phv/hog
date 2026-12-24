@@ -78,9 +78,13 @@ XML
   return 1
 }
 if ! start_keeper; then
-  say "the always-on part did not start with this build: going back to the previous version" >&2
   stop_keeper
-  if [ "$first" = no ]; then
+  if [ "$first" = yes ]; then
+    say "the always-on part did not start: nothing is installed" >&2
+    rm -f "$PLIST" "$HOME/.local/bin/hog" "$HOME/.local/bin/hog-gate"
+    rm -rf "$DEST/Hog.app"
+  else
+    say "the always-on part did not start with this build: going back to the previous version" >&2
     mv "$APP" "$NEW"
     mv "$PREVIOUS" "$APP"
     # A version from before the keeper has none to start.

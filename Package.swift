@@ -18,6 +18,7 @@ let package = Package(
                 .copy("Resources/explain"),
                 .copy("Resources/smc"),
                 .copy("Resources/queue"),
+                .copy("Resources/outside"),
             ]
         ),
         .executableTarget(name: "hog", dependencies: ["HogCore"]),

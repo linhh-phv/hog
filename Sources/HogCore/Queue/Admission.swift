@@ -26,6 +26,8 @@ public struct Ticket: Codable, Sendable, Equatable, Identifiable {
     public var frozen: Bool?
     /// `ram` is hog's guess and follows what the command uses; otherwise it is what the caller promised, and passing it ends the command.
     public var soft: Bool?
+    /// Its command is changing something outside this machine right now (`OutsideWork`): it is not asked to give way.
+    public var firm: Bool?
     /// Which tool wrote the ticket.
     public var by: String?
     /// The process at the top of the command's tree and, while it is paused, everything that was stopped: with these another hog can
@@ -34,7 +36,7 @@ public struct Ticket: Codable, Sendable, Equatable, Identifiable {
     public var held: [ProcessMark]?
 
     enum CodingKeys: String, CodingKey {
-        case id, state, rank, at, ram, alone, name, place = "where", beat, since, front, used, peak, why, frozen, soft, by, root, held
+        case id, state, rank, at, ram, alone, name, place = "where", beat, since, front, used, peak, why, frozen, soft, firm, by, root, held
     }
 
     public init(id: Int32, state: State = .waiting, rank: Int = 1, at: Double, ram: Double, alone: Bool = false, name: String,
@@ -46,9 +48,19 @@ public struct Ticket: Codable, Sendable, Equatable, Identifiable {
     }
 
     public var isFrozen: Bool { frozen == true }
-    /// Watched by the keeper, not let in by the queue: a server somebody left running all day must not use up the queue's share or
-    /// keep a command that wants to run alone waiting for ever. What it holds is in the measurement anyway.
+    /// Watched by the keeper, not let in by the queue.
     public var isStray: Bool { by == TicketStore.heir }
+
+    /// Not going to end soon: watched by the keeper, or let in with a guessed share and still there after half an hour, like a server
+    /// somebody left running. It must not use up the queue's share, or keep a command that wants to run alone waiting for ever, and
+    /// nobody waits for it to end. What it holds is in the measurement anyway.
+    public func isResident(now: Double) -> Bool { isStray || (state == .running && soft == true && now - (since ?? now) > Self.residentMs) }
+    static let residentMs = 30 * 60_000.0
+
+    /// In the line, but whoever waits there has not looked for a while (it looks every two seconds): its process is stopped, or hangs.
+    /// It could not take its turn, so it does not keep others from theirs; when it wakes up it is back in its old place.
+    public func isAsleep(now: Double) -> Bool { state == .waiting && beat > 0 && now - beat > Self.asleepMs }
+    static let asleepMs = 20_000.0
 
     /// What has to be set aside for it. At first all it asked for. Once it has shown for a while what it really takes, that plus a
     /// margin: most commands ask for far more than they use, and one that grows after all can be paused. Only for commands hog itself
@@ -134,6 +146,11 @@ public enum Admission {
     /// Waiting commands in the order they get in: urgent first, then first come, first served.
     public static func waiting(_ tickets: [Ticket]) -> [Ticket] { tickets.filter { $0.state == .waiting }.sorted(by: before) }
 
+    /// The one that running commands drain for: the first that is awake and gets in once they have ended.
+    static func first(_ tickets: [Ticket], machine: MachineState, limits: QueueLimits, now: Double) -> Ticket? {
+        waiting(tickets).first { !$0.isAsleep(now: now) && drainingHelps($0, among: tickets, machine: machine, limits: limits, now: now) }
+    }
+
     /// Running commands (paused ones too), oldest first.
     public static func running(_ tickets: [Ticket]) -> [Ticket] {
         tickets.filter { $0.state == .running }.sorted { ($0.since ?? 0) < ($1.since ?? 0) }
@@ -146,19 +163,38 @@ public enum Admission {
         return (freePct - limits.keepFreePct) / 100 * totalGb - pending
     }
 
+    /// What one more command could take now: the measured room, and what is left of the queue's share. `nil` = not measured.
+    public static func spareGb(_ tickets: [Ticket], machine: MachineState, limits: QueueLimits, now: Double = TicketStore.nowMs()) -> Double? {
+        guard let free = machine.freePct else { return nil }
+        let room = roomGb(tickets, totalGb: machine.totalGb, freePct: free, limits: limits, now: now)
+        let counted = running(tickets).filter { !$0.isResident(now: now) }
+        let share = counted.isEmpty ? .infinity : limits.budgetPct / 100 * machine.totalGb - counted.reduce(0) { $0 + $1.reservedGb(now: now) }
+        return max(0, min(room, share))
+    }
+
     /// The first in line lets others past while there is no room for it, but only for this long. After that nobody passes it, what
     /// runs drains, and it gets its turn: no command waits for ever behind a stream of small ones.
     static let passMs = 180_000.0
+
+    /// Would there be room for it once everything the queue let in has ended? When programs outside the queue hold the memory, waiting
+    /// longer changes nothing for it, so nobody else has to wait with it.
+    static func drainingHelps(_ t: Ticket, among tickets: [Ticket], machine: MachineState, limits: QueueLimits, now: Double) -> Bool {
+        guard let free = machine.freePct else { return true }
+        let back = running(tickets).filter { $0.id != t.id && !$0.isResident(now: now) }.reduce(0) { $0 + ($1.used ?? 0) }
+        return (free - limits.keepFreePct) / 100 * machine.totalGb + back >= t.ram
+    }
 
     /// `nil` = go now.
     public static func decide(_ me: Ticket, among tickets: [Ticket], machine: MachineState, policy: QueuePolicy,
                               mode: QueuePolicy.Mode, limits: QueueLimits, now: Double = TicketStore.nowMs()) -> WaitReason? {
         let others = tickets.filter { $0.id != me.id }
-        let ahead = waiting(others).filter { before($0, me) }
-        // These keep their place: one a person put first, one that has been first for long enough, and one that can start right now.
+        let ahead = waiting(others).filter { before($0, me) && !$0.isAsleep(now: now) }
+        // These keep their place: one a person put first, one that has been first for long enough and gets in when what runs has ended,
+        // and one that can start right now.
         let kept = ahead.enumerated().contains { i, t in
             // Another tool may not say since when it is first; then its time in the queue counts.
-            t.rank < 0 || now - (t.front ?? (i == 0 ? t.at : now)) >= passMs
+            t.rank < 0
+                || now - (t.front ?? (i == 0 ? t.at : now)) >= passMs && drainingHelps(t, among: tickets, machine: machine, limits: limits, now: now)
                 || fits(t, among: tickets.filter { $0.id != t.id }, machine: machine, policy: policy, mode: mode, limits: limits, now: now) == nil
         }
         if kept { return .behind(ahead.count) }
@@ -167,7 +203,7 @@ public enum Admission {
 
     /// Is there room for it next to what runs, whatever its place in the line?
     static func fits(_ me: Ticket, among others: [Ticket], machine: MachineState, policy: QueuePolicy, mode: QueuePolicy.Mode, limits: QueueLimits, now: Double) -> WaitReason? {
-        let everything = running(others), running = everything.filter { !$0.isStray }
+        let everything = running(others), running = everything.filter { !$0.isResident(now: now) }
         if let solo = running.first(where: \.alone) { return .soloRunning(solo.name) }
         if me.alone, !running.isEmpty { return .wantsSolo(running.count) }
         if let paused = everything.first(where: \.isFrozen) { return .pausedFirst(paused.name) }
@@ -187,9 +223,9 @@ public enum Admission {
     }
 
     /// Who gives way when the machine runs short, in that order: the lowest rank, then whoever came in last. Every guard computes the
-    /// same one.
+    /// same one. A command in the middle of changing something elsewhere is passed over.
     public static func givingWay(_ tickets: [Ticket]) -> [Ticket] {
-        running(tickets).sorted { a, b in (a.rank, a.since ?? 0, Double(a.id)) > (b.rank, b.since ?? 0, Double(b.id)) }
+        running(tickets).filter { $0.firm != true }.sorted { a, b in (a.rank, a.since ?? 0, Double(a.id)) > (b.rank, b.since ?? 0, Double(b.id)) }
     }
 
     public static func yielder(_ tickets: [Ticket]) -> Ticket? { givingWay(tickets).first }

@@ -12,7 +12,7 @@ implementation has to differ from it, update the design in the same change.
 
 - `Sources/HogCore/` — everything: sensors, ownership, rules, catalog, explanations, stop planner + safety gates.
 - `Sources/HogCore/Queue/` — the run queue: rules (`Admission`, `JobGuard`: pure, no system calls), tickets on disk, probes, the
-  runner, and `Keeper` (the always-on part, `hog keeper`). Both watch a command through `CommandTree`, which never lets them wait for macOS.
+  runner, `OutsideWork` (programs that change something elsewhere are never interrupted), and `Keeper` (the always-on part, `hog keeper`). Both watch a command through `CommandTree`, which never lets them wait for macOS.
   The ticket format is a contract with other tools that share the queue: only add optional fields. What the app shows of it is computed
   here too (`QueueOverview`, `QueueWatch`, `QueueNews`, `MachineLoad`).
 - `Sources/HogCore/Gate/` — reads shell lines: which commands are heavy (`HeavyScan`), which stop too much (`KillRules`), and what the
@@ -21,7 +21,7 @@ implementation has to differ from it, update the design in the same change.
 - `Sources/HogBar/` — the menu bar app. Thin, like the CLI. UI tokens in `Theme.swift` mirror docs/design/design-system.md.
 - `scripts/` — `build-app.sh` (dist/Hog.app, ad-hoc signed), `install.sh` (installs or updates for the current user, goes back when the
   new build does not come up), `uninstall.sh`, `hog-gate` (what a Claude Code hook calls; falls back when hog itself is broken).
-- `Sources/HogCore/Resources/{catalog,rules,explain,smc,queue}/` — data, one JSON file per entry. Never code-like: no commands.
+- `Sources/HogCore/Resources/{catalog,rules,explain,smc,queue,outside}/` — data, one JSON file per entry. Never code-like: no commands.
   Explanation texts are plain words, one point per line (`\n`, shown as bullets), ≤ 150 characters each (design 5.2).
 - `Tests/HogCoreTests/` — Swift Testing. Fixtures in `Tests/HogCoreTests/Fixtures/` are **sanitized** real outputs.
 
@@ -43,7 +43,8 @@ swift run hog        # run the CLI
 - External commands go through `Command.run` (own process group, timeout kills the group; the CLI forwards Ctrl-C).
 - Tests only signal processes the test itself spawned. Never touch real processes of the machine.
 - `hog run` must not crash or hang while a command runs: no force unwraps, no trapping conversions, no external command in the
-  waiting and watching loops. Its tests use fake machine numbers (`HOG_QUEUE_TEST`) and their own queue folder.
+  waiting and watching loops. Its tests use fake machine numbers (`HOG_QUEUE_TEST`) and their own queue folder: fake numbers with the
+  real queue or real sessions would pause real commands.
 - `hog gate` runs before every command of every session: no network, no other program, milliseconds, at most 5 s. When hog fails it exits 1 without
   output and the command runs. Never print a half answer. The original command is passed on word for word.
 - This repo is public: no real names, work emails, company or private project names, or machine paths in code, fixtures,

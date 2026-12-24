@@ -122,6 +122,14 @@ import Testing
         }
     }
 
+    /// Somebody cleans up /tmp while commands wait.
+    @Test func theFolderComesBackWhenSomebodyRemovedIt() throws {
+        try withStore { store in
+            try FileManager.default.removeItem(atPath: store.directory)
+            #expect(store.exclusively(waitS: 1) { store.save(Ticket(id: getpid(), at: 1, ram: 1, name: "x")) } == true)
+        }
+    }
+
     @Test func aFolderThatIsNotOursIsRefused() throws {
         let link = NSTemporaryDirectory() + "hog-queue-link-\(UUID().uuidString)"
         defer { unlink(link) }
@@ -282,7 +290,7 @@ import Testing
         #expect(big.step(input(1000, used: 5), tickets: { [] }) == .share(6) && big.askedGb == 6)
         #expect(big.step(input(130_000, used: 1), tickets: { [] }) == .none, "its peak counts, not the moment")
         var small = JobGuard(me: 1, askedGb: 3, soft: true, startedMs: 0)
-        #expect(small.step(input(60_000, used: 0.5), tickets: { [] }) == .none, "the guess still counts")
+        for ms in stride(from: 1000.0, to: 120_000, by: 1000) { #expect(small.step(input(ms, used: 0.5), tickets: { [] }) == .none, "the guess still counts") }
         #expect(small.step(input(121_000, used: 0.5), tickets: { [] }) == .share(0.6))
         #expect(small.step(input(122_000, used: 0.5), tickets: { [] }) == .none && small.nextDelayMs(at: 122_000) == 250)
         #expect(small.step(input(130_000, used: 0.5, free: 14), tickets: { [] }) == .none)
@@ -297,6 +305,55 @@ import Testing
         var strict = JobGuard(me: 1, askedGb: 3, startedMs: 0)
         strict.settle(1)
         #expect(strict.askedGb == 3, "the caller's number stays")
+    }
+
+    /// The lid is closed for half an hour, or somebody stops hog itself and lets it go on later.
+    @Test func timeNobodyWatchedIsNotTimeItDidNothing() {
+        var g = JobGuard(me: 1, askedGb: 3, startedMs: 0, stuckMinutes: 1)
+        for ms in stride(from: 1000.0, through: 30_000, by: 1000) { #expect(g.step(input(ms, cpu: 0), tickets: { [] }) == .none) }
+        #expect(g.step(input(1_830_000, cpu: 0.1), tickets: { [] }) == .none, "it has had no time to use the CPU")
+        for ms in stride(from: 1_831_000.0, through: 1_854_000, by: 1000) { #expect(g.step(input(ms, cpu: 0.1), tickets: { [] }) == .none) }
+        #expect(g.step(input(1_860_000, cpu: 0.1), tickets: { [] }) == .stop(.stuck(minutes: 1)), "30 seconds before, 30 after")
+
+        // Paused when the lid was closed: it still gets its time to go on.
+        var p = JobGuard(me: 1, askedGb: 3, startedMs: 0, brakeMs: 100)
+        _ = p.step(input(0, free: 14), tickets: { [] })
+        #expect(p.step(input(100, free: 14), tickets: { [] }) == .pause)
+        #expect(p.step(input(3_600_000, free: 14), tickets: { [] }) == .none, "not paused for an hour")
+
+        // The clock is set back: the brake still works.
+        var c = JobGuard(me: 1, askedGb: 3, startedMs: 100_000)
+        _ = c.step(input(100_000, free: 14), tickets: { [] })
+        for ms in stride(from: 500.0, to: 3000, by: 500) { #expect(c.step(input(ms, free: 14), tickets: { [] }) == .none) }
+        #expect(c.step(input(3500, free: 14), tickets: { [] }) == .pause)
+
+        // Looks far apart because the machine is choking are still a watch.
+        var slow = JobGuard(me: 1, askedGb: 3, startedMs: 0)
+        #expect(slow.step(input(0, free: 14), tickets: { [] }) == .none)
+        #expect(slow.step(input(7000, free: 14), tickets: { [] }) == .pause)
+    }
+
+    @Test func workOutsideTheMachineIsNotInterrupted() {
+        func outside(_ ms: Double, used: Double = 0.2, free: Double? = 60, cancel: Bool = false) -> JobGuard.Input {
+            var i = input(ms, used: used, cpu: 0, free: free, cancel: cancel)
+            i.isOutside = true
+            return i
+        }
+        var g = JobGuard(me: 1, askedGb: 1, startedMs: 0, stuckMinutes: 1)
+        for ms in stride(from: 0.0, through: 200_000, by: 1000) { #expect(g.step(outside(ms, free: 14), tickets: { [] }) == .none, "short of memory, and waiting for the server without using the CPU") }
+        #expect(g.step(outside(201_000, free: 3), tickets: { [] }) == .none, "pausing it would free nothing")
+        #expect(g.step(outside(202_000, used: 1.5), tickets: { [] }) == .none, "over its share: not now")
+        #expect(g.step(input(203_000, used: 1.5), tickets: { [] }) == .stop(.overAsked(used: 1.5, asked: 1, biggest: "node", biggestGb: 1.5)), "done outside: the usual rules")
+
+        var big = JobGuard(me: 1, askedGb: 5, startedMs: 0, brakeMs: 300)
+        #expect(big.step(outside(0, used: 4, free: 5), tickets: { [] }) == .pause, "big itself, and the machine is about to go down with it")
+        #expect(big.step(outside(100, used: 4, free: 30), tickets: { [] }) == .resume, "as soon as that is over")
+
+        var race = JobGuard(me: 1, askedGb: 1, startedMs: 0, brakeMs: 100)
+        _ = race.step(input(0, free: 14), tickets: { [] })
+        #expect(race.step(input(100, free: 14), tickets: { [] }) == .pause)
+        #expect(race.step(outside(200, free: 14), tickets: { [] }) == .resume, "it had just begun when the pause came")
+        #expect(race.step(outside(300, cancel: true), tickets: { [] }) == .stop(.cancelled), "a person may always stop it")
     }
 
     @Test func looksMoreOftenWhenItMatters() {
@@ -318,6 +375,47 @@ import Testing
         #expect(pids([row(100, 7), row(101, 100), row(102, 101), row(200, 1), row(7, 1)]) == [100, 101, 102])
         #expect(pids([row(101, 1), row(102, 101), row(200, 1)]) == [101, 102], "the parent died; its children were handed to PID 1")
         #expect(pids([row(101, 1, 9), row(102, 1), row(200, 1)]) == [102], "PID 101 is another process now")
+    }
+
+    /// Everything between it and the shell has ended before anybody looked.
+    @Test func whatIsLeftInTheShellsOwnGroupBelongsToIt() {
+        func row(_ pid: Int32, _ ppid: Int32, _ group: Int32, _ start: Int64 = 1) -> ProcessTree.Row { .init(id: .init(pid: pid, sec: start, usec: 0), ppid: ppid, pgid: group) }
+        var seen = Set<ProcessTree.Identity>()
+        let shell = ProcessTree.Identity(pid: 100, sec: 1, usec: 0)
+        func pids(_ rows: [ProcessTree.Row]) -> [Int32] { ProcessTree.select(root: 0, group: 100, leader: shell, rows: rows, seen: &seen, me: 7).map(\.id.pid).sorted() }
+        #expect(pids([row(100, 50, 100), row(103, 1, 100), row(104, 103, 104), row(200, 1, 200)]) == [100, 103, 104])
+        #expect(pids([row(103, 1, 100), row(104, 103, 104), row(200, 1, 200)]) == [103, 104], "the shell itself is gone")
+        seen = []
+        #expect(pids([row(105, 1, 100)]) == [105], "first look after the shell has ended")
+        seen = []
+        #expect(pids([row(100, 1, 100, 9), row(106, 100, 100)]) == [], "the number went to another process, and to its group")
+    }
+
+    @Test func aRootThatSharesItsGroupHasNoneOfItsOwn() throws {
+        let p = Process()  // started in the group of this test
+        p.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        p.arguments = ["5"]
+        try p.run()
+        defer { p.terminate() }
+        let mark = try #require(ProcessMark(living: p.processIdentifier)), info = try #require(ProcessReader.bsdInfo(p.processIdentifier))
+        #expect(ProcessTree.ownGroup(of: mark) == (info.pgid == p.processIdentifier ? info.pgid : nil))
+        #expect(ProcessTree.ownGroup(of: ProcessMark(pid: mark.pid, sec: mark.sec - 5, usec: 0)) == nil, "another process")
+    }
+
+    /// Each step is over before the next look, so only the parent remembers what it used.
+    @Test func manyShortStepsCountAsWork() throws {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = ["-c", "for i in 1 2 3 4; do /usr/bin/perl -e '$i=0; $i++ while $i < 3000000'; done; /bin/sleep 20; :"]
+        try p.run()
+        defer { p.terminate() }
+        var tree = ProcessTree(root: p.processIdentifier)
+        let until = Date().addingTimeInterval(15)
+        while Date() < until, !tree.members().contains(where: { $0.name == "sleep" }) { usleep(20_000) }
+        let members = tree.members()
+        #expect(members.count == 2, "the shell and what it runs now: \(members)")
+        #expect(Double(members.reduce(0) { $0 + $1.cpuNs }) / 1e9 > 0.1, "\(members)")
+        for m in members where m.name == "sleep" { kill(m.pid, SIGTERM) }
     }
 
     @Test func fallIsMeasuredOverTime() {

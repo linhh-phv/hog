@@ -1,0 +1,9 @@
+{
+  "id": "git",
+  "programs": [
+    { "name": "git", "args_match": "(^| )push( |$)" },
+    { "name": "git-remote-https" },
+    { "name": "git-remote-http" },
+    { "name": "gh", "args_match": "(^| )(release (create|upload|edit|delete)|pr (create|merge)|repo (create|delete|sync))( |$)" }
+  ]
+}

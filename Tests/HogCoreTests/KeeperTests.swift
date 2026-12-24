@@ -76,7 +76,78 @@ import Testing
         #expect(seen.map(\.id) == [pid] && seen[0].by == TicketStore.heir && !seen[0].isFrozen && seen[0].held == nil)
         #expect(box.store.all().map(\.id) == [pid], "the command still counts while it runs")
         kill(pid, SIGKILL)
-        #expect(eventually { box.store.all().isEmpty })
+        #expect(eventually(8) { box.store.all().isEmpty }, "no keeper has written it for a while")
+    }
+
+    /// As it would be on disk when whoever wrote it did so `ago` milliseconds earlier.
+    func write(_ ticket: Ticket, ago: Double, to store: TicketStore) throws {
+        var t = ticket
+        t.beat = TicketStore.nowMs() - ago
+        try JSONEncoder().encode(t).write(to: URL(fileURLWithPath: store.file(t.id)), options: .atomic)
+    }
+
+    /// Killed, or replaced by an update, with a command it looks after paused.
+    @Test func theNextKeeperWakesWhatTheLastOnePaused() throws {
+        let box = try Box(), pid = try box.start("/bin/sleep", ["30"])
+        box.store.save(Ticket(id: pid, state: .running, at: 1, ram: 2, name: "server", since: 1, soft: true, by: TicketStore.heir, root: ProcessMark(living: pid)))
+        var first = box.keeper()
+        _ = first.look(at: 1000)
+        try box.setMachine(10)
+        for ms in [1100.0, 1250, 1400] { _ = first.look(at: ms) }
+        #expect(eventually { isStopped(pid) })
+
+        try box.setMachine(80)
+        var second = box.keeper()  // the first one is gone without a word
+        _ = second.look(at: 2000)
+        #expect(eventually { !isStopped(pid) } && box.store.all().first?.isFrozen == false, "or it would stand still for ever, and the whole queue with it")
+        try box.setMachine(10)
+        for ms in [2100.0, 2250, 2400] { _ = second.look(at: ms) }
+        #expect(eventually { isStopped(pid) }, "a new shortage: paused like any other")
+
+        second.letGo()
+        #expect(eventually { !isStopped(pid) } && second.watching == 0, "told to go: nothing stays stopped")
+        let left = try #require(box.store.all().first)
+        #expect(left.id == pid && !left.isFrozen && left.held == nil, "and whoever watches next finds it")
+    }
+
+    /// The keeper was removed for good.
+    @Test func withoutAnyKeeperAPausedCommandGoesOnInTheEnd() throws {
+        let box = try Box(), pid = try box.start("/bin/sleep", ["30"]), mark = try #require(ProcessMark(living: pid))
+        let paused = Ticket(id: pid, state: .running, at: 1, ram: 2, name: "server", since: 1, frozen: true, soft: true, by: TicketStore.heir, root: mark, held: [mark])
+        kill(pid, SIGSTOP)
+        #expect(eventually { isStopped(pid) })
+        try write(paused, ago: 60_000, to: box.store)
+        #expect(box.store.all().first?.isFrozen == true && isStopped(pid), "it may only be slow")
+        #expect(QueueControl(store: box.store).ask(.resume, pid) && eventually { !isStopped(pid) }, "a person says go on: there is nobody else to do it")
+        kill(pid, SIGSTOP)
+        #expect(eventually { isStopped(pid) })
+        try write(paused, ago: 200_000, to: box.store)
+        #expect(box.store.all().first?.isFrozen == false && eventually { !isStopped(pid) })
+    }
+
+    /// A shell that has ended, with its work going on.
+    @Test func aWardWhoseFirstProcessHasEndedStaysPaused() throws {
+        let box = try Box(), root = try box.start("/bin/sh", ["-c", "/bin/sleep 30 & exec /bin/sleep 0.6"])
+        var child: Int32 = 0
+        #expect(eventually { child = ProcessTree.table().first { $0.ppid == root }?.id.pid ?? 0; return child > 0 })
+        defer { if child > 1 { kill(child, SIGCONT); kill(child, SIGKILL) } }
+        box.store.save(Ticket(id: root, state: .running, at: 1, ram: 2, name: "shell", since: 1, soft: true, by: TicketStore.heir, root: ProcessMark(living: root)))
+        var k = box.keeper()
+        _ = k.look(at: 1000)
+        box.started[0].waitUntilExit()
+        _ = k.look(at: 2000)
+        #expect(k.watching == 1 && box.store.all().first?.root?.pid == child, "the ticket names one that lives")
+        try box.setMachine(10)
+        for ms in [2100.0, 2250, 2400] { _ = k.look(at: ms) }
+        #expect(eventually { isStopped(child) })
+        for _ in 0..<3 { #expect(box.store.all().first?.isFrozen == true) }  // whoever reads the queue
+        usleep(100_000)
+        #expect(isStopped(child), "nobody took the command for ended and woke the rest")
+    }
+
+    @Test func aSessionInstalledOnItsOwnIsASession() {
+        #expect(Keeper.isClaude("/Users/me/.local/share/claude/versions/2.1.300") && Keeper.isClaude("/Users/me/.editor/extensions/claude-code/native-binary/claude"))
+        #expect(!Keeper.isClaude("/usr/bin/true") && !Keeper.isClaude("/Users/me/claude/notes"))
     }
 
     @Test func aReusedPidIsNeverSignalled() throws {

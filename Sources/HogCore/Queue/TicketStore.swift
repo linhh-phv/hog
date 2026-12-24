@@ -62,26 +62,48 @@ public struct TicketStore: Sendable {
             // Unreadable: just removed by its owner, or damaged. Never a reason to stop.
             guard let data = FileManager.default.contents(atPath: file(id)), data.count < 64 * 1024,
                   let t = try? JSONDecoder().decode(Ticket.self, from: data), t.id == id else { return nil }
-            if t.by == Self.heir ? t.root?.isAlive == true : Self.alive(id) && (Self.nowMs() - t.beat < Self.staleBeatMs || Self.stillOwner(id)) { return t }
-            return inherit(t)
+            if t.by == Self.heir { return kept(t) }
+            return Self.alive(id) && (Self.nowMs() - t.beat < Self.staleBeatMs || Self.stillOwner(id)) ? t : inherit(t)
         }
     }
 
     /// Written in `by` when nobody watches a command any more: its ticket goes under the command's own PID until the keeper takes over.
     public static let heir = "keeper"
 
-    /// The owner died. What it had paused goes on — nobody else would ever wake it — and if its command still runs, the ticket passes
-    /// to the command itself: its memory still counts, and the keeper finds it and watches it.
+    /// While the keeper lives it writes its tickets again every second, and knows best what they say.
+    static let keeperBeatMs = 4000.0
+
+    /// A ticket of the keeper, as long as there is something to it.
+    private func kept(_ t: Ticket) -> Ticket? {
+        let age = Self.nowMs() - t.beat
+        if age < Self.keeperBeatMs { return t }
+        guard t.root?.isAlive == true else { return inherit(t) }
+        // Paused, and for minutes no keeper that could let it go on.
+        guard t.isFrozen, age >= Self.staleBeatMs else { return t }
+        var next = t
+        wake(&next)
+        save(next)
+        return next
+    }
+
+    /// Lets everything go on that the ticket says was paused. Nobody else would ever wake it.
+    func wake(_ t: inout Ticket) {
+        for m in t.held ?? [] { ProcessTree.send(SIGCONT, to: m) }
+        (t.frozen, t.held) = (nil, nil)
+    }
+
+    /// The owner died. What it had paused goes on, and if its command still runs, the ticket passes to the command itself: its memory
+    /// still counts, and the keeper finds it and watches it.
     func inherit(_ t: Ticket) -> Ticket? {
         // Several readers may see the dead ticket at once: the rename lets one of them have it.
         let claimed = "\(directory)/.\(t.id).claimed"
         guard rename(file(t.id), claimed) == 0 else { return nil }
-        for m in t.held ?? [] { ProcessTree.send(SIGCONT, to: m) }
+        var next = t
+        wake(&next)
         drop(t.id)
         unlink(claimed)
-        guard t.state == .running, let root = t.root, root.pid != t.id, root.isAlive else { return nil }
-        var next = t
-        (next.id, next.by, next.soft, next.frozen, next.held) = (root.pid, Self.heir, true, nil, nil)
+        guard t.state == .running, let root = ([t.root] + (t.held ?? [])).lazy.compactMap({ $0 }).first(where: { $0.pid != t.id && $0.isAlive }) else { return nil }
+        (next.id, next.root, next.by, next.soft, next.firm) = (root.pid, root, Self.heir, true, nil)
         return save(next) ? next : nil
     }
 
@@ -105,7 +127,10 @@ public struct TicketStore: Sendable {
         let lock = "\(directory)/lock"
         let until = Date().addingTimeInterval(waitS)
         while mkdir(lock, 0o700) != 0 {
-            guard errno == EEXIST, Date() < until else { return nil }
+            let error = errno
+            // Somebody cleaned up /tmp: the folder comes back, and with it the queue.
+            if error == ENOENT, prepare(), Date() < until { continue }
+            guard error == EEXIST, Date() < until else { return nil }
             var st = stat()
             if stat(lock, &st) == 0, Date().timeIntervalSince1970 - Double(st.st_mtimespec.tv_sec) > Self.staleLockS + 1 { rmdir(lock) }
             usleep(20_000 + UInt32.random(in: 0..<40_000))

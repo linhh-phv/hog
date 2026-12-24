@@ -1,0 +1,6 @@
+{
+  "id": "supabase",
+  "programs": [
+    { "name": "supabase", "args_match": "(^| )(db (push|pull|reset|dump|remote)|migration (up|down|repair|fetch)|functions (deploy|delete|download)|secrets (set|unset)|config push|storage (cp|mv|rm)|projects (create|delete)|branches|link)( |$)" }
+  ]
+}

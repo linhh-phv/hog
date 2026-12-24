@@ -165,6 +165,40 @@ import Testing
         #expect(job.err.contains("Nothing is wrong with the command"), "\(job.err)")
     }
 
+    /// Force Quit on the biggest process of a paused command, which is often the first one.
+    @Test func whenItsFirstProcessIsKilledWhilePausedTheRestGoesOn() throws {
+        let calm = #","graceMs":60000"#, box = try Sandbox(freePct: 80, calm), file = box.dir + "/child"
+        let job = try box.start(["run", "--ram", "1", "--", "/bin/sh", "-c", "/bin/sleep 30 & echo $! > '\(file)'; wait"])
+        #expect(eventually { ((try? String(contentsOfFile: file, encoding: .utf8)) ?? "").hasSuffix("\n") })
+        let child = try #require(Int32(try String(contentsOfFile: file, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
+        defer { kill(child, SIGCONT); kill(child, SIGKILL) }
+        func isStopped() -> Bool {
+            var info = proc_bsdinfo()
+            let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+            return proc_pidinfo(child, PROC_PIDTBSDINFO, 0, &info, size) == size && info.pbi_status == 4
+        }
+        try box.setMachine(freePct: 14, calm)
+        #expect(eventually { isStopped() && box.ticket(job)?.root != nil })
+        kill(try #require(box.ticket(job)?.root?.pid), SIGKILL)
+        #expect(job.code() == QueueCode.stopped)
+        #expect(eventually { !isStopped() }, "nobody is left who knows that it is stopped")
+    }
+
+    @Test func aWaitingCommandThatIsStoppedDoesNotHoldTheLine() throws {
+        let box = try Sandbox(freePct: 20), first = try box.start(["run", "--ram", "2", "--", "/usr/bin/true"])
+        #expect(eventually { box.ticket(first)?.state == .waiting })
+        kill(first.process.processIdentifier, SIGSTOP)
+        defer { kill(first.process.processIdentifier, SIGCONT) }
+        usleep(100_000)
+        var t = try #require(box.ticket(first))
+        t.beat -= 60_000
+        try JSONEncoder().encode(t).write(to: URL(fileURLWithPath: box.store.file(t.id)), options: .atomic)
+        try box.setMachine(freePct: 90)
+        #expect(try box.start(["run", "--ram", "1", "--wait", "0.05", "--", "/usr/bin/true"]).code() == 0)
+        kill(first.process.processIdentifier, SIGCONT)
+        #expect(first.code() == 0, "and it still gets its turn")
+    }
+
     @Test func exitCodeOutputAndNestedRuns() throws {
         let box = try Sandbox()
         let job = try box.start(["run", "--ram", "8", "--", "echo out; '\(Sandbox.binary)' run --ram 8 -- /bin/echo nested; exit 7"])

@@ -18,6 +18,8 @@ public struct QueueOverview: Sendable, Equatable {
         public var guessed = false
         /// The keeper watches it: it did not come through the queue, or whoever watched it is gone.
         public var rescued = false
+        /// It is changing something outside this machine right now, so hog neither pauses nor stops it.
+        public var isOutside = false
         /// When it started; when it was asked for while it waits.
         public var since: Date
         /// Why it waits, as the tool that wrote the ticket says it.
@@ -61,12 +63,7 @@ public struct QueueOverview: Sendable, Equatable {
         o.paused = running.filter(\.isFrozen).map { command($0, .paused, lang) }
         o.waiting = Admission.waiting(tickets).enumerated().map { command($1, .waiting(position: $0 + 1), lang) }
 
-        if let free = machine.freePct {
-            let byMemory = Admission.roomGb(tickets, totalGb: machine.totalGb, freePct: free, limits: limits, now: nowMs)
-            let own = running.filter { !$0.isStray }
-            let byBudget = own.isEmpty ? .infinity : limits.budgetPct / 100 * machine.totalGb - own.reduce(0) { $0 + $1.reservedGb(now: nowMs) }
-            o.roomGb = max(0, min(byMemory, byBudget))
-        }
+        o.roomGb = Admission.spareGb(tickets, machine: machine, limits: limits, now: nowMs)
         let small = Ticket(id: 0, at: nowMs, ram: smallestGb, name: "")
         guard offUntil == nil else { return o }  // switched off: everything runs
         // Only what runs decides: those who wait stand in line, that is not the machine being full.
@@ -84,7 +81,7 @@ public struct QueueOverview: Sendable, Equatable {
     static func command(_ t: Ticket, _ state: Command.State, _ lang: Lang) -> Command {
         let (name, kind) = CommandWords.read(t.name, lang)
         let waits = if case .waiting = state { true } else { false }
-        return Command(id: t.id, kind: kind, name: name, place: t.place, state: state, askedGb: t.ram, usedGb: t.used, guessed: t.soft == true, rescued: t.isStray,
+        return Command(id: t.id, kind: kind, name: name, place: t.place, state: state, askedGb: t.ram, usedGb: t.used, guessed: t.soft == true, rescued: t.isStray, isOutside: t.firm == true,
                        since: Date(timeIntervalSince1970: (waits ? t.at : t.since ?? t.at) / 1000), why: waits ? t.why : nil)
     }
 

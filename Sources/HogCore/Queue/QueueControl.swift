@@ -17,7 +17,10 @@ public struct QueueControl: Sendable {
     public init(store: TicketStore = .standard()) { self.store = store }
 
     @discardableResult
-    public func ask(_ what: Ask, _ id: Int32) -> Bool { store.setFlag(what.rawValue, id) }
+    public func ask(_ what: Ask, _ id: Int32) -> Bool {
+        if what == .resume, store.wakeIfNobodyWatches(id) { return true }
+        return store.setFlag(what.rawValue, id)
+    }
 
     // MARK: the switch
 
@@ -46,6 +49,14 @@ extension TicketStore {
 
     @discardableResult
     func setFlag(_ flag: String, _ id: Int32) -> Bool { id > 1 && FileManager.default.createFile(atPath: flagFile(flag, id), contents: Data(), attributes: [.posixPermissions: 0o600]) }
+
+    /// Paused by a keeper that is gone: nobody would read the request, so it is carried out here.
+    func wakeIfNobodyWatches(_ id: Int32) -> Bool {
+        guard let data = FileManager.default.contents(atPath: file(id)), var t = try? JSONDecoder().decode(Ticket.self, from: data),
+              t.isStray, t.isFrozen, Self.nowMs() - t.beat > 2 * Self.keeperBeatMs else { return false }
+        wake(&t)
+        return save(t)
+    }
 
     /// True once per request: reading it takes it away.
     func takeFlag(_ flag: String, _ id: Int32) -> Bool { unlink(flagFile(flag, id)) == 0 }

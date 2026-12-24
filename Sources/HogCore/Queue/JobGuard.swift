@@ -75,6 +75,8 @@ public struct JobGuard: Sendable {
         public var resumeAsked = false
         /// The queue is switched off: nothing is paused or stopped, except on request.
         public var switchedOff = false
+        /// It is changing something outside this machine right now (see `OutsideWork`).
+        public var isOutside = false
         public init(ms: Double, usedGb: Double, cpuS: Double, biggest: String = "", biggestGb: Double = 0, machine: MachineState, limits: QueueLimits, cancelAsked: Bool = false) {
             self.ms = ms; self.usedGb = usedGb; self.cpuS = cpuS; self.biggest = biggest; self.biggestGb = biggestGb
             self.machine = machine; self.limits = limits; self.cancelAsked = cancelAsked
@@ -97,8 +99,10 @@ public struct JobGuard: Sendable {
     let graceMs: Double
     let tickMs: Double
     static let maxPauseMinutes = 15.0
+    /// A command that works outside the machine and holds less than this is never touched: pausing it would free nothing.
+    static let outsideGb = 1.0
 
-    private let startedMs: Double
+    private var startedMs: Double
     private var trend = FreeTrend()
     private var lowSince: Double?
     private var roomSince: Double?
@@ -121,7 +125,13 @@ public struct JobGuard: Sendable {
 
     /// `tickets` is read only when somebody has to give way.
     public mutating func step(_ i: Input, tickets: () -> [Ticket]) -> Action {
-        if let l = last, i.ms > l.ms { growthPerSecond = max(0, (i.usedGb - l.gb) / (i.ms - l.ms) * 1000) }
+        if let l = last {
+            if i.ms > l.ms { growthPerSecond = max(0, (i.usedGb - l.gb) / (i.ms - l.ms) * 1000) }
+            // The machine slept, hog itself was stopped, or the clock was set: nobody looked, so none of that time counts against the
+            // command. A few seconds always do — on a choked machine that is how far apart two looks can be.
+            let gap = i.ms - l.ms
+            if gap < 0 || gap > Self.gapMs { shift(gap < 0 ? gap : gap - Self.gapMs) }
+        }
         last = (i.ms, i.usedGb)
         if let free = i.machine.freePct { trend.add(ms: i.ms, freePct: free) }
         if i.cancelAsked { return .stop(.cancelled) }
@@ -143,13 +153,20 @@ public struct JobGuard: Sendable {
                 return .share(fit)
             }
         }
-        if i.usedGb > askedGb * 1.1 { return .stop(.overAsked(used: i.usedGb, asked: askedGb, biggest: i.biggest, biggestGb: i.biggestGb)) }
-
         let free = i.machine.freePct, critical = (i.machine.pressure ?? 1) >= 4
         let low = critical || free.map { $0 < i.limits.brakePct } ?? false
         let floor = i.limits.brakePct / 2
         let imminent = free.map { $0 < floor } ?? false || trend.seconds(until: floor).map { $0 < 1 } ?? false
         near = low || imminent || free.map { $0 < i.limits.brakePct + 10 } ?? true || trend.seconds(until: i.limits.brakePct).map { $0 < 4 } ?? false
+
+        // Half of what it does must not be left behind on the other side. Only when it is big itself and the machine is about to go
+        // down, and the work with it, is it treated like any other.
+        if i.isOutside, !(imminent && i.usedGb >= Self.outsideGb) {
+            (lowSince, roomSince, turn, stir) = (nil, nil, nil, (i.ms, i.cpuS))
+            if isPaused { pausedMs = nil; return .resume }  // it had only just begun when the pause came
+            return .none
+        }
+        if i.usedGb > askedGb * 1.1 { return .stop(.overAsked(used: i.usedGb, asked: askedGb, biggest: i.biggest, biggestGb: i.biggestGb)) }
 
         if let pausedAt = pausedMs { return whilePaused(i, since: pausedAt, low: low || imminent, tickets: tickets) }
 
@@ -174,6 +191,18 @@ public struct JobGuard: Sendable {
             return .idle
         }
         return .none
+    }
+
+    /// Further apart than this, two looks are not one watch.
+    static let gapMs = 5000.0
+
+    /// Moves every "since" along with time nobody was looking.
+    private mutating func shift(_ ms: Double) {
+        startedMs += ms
+        stir.ms += ms
+        leaveAloneUntilMs += ms
+        turn?.ms += ms
+        (pausedMs, lowSince, roomSince) = (pausedMs.map { $0 + ms }, lowSince.map { $0 + ms }, roomSince.map { $0 + ms })
     }
 
     /// What it needed before no longer matters: the share follows what is used now.

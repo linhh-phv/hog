@@ -83,6 +83,10 @@ While it runs, hog watches the whole process tree. A command that passes what it
 short, the last one in is **paused**, goes on when there is room, and is stopped only if that was not enough. `--cap <GB>` adds a
 limit the kernel enforces, for tools that may ask for one huge block at once.
 
+A command that is changing something outside the machine is left alone while it does: a `psql` paused in the middle of a transaction
+would keep the tables of a server locked for everyone. Which programs those are (database clients, `git push`, deploys, uploads) is
+data, in `Resources/outside/`.
+
 ### Every Claude Code session
 
 Several sessions on one machine do not know about each other. Make `hog-gate`, a small script that
@@ -107,7 +111,8 @@ A command is wrongly taken for heavy? Say why it is light: `HOG_LIGHT="only prin
 ### Always there
 
 A small background part (`hog keeper`, no window) is started at login and started again by macOS the moment it dies. Nothing depends
-on it to queue or to be watched; it picks up what falls through, such as a command whose watcher was killed while it was paused.
+on it to queue or to be watched; it picks up what falls through: a command whose watcher was killed while it was paused, a big one
+that did not come through the hook, or something big a session left running.
 `hog keeper status` says whether it lives.
 
 Limits live in `~/.config/hog/config.json` under `queue`; exit codes, limits and the reasons behind them are in the
@@ -153,7 +158,7 @@ What hog knows lives in JSON files, one per entry, in Vietnamese and English:
 Paste it into a chat with Claude (or any assistant), and add the answer as a catalog entry. hog itself never calls an
 assistant and sends nothing anywhere.
 
-Local additions go to `~/.config/hog/catalog.d/`, `rules.d/`, `smc.d/` and `queue.d/` next to it (same id overrides; hard protections
+Local additions go to `~/.config/hog/catalog.d/`, `rules.d/`, `smc.d/`, `queue.d/` and `outside.d/` next to it (same id overrides; hard protections
 cannot be overridden). Data files cannot contain commands. A file that cannot be read, is not a regular file or is larger than 1 MiB
 is skipped with a warning, and so is a folder that cannot be listed. Check them with `hog catalog check` / `hog rules check`; every warning is also in `hog --json`.
 

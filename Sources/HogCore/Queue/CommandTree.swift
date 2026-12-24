@@ -27,11 +27,15 @@ public final class CommandTree {
         return answer.value
     }
 
-    /// Stops members that are not stopped yet, the biggest first; true when there were any.
+    /// While paused: is something of it running all the same? It was started in between, or the signal was lost — a program that is just
+    /// replacing itself with another one does not notice it — or somebody else let it go on.
+    public func leaks(_ members: [TreeMember]) -> Bool { members.contains { !$0.isStopped || !held.contains($0.mark) } }
+
+    /// Stops members that are not stopped, the biggest first; true when there were any.
     @discardableResult
     public func hold(_ members: [TreeMember]) -> Bool {
         var some = false
-        for m in members.sorted(by: { $0.footprintBytes > $1.footprintBytes }) where !held.contains(m.mark) {
+        for m in members.sorted(by: { $0.footprintBytes > $1.footprintBytes }) where !m.isStopped || !held.contains(m.mark) {
             if ProcessTree.send(SIGSTOP, to: m.mark) { some = true }
             held.insert(m.mark)
         }

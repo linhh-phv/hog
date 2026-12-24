@@ -43,11 +43,26 @@ import Testing
         let p = try start("exec /bin/sleep 30"), other = try start("exec /bin/sleep 30")
         defer { for x in [p, other] { kill(x.processIdentifier, SIGCONT); x.terminate() } }
         let tree = CommandTree(ProcessTree(root: p.processIdentifier)), stranger = CommandTree(ProcessTree(root: other.processIdentifier))
-        #expect(eventually { stranger.members().count == 1 && tree.members().count == 1 })
+        #expect(eventually { stranger.members().map(\.name) == ["sleep"] && tree.members().map(\.name) == ["sleep"] })
         tree.pause(stranger.members())
         #expect(eventually { isStopped(other.processIdentifier) && isStopped(p.processIdentifier) })
         tree.letGo()
         #expect(eventually { !isStopped(other.processIdentifier) && !isStopped(p.processIdentifier) })
+    }
+
+    /// Somebody else sends it on, or the signal got lost.
+    @Test func whatRunsAllTheSameIsStoppedAgain() throws {
+        let p = try start("/bin/sleep 30 & /bin/sleep 31; :"), tree = CommandTree(ProcessTree(root: p.processIdentifier))
+        defer { tree.stop(urgent: false) }
+        #expect(eventually { tree.members().count == 3 })
+        tree.pause([])
+        #expect(eventually { let all = tree.members(); return tree.isFresh && all.count == 3 && !tree.leaks(all) })
+        let child = try #require(tree.members().first { $0.name == "sleep" }?.pid)
+        kill(child, SIGCONT)
+        #expect(eventually { tree.leaks(tree.members()) })
+        #expect(tree.hold(tree.members()) && eventually { isStopped(child) && !tree.leaks(tree.members()) })
+        tree.letGo()
+        #expect(eventually { !isStopped(child) })
     }
 
     @Test func stopsWhatIsPausedAndWhatIgnoresTheRequest() throws {

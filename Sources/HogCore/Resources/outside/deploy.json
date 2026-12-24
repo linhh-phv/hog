@@ -1,0 +1,28 @@
+{
+  "id": "deploy",
+  "programs": [
+    { "name": "vercel", "args_match": "^(?!.*(^| )(dev|build|logs?|ls|list|inspect|whoami|--version|--help|-h)( |$))" },
+    { "name": "wrangler", "args_match": "(^| )(deploy|publish|versions (upload|deploy)|d1 (execute|migrations apply|import)|secret (put|bulk|delete)|r2 object put|kv .*put)( |$)" },
+    { "name": "netlify", "args_match": "(^| )deploy( |$)" },
+    { "name": "firebase", "args_match": "(^| )(deploy|firestore:|database:|hosting:)" },
+    { "name": "firebase-tools", "args_match": "(^| )(deploy|firestore:|database:|hosting:)" },
+    { "name": "fly", "args_match": "(^| )(deploy|secrets|machine)( |$)" },
+    { "name": "flyctl", "args_match": "(^| )(deploy|secrets|machine)( |$)" },
+    { "name": "eas", "args_match": "^(?!.*--local( |$)).*(^| )(build|submit|update|deploy|metadata:push|channel:|branch:|credentials)" },
+    { "name": "eas-cli", "args_match": "^(?!.*--local( |$)).*(^| )(build|submit|update|deploy|metadata:push|channel:|branch:|credentials)" },
+    { "name": "altool" },
+    { "name": "notarytool" },
+    { "name": "iTMSTransporter" },
+    { "name": "npm", "args_match": "(^| )(publish|unpublish|dist-tag|deprecate)( |$)" },
+    { "name": "pnpm", "args_match": "(^| )publish( |$)" },
+    { "name": "yarn", "args_match": "(^| )publish( |$)" },
+    { "name": "cargo", "args_match": "(^| )publish( |$)" },
+    { "name": "twine", "args_match": "(^| )upload( |$)" },
+    { "name": "terraform", "args_match": "(^| )(apply|destroy|import|state)( |$)" },
+    { "name": "tofu", "args_match": "(^| )(apply|destroy|import|state)( |$)" },
+    { "name": "pulumi", "args_match": "(^| )(up|destroy|import)( |$)" },
+    { "name": "kubectl", "args_match": "(^| )(apply|create|delete|replace|patch|scale|rollout|exec)( |$)" },
+    { "name": "helm", "args_match": "(^| )(install|upgrade|rollback|uninstall)( |$)" },
+    { "name": "ansible-playbook" }
+  ]
+}

@@ -20,12 +20,12 @@ import Testing
         return proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size && info.pbi_status == 4
     }
 
-    func keeper(_ box: Sandbox) throws -> Process {
+    func keeper(_ box: Sandbox, _ more: [String: String] = [:]) throws -> Process {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: Sandbox.binary)
         p.arguments = ["keeper"]
         p.environment = ["PATH": "/usr/bin:/bin", "HOG_LANG": "en", "HOG_QUEUE_DIR": box.store.directory, "HOG_QUEUE_LOG": box.log, "HOG_QUEUE_POLICY": "{}", "HOG_QUEUE_TEST": box.machine,
-                         "HOG_KEEPER_FILE": box.dir + "/keeper.json", "CFFIXED_USER_HOME": box.dir]
+                         "HOG_KEEPER_FILE": box.dir + "/keeper.json", "CFFIXED_USER_HOME": box.dir].merging(more) { $1 }
         p.standardError = FileHandle.nullDevice
         try p.run()
         return p
@@ -57,6 +57,68 @@ import Testing
         #expect(eventually { KeeperPulse.living(box.dir + "/keeper.json")?.watching == 1 })
         #expect(try box.start(["queue", "cancel", "\(shell)"]).code() == 0)
         #expect(eventually { box.store.all().isEmpty && !job.process.isRunning })
+    }
+
+    /// What an update or a removal does to it.
+    @Test func aKeeperThatIsToldToGoWakesEverythingFirst() throws {
+        let calm = #","graceMs":60000"#, box = try Sandbox(freePct: 80, calm)
+        let job = try box.start(shell: "'\(Sandbox.binary)' enter --for $$ --soft --ram 1 --name 'long one'; /bin/sleep 60")
+        #expect(eventually { box.store.all().first?.root != nil })
+        let watcher = try #require(box.store.all().first), shell = try #require(watcher.root?.pid)
+        kill(watcher.id, SIGKILL)
+        let first = try keeper(box)
+        #expect(eventually { KeeperPulse.living(box.dir + "/keeper.json")?.watching == 1 })
+        try box.setMachine(freePct: 14, calm)
+        #expect(eventually { isStopped(shell) })
+        first.terminate()
+        first.waitUntilExit()
+        #expect(first.terminationReason == .exit && first.terminationStatus == 0 && eventually { !isStopped(shell) })
+        #expect(KeeperPulse.living(box.dir + "/keeper.json") == nil, "nobody takes it for alive")
+
+        let second = try keeper(box)
+        defer { second.terminate(); second.waitUntilExit() }
+        #expect(eventually { isStopped(shell) }, "still short: the next one pauses it again")
+        try box.setMachine(freePct: 80)
+        #expect(eventually { !isStopped(shell) })
+        #expect(try box.start(["queue", "cancel", "\(shell)"]).code() == 0)
+        #expect(eventually { box.store.all().isEmpty && !job.process.isRunning })
+    }
+
+    /// `(x &)` in a line nobody thought heavy: its parents are gone before anybody looks, only its environment says where it came from.
+    @Test func whatACommandLeftRunningIsFound() throws {
+        let box = try Sandbox(), mark = "HOG_TEST_MARK=\(UUID().uuidString)", pids = box.dir + "/pids"
+        // Any program that is not part of macOS will do: its environment can be read. hog itself is one, in a queue of its own.
+        for given in [mark, "HOG_TEST_MARK=somebody-else"] {
+            let other = try Sandbox(), p = Process(), parts = given.split(separator: "=").map(String.init)
+            p.executableURL = URL(fileURLWithPath: "/bin/sh")
+            p.arguments = ["-c", "('\(Sandbox.binary)' run --ram 1 -- /bin/sleep 60 & echo $! >> '\(pids)')"]
+            p.environment = ["PATH": "/usr/bin:/bin", "HOG_QUEUE_DIR": other.store.directory, "HOG_QUEUE_LOG": other.log, "HOG_QUEUE_POLICY": "{}", "HOG_QUEUE_TEST": #"{"freePct":80}"#, parts[0]: parts[1]]
+            p.standardError = FileHandle.nullDevice
+            try p.run()
+            p.waitUntilExit()
+        }
+        let left = try String(contentsOfFile: pids, encoding: .utf8).split(separator: "\n").compactMap { Int32($0) }
+        try #require(left.count == 2)
+        defer { for pid in left { kill(pid, SIGTERM) } }
+        let k = try keeper(box, ["HOG_KEEPER_MARK": mark, "HOG_KEEPER_BIG_GB": "0.001"])
+        defer { k.terminate(); k.waitUntilExit() }
+        #expect(eventually { box.store.all().contains { $0.id == left[0] && $0.isStray } })
+        usleep(300_000)
+        #expect(box.store.all().map(\.id) == [left[0]], "the other one came from somewhere else")
+        #expect(try box.start(["queue", "cancel", "\(left[0])"]).code() == 0)
+        #expect(eventually { !TicketStore.alive(left[0]) } && TicketStore.alive(left[1]))
+    }
+
+    /// Made-up numbers must never decide about real commands.
+    @Test func aRehearsalNeedsAQueueOfItsOwn() throws {
+        let box = try Sandbox(), p = Process()
+        p.executableURL = URL(fileURLWithPath: Sandbox.binary)
+        p.arguments = ["keeper"]
+        p.environment = ["PATH": "/usr/bin:/bin", "HOG_QUEUE_TEST": box.machine, "HOG_KEEPER_FILE": box.dir + "/keeper.json"]
+        p.standardError = FileHandle.nullDevice
+        try p.run()
+        #expect(eventually { !p.isRunning } && p.terminationStatus == 2)
+        if p.isRunning { p.terminate() }
     }
 
     @Test func onlyOneAtATime() throws {

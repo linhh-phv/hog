@@ -256,11 +256,7 @@ enum QueueCommands {
         let machine = MachineProbe(env).full(cpu: false)
         let mode = QueuePolicy.load(environment: env).policy.mode(at: Date())
         let running = Admission.running(tickets), waiting = Admission.waiting(tickets)
-        let room = machine.freePct.map { free in
-            let byMemory = Admission.roomGb(tickets, totalGb: machine.totalGb, freePct: free, limits: mode.limits)
-            let byBudget = running.isEmpty ? .infinity : mode.limits.budgetPct / 100 * machine.totalGb - running.reduce(0) { $0 + $1.ram }
-            return max(0, min(byMemory, byBudget))
-        }
+        let room = Admission.spareGb(tickets, machine: machine, limits: mode.limits)
         if json {
             let report = Report(totalGb: machine.totalGb, freePct: machine.freePct, pressure: machine.pressure, mode: mode.mode, limits: mode.limits, roomGb: room, offUntil: control.offUntil()?.timeIntervalSince1970, running: running, waiting: waiting)
             let encoder = JSONEncoder()
@@ -278,7 +274,7 @@ enum QueueCommands {
         }
         print(vi ? "Đang chạy: \(running.count)" : "Running: \(running.count)")
         for t in running {
-            let state = t.isFrozen ? (vi ? "  [tạm dừng]" : "  [paused]") : ""
+            let state = t.isFrozen ? (vi ? "  [tạm dừng]" : "  [paused]") : t.firm == true ? (vi ? "  [đang ghi ra ngoài máy, hog không đụng]" : "  [changing something elsewhere, left alone]") : ""
             print("  \(t.id)  \(t.place)  \(QueueText.span(ms: now - (t.since ?? t.at), lang))  \(gb(t.used ?? 0)) / \(gb(t.ram))\(state)  \(t.name)")
         }
         print(vi ? "Đang chờ: \(waiting.count)" : "Waiting: \(waiting.count)")

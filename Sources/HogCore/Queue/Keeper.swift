@@ -5,8 +5,8 @@ import Foundation
 /// to queue or to be watched — every `hog run` does that for itself — so its death costs nothing. It picks up what falls through:
 ///
 /// - a command whose own watcher was killed is watched from here on;
-/// - a command of a Claude session that did not come through the gate and grew big is put in the books, so that whatever waits knows
-///   about it, and gives way first when memory runs short.
+/// - a command of a Claude session that did not come through the gate and grew big, and big things such commands left running, are put
+///   in the books, so that whatever waits knows about them, and give way first when memory runs short.
 ///
 /// Programs a person opened are never touched.
 public struct Keeper {
@@ -27,9 +27,19 @@ public struct Keeper {
     public var sessions: () -> [Int32]
     /// An unregistered command is left alone below this.
     public var bigGb = 1.0
+    /// What the commands of sessions have in their environment. It tells what a command left running, whose parents are gone, from
+    /// everybody else's programs. `nil` = do not look for those.
+    public var commandMark: String?
+    /// Claude Code sets it for every command it runs.
+    public static let claudeMark = "CLAUDECODE=1"
     var wards: [Int32: Ward] = [:]
     private let table = Patient<[ProcessTree.Row]>([]) { ProcessTree.table() }
     private var knownShells: [ProcessMark: Bool] = [:]
+    /// Big, without a parent, and not a session's: until when that need not be asked again.
+    private var strangers: [ProcessMark: Double] = [:]
+    /// Looking through all processes costs a millisecond, so it is done every other second, however often the wards need a look.
+    private var searched = -Double.infinity
+    static let searchMs = 2000.0
 
     public init(store: TicketStore, policy: QueuePolicy, probe: MachineProbe, log: QueueLog, sessions: @escaping () -> [Int32]) {
         self.store = store; self.policy = policy; self.probe = probe; self.log = log; self.sessions = sessions
@@ -43,9 +53,8 @@ public struct Keeper {
     public mutating func look(at now: Double = TicketStore.nowMs()) -> Double {
         guard store.prepare() else { return 5000 }
         let tickets = store.all()
-        for t in tickets where t.by == TicketStore.heir && wards[t.id] == nil { take(t, now: now) }
-        let rows = table.answer(withinMs: 1000)
-        if rows.fresh { for t in strays(rows: rows.value, tickets: tickets, now: now) { take(t, now: now) } }
+        for t in tickets where t.by == TicketStore.heir && wards[t.id] == nil { take(over: t, now: now) }
+        if abs(now - searched) >= Self.searchMs { search(tickets, now: now) }
         var next = 1000.0
         for id in wards.keys.sorted() {
             guard var w = wards[id] else { continue }
@@ -57,30 +66,81 @@ public struct Keeper {
 
     // MARK: commands that came past the gate
 
-    /// Commands of Claude sessions that hold a lot of memory and that no ticket covers.
-    mutating func strays(rows: [ProcessTree.Row], tickets: [Ticket], now: Double) -> [Ticket] {
+    /// Every process once: who started it, and on demand what it holds.
+    struct Census {
+        let rows: [ProcessTree.Row]
+        private let children: [Int32: [Int32]]
+        private var sizes: [Int32: Double] = [:]
+
+        init(_ rows: [ProcessTree.Row]) {
+            self.rows = rows
+            children = Dictionary(grouping: rows, by: \.ppid).mapValues { $0.map(\.id.pid) }
+        }
+
+        /// `root` and everything below it, the biggest first.
+        mutating func tree(_ root: Int32) -> [(pid: Int32, gb: Double)] {
+            var found = [root], at = 0
+            while at < found.count {
+                found += (children[found[at]] ?? []).filter { $0 != found[at] }
+                at += 1
+            }
+            return found.map { pid in
+                if let gb = sizes[pid] { return (pid, gb) }
+                let gb = Double(ProcessReader.rusage(pid)?.ri_phys_footprint ?? 0) / MachineProbe.gib
+                sizes[pid] = gb
+                return (pid, gb)
+            }.sorted { $0.gb > $1.gb }
+        }
+    }
+
+    /// Puts big commands of sessions in the books that no ticket speaks for.
+    mutating func search(_ tickets: [Ticket], now: Double) {
+        let rows = table.answer(withinMs: 1000)
+        guard rows.fresh else { return }
+        searched = now
+        var census = Census(rows.value)
+        let spoken = Set(tickets.map(\.id) + tickets.compactMap { $0.root?.pid } + wards.keys + wards.values.compactMap { $0.ticket.root?.pid })
         let sessions = Set(sessions())
-        guard !sessions.isEmpty else { knownShells = [:]; return [] }
-        let covered = Set(tickets.map(\.id) + tickets.compactMap { $0.root?.pid } + wards.keys)
+        for t in strays(&census, sessions: sessions, spoken: spoken, now: now) + leftovers(&census, sessions: sessions, spoken: spoken, now: now) { take(t, now: now) }
+    }
+
+    /// Commands the sessions are running.
+    private mutating func strays(_ census: inout Census, sessions: Set<Int32>, spoken: Set<Int32>, now: Double) -> [Ticket] {
         var shells: [ProcessMark: Bool] = [:], found: [Ticket] = []
-        for row in rows where sessions.contains(row.ppid) {
-            let mark = ProcessMark(pid: row.id.pid, sec: row.id.sec, usec: row.id.usec)
-            let isCommand = knownShells[mark] ?? Self.isSessionCommand(ProcessReader.procArgs2(row.id.pid)?.argv)
-            shells[mark] = isCommand
-            guard isCommand, !covered.contains(mark.pid) else { continue }
-            var seen = Set<ProcessTree.Identity>()
-            let tree = ProcessTree.select(root: mark.pid, rows: rows, seen: &seen)
-            guard !tree.contains(where: { covered.contains($0.id.pid) }) else { continue }  // a `hog run` inside it does the watching
-            let sizes = tree.map { ($0.id.pid, Double(ProcessReader.rusage($0.id.pid)?.ri_phys_footprint ?? 0) / MachineProbe.gib) }
-            let used = sizes.reduce(0) { $0 + $1.1 }
-            guard used >= bigGb else { continue }
-            let place = ProcessReader.cwd(mark.pid).map { ($0 as NSString).lastPathComponent } ?? ""
-            // Rank 2: it did not wait its turn, so it gives way first.
-            found.append(Ticket(id: mark.pid, state: .running, rank: 2, at: now, ram: used * 1.2, name: sizes.max { $0.1 < $1.1 }.map { ProcessTree.name($0.0) } ?? "?", place: place,
-                                since: now, used: used, soft: true, by: TicketStore.heir, root: mark))
+        for row in census.rows where sessions.contains(row.ppid) {
+            let isCommand = knownShells[row.mark] ?? Self.isSessionCommand(ProcessReader.procArgs2(row.id.pid)?.argv)
+            shells[row.mark] = isCommand
+            if isCommand, let t = book(row.mark, census.tree(row.id.pid), spoken: spoken, now: now) { found.append(t) }
         }
         knownShells = shells
         return found
+    }
+
+    /// What their commands left running (`nohup … &`, `(… &)`). The parents are gone, so only the environment says where it came from.
+    private mutating func leftovers(_ census: inout Census, sessions: Set<Int32>, spoken: Set<Int32>, now: Double) -> [Ticket] {
+        guard let commandMark else { return [] }
+        strangers = strangers.filter { $0.value > now }
+        // A command that has a watcher takes care of what it leaves behind, as long as it runs.
+        let groups = Set(census.rows.lazy.filter { spoken.contains($0.id.pid) }.map(\.pgid))
+        var found: [Ticket] = []
+        for row in census.rows where row.ppid == 1 && strangers[row.mark] == nil && !groups.contains(row.pgid) {
+            let tree = census.tree(row.id.pid)
+            guard let t = book(row.mark, tree, spoken: spoken.union(sessions), now: now) else { continue }
+            // macOS hides the environment of its own programs, a shell for example: then what runs under it says it.
+            let marked = tree.prefix(8).lazy.compactMap { ProcessReader.startedWith(commandMark, $0.pid) }.first ?? false
+            // An app belongs to the person, also when a command opened it.
+            if marked, ProcessReader.pidPath(row.id.pid)?.contains(".app/Contents/MacOS/") != true { found.append(t) } else { strangers[row.mark] = now + 60_000 }
+        }
+        return found
+    }
+
+    /// `nil` when it is small, or something in it is spoken for: a `hog run` inside does the watching, or it holds a session.
+    private func book(_ root: ProcessMark, _ tree: [(pid: Int32, gb: Double)], spoken: Set<Int32>, now: Double) -> Ticket? {
+        let used = tree.reduce(0) { $0 + $1.gb }
+        guard used >= bigGb, !tree.contains(where: { spoken.contains($0.pid) }) else { return nil }
+        // Rank 2: it did not wait its turn, so it gives way first.
+        return Ticket(id: root.pid, state: .running, rank: 2, at: now, ram: used * 1.2, name: tree.first.map { ProcessTree.name($0.pid) } ?? "?",
+                      place: ProcessReader.cwd(root.pid).map { ($0 as NSString).lastPathComponent } ?? "", since: now, used: used, soft: true, by: TicketStore.heir, root: root)
     }
 
     /// Claude Code starts every shell command with the session's saved environment (`…/shell-snapshots/…`). Its other children — helpers,
@@ -88,6 +148,15 @@ public struct Keeper {
     static func isSessionCommand(_ argv: [String]?) -> Bool { argv?.contains { $0.contains("/shell-snapshots/") } == true }
 
     // MARK: watching
+
+    /// From a watcher that is gone, perhaps with the command paused. Only it knew whom it had stopped, so all of it goes on, and the
+    /// watch starts afresh: when memory is still short it is paused again in a few seconds.
+    mutating func take(over old: Ticket, now: Double) {
+        var t = old
+        store.wake(&t)
+        take(t, now: now)
+        wards[t.id]?.tree.letGo()
+    }
 
     mutating func take(_ t: Ticket, now: Double) {
         guard let root = t.root else { return }
@@ -110,7 +179,10 @@ public struct Keeper {
         }
         let used = members.reduce(0) { $0 + $1.gb }, big = members.max { $0.footprintBytes < $1.footprintBytes }
         w.peak = max(w.peak, used)
-        if w.judge.isPaused, members.contains(where: { !w.tree.held.contains($0.mark) }) {
+        w.ticket.firm = members.contains(where: \.isOutside) ? true : nil
+        // The ticket has to name a process that lives, or whoever reads it takes the command for ended.
+        if let big, w.ticket.root?.isAlive != true { w.ticket.root = big.mark; w.writer.save(w.ticket, waitMs: 30) }
+        if w.judge.isPaused, w.tree.leaks(members) {
             w.ticket.held = members.map(\.mark)
             w.writer.save(w.ticket, waitMs: 30)
             w.tree.hold(members)
@@ -119,6 +191,7 @@ public struct Keeper {
                                    machine: probe.memory(), limits: policy.mode(at: Date()).limits, cancelAsked: store.cancelAsked(w.ticket.id))
         input.resumeAsked = w.judge.isPaused && store.takeFlag(QueueControl.Ask.resume.rawValue, w.ticket.id)
         input.switchedOff = QueueControl(store: store).offUntil() != nil
+        input.isOutside = w.ticket.firm == true
         (w.ticket.used, w.ticket.peak) = (used, w.peak)
         switch w.judge.step(input, tickets: store.all) {
         case .none:
@@ -146,6 +219,18 @@ public struct Keeper {
         return true
     }
 
+    /// hog is updated, removed or the person logs out. What is paused goes on, and the tickets stay for whoever watches next.
+    public mutating func letGo() {
+        for id in wards.keys.sorted() {
+            guard var w = wards[id] else { continue }
+            if w.judge.isPaused || !w.tree.held.isEmpty { w.tree.letGo() }
+            (w.ticket.frozen, w.ticket.held) = (nil, nil)
+            w.writer.save(w.ticket, waitMs: 500)
+            w.writer.close()
+        }
+        wards = [:]
+    }
+
     func leave(_ w: Ward, now: Double, code: Int32? = nil, note: String? = nil) {
         w.writer.close()
         store.drop(w.ticket.id)
@@ -155,11 +240,16 @@ public struct Keeper {
     // MARK: who is a session
 
     /// Claude Code keeps `<pid>.json` for every session it runs. The process must still be Claude: the file of a crashed session stays.
+    /// Installed on its own it runs as `…/claude/versions/<version>`, inside an editor as `…/claude`.
     public static func claudeSessions(home: String = NSHomeDirectory()) -> [Int32] {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: home + "/.claude/sessions")) ?? []
         return names.compactMap { $0.hasSuffix(".json") ? Int32($0.dropLast(5)) : nil }
-            .filter { pid in ProcessReader.pidPath(pid).map { ($0 as NSString).lastPathComponent == "claude" } == true }
+            .filter { pid in ProcessReader.pidPath(pid).map(isClaude) == true }
     }
+}
+
+extension Keeper {
+    static func isClaude(_ path: String) -> Bool { (path as NSString).lastPathComponent == "claude" || path.contains("/claude/versions/") }
 }
 
 /// Says that the keeper is alive, in a file anyone can read without asking it anything.

@@ -1,0 +1,73 @@
+import Foundation
+
+/// Programs that change something outside this machine: a database, a repository, a server, a store. Stopped half-way they leave the
+/// other side waiting — a table that stays locked stops everyone who uses it — so hog neither pauses nor stops a command while one of
+/// them runs in it. Data, like the catalog: one file per family in `Resources/outside/`, and a local one in `~/.config/hog/outside.d/`
+/// replaces the bundled one with the same id.
+public struct OutsideWork: Sendable {
+    struct Family: Decodable {
+        struct Program: Decodable {
+            var name: String
+            /// Only when the arguments, joined by spaces, match this pattern.
+            var argsMatch: String?
+        }
+        var id: String
+        var programs: [Program]
+
+        static func parse(_ data: Data) throws -> Family {
+            let object = try StrictJSON.object(data)
+            try StrictJSON.check(object, allowed: ["id", "programs"])
+            for p in object["programs"] as? [[String: Any]] ?? [] { try StrictJSON.check(p, allowed: ["name", "args_match"], at: "programs") }
+            let f = try StrictJSON.decoder().decode(Family.self, from: data)
+            for p in f.programs { if let m = p.argsMatch, Rx(m).re == nil { throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "args_match does not compile: \(m)")) } }
+            return f
+        }
+    }
+
+    /// By program name; no pattern means always.
+    private var programs: [String: [Rx?]] = [:]
+    public private(set) var warnings: [DataWarning] = []
+
+    /// Read once: whoever watches a command asks about every program it starts.
+    public static let shared = load()
+
+    public static func load(_ source: DataSource = .standard("outside")) -> OutsideWork {
+        var out = OutsideWork(), families: [String: Family] = [:]
+        let (files, warnings) = source.files()
+        out.warnings = warnings
+        for f in files {
+            do {
+                let family = try Family.parse(f.data)
+                families[family.id] = family
+            } catch { out.warnings.append(DataWarning(file: f.name, message: "skipped: \(error)")) }
+        }
+        for f in families.values { for p in f.programs { out.programs[p.name, default: []].append(p.argsMatch.map { Rx($0) }) } }
+        return out
+    }
+
+    /// Many of these tools are scripts: the program is `node`, and the tool is a folder or a file in the path of its first argument.
+    private static let interpreters = ["node", "bun", "deno", "python", "ruby"]
+
+    /// `nil` = cannot tell yet: macOS does not show the arguments of a program that is only just starting.
+    func matches(name: String, argv: () -> [String]?) -> Bool? {
+        if let rules = programs[name] {
+            if rules.contains(where: { $0 == nil }) { return true }
+            return argv().map { words in Self.any(rules, Array(words.dropFirst())) }
+        }
+        guard Self.interpreters.contains(where: { name.lowercased().hasPrefix($0) }) else { return false }
+        guard var words = argv() else { return nil }
+        // npm and others write what they do over their own arguments: `npm publish` in one word.
+        if let first = words.first, first.contains(" ") { words = first.split(separator: " ").map(String.init) + words.dropFirst() } else { words = Array(words.dropFirst()) }
+        guard let at = words.firstIndex(where: { !$0.hasPrefix("-") }) else { return false }
+        let rest = Array(words[(at + 1)...])
+        for part in words[at].split(separator: "/").map(String.init) {
+            for tool in [part, String(part.prefix { $0 != "." })] { if let rules = programs[tool], Self.any(rules, rest) { return true } }
+        }
+        return false
+    }
+
+    private static func any(_ rules: [Rx?], _ args: [String]) -> Bool {
+        let line = args.joined(separator: " ")
+        return rules.contains { $0?.test(line) ?? true }
+    }
+}

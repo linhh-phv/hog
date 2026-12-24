@@ -184,6 +184,9 @@ struct QueueRow: View {
 
     var explanation: String {
         switch c.state {
+        case .running where c.isOutside:
+            model.t("Lệnh này đang thay đổi thứ ở ngoài máy (cơ sở dữ liệu, kho mã, máy chủ), nên thiếu RAM hog cũng không cho nó nghỉ. Dừng ngang có thể để lại việc dở dang.",
+                    "It is changing something outside this machine (a database, a repository, a server), so hog does not pause it. Stopping it now may leave that half done.")
         case .running where c.rescued:
             model.t("hog canh hộ lệnh này vì không ai canh nó. Máy thiếu RAM thì nó nghỉ trước. Dừng thì phần đang làm dở sẽ mất.",
                     "hog looks after it because nobody else does. If memory runs short it is paused first. If you stop it, unfinished work is lost.")

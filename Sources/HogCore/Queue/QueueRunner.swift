@@ -56,6 +56,7 @@ public struct QueueRunner {
         let command = request.command.count == 1 && request.command[0].contains(where: \.isWhitespace)
             ? ["/bin/bash", "-c", request.command[0]] : request.command
         guard !command.isEmpty else { return QueueCode.usage }
+        _ = OutsideWork.shared  // read now: it may wait for hours, and hog be replaced in the meantime
         let folderOk = store.prepare()
         if !folderOk { say(t("không dùng được thư mục hàng \(store.directory): chạy mà không xếp hàng, vẫn canh RAM", "cannot use the queue folder \(store.directory): running without a queue, still watching memory")) }
 
@@ -79,6 +80,7 @@ public struct QueueRunner {
     /// nobody waits for the answer any more.
     public func enter(_ request: RunRequest, shell: ProcessMark, wanted: @escaping () -> Bool, answer: (Int32) -> Void) -> Int32 {
         guard shell.isAlive else { answer(QueueCode.usage); return QueueCode.usage }
+        _ = OutsideWork.shared
         let folderOk = store.prepare()
         if folderOk, isInsideTurn(shell.pid) { answer(0); return 0 }
         guard var me = ticket(request) else { answer(QueueCode.usage); return QueueCode.usage }
@@ -100,8 +102,10 @@ public struct QueueRunner {
         if getpriority(PRIO_PROCESS, id_t(shell.pid)) < nice { setpriority(PRIO_PROCESS, id_t(shell.pid), nice) }
         me.root = shell
         store.save(me)
+        // Before the shell goes on: it may start its work and be gone in a millisecond, and then nothing tells whose work that is.
+        let tree = CommandTree(ProcessTree(shell))
         answer(0)
-        let code = loop(&me, root: .shell(shell), request, start: start)
+        let code = loop(&me, root: .shell(shell), tree, request, start: start)
         letGo = receivedSignal != 0
         return code
     }
@@ -161,8 +165,10 @@ public struct QueueRunner {
     /// What a waiting command remembers from look to look.
     struct Waiting {
         var told = "", toldAt = 0.0
-        /// Since when only its own size keeps it out: first in line and nothing running.
+        /// Since when only its own size keeps it out.
         var tooBigSince: Double?
+        /// The machine slept, or this process was stopped: that long it has not really waited.
+        var lookedAt = 0.0, away = 0.0
     }
 
     /// `nil` = go; otherwise the exit code.
@@ -185,6 +191,9 @@ public struct QueueRunner {
             say(t("đã huỷ khi còn đang chờ.", "cancelled while waiting."))
             return .refused(QueueCode.cancelled)
         }
+        let at = TicketStore.nowMs()
+        if waiting.lookedAt > 0, at - waiting.lookedAt > Ticket.asleepMs { waiting.away += at - waiting.lookedAt }
+        waiting.lookedAt = at
         // Asked for from the menu or the command line: in front of everything else that waits.
         if store.takeFlag(QueueControl.Ask.first.rawValue, me.id) { me.rank = -1 }
         if QueueControl(store: store).offUntil() != nil {
@@ -197,7 +206,7 @@ public struct QueueRunner {
         var machine = probe.full(cpu: false)
         // The CPU takes half a second to measure: only when nothing else keeps the command out, and only when something runs.
         let near = Admission.decide(me, among: peers, machine: machine, policy: policy, mode: mode.mode, limits: mode.limits) == nil
-        if near, !Admission.running(peers).isEmpty { machine = probe.full(cpu: true) }
+        if near, Admission.running(peers).contains(where: { !$0.isResident(now: at) }) { machine = probe.full(cpu: true) }
         var ticket = me, again = false
         let decide = { () -> (go: Bool, reason: WaitReason?) in
             let all = store.all(), reason = Admission.decide(ticket, among: all, machine: machine, policy: policy, mode: mode.mode, limits: mode.limits)
@@ -205,7 +214,7 @@ public struct QueueRunner {
             if reason == nil, !near { again = true; return (false, nil) }
             if reason == nil {
                 (ticket.state, ticket.since, ticket.front) = (.running, TicketStore.nowMs(), nil)
-            } else if ticket.front == nil, Admission.waiting(all).first?.id == ticket.id {
+            } else if ticket.front == nil, Admission.first(all, machine: machine, limits: mode.limits, now: at)?.id == ticket.id {
                 ticket.front = TicketStore.nowMs()
             }
             ticket.why = reason?.text(lang)
@@ -217,7 +226,7 @@ public struct QueueRunner {
         if let answer, answer.go { return .go }
         if again { return .again(ms: 20) }
 
-        let now = TicketStore.nowMs(), waited = now - me.at
+        let now = TicketStore.nowMs(), waited = now - me.at - waiting.away
         let why = answer?.reason?.text(lang) ?? t("hàng đang bận", "the queue is busy")
         if waited >= request.waitMinutes * 60_000 {
             say(t("chưa tới lượt sau \(span(waited)) (\(why)) — CHƯA chạy gì. Làm việc khác rồi gọi lại, đừng chạy thẳng ngoài hàng.",
@@ -230,20 +239,30 @@ public struct QueueRunner {
             say(t("chờ (số \(me.id)): \(why)", "waiting (number \(me.id)): \(why)"))
             (waiting.told, waiting.toldAt) = (kind, now)
         }
-        takeWhatThereIs(&me, request, answer?.reason, alone: Admission.running(peers).isEmpty, now: now, &waiting)
+        takeWhatThereIs(&me, request, answer?.reason, among: peers, machine: machine, limits: mode.limits, now: now, &waiting)
         return .again(ms: (probe.fake?.tickMs ?? 1000) * Double.random(in: 1.5...2.5))
     }
 
-    /// Nothing else runs and the machine still never has as much free as hog guessed: that guess would keep the command out for
-    /// ever. After a minute it takes what there is; if it does need more, the brake is still there.
-    func takeWhatThereIs(_ me: inout Ticket, _ request: RunRequest, _ reason: WaitReason?, alone: Bool, now: Double, _ waiting: inout Waiting) {
-        guard request.soft, alone, case .room(_, let room, _, _)? = reason else { waiting.tooBigSince = nil; return }
-        let since = waiting.tooBigSince ?? now
+    /// The machine may never have as much free as hog guessed, and the caller never asked for that much. So a guess does not keep a
+    /// command out for ever: after a minute it takes what there is when nothing that runs is going to give enough back, and otherwise
+    /// once it has waited as long as the line is held for one. If it does need more, the brake is still there.
+    func takeWhatThereIs(_ me: inout Ticket, _ request: RunRequest, _ reason: WaitReason?, among peers: [Ticket], machine: MachineState, limits: QueueLimits, now: Double,
+                         _ waiting: inout Waiting) {
+        guard request.soft else { return }
+        switch reason {
+        case .room?, .budget?: break
+        case .cpu?, .pressure?: return  // passes; its size is still what matters afterwards
+        default: waiting.tooBigSince = nil; return
+        }
+        let since = waiting.tooBigSince ?? now, others = peers.filter { $0.id != me.id }
         waiting.tooBigSince = since
-        guard room >= 1, now - since >= (probe.fake?.tickMs).map({ $0 * 10 }) ?? 60_000 else { return }
-        me.ram = max(1, (room * 0.8 * 10).rounded(.down) / 10)
-        say(t("không có gì khác đang chạy mà máy vẫn không trống tới mức hog đoán: vào với \(gb(me.ram)) đang có, hog canh sát.",
-              "nothing else runs and there is still less free than hog guessed: it goes in with the \(gb(me.ram)) there is, closely watched."))
+        let ends = Admission.drainingHelps(me, among: others, machine: machine, limits: limits, now: now)
+        let minute = (probe.fake?.tickMs).map { $0 * 10 } ?? 60_000
+        guard now - since >= (ends ? 3 : 1) * minute, let spare = Admission.spareGb(others, machine: machine, limits: limits, now: now),
+              spare >= max(1, ends ? me.ram * 0.6 : 0) else { return }
+        me.ram = max(1, (spare * 0.8 * 10).rounded(.down) / 10)
+        say(t("máy không trống tới mức hog đoán: vào với \(gb(me.ram)) đang có, hog canh sát.",
+              "there is less free than hog guessed: it goes in with the \(gb(me.ram)) there is, closely watched."))
     }
 
     func span(_ ms: Double) -> String { QueueText.span(ms: ms, lang) }
@@ -255,7 +274,6 @@ public struct QueueRunner {
         case child(Int32)
         case shell(ProcessMark)
         var pid: Int32 { switch self { case .child(let p): p; case .shell(let m): m.pid } }
-        var tree: ProcessTree { switch self { case .child(let p): ProcessTree(root: p); case .shell(let m): ProcessTree(m) } }
     }
 
     func begin(_ me: Ticket, _ request: RunRequest, start: Double) {
@@ -279,24 +297,24 @@ public struct QueueRunner {
         }
         me.root = ProcessMark(living: child)
         store.save(me)
-        return loop(&me, root: .child(child), request, start: start)
+        return loop(&me, root: .child(child), CommandTree(ProcessTree(root: child)), request, start: start)
     }
 
     /// A shell can end and leave heavy work behind (`nohup … &`). Less than this is not worth a watcher.
     static let leftoverGb = 0.3
 
-    func loop(_ me: inout Ticket, root: Root, _ request: RunRequest, start: Double) -> Int32 {
+    func loop(_ me: inout Ticket, root: Root, _ tree: CommandTree, _ request: RunRequest, start: Double) -> Int32 {
         // The one thread that must run when the machine is at its worst.
         pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0)
         let fake = probe.fake
-        let tree = CommandTree(root.tree)
         var judge = JobGuard(me: me.id, askedGb: me.ram, soft: request.soft, startedMs: start, stuckMinutes: policy.stuckMinutes, brakeMs: fake?.brakeMs ?? 3000,
                              graceMs: fake?.graceMs ?? 10_000, tickMs: fake?.tickMs ?? 250)
         var peak = 0.0, savedAt = 0.0
         /// The shell has ended, what it left running is still watched. Since when that is too little to bother.
         var orphaned = false, settled = false, smallSince: Double?
         let writer = TicketWriter(store)
-        defer { writer.close() }
+        // However this ends, nothing stays paused: once hog is gone nobody knows whom to wake.
+        defer { writer.close(); if !tree.held.isEmpty { tree.letGo() } }
         afterSpawn()
         let ended = ExitWaiter(root.pid)
 
@@ -307,6 +325,8 @@ public struct QueueRunner {
                 case .child(let child):
                     // Always asked, whatever woke us: a command that ended before the kernel could be told to report it sends nothing.
                     if let code = Self.reap(child) {
+                        // Killed by somebody while all of it was paused: what is left goes on.
+                        if !tree.held.isEmpty { tree.letGo() }
                         return finish(me, request, code: code, stop: nil, peak: peak, start: start, left: tree.members())
                     }
                 case .shell(let shell):
@@ -317,8 +337,10 @@ public struct QueueRunner {
                     }
                 }
                 let members = tree.members()
-                let used = members.reduce(0) { $0 + $1.gb }
+                let used = members.reduce(0) { $0 + $1.gb }, big = members.max { $0.footprintBytes < $1.footprintBytes }
                 let now = TicketStore.nowMs()
+                let outside: Bool? = members.contains(where: \.isOutside) ? true : nil
+                if me.firm != outside { me.firm = outside; writer.save(me) }
                 if receivedSignal != 0 {
                     if case .shell = root {
                         // Somebody wants hog to go, not the command. Nothing stays paused, and the ticket stays for whoever watches next.
@@ -331,6 +353,8 @@ public struct QueueRunner {
                 }
                 if orphaned {
                     if members.isEmpty, tree.isFresh { return finish(me, request, code: nil, stop: nil, peak: peak, start: start, left: []) }
+                    // The ticket has to name a process that lives, or nobody could take over from here.
+                    if let big, me.root?.isAlive != true { me.root = big.mark; writer.save(me) }
                     if !settled {
                         settled = true
                         judge.settle(used)
@@ -345,9 +369,8 @@ public struct QueueRunner {
                     }
                 }
                 peak = max(peak, used)
-                let big = members.max { $0.footprintBytes < $1.footprintBytes }
                 // What it started while being paused is paused too.
-                if judge.isPaused, members.contains(where: { !tree.held.contains($0.mark) }) {
+                if judge.isPaused, tree.leaks(members) {
                     me.held = members.map(\.mark)
                     writer.save(me, waitMs: 30)
                     tree.hold(members)
@@ -357,9 +380,10 @@ public struct QueueRunner {
                                            machine: probe.memory(), limits: policy.mode(at: Date()).limits, cancelAsked: store.cancelAsked(me.id))
                 input.resumeAsked = judge.isPaused && store.takeFlag(QueueControl.Ask.resume.rawValue, me.id)
                 input.switchedOff = QueueControl(store: store).offUntil() != nil
+                input.isOutside = outside == true
                 switch judge.step(input, tickets: store.all) {
                 case .none:
-                    if now - savedAt >= 1000 { (me.used, me.peak, savedAt) = (used, peak, now); writer.save(me) }
+                    if abs(now - savedAt) >= 1000 { (me.used, me.peak, savedAt) = (used, peak, now); writer.save(me) }
                 case .share(let ram):
                     (me.ram, me.used, me.peak, savedAt) = (ram, used, peak, now)
                     writer.save(me)

@@ -58,7 +58,7 @@ public enum ProcessReader {
 
     // MARK: - Individual reads
 
-    struct BSDInfo { var ppid: Int32; var uid: UInt32; var startSec: Int64; var startUsec: Int64 }
+    struct BSDInfo { var ppid: Int32; var uid: UInt32; var startSec: Int64; var startUsec: Int64; var pgid: Int32 }
 
     /// `proc_pidinfo(PROC_PIDTBSDINFO)`: EPERM for processes of other users.
     static func bsdInfo(_ pid: Int32) -> BSDInfo? {
@@ -66,7 +66,7 @@ public enum ProcessReader {
         let size = Int32(MemoryLayout<proc_bsdinfo>.size)
         guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
         return BSDInfo(ppid: Int32(info.pbi_ppid), uid: info.pbi_uid,
-                       startSec: Int64(info.pbi_start_tvsec), startUsec: Int64(info.pbi_start_tvusec))
+                       startSec: Int64(info.pbi_start_tvsec), startUsec: Int64(info.pbi_start_tvusec), pgid: Int32(bitPattern: info.pbi_pgid))
     }
 
     /// `sysctl KERN_PROC_PID` (`kinfo_proc`): readable for almost every PID, used when `bsdInfo` is denied.
@@ -77,7 +77,7 @@ public enum ProcessReader {
         guard sysctl(&mib, UInt32(mib.count), &info, &size, nil, 0) == 0, size > 0 else { return nil }
         let start = info.kp_proc.p_un.__p_starttime
         return BSDInfo(ppid: info.kp_eproc.e_ppid, uid: info.kp_eproc.e_ucred.cr_uid,
-                       startSec: Int64(start.tv_sec), startUsec: Int64(start.tv_usec))
+                       startSec: Int64(start.tv_sec), startUsec: Int64(start.tv_usec), pgid: info.kp_eproc.e_pgid)
     }
 
     /// Resolved executable path. Empty when the binary was deleted or replaced while running.
@@ -91,13 +91,35 @@ public enum ProcessReader {
     struct ProcArgs { var execPath: String; var argv: [String] }
 
     /// `sysctl KERN_PROCARGS2`: argc, exec path as passed to execve (not resolved), then argv.
-    static func procArgs2(_ pid: Int32) -> ProcArgs? {
+    static func procArgs2(_ pid: Int32) -> ProcArgs? { procArgsBuffer(pid).flatMap(parseProcArgs2) }
+
+    private static func procArgsBuffer(_ pid: Int32) -> [UInt8]? {
         var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
         var size = 0
         guard sysctl(&mib, 3, nil, &size, nil, 0) == 0, size > MemoryLayout<Int32>.size else { return nil }
         var buf = [UInt8](repeating: 0, count: size)
         guard sysctl(&mib, 3, &buf, &size, nil, 0) == 0 else { return nil }
-        return parseProcArgs2(Array(buf.prefix(size)))
+        return Array(buf.prefix(size))
+    }
+
+    /// Was it started with this in its environment (`NAME=value`)? `nil` when macOS does not say: it hides the environment of its own
+    /// programs. The rest of the environment holds secrets and never leaves this function.
+    static func startedWith(_ setting: String, _ pid: Int32) -> Bool? {
+        guard let buf = procArgsBuffer(pid), let args = parseProcArgs2(buf) else { return nil }
+        // Program, padding, arguments, then the environment, each one closed by a zero.
+        var i = 4 + args.execPath.utf8.count
+        while i < buf.count, buf[i] == 0 { i += 1 }
+        for _ in args.argv { while i < buf.count, buf[i] != 0 { i += 1 }; i += 1 }
+        let wanted = Array(setting.utf8)
+        var some = false
+        while i < buf.count {
+            guard buf[i] != 0 else { i += 1; continue }
+            let start = i
+            while i < buf.count, buf[i] != 0 { i += 1 }
+            some = some || buf[start..<i].contains(0x3D)
+            if buf[start..<i].elementsEqual(wanted) { return true }
+        }
+        return some ? false : nil
     }
 
     /// Parses the KERN_PROCARGS2 buffer. Exposed for tests.

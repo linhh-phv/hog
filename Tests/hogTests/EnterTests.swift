@@ -85,6 +85,21 @@ import Testing
         #expect(job.out(when: 0) == "ran\n")
         #expect(job.err.contains("with the 2.5 GB there is"), "\(job.err)")
         #expect(try start(box, "--ram 5 --wait 0.02", "echo ran").code() == QueueCode.notYet, "the caller's own number is kept")
+
+        // A server the keeper looks after stays open all day.
+        let server = Process()
+        server.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        server.arguments = ["30"]
+        try server.run()
+        defer { server.terminate() }
+        box.store.save(Ticket(id: server.processIdentifier, state: .running, rank: 2, at: 1, ram: 1.2, name: "server", since: TicketStore.nowMs(), used: 1, soft: true, by: TicketStore.heir,
+                              root: ProcessMark(living: server.processIdentifier)))
+        #expect(try start(box, "--soft --ram 5", "echo ran").out(when: 0) == "ran\n")
+        // One that came through the gate counts as something that ends, but not for ever.
+        box.store.drop(server.processIdentifier)
+        box.store.save(Ticket(id: getpid(), state: .running, at: 1, ram: 4, name: "build", since: TicketStore.nowMs(), used: 4, by: "hog"))
+        #expect(try start(box, "--soft --ram 4", "echo ran").out(when: 0) == "ran\n")
+        box.store.drop(getpid())
     }
 
     @Test func pausedAndResumedNothingIsLost() throws {
@@ -117,6 +132,33 @@ import Testing
         let pid = try #require(Int32(small.out(when: 0).trimmingCharacters(in: .whitespacesAndNewlines)))
         #expect(eventually { box.store.all().isEmpty } && TicketStore.alive(pid))
         kill(pid, SIGKILL)
+    }
+
+    /// The shell is gone a millisecond after it started the work, and what it left has no parent to be found by.
+    @Test(arguments: ["nohup %@ > /dev/null 2>&1 &", "(%@ > /dev/null 2>&1 &)"]) func workLeftBehindAtOnceIsStillWatched(line: String) throws {
+        let box = try Sandbox(), big = #"/usr/bin/perl -e 'my $x = "x" x (350*1024*1024); sleep 20'"#
+        let job = try start(box, "--soft --ram 1", line.replacingOccurrences(of: "%@", with: big) + "\necho gone")
+        #expect(job.out(when: 0) == "gone\n")
+        #expect(eventually { (box.store.all().first?.used ?? 0) > 0.3 }, "\(box.store.all())")
+        let t = try #require(box.store.all().first)
+        #expect(t.root?.isAlive == true && t.root?.pid != job.process.processIdentifier, "somebody else could take over from here")
+        #expect(try box.start(["queue", "cancel", "\(t.id)"]).code() == 0)
+        #expect(eventually { box.store.all().isEmpty })
+    }
+
+    /// `psql` in the middle of a transaction: paused, it would keep the tables of a server locked for everybody.
+    @Test func whatChangesThingsElsewhereIsNotPaused() throws {
+        let low = #","graceMs":8000"#, box = try Sandbox(freePct: 80, low), other = try Sandbox(), psql = box.dir + "/psql"
+        try FileManager.default.copyItem(atPath: Sandbox.binary, toPath: psql)  // any program of that name
+        let job = try start(box, "--soft --ram 1", #"HOG_QUEUE_TEST='{"freePct":80}' "# + "HOG_QUEUE_DIR='\(other.store.directory)' HOG_QUEUE_LOG=/dev/null '\(psql)' run --ram 1 -- /bin/sleep 1.5; echo saved; /bin/sleep 1; echo whole")
+        #expect(eventually { box.store.all().first?.firm == true })
+        try box.setMachine(freePct: 14, low)
+        usleep(900_000)
+        #expect(box.store.all().first?.isFrozen == false && !job.out.contains("saved"), "well past the 0.1 s it takes to be paused")
+        #expect(eventually { box.store.all().first?.isFrozen == true }, "done outside: like any other command")
+        #expect(job.out.contains("saved") && !job.out.contains("whole") && box.store.all().first?.firm == nil)
+        try box.setMachine(freePct: 80)
+        #expect(job.code() == 0 && job.out == "saved\nwhole\n")
     }
 
     /// Whoever reads the shell's output sees the end as soon as the shell is done.

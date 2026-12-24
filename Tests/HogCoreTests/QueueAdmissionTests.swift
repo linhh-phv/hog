@@ -168,6 +168,51 @@ private func == (a: (policy: QueuePolicy, warning: String?), b: (QueuePolicy, St
         #expect(ask(small, [running, wanted, small]) == .behind(1), "a person put it first")
         let solo = t(2, ago: 60, ram: 1, alone: true)
         #expect(ask(small, [running, solo, small]) == nil)
+        var held = t(4, ago: 30, ram: 1, running: true, peak: 1)
+        held.firm = true
+        #expect(Admission.givingWay([running, held]).map(\.id) == [1], "it is changing something elsewhere")
         #expect(ask(small, [running, t(2, ago: 200, ram: 1, alone: true), small]) == .behind(1), "one that wants to run alone gets its turn too")
     }
+
+    /// 45 % of 16 GB free, 20 % kept back: 4 GB to give out, and apps hold the rest.
+    @Test func aCommandTheMachineHasNoRoomForDoesNotHoldTheLine() {
+        let small = t(3, ago: 1, ram: 0.5), next = t(4, ago: 100, ram: 4.5)
+        var huge = t(2, ago: 900, ram: 8)
+        huge.front = 1e9 - 600_000
+        #expect(ask(huge, [huge, small], free: 45)?.kind == "room")
+        #expect(ask(small, [huge, small], free: 45) == nil, "nothing runs that could give memory back")
+        #expect(ask(small, [t(1, ago: 60, ram: 5, running: true, peak: 4), huge, small], free: 45) == .behind(1), "4 to give out and 4 in use: once that ends it gets in")
+        #expect(ask(small, [t(1, ago: 60, ram: 5, running: true, peak: 3), huge, small], free: 45) == nil)
+        let server = t(1, ago: 3000, ram: 5, running: true, peak: 4, by: TicketStore.heir)
+        #expect(ask(small, [server, huge, small], free: 45) == nil, "a server is not going to end")
+        #expect(Admission.first([huge, next, small], machine: machine(45), limits: QueuePolicy().idle, now: 1e9)?.id == 3, "neither 8 nor 4.5 is ever going to be there")
+        #expect(Admission.first([huge, next, small], machine: machine(80), limits: QueuePolicy().idle, now: 1e9)?.id == 2)
+    }
+
+    @Test func aServerLeftOpenDoesNotKeepOthersOut() {
+        func server(_ minutes: Double, soft: Bool = true) -> Ticket {
+            var s = t(1, ago: minutes * 60, ram: 7, running: true, peak: 6)
+            s.soft = soft
+            return s
+        }
+        let me = t(2, ago: 1, ram: 4), solo = t(3, ago: 1, ram: 1, alone: true)
+        #expect(ask(me, [server(10), me])?.kind == "budget" && ask(solo, [server(10), solo])?.kind == "solo")
+        #expect(ask(me, [server(40), me]) == nil && ask(solo, [server(40), solo]) == nil, "after half an hour nobody waits for it to end")
+        #expect(ask(me, [server(40, soft: false), me])?.kind == "budget", "a share somebody named stays")
+        #expect(ask(me, [server(40), me], free: 40)?.kind == "room", "what it holds is measured all the same")
+        #expect(abs((Admission.spareGb([server(10)], machine: machine(80), limits: QueuePolicy().idle, now: 1e9) ?? 0) - 2.6) < 1e-6)
+        #expect(Admission.spareGb([], machine: MachineState(totalGb: 16, freePct: nil), limits: QueuePolicy().idle) == nil)
+    }
+
+    /// Ctrl-Z in a terminal, or a hog that hangs: its ticket stays, nobody looks after it.
+    @Test func whoeverIsAsleepInTheLineDoesNotHoldIt() {
+        let me = t(3, ago: 1, ram: 1)
+        var asleep = t(2, ago: 600, ram: 1)
+        asleep.beat = 1e9 - 30_000
+        #expect(ask(me, [asleep, me]) == nil)
+        asleep.beat = 1e9 - 3000
+        #expect(ask(me, [asleep, me]) == .behind(1), "awake again: back in its place")
+    }
+
+    private func machine(_ free: Double) -> MachineState { MachineState(totalGb: 16, freePct: free, pressure: 1) }
 }

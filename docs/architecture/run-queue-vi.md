@@ -44,10 +44,12 @@ Mỗi lệnh là một file `<pid>.json` trong một thư mục chung của ngư
 - Phiếu chết theo tiến trình giữ nó; `/tmp` sạch sau khi khởi động lại ⇒ không có khoá mồ côi.
 - Ghi ra file phụ rồi đổi tên ⇒ không ai đọc phải phiếu viết dở. Lúc xét lượt giữ thư mục `lock` vài mili giây; khoá quá 5 giây là của tiến trình đã chết.
 - Khuôn phiếu là **hợp đồng với công cụ khác** cùng xếp hàng trên máy: `id, state, rank, at, ram, alone, name, where, beat, since, used, peak, why`; thời gian là mili giây, dung lượng là GB, trường lạ
-  thì bỏ qua. `front` (không bắt buộc) là lúc bắt đầu đứng đầu hàng mà chưa vào được. `frozen`, `soft` và `by` là của riêng hog; lệnh đang tạm dừng vẫn ghi `state: running` để bên kia vẫn tính phần của
-  nó, `soft` là phần xin do hog đoán, `by: keeper` là lệnh phần nền đang canh hộ.
+  thì bỏ qua. `front` (không bắt buộc) là lúc bắt đầu đứng đầu hàng mà chưa vào được. `frozen`, `soft`, `firm` và `by` là của riêng hog; lệnh đang tạm dừng vẫn ghi `state: running` để bên kia vẫn tính phần
+  của nó, `soft` là phần xin do hog đoán, `firm` là lệnh đang thay đổi thứ ở ngoài máy (mục 6), `by: keeper` là lệnh phần nền đang canh hộ.
 - `root` là gốc cây của lệnh, `held` là mọi tiến trình đang bị giữ lại lúc tạm dừng (PID + giờ khởi chạy). `held` ghi ra đĩa **trước** khi gửi `SIGSTOP`, chờ đĩa tối đa 30 ms: người canh có chết
-  thì ai nhận lại phiếu cũng biết phải cho cái gì chạy tiếp.
+  thì ai nhận lại phiếu cũng biết phải cho cái gì chạy tiếp. `root` phải là tiến trình còn sống: gốc xong mà việc nó mở còn chạy thì người canh đổi `root` sang một tiến trình còn sống trong cây.
+- Phiếu chờ mà `beat` cũ quá 20 giây (bình thường ghi lại mỗi 2 giây) là của một tiến trình đang bị dừng hay treo, vd bấm Ctrl-Z trong terminal: nó giữ chỗ trong sổ nhưng không giữ chân ai, tỉnh lại thì về
+  đúng chỗ cũ.
 - `<pid>.cancel` là lời xin dừng: tiến trình giữ phiếu tự thấy, tự dọn cây của mình. `<pid>.first` xin lên đầu hàng, `<pid>.resume` xin chạy tiếp ngay.
 - `off` là công tắc tạm ngưng điều phối, tự hết hạn: mọi lệnh chạy thẳng, cửa ở mục 11 im lặng.
 - Nhật ký `~/.local/state/hog/queue.jsonl` sống qua lần khởi động lại ⇒ máy sập thì biết lúc đó đang chạy gì. Ngoài `start`, `end`, `timeout`, `pause`, `resume` còn có hai dòng của cửa (mục 11): `light` là
@@ -70,6 +72,10 @@ Lệnh đang tạm dừng đi trước mọi lệnh mới. Gọi `hog run` bên 
   khi máy còn trống gần 10 GB). Lệnh nào về sau phình lại thì đã có tạm dừng đỡ. Chỉ áp cho lệnh do hog canh: công cụ khác cùng hàng không biết tạm dừng nên giữ nguyên phần của nó.
 - **Lệnh vừa chỗ chen qua lệnh đứng đầu đang kẹt**, tối đa 3 phút kể từ lúc lệnh đó lên đầu hàng. Sau đó không ai chen được nữa, việc đang chạy vơi dần và nó tới lượt: không lệnh nào bị bỏ đói. Tính từ
   lúc lên đầu chứ không từ lúc vào hàng, nếu không thì hàng càng đông luật này càng mất tác dụng. Lệnh được người đưa lên đầu thì không ai chen.
+- **Chỉ giữ chỗ khi chờ thì có ích.** Tính thử: việc trong hàng xong hết thì lệnh đó vừa chỗ không? RAM do app chiếm thì chờ bao lâu cũng vậy, nên không bắt ai chờ theo: một lệnh xin 8 GB trên máy chỉ cho
+  được 4 không được khoá cả hàng.
+- **Việc ở lại lâu không phải việc sắp xong.** Lệnh phần nền canh hộ, và lệnh có phần xin do hog đoán đã chạy quá nửa giờ (một máy chủ để mở cả ngày), không chiếm phần của hàng, không giữ chân lệnh
+  `--alone`, không ai chờ nó xong. RAM của nó đã nằm trong số đo.
 
 ## 6. Canh lệnh đang chạy
 
@@ -79,6 +85,9 @@ lệnh phụ là thứ bị treo.
 **Nhịp:** 250 ms; 50 ms khi vừa chạy, phình nhanh, quá 60 % phần xin, hoặc máy gần phanh. Một nhịp tốn khoảng 1 ms CPU. Đo với chương trình phình 13 GB/s, trần 0,3 GB: nhịp 250 / 100 / 50 ms thì dừng
 được ở 1,2 / 1,1 / 0,6 GB.
 
+**Cây gồm những ai.** Con cháu theo cha, giữ cả con có cha đã thoát. Shell của phiên Claude đứng đầu một nhóm tiến trình riêng, nên mọi thứ trong nhóm đó cũng thuộc cây: `(x &)`, hay `nohup x &` ở dòng cuối, mất
+cha trước khi ai kịp nhìn. Lệnh của `hog run` chung nhóm với người gọi nên chỉ theo cha; thứ lọt ra thì phần nền nhặt (mục 9).
+
 **Vượt 110 % phần xin:** cắt ngay tiến trình lớn nhất, phần còn lại có 2,5 giây tự dọn. Mã 137.
 
 **Phần xin do hog đoán** (`--soft`, cửa ở mục 11 dùng) thì vượt không phải lỗi của ai, nên nó **đi theo mức dùng thật**, còn tạm dừng hay dừng thì chỉ khi máy cạn:
@@ -86,16 +95,26 @@ lệnh phụ là thứ bị treo.
 - vượt thì nâng lên đỉnh × 1,2, để các lệnh sau tính đúng;
 - sau 2 phút mà dùng ít hơn hẳn thì hạ xuống đỉnh × 1,2: một máy chủ mở để thử, một bản dựng chạy xong còn đứng đó, không giữ chỗ của lệnh khác hàng giờ;
 - đứng yên 10 phút không dùng CPU: không dừng, chỉ hạ xuống mức đang dùng;
-- đứng đầu hàng, không còn gì chạy mà máy vẫn không trống tới mức đoán, quá 1 phút: vào với phần đang có (từ 1 GB). Máy mở nhiều app có thể không bao giờ trống tới con số đoán.
+- máy không trống tới mức đoán thì vào với phần đang có (từ 1 GB): sau 1 phút nếu việc đang chạy có xong hết cũng không đủ, sau 3 phút nếu đã có được quá nửa. Máy mở nhiều app có thể không bao giờ trống
+  tới con số đoán.
 
 **Máy sắp cạn** (dưới phanh 3 giây, macOS báo nguy hiểm, hoặc đang tụt nhanh tới mức còn dưới 1 giây):
 
 1. **Tạm dừng** (`SIGSTOP`) cả cây của lệnh phải nhường: hạng thấp nhất, rồi lệnh vào sau cùng. Đang tụt rất nhanh thì lệnh đang phình tự dừng luôn, không đợi tới lượt nhường. Người canh nào tới lượt mà
    3 giây không nhường (nó treo) thì lệnh kế cũng nhường, 1 giây nếu máy sắp cạn hẳn: một người canh hỏng không được giữ chân những người khác.
+   Trong lúc tạm dừng, nhịp nào cũng soát lại: thứ gì trong cây còn chạy (vừa sinh ra, lỡ mất tín hiệu vì đang đổi sang chương trình khác, hay bị ai cho chạy tiếp) thì dừng lại lần nữa.
 2. Đủ chỗ trở lại thì **chạy tiếp** (`SIGCONT`), từng lệnh một, cũ trước. Không mất gì.
 3. Sau 10 giây vẫn cạn thì mới **dừng hẳn** một lệnh. Tạm dừng quá 15 phút cũng dừng hẳn, để phiên gọi nó không treo mãi.
 
-**Đứng yên** 10 phút không dùng CPU: lệnh tự khai phần xin thì coi như treo, dừng.
+**Đứng yên** 10 phút không dùng CPU: lệnh tự khai phần xin thì coi như treo, dừng. CPU tính cả phần của những con đã xong, nên một lệnh gồm nhiều bước ngắn không bị tưởng là đứng yên.
+
+**Đang thay đổi thứ ở ngoài máy thì không đụng.** Một `psql` bị cho nghỉ giữa giao dịch thì bảng trên máy chủ vẫn khoá, và mọi người dùng bảng đó đứng theo. Trong cây có một chương trình như vậy (đẩy cơ sở dữ
+liệu, `git push`, deploy, nộp app, lệnh qua `ssh`…) thì trong lúc nó chạy hog không tạm dừng, không dừng lệnh đó vì bất cứ lý do gì, người canh khác bỏ qua nó mà chọn lệnh kế; phiếu ghi `firm`. Chỉ hai ngoại lệ: người
+bấm dừng, và cây đó tự nó giữ từ 1 GB lúc máy còn chưa tới một giây là cạn, vì máy sập thì việc dở dang ấy cũng mất. Danh sách là dữ liệu: `Resources/outside/*.json`, thêm hoặc sửa ở `~/.config/hog/outside.d/`; cơ sở dữ liệu
+trên chính máy này thì không tính.
+
+**Thời gian không ai nhìn thì không tính.** Hai nhịp canh cách nhau quá 5 giây (máy ngủ, hog bị dừng, đồng hồ chỉnh lại) thì mọi mốc dời theo phần dư: gập máy nửa giờ không biến một lệnh đang chạy thành lệnh
+đứng yên nửa giờ. Phút chờ trong hàng cũng vậy.
 
 **Không bao giờ chờ ai.** Vòng canh đọc mức RAM trống của máy trên luồng của nó; cây tiến trình thì hỏi ở một luồng riêng, quá nửa giây chưa trả lời thì dùng danh sách trước. Lý do: đo được macOS giữ lời gọi liệt
 kê mọi tiến trình (`KERN_PROC`, thứ `ps` dùng) từ 6 giây tới cả phút trong lúc một app đang được mở trong máy ảo iOS. Các lời gọi hog dùng (`proc_listallpids`, `proc_pidinfo`, `proc_pid_rusage`) không bị giữ theo,
@@ -130,12 +149,19 @@ Nó nhặt những thứ rơi qua kẽ, mỗi giây một lượt, không mở l
 
 - **Người canh của một lệnh bị tắt cứng.** Phiếu ghi sẵn gốc cây (`root`) và danh sách đang bị tạm dừng (`held`), ghi **trước** khi gửi `SIGSTOP`. Ai đọc hàng trước (một `hog run` khác, app, hay phần nền) thì
   người đó cho chạy tiếp những gì đang bị giữ rồi chuyển phiếu sang tên chính lệnh ấy; phần nền thấy và canh tiếp. Không có bước này thì một lệnh có thể đứng im mãi mãi.
+- **Chính phần nền chết hay được thay lúc đang tạm dừng ai đó.** Phần nền mới nhận phiếu nào cũng cho chạy tiếp trước rồi mới canh, máy còn thiếu RAM thì vài giây sau tạm dừng lại. Bị yêu cầu thoát (`SIGTERM`:
+  cập nhật, gỡ, đăng xuất) thì nó thả hết trước khi thoát. Không còn phần nền nào nữa thì phiếu tạm dừng quá 2 phút không ai ghi lại sẽ được người đọc hàng kế tiếp cho chạy tiếp.
 - **Lệnh nặng của phiên Claude không qua cửa** (phiên mở từ trước khi lắp cửa, cửa hỏng, lệnh bộ nhận diện bỏ sót): cả cây giữ từ 1 GB trở lên thì được ghi vào sổ để người đang chờ biết, và nhường trước khi
   máy thiếu RAM. Nó không chiếm phần của hàng, không bắt lệnh `--alone` chờ: RAM của nó đã nằm trong số đo. Chỉ xét lệnh shell của phiên; máy chủ công cụ và tiến trình phụ của chính Claude thì để yên.
+- **Thứ lệnh của phiên bỏ lại** (`nohup … &`, `(… &)`), từ 1 GB: cha đã mất nên chỉ còn biến môi trường `CLAUDECODE=1` mà Claude Code đặt cho mọi lệnh là nói được nó từ đâu ra. macOS giấu môi trường của chương trình
+  hệ thống (shell chẳng hạn) nên hỏi cả những gì chạy bên dưới. App thì không bao giờ, kể cả khi do một lệnh mở. Lượt tìm này đi qua mọi tiến trình, tốn khoảng 1 ms, hai giây một lần.
 
 App do người mở (trình duyệt, editor…) không bao giờ bị đụng.
 
 Phần nền chạy dưới launchd nên **không đọc được** `~/Desktop`, `~/Documents` (macOS chặn): sổ của nó nằm ở `~/.local/state/hog/`, và nó chỉ hỏi nhân về tiến trình, không mở file trong thư mục dự án.
+
+**Chạy thử không được đụng máy thật.** Có số đo giả (`HOG_QUEUE_TEST`) thì phần nền đòi một thư mục hàng riêng và không nhìn phiên Claude nào của máy: đã có lần một bản chạy thử tưởng máy cạn RAM và cho một
+lệnh thật nghỉ gần một phút.
 
 `hog keeper status` cho biết nó có đang sống không (nhịp ghi mỗi 5 giây ở `keeper.json`).
 
@@ -182,7 +208,7 @@ của nhân, chỉ giữ stderr), tiến trình đó giữ phiếu từ lúc ch�
 
 - Shell xong thì người canh **nhả stderr ngay**, người đọc kết quả không phải đợi hog.
 - Shell xong mà để lại việc nặng (`nohup … &`, từ 0,3 GB) thì hog **canh tiếp** tới khi việc đó xong: đây là một trong những thứ đã làm sập máy. Thứ nhỏ hơn thì thả sau vài giây; thứ đứng yên 10 phút
-  (một máy chủ chẳng hạn) thì chỉ thả chỗ, không dừng.
+  (một máy chủ chẳng hạn) thì chỉ thả chỗ, không dừng. Shell thoát ngay trong một mili giây cũng vậy: người canh ghi nhớ nhóm tiến trình của nó trước khi cho nó đi tiếp.
 - Phiên bỏ cuộc lúc còn đang chờ thì phiếu tự rút.
 - Lúc phải dừng (137) hog nói lý do trước rồi mới dừng: shell mất thì không còn ai đọc.
 
