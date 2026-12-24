@@ -27,6 +27,8 @@ public final class CommandTree {
     public private(set) var held: Set<ProcessMark> = []
     /// See `TreeLook`, at the last look.
     public private(set) var beside: [ProcessMark] = []
+    /// When something in it last needed the machine to be calm.
+    private var calmAt = -Double.infinity
 
     public init(_ tree: ProcessTree) {
         let box = Box(tree)
@@ -43,6 +45,13 @@ public final class CommandTree {
 
     /// Does something in it, or something that reads what it writes, hold something open outside this machine?
     public func worksOutside(_ members: [TreeMember]) -> Bool { !beside.isEmpty || members.contains(where: \.isOutside) }
+
+    /// Does it need the machine to be calm (`Ticket.calm`)? A little longer than such a program runs: between two tests of one run nobody should slip in.
+    public func needsCalm(_ members: [TreeMember], at now: Double) -> Bool {
+        if members.contains(where: \.needsCalm) { calmAt = now }
+        return abs(now - calmAt) < Self.calmMs
+    }
+    static let calmMs = 120_000.0
 
     // MARK: pausing
 

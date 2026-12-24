@@ -278,7 +278,7 @@ struct CLI {
           hog stop <đích>             dừng qua cổng an toàn; không TTY → lưu kế hoạch, mã thoát 3
           hog stop --yes --plan <id>  chạy kế hoạch người đã đồng ý (còn hạn 10 phút)
           hog run --ram <GB> -- <lệnh>  chạy một lệnh nặng qua hàng chờ: đủ RAM thì chạy, chưa đủ thì đợi, có canh
-                                      (--urgent | --yield · --alone · --wait <phút> · --name · --where · --cap <GB>)
+                                      (--urgent | --yield · --alone · --calm (cần máy êm) · --wait <phút> · --name · --where · --cap <GB>)
           hog queue [--json]          việc đang chạy, đang chờ và vì sao
                                       hog queue cancel <số> (dừng) · first <số> (lên đầu hàng) · resume <số> (chạy tiếp)
                                       hog queue off [--minutes 60] (tạm ngưng điều phối) · hog queue on
@@ -308,7 +308,7 @@ struct CLI {
           hog stop <target>           stop through the safety gates; no TTY → stores the plan, exit 3
           hog stop --yes --plan <id>  run a plan a person agreed to (valid 10 minutes)
           hog run --ram <GB> -- <command>  run a heavy command through the queue: now if there is memory, else when there is
-                                      (--urgent | --yield · --alone · --wait <minutes> · --name · --where · --cap <GB>)
+                                      (--urgent | --yield · --alone · --calm (needs a calm machine) · --wait <minutes> · --name · --where · --cap <GB>)
           hog queue [--json]          what runs, what waits and why
                                       hog queue cancel <number> (stop) · first <number> (next in line) · resume <number>
                                       hog queue off [--minutes 60] (stop coordinating for a while) · hog queue on

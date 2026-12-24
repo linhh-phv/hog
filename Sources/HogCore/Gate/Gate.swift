@@ -81,6 +81,8 @@ public struct Gate: Sendable {
     static let agentTimeoutMs = 600_000
     static let agentWaitMinutes = 9.5
     static let sessionWaitMinutes = 240.0
+    /// No longer than this: the session waits for the answer.
+    static let cpuLookMs = 1500.0
 
     public init(scan: HeavyScan, store: TicketStore, policy: QueuePolicy, probe: MachineProbe, log: QueueLog, lang: Lang, hogPath: String) {
         self.scan = scan; self.store = store; self.policy = policy; self.probe = probe; self.log = log; self.lang = lang; self.hogPath = hogPath
@@ -109,7 +111,7 @@ public struct Gate: Sendable {
         let hits = found.hits
         guard !hits.isEmpty else { return .silent }
 
-        var machine = probe.full(cpu: false)
+        var machine = probe.full()
         let mode = policy.mode(at: now)
         let free = machine.freePct.map { $0 / 100 * machine.totalGb }, keep = mode.limits.keepFreePct / 100 * machine.totalGb
         for h in hits where h.stays {
@@ -138,9 +140,14 @@ public struct Gate: Sendable {
         }
 
         let tickets = store.all(), me = ticket(ram: ram, name: named, place: place, now: now)
-        // Half a second, only when something runs already: then a busy CPU keeps it waiting too, and the session should know now.
-        if !Admission.running(tickets).isEmpty { machine.cpuIdlePct = probe.full(cpu: true).cpuIdlePct }
-        let wait = Admission.decide(me, among: tickets, machine: machine, policy: policy, mode: mode.mode, limits: mode.limits)
+        func decide() -> WaitReason? { Admission.decide(me, among: tickets, machine: machine, policy: policy, mode: mode.mode, limits: mode.limits) }
+        var wait = decide()
+        // Only when nothing else keeps it waiting, and something runs already: then a busy CPU does, and the session should know that now.
+        if wait == nil, machine.cpuIdlePct == nil, let ms = Admission.cpuLookMs(tickets, now: now.timeIntervalSince1970 * 1000) {
+            var window = CPUWindow()
+            machine.cpuIdlePct = probe.cpuIdlePct(&window, overMs: min(ms, Self.cpuLookMs))
+            wait = decide()
+        }
         var minutes = Self.sessionWaitMinutes
         var entry = GateAnswer.Entry(command: "")
         if let wait {

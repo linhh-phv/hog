@@ -26,8 +26,10 @@ public struct TreeMember: Sendable, Equatable {
     /// Its own and that of the children it has collected: a command made of many short steps does not look idle.
     public var cpuNs: UInt64
     public var name: String
-    /// It holds something open outside this machine, a transaction for example (see `OutsideWork`).
+    /// It holds something open outside this machine, a transaction for example (`KnownPrograms.outside`).
     public var isOutside = false
+    /// It works a screen or measures time (`KnownPrograms.calm`).
+    public var needsCalm = false
     /// Stopped by a signal at the moment.
     public var isStopped = false
 
@@ -65,23 +67,26 @@ public struct ProcessTree: Sendable {
     /// The process group that is this command's alone. Claude Code gives every shell line one of its own.
     private let group: Int32?
     var seen: Set<Identity> = []
-    private let outside: OutsideWork
+    private let outside: KnownPrograms
+    private let calm: KnownPrograms
     /// What the programs seen last time are. Asked again when the name changes: the process has become another program.
     private var known: [Identity: (name: String, isOutside: Bool?)] = [:]
+    /// The same for `calm`, of the command's own programs only.
+    private var knownCalm: [Identity: (name: String, needsCalm: Bool?)] = [:]
     /// Without a parent: does it belong to somebody else?
     private var apart: [Identity: Bool] = [:]
     /// What works outside beside the command, and when that was looked for: it takes every process of the machine.
     private var beside: (marks: [ProcessMark], at: Double) = ([], -.infinity)
     static let besideMs = 1000.0
 
-    public init(root: Int32, outside: OutsideWork = .shared) { self.root = root; (start, group, self.outside) = (nil, nil, outside) }
+    public init(root: Int32, outside: KnownPrograms = .outside, calm: KnownPrograms = .calm) { self.root = root; (start, group, self.outside, self.calm) = (nil, nil, outside, calm) }
 
     /// `alone`: only what is under `root`, whatever else is in its group.
-    public init(_ root: ProcessMark, alone: Bool = false, outside: OutsideWork = .shared) {
+    public init(_ root: ProcessMark, alone: Bool = false, outside: KnownPrograms = .outside, calm: KnownPrograms = .calm) {
         self.root = 0
         start = Identity(pid: root.pid, sec: root.sec, usec: root.usec)
         group = alone ? nil : Self.ownGroup(of: root)
-        self.outside = outside
+        (self.outside, self.calm) = (outside, calm)
     }
 
     /// The group it leads, or the one a leader that has ended left it in. `nil` when others share the group: a command in somebody's
@@ -112,17 +117,21 @@ public struct ProcessTree: Sendable {
         func worksOutside(_ row: Row, _ name: String, again: Bool = false) -> Bool {
             var isOutside: Bool?
             // `poetry run alembic …` is one Python that becomes another: the same process, the same name, something else to do.
-            if let k = before[row.id], k.name == name, !(again && k.isOutside == false && OutsideWork.isInterpreter(name)) { isOutside = k.isOutside }
+            if let k = before[row.id], k.name == name, !(again && k.isOutside == false && KnownPrograms.isInterpreter(name)) { isOutside = k.isOutside }
             if isOutside == nil { isOutside = outside.matches(name: name) { ProcessReader.procArgs2(row.id.pid)?.argv } }
             known[row.id] = (name, isOutside)
             return isOutside == true
         }
+        let calmBefore = knownCalm
+        knownCalm = [:]
         let members = found.map { row in
             let r = ProcessReader.rusage(row.id.pid), name = Self.name(row.id.pid)
+            let needsCalm = calmBefore[row.id].flatMap { $0.name == name ? $0.needsCalm : nil } ?? calm.matches(name: name) { ProcessReader.procArgs2(row.id.pid)?.argv }
+            knownCalm[row.id] = (name, needsCalm)
             return TreeMember(pid: row.id.pid, ppid: row.ppid, startSec: row.id.sec, startUsec: row.id.usec,
                               footprintBytes: r.map { Int64(clamping: $0.ri_phys_footprint) } ?? 0,
                               cpuNs: r.map { ProcessReader.machToNanos($0.ri_user_time &+ $0.ri_system_time &+ $0.ri_child_user_time &+ $0.ri_child_system_time) } ?? 0,
-                              name: name, isOutside: worksOutside(row, name, again: again), isStopped: row.isStopped)
+                              name: name, isOutside: worksOutside(row, name, again: again), needsCalm: needsCalm == true, isStopped: row.isStopped)
         }
         if again {
             let mine = Set(found.map(\.id))
@@ -175,8 +184,7 @@ public struct ProcessTree: Sendable {
         return services.isShared(MatchSubject(exeName: (path as NSString).lastPathComponent, exePath: path, args: ProcessReader.procArgs2(pid)?.argv.joined(separator: " ")))
     }
 
-    /// Read when the first process without a parent turns up.
-    private static let services = Catalog.load(.standard("catalog"))
+    static let services = Catalog.load(.standard("catalog"))
 
     /// An app of the person, though a command may have opened it, or a Claude session. A browser without a window is nobody's app.
     static func isPersons(_ pid: Int32) -> Bool {

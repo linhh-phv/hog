@@ -466,7 +466,7 @@ extension ShellWalk {
 /// The flags `hog run` and its relatives take, only to find where the command begins.
 enum RunFlags {
     static let valued: Set<String> = ["--ram", "--name", "--wait", "--cancel", "--where", "--cap", "--for", "--lang", "--kind"]
-    static let plain: Set<String> = ["--urgent", "--yield", "--alone", "--list", "--soft"]
+    static let plain: Set<String> = ["--urgent", "--yield", "--alone", "--calm", "--list", "--soft"]
 
     /// `nil` = a flag nobody knows, or one that runs nothing.
     static func command(after words: [String]) -> [String]? {

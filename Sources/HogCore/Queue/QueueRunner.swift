@@ -11,6 +11,8 @@ public struct RunRequest: Sendable, Equatable {
     public var place: String?
     public var rank = 1
     public var alone = false
+    /// It works a screen or measures time all along, not only while hog sees a program do that (`Ticket.asksCalm`).
+    public var calm = false
     public var waitMinutes = 60.0
     /// Let the kernel refuse memory beyond this, on top of what every process maps anyway (see `MemoryCap`).
     public var capGb: Double?
@@ -56,7 +58,7 @@ public struct QueueRunner {
         let command = request.command.count == 1 && request.command[0].contains(where: \.isWhitespace)
             ? ["/bin/bash", "-c", request.command[0]] : request.command
         guard !command.isEmpty else { return QueueCode.usage }
-        _ = OutsideWork.shared  // read now: it may wait for hours, and hog be replaced in the meantime
+        Self.readData()
         let folderOk = store.prepare()
         if !folderOk { say(t("không dùng được thư mục hàng \(store.directory): chạy mà không xếp hàng, vẫn canh RAM", "cannot use the queue folder \(store.directory): running without a queue, still watching memory")) }
 
@@ -77,8 +79,11 @@ public struct QueueRunner {
 
         var waiting = Waiting()
         if let refused = waitTurn(&me, request, folderOk: folderOk, &waiting) { return refused }
-        return watch(&me, command: command, request, waits: waiting.waits)
+        return watch(&me, command: command, request, waiting)
     }
+
+    /// Read now: the command may wait for hours, and hog be replaced in the meantime.
+    public static func readData() { (_, _, _) = (KnownPrograms.outside, KnownPrograms.calm, ProcessTree.services) }
 
     /// The watcher of a shell that was running already (`hog enter`): waits for a turn on its behalf, tells `answer` whether it may go
     /// on, and then watches the shell and everything it starts, as `run` does for a command of its own. `wanted` turns false when
@@ -86,7 +91,7 @@ public struct QueueRunner {
     public func enter(_ request: RunRequest, shell: ProcessMark, wanted: @escaping () -> Bool, answer: (Int32) -> Void) -> Int32 {
         defer { log.flush() }
         guard shell.isAlive else { answer(QueueCode.usage); return QueueCode.usage }
-        _ = OutsideWork.shared
+        Self.readData()
         let folderOk = store.prepare()
         if folderOk, isInsideTurn(shell.pid) { answer(0); return 0 }
         guard var me = ticket(request) else { answer(QueueCode.usage); return QueueCode.usage }
@@ -103,9 +108,9 @@ public struct QueueRunner {
             return refused
         }
         let start = TicketStore.nowMs()
-        begin(me, request, start: start, waits: waiting.waits)
+        begin(me, request, start: start, waiting)
         // Everything the shell starts from here on inherits it.
-        let nice = QueuePolicy.niceness(policy.mode(at: Date()).mode, rank: me.rank)
+        let nice = niceness(me)
         if getpriority(PRIO_PROCESS, id_t(shell.pid)) < nice { setpriority(PRIO_PROCESS, id_t(shell.pid), nice) }
         me.root = shell
         store.save(me)
@@ -131,8 +136,14 @@ public struct QueueRunner {
             ram = most
         }
         let name = String((request.name ?? Privacy.scrubArgs(request.command)).split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(140))
-        return Ticket(id: getpid(), rank: request.rank, at: TicketStore.nowMs(), ram: ram, alone: request.alone, name: name,
-                      place: request.place ?? (FileManager.default.currentDirectoryPath as NSString).lastPathComponent, soft: request.soft ? true : nil, by: "hog")
+        var ticket = Ticket(id: getpid(), rank: request.rank, at: TicketStore.nowMs(), ram: ram, alone: request.alone, name: name,
+                            place: request.place ?? (FileManager.default.currentDirectoryPath as NSString).lastPathComponent, soft: request.soft ? true : nil, by: "hog")
+        if request.calm { ticket.asksCalm = true }
+        return ticket
+    }
+
+    func niceness(_ me: Ticket) -> Int32 {
+        QueuePolicy.niceness(policy.mode(at: Date()).mode, rank: me.rank, calm: me.asksCalm == true, besideCalm: store.all().contains { $0.id != me.id && $0.needsCalm })
     }
 
     /// A signal the caller chose to ignore (`nohup`) stays ignored, for hog and for the command.
@@ -177,6 +188,11 @@ public struct QueueRunner {
         var tooBigSince: Double?
         /// The machine slept, or this process was stopped: that long it has not really waited.
         var lookedAt = 0.0, away = 0.0
+        var cpu = CPUWindow()
+        /// What of the CPU was idle when it was let in; `nil` when that did not matter. For the log.
+        var idlePct: Double?
+        /// Since when one ahead of it could have gone, as far as it can see (`Admission.look`).
+        var readySince: [Int32: Double] = [:]
         /// How long it waited for what, in seconds (`WaitReason.kind`). It goes into the log: only there one can see where the queue is more careful than it has to be.
         var spent: [String: Double] = [:]
         /// What the last look found.
@@ -190,10 +206,17 @@ public struct QueueRunner {
 
     /// `nil` = go; otherwise the exit code.
     func waitTurn(_ me: inout Ticket, _ request: RunRequest, folderOk: Bool, _ waiting: inout Waiting, wanted: () -> Bool = { true }) -> Int32? {
+        var runner = self, readAt = TicketStore.nowMs()
         while true {
             if !wanted() { return QueueCode.cancelled }
+            // Somebody may change the settings while it waits: then all that wait go by the new ones.
+            if abs(TicketStore.nowMs() - readAt) > 30_000 {
+                let new = QueuePolicy.load(environment: environment)
+                if new.warning == nil { runner.policy = new.policy }
+                readAt = TicketStore.nowMs()
+            }
             // A command may wait for hours: whatever a look allocates is given back before the next one.
-            switch autoreleasepool(invoking: { look(&me, request, folderOk: folderOk, &waiting) }) {
+            switch autoreleasepool(invoking: { runner.look(&me, request, folderOk: folderOk, &waiting) }) {
             case .go: return nil
             case .refused(let code): return code
             case .again(let ms): Self.sleep(ms: ms)
@@ -208,22 +231,35 @@ public struct QueueRunner {
             return .refused(QueueCode.cancelled)
         }
         let at = TicketStore.nowMs(), since = waiting.lookedAt > 0 ? at - waiting.lookedAt : 0
-        if since > Ticket.asleepMs { waiting.away += since } else if let kind = waiting.kind { waiting.spent[kind, default: 0] += max(0, since) / 1000 }
+        if since > Ticket.asleepMs { (waiting.away, waiting.readySince) = (waiting.away + since, [:]) } else if let kind = waiting.kind { waiting.spent[kind, default: 0] += max(0, since) / 1000 }
         waiting.lookedAt = at
         // Asked for from the menu or the command line: in front of everything else that waits.
         if store.takeFlag(QueueControl.Ask.first.rawValue, me.id) { me.rank = min(0, Admission.waiting(store.all()).map(\.rank).min() ?? 0) - 1 }
         if QueueControl(store: store).offUntil() != nil { return goUncoordinated(&me, folderOk: folderOk, at: at) }
         let peers = store.all()
         let mode = policy.mode(at: Date())
-        var machine = probe.full(cpu: false)
-        // The CPU takes half a second to measure: only when nothing else keeps the command out, and only when something runs.
-        let near = Admission.decide(me, among: peers, machine: machine, policy: policy, mode: mode.mode, limits: mode.limits) == nil
-        if near, me.rank > 0, Admission.running(peers).contains(where: { !$0.isResident(now: at) }) { machine = probe.full(cpu: true) }
-        var ticket = me, again = false
+        var machine = probe.full()
+        // Whoever has waited knows the CPU of the last seconds. For others it takes time to find out, so they do that only when nothing else keeps them out.
+        probe.note(&waiting.cpu)
+        let lookMs = me.rank > 0 ? Admission.cpuLookMs(peers, now: at) : nil
+        if machine.cpuIdlePct == nil, let lookMs { machine.cpuIdlePct = waiting.cpu.idlePct(overMs: lookMs) }
+        var isKnown = lookMs == nil || machine.cpuIdlePct != nil
+        let overdue = Set(waiting.readySince.filter { at - $0.value >= Admission.overdueMs }.keys)
+        if !isKnown, let lookMs, Admission.look(me, among: peers, machine: machine, policy: policy, mode: mode.mode, limits: mode.limits, overdue: overdue, now: at).reason == nil {
+            (machine.cpuIdlePct, isKnown) = (probe.cpuIdlePct(&waiting.cpu, overMs: lookMs), true)
+            if receivedSignal != 0 { return .refused(128 + receivedSignal) }
+        }
+        waiting.idlePct = machine.cpuIdlePct
+        var ticket = me, again = false, ready: [Int32] = []
         let decide = { () -> (go: Bool, reason: WaitReason?) in
-            let all = store.all(), reason = Admission.decide(ticket, among: all, machine: machine, policy: policy, mode: mode.mode, limits: mode.limits)
+            // Read again: finding out about the CPU may have taken seconds, and what others have taken in the meantime is in their tickets already.
+            let memory = probe.memory()
+            (machine.freePct, machine.unusedGb, machine.pressure) = (memory.freePct, memory.unusedGb, memory.pressure)
+            let all = store.all()
+            let verdict = Admission.look(ticket, among: all, machine: machine, policy: policy, mode: mode.mode, limits: mode.limits, overdue: overdue, now: TicketStore.nowMs()), reason = verdict.reason
+            ready = verdict.ready
             // Somebody left while this one was looking: there is room now, but the CPU has not been measured.
-            if reason == nil, !near { again = true; return (false, nil) }
+            if reason == nil, !isKnown { again = true; return (false, nil) }
             if reason == nil {
                 (ticket.state, ticket.since, ticket.front) = (.running, TicketStore.nowMs(), nil)
             } else if ticket.front == nil {
@@ -237,6 +273,7 @@ public struct QueueRunner {
         }
         let answer = folderOk ? store.exclusively(decide) : decide()
         me = ticket
+        waiting.readySince = Dictionary(ready.map { ($0, waiting.readySince[$0] ?? at) }) { a, _ in a }
         if let answer, answer.go { return .go }
         if again { return .again(ms: 20) }
 
@@ -285,7 +322,7 @@ public struct QueueRunner {
         guard request.soft else { return }
         switch reason {
         case .room?, .budget?: break
-        case .cpu?, .pressure?: return  // passes; its size is still what matters afterwards
+        case .cpu?, .calm?, .pressure?: return  // passes; its size is still what matters afterwards
         default: waiting.tooBigSince = nil; return
         }
         let since = waiting.tooBigSince ?? now, others = peers.filter { $0.id != me.id }
@@ -312,7 +349,7 @@ public struct QueueRunner {
         var pid: Int32 { switch self { case .child(let p): p; case .shell(let m): m.pid } }
     }
 
-    func begin(_ me: Ticket, _ request: RunRequest, start: Double, waits: [String: Double]? = nil) {
+    func begin(_ me: Ticket, _ request: RunRequest, start: Double, _ waiting: Waiting) {
         let waited = start - me.at
         if request.soft {
             say(waited > 5000 ? t("tới lượt sau \(span(waited)) (số \(me.id), dự trù \(gb(me.ram)))", "its turn after \(span(waited)) (number \(me.id), \(gb(me.ram)) set aside)")
@@ -321,13 +358,13 @@ public struct QueueRunner {
             say(waited > 5000 ? t("tới lượt sau \(span(waited)), giữ \(gb(me.ram)) cho cả cây tiến trình", "its turn after \(span(waited)), with \(gb(me.ram)) kept for it and everything it starts")
                 : t("chạy, giữ \(gb(me.ram)) cho cả cây tiến trình", "running, with \(gb(me.ram)) kept for it and everything it starts"))
         }
-        log.later(.init(event: "start", ticket: me, waited: (waited / 1000).rounded(), waits: waits, kind: request.kind))
+        log.later(.init(event: "start", ticket: me, waited: (waited / 1000).rounded(), waits: waiting.waits, idle: waiting.idlePct?.rounded(), kind: request.kind))
     }
 
-    func watch(_ me: inout Ticket, command: [String], _ request: RunRequest, waits: [String: Double]? = nil) -> Int32 {
-        let start = TicketStore.nowMs(), mode = policy.mode(at: Date())
-        begin(me, request, start: start, waits: waits)
-        guard let child = spawn(command, nice: QueuePolicy.niceness(mode.mode, rank: me.rank), capGb: request.capGb, turn: me.id) else {
+    func watch(_ me: inout Ticket, command: [String], _ request: RunRequest, _ waiting: Waiting = Waiting()) -> Int32 {
+        let start = TicketStore.nowMs()
+        begin(me, request, start: start, waiting)
+        guard let child = spawn(command, nice: niceness(me), capGb: request.capGb, turn: me.id) else {
             say(cannotRun(command))
             return QueueCode.cannotRun
         }
@@ -398,9 +435,12 @@ public struct QueueRunner {
                 let now = TicketStore.nowMs()
                 // Longer than that nobody was looking at all: the machine slept, or hog was stopped.
                 if now - dueMs < JobGuard.gapMs { latestMs = max(latestMs, now - dueMs) }
-                let worksOutside = tree.worksOutside(members)
+                let worksOutside = tree.worksOutside(members), needsCalm = tree.needsCalm(members, at: now)
                 me.orphans = Self.orphans(members, of: me.root)
-                if (me.firm == true) != worksOutside { me.firm = worksOutside ? true : nil; writer.save(me) }
+                if (me.firm == true) != worksOutside || (me.calm == true) != needsCalm {
+                    (me.firm, me.calm) = (worksOutside ? true : nil, needsCalm ? true : nil)
+                    writer.save(me)
+                }
                 let isPaused = judge.isPaused, justTold = receivedSignal != 0 && told == nil
                 if receivedSignal != 0 {
                     if case .shell = root {

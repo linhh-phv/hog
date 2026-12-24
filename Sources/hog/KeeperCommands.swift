@@ -49,7 +49,7 @@ enum KeeperCommands {
         }
         // On a machine without an idle CPU the watcher still has to be heard.
         pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0)
-        _ = OutsideWork.shared  // read now: an update may replace hog's files while it runs
+        QueueRunner.readData()  // now: an update may replace hog's files while it runs
         // Nor made-up numbers and real sessions: a test names a home of its own, and its own mark.
         let sees = !rehearsal || env["CFFIXED_USER_HOME"] != nil
         var keeper = Keeper(store: .standard(env), policy: QueuePolicy.load(environment: env).policy, probe: MachineProbe(env), log: .standard(env),

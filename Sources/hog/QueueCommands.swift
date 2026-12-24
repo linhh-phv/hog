@@ -65,7 +65,7 @@ enum QueueCommands {
     /// hog's flags come first; `--` or the first word that is not a flag starts the command.
     static func parseRun(_ argv: [String], lang: inout Lang) throws -> RunRequest {
         let r = try parse(argv, lang: &lang).request
-        if r.command.isEmpty { throw UsageError(description: "hog run [--ram GB] [--name text] [--urgent | --yield] [--alone] [--wait minutes] [--cap GB] -- command…") }
+        if r.command.isEmpty { throw UsageError(description: "hog run [--ram GB] [--name text] [--urgent | --yield] [--alone] [--calm] [--wait minutes] [--cap GB] -- command…") }
         return r
     }
 
@@ -103,6 +103,7 @@ enum QueueCommands {
             case "--urgent": r.rank = 0
             case "--yield": r.rank = 2
             case "--alone": r.alone = true
+            case "--calm": r.calm = true
             case "--lang":
                 guard let l = Lang(rawValue: try value(flag, inline)) else { throw UsageError(description: "--lang takes vi or en") }
                 lang = l
@@ -120,7 +121,7 @@ enum QueueCommands {
     static func enter(_ argv: [String], _ env: [String: String], _ lang: inout Lang) throws -> Int32 {
         let (request, target) = try parse(argv, lang: &lang)
         guard request.command.isEmpty, let pid = target.flatMap(Int32.init), let shell = ProcessMark(living: pid) else {
-            throw UsageError(description: "hog enter --for $$ [--ram GB] [--soft] [--name text] [--urgent | --yield] [--alone] [--wait minutes]")
+            throw UsageError(description: "hog enter --for $$ [--ram GB] [--soft] [--name text] [--urgent | --yield] [--alone] [--calm] [--wait minutes]")
         }
         // Only a shell that called hog: a wrong number must not make hog watch, and perhaps stop, something else.
         guard Ancestry.contains(pid, above: getppid()) else { throw UsageError(description: "--for \(pid): not the shell this was called from") }
@@ -132,6 +133,7 @@ enum QueueCommands {
         if let kind = request.kind { args += ["--kind", kind] }
         if request.soft { args.append("--soft") }
         if request.alone { args.append("--alone") }
+        if request.calm { args.append("--calm") }
         if request.rank != 1 { args.append(request.rank == 0 ? "--urgent" : "--yield") }
         for attempt in 1...3 {
             if let code = Watcher.start(args, environment: env) { return code }
@@ -256,7 +258,7 @@ enum QueueCommands {
             print(done)
             return 0
         }
-        let machine = MachineProbe(env).full(cpu: false)
+        let machine = MachineProbe(env).full()
         let mode = QueuePolicy.load(environment: env).policy.mode(at: Date())
         let running = Admission.running(tickets), waiting = Admission.waiting(tickets)
         let room = Admission.spareGb(tickets, machine: machine, limits: mode.limits)
@@ -279,7 +281,8 @@ enum QueueCommands {
         for t in running {
             let state = t.isFrozen ? (vi ? "  [tạm dừng]" : "  [paused]") : t.firm == true ? (vi ? "  [đang ghi ra ngoài máy, nhường sau cùng]" : "  [changing something elsewhere, gives way last]")
                 : t.over == true ? (vi ? "  [dùng nhiều hơn dự tính, nhường trước]" : "  [uses more than planned, gives way first]")
-                : t.quiet == true ? (vi ? "  [đứng yên, không giữ chỗ]" : "  [doing nothing, nothing is kept for it]") : ""
+                : t.quiet == true ? (vi ? "  [đứng yên, không giữ chỗ]" : "  [doing nothing, nothing is kept for it]")
+                : t.needsCalm ? (vi ? "  [cần máy êm: lệnh khác chỉ vào khi CPU còn rảnh nhiều]" : "  [needs a calm machine: others get in only while much of the CPU is idle]") : ""
             print("  \(t.id)  \(t.place)  \(QueueText.span(ms: now - (t.since ?? t.at), lang))  \(gb(t.used ?? 0)) / \(gb(t.ram))\(state)  \(t.name)")
         }
         print(vi ? "Đang chờ: \(waiting.count)" : "Waiting: \(waiting.count)")

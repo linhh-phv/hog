@@ -226,7 +226,7 @@ public struct Keeper {
         let used = members.reduce(0) { $0 + $1.gb }, big = members.max { $0.footprintBytes < $1.footprintBytes }
         w.peak = max(w.peak, used)
         let worksOutside = w.tree.worksOutside(members)
-        w.ticket.firm = worksOutside ? true : nil
+        (w.ticket.firm, w.ticket.calm) = (worksOutside ? true : nil, w.tree.needsCalm(members, at: now) ? true : nil)
         // The ticket has to name a process that lives, or whoever reads it takes the command for ended.
         if let big, w.ticket.root?.isAlive != true { w.ticket.root = big.mark; w.writer.save(w.ticket, waitMs: 30) }
         w.ticket.orphans = QueueRunner.orphans(members, of: w.ticket.root)

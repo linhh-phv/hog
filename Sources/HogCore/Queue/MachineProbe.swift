@@ -44,9 +44,8 @@ public struct MachineProbe: Sendable {
         return MachineState(totalGb: Self.totalGb, freePct: level, unusedGb: unused, pressure: SystemReader.sysctlInt32("kern.memorystatus_vm_pressure_level").map(Int.init))
     }
 
-    /// Memory, disk and — when asked — the idle CPU over half a second. Load average is not used: macOS counts threads that wait
-    /// for the disk, so it reads 38 on a machine that is half idle.
-    public func full(cpu: Bool) -> MachineState {
+    /// Memory and disk. What a test makes up for the CPU is here too.
+    public func full() -> MachineState {
         var m = memory()
         if fakeSource != nil {
             m.cpuIdlePct = fake?.cpuIdle ?? 100
@@ -55,11 +54,50 @@ public struct MachineProbe: Sendable {
         }
         var fs = statfs()
         if statfs(NSHomeDirectory(), &fs) == 0 { m.diskFreeGb = Double(fs.f_bavail) * Double(fs.f_bsize) / Self.gib }
-        if cpu, let a = SystemReader.cpuTicks() {
-            usleep(500_000)
-            if let b = SystemReader.cpuTicks() { m.cpuIdlePct = SystemReader.cpuPercent(from: a, to: b)?.idle }
-        }
         return m
+    }
+
+    /// The idle CPU over the last `ms` or a little more. What `window` does not know yet is waited for here. Load average is not used: macOS counts threads that wait for the disk, so
+    /// it reads 38 on a machine that is half idle.
+    func cpuIdlePct(_ window: inout CPUWindow, overMs ms: Double) -> Double? {
+        fakeSource == nil ? window.measure(overMs: ms, read: Self.cpu) { QueueRunner.sleep(ms: $0) } : fake?.cpuIdle ?? 100
+    }
+
+    /// One more reading, a few microseconds.
+    func note(_ window: inout CPUWindow) { if fakeSource == nil, let now = Self.cpu() { window.add(now) } }
+
+    private static func cpu() -> CPUWindow.Reading? { SystemReader.cpuTicks().map { (Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e6, $0) } }
+}
+
+/// Readings of the CPU over the last few seconds.
+struct CPUWindow: Sendable {
+    typealias Reading = (ms: Double, ticks: SystemReader.CPUTicks)
+    private var readings: [Reading] = []
+    /// Whoever waits looks every other second. What was before that is over.
+    static let longestMs = 6000.0
+
+    mutating func add(_ now: Reading) {
+        readings.removeAll { now.ms - $0.ms > Self.longestMs || $0.ms >= now.ms }
+        readings.append(now)
+    }
+
+    /// Since the latest reading that is that old; `nil` when there is none. Not since the first one there is: when something has just ended, whoever waits for the CPU should see that
+    /// at the next look.
+    func idlePct(overMs ms: Double) -> Double? {
+        guard let now = readings.last, let then = readings.last(where: { now.ms - $0.ms >= max(ms, 1) }) else { return nil }
+        return SystemReader.cpuPercent(from: then.ticks, to: now.ticks)?.idle
+    }
+
+    /// Waits until it can say. However long that takes on a choked machine, it is measured from where it began.
+    mutating func measure(overMs ms: Double, read: () -> Reading?, sleep: (Double) -> Void) -> Double? {
+        guard let now = read() else { return nil }
+        add(now)
+        if let known = idlePct(overMs: ms) { return known }
+        let from = readings.first ?? now
+        sleep(max(1, ms - (now.ms - from.ms)))
+        guard let after = read() else { return nil }
+        add(after)
+        return SystemReader.cpuPercent(from: from.ticks, to: after.ticks)?.idle
     }
 }
 

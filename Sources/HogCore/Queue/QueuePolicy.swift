@@ -44,7 +44,7 @@ public struct QueuePolicy: Codable, Sendable, Equatable {
     /// Reserved for a command that does not say how much it needs.
     public var defaultRamGb = 3.0
     /// With less idle CPU than this, a second command waits, unless the limits of the hour say something else. An urgent one never does: it has a better priority than the
-    /// others (`niceness`), and gets its part of the CPU from them.
+    /// others (`niceness`), and gets its part of the CPU from them. Next to one that needs the machine to be calm (`Ticket.calm`) this is the number at any hour.
     public var cpuIdlePct = 25.0
     /// Memory overflows to the disk: with less free disk than this nothing heavy starts.
     public var minDiskGb = 8.0
@@ -65,15 +65,21 @@ public struct QueuePolicy: Codable, Sendable, Equatable {
         busy = try c.decodeIfPresent(QueueLimits.self, forKey: .busy) ?? d.busy
         idle = try c.decodeIfPresent(QueueLimits.self, forKey: .idle) ?? d.idle
         defaultRamGb = try c.decodeIfPresent(Double.self, forKey: .defaultRamGb) ?? d.defaultRamGb
-        cpuIdlePct = try c.decodeIfPresent(Double.self, forKey: .cpuIdlePct) ?? d.cpuIdlePct
+        let general = try c.decodeIfPresent(Double.self, forKey: .cpuIdlePct)
+        cpuIdlePct = general ?? d.cpuIdlePct
+        // The general number is meant for every hour unless the hour has its own. When a file says neither, nobody has chosen the general one.
+        if general == nil, idle.cpuIdlePct == nil { idle.cpuIdlePct = d.idle.cpuIdlePct }
         minDiskGb = try c.decodeIfPresent(Double.self, forKey: .minDiskGb) ?? d.minDiskGb
         stuckMinutes = try c.decodeIfPresent(Double.self, forKey: .stuckMinutes) ?? d.stuckMinutes
     }
 
     public enum Mode: String, Codable, Sendable { case busy, idle }
 
-    /// How far a command steps back behind what the person is doing. An urgent one less than the others.
-    static func niceness(_ mode: Mode, rank: Int) -> Int32 { (mode == .busy ? 15 : 10) - (rank <= 0 ? 5 : 0) }
+    /// How far a command steps back behind what the person is doing. An urgent one, and one that needs the machine to be calm, less than the others; one that starts while
+    /// another needs that, further. Once is all there is: macOS lets nobody but root take it back.
+    static func niceness(_ mode: Mode, rank: Int, calm: Bool = false, besideCalm: Bool = false) -> Int32 {
+        (mode == .busy ? 15 : 10) - (rank <= 0 || calm ? 5 : 0) + (besideCalm && !calm ? 5 : 0)
+    }
 
     /// The mode and its limits at a moment, with the brake raised to `lowestBrakePct` when a file asks for less.
     public func mode(at date: Date, calendar: Calendar = .current) -> (mode: Mode, limits: QueueLimits) {

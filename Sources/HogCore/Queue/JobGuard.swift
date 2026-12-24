@@ -90,7 +90,7 @@ public struct JobGuard: Sendable {
         public var resumeAsked = false
         /// The queue is switched off: nobody gives way until memory is about to run out.
         public var switchedOff = false
-        /// It holds something open outside this machine: a transaction, a lock, a change that is half made (see `OutsideWork`).
+        /// It holds something open outside this machine: a transaction, a lock, a change that is half made (see `KnownPrograms.outside`).
         public var worksOutside = false
         /// `usedGb` was measured just now. When macOS does not answer in time it is what was known before.
         public var isFresh = true
@@ -163,6 +163,10 @@ public struct JobGuard: Sendable {
     static let leapS = 0.3
     /// The same when the look comes in time.
     static let onTimeS = 0.12
+    /// Later than this a look says no more about the next one: nobody was looking at all.
+    static let latestS = 0.5
+    /// How late the looks are now, when it has been paused for long already.
+    static let latelyLateMs = 10_000.0
     /// What ran away and has more than was set aside for it goes on only with this much above the floor, however slow it was before: that is how much the fastest takes
     /// until a look that comes in time.
     static let leastLeapGb = 1.5
@@ -201,8 +205,9 @@ public struct JobGuard: Sendable {
     private var lookedMs: Double?
     /// When this look was due.
     private var dueMs = Double.infinity
-    /// How much later than planned the worst look of the last minute came, in seconds. On a choked machine every look is late, and whatever runs away has that much longer.
-    private var late = (ms: -Double.infinity, s: 0.0)
+    /// How much later than planned looks of the last minute came, in seconds: the worst, then the worst since, and so on. On a choked machine every look is late, and whatever
+    /// runs away has that much longer. That is a reason to let it go on later, never one to stop it.
+    private var lates: [(ms: Double, s: Double)] = []
     /// What it used in the last second, and one look from before that.
     private var lately: [(ms: Double, gb: Double)] = []
     /// The most it had used before that.
@@ -288,7 +293,13 @@ public struct JobGuard: Sendable {
         }
         lookedMs = i.ms
         let delay = i.ms - dueMs
-        if delay < Self.gapMs, delay / 1000 >= late.s || i.ms - late.ms > Self.calmMs { late = (i.ms, max(0, delay) / 1000) }
+        lates.removeAll { i.ms - $0.ms > Self.calmMs || $0.ms > i.ms }
+        // Not the look after a pause: pausing itself takes a moment on a busy machine, and what is being paused takes nothing in it.
+        if delay > 20, delay < Self.sleptMs, !(isPaused && looksWhilePaused == 0) {
+            let s = min(delay / 1000, Self.latestS)
+            while let last = lates.last, last.s <= s { lates.removeLast() }
+            lates.append((i.ms, s))
+        }
         // What was known before says nothing about how fast it grows.
         lately.removeAll { $0.ms > i.ms }
         if i.isFresh {
@@ -306,6 +317,11 @@ public struct JobGuard: Sendable {
     /// The level a paused command goes by. A command is paused when the level passes the brake, so that is just where it stays then, and it is a whole number that
     /// flickers: look by look there would never be too little for long enough, nor enough.
     private var steadyPct: Double { recent.reduce(0) { $0 + $1.free } / Double(max(recent.count, 1)) }
+    /// The same of the last third of that time: while memory comes back it is ahead of the other one, and one odd number does not decide.
+    private func newestPct(_ i: Input) -> Double {
+        let newest = recent.filter { i.ms - $0.ms <= brakeMs / 3 }
+        return newest.reduce(0) { $0 + $1.free } / Double(max(newest.count, 1))
+    }
 
     /// Moves every "since" along with time nobody was looking.
     private mutating func shift(_ ms: Double) {
@@ -368,26 +384,34 @@ public struct JobGuard: Sendable {
         return (taken, min(max(growthPerSecond, perSecond), Self.fastestGb))
     }
 
-    /// What it takes until the next look, at the speed it had when it last ran away: when that comes as late as the worst one of the last minute, and when it comes later than any.
-    private var untilNextLookGb: Double { burst.perSecond * (Self.onTimeS + late.s) }
-    private var untilLateLookGb: Double { burst.perSecond * max(Self.leapS, Self.onTimeS + late.s) }
+    /// The worst look of the last `ms`, in seconds.
+    func late(_ i: Input, withinMs ms: Double) -> Double { lates.first { i.ms - $0.ms <= ms }?.s ?? 0 }
 
-    /// What it may take at once before anybody can do something about it. Within what it was said to need that is no more than the rest of it: it was let in because the machine
-    /// has that much. But callers are wrong at times, and near the brake that must not be the end of the machine.
-    private func nextLeapGb(_ i: Input) -> Double {
+    /// What it takes until the next look, at the speed it had when it last ran away.
+    private func takes(late: Double) -> Double { burst.perSecond * (Self.onTimeS + late) }
+
+    /// What it may take at once before anybody can do something about it, when the next look comes `late`. Within what it was said to need that is no more than the rest of it: it
+    /// was let in because the machine has that much. But callers are wrong at times, and near the brake that must not be the end of the machine: never less than what it takes until
+    /// a look in time. And what hog guessed is nobody's word: as long as looks come late, that is what counts.
+    private func nextLeapGb(_ i: Input, late: Double) -> Double {
         if leapGb == 0 { return 0 }
-        if i.usedGb > ownGb { return max(leapGb, untilNextLookGb, Self.leastLeapGb) }
-        return max(i.usedGb > neededGb ? leapGb : min(leapGb, ownGb - i.usedGb), untilNextLookGb)
+        if i.usedGb > ownGb { return max(leapGb, takes(late: late), Self.leastLeapGb) }
+        if i.usedGb > neededGb { return max(leapGb, takes(late: late)) }
+        return max(min(leapGb, ownGb - i.usedGb), takes(late: 0), min(takes(late: late), restGb(i, late: late)))
     }
 
-    /// What there is for that. The level has just fallen, so not by what it was a second ago.
-    private func leapRoomGb(_ i: Input) -> Double {
-        max((min(steadyPct, i.machine.freePct ?? 0) - i.limits.floorPct) / 100 * i.machine.totalGb, i.machine.unusedGb ?? 0)
+    /// What is left of what it needs, as far as that is to be believed.
+    private func restGb(_ i: Input, late: Double) -> Double { promisedGb == nil && late > 0 ? .infinity : ownGb - i.usedGb }
+
+    /// What there is for that at a level: the lower one of the last seconds and of right now, because it has just fallen.
+    private func leapRoomGb(_ i: Input, atPct level: Double? = nil) -> Double {
+        max(((level ?? min(steadyPct, i.machine.freePct ?? 0)) - i.limits.floorPct) / 100 * i.machine.totalGb, i.machine.unusedGb ?? 0)
     }
 
-    /// Would the machine stand it if it did that again? For one that has not run away it always would.
-    private func canLeap(_ i: Input) -> Bool {
-        let next = nextLeapGb(i)
+    /// Would the machine stand it if it did that again? For one that has not run away it always would. When it has stood still for half a minute, only how late the looks are now
+    /// still counts, not one that was late before.
+    private func canLeap(_ i: Input, held: Double) -> Bool {
+        let next = nextLeapGb(i, late: late(i, withinMs: heldMs + held < graceMs * 3 ? Self.calmMs : Self.latelyLateMs))
         return i.switchedOff || next == 0 || leapRoomGb(i) >= next
     }
 
@@ -403,7 +427,7 @@ public struct JobGuard: Sendable {
             // reason to wait: nobody is served by a machine that goes down.
             if !i.switchedOff, i.ms >= leaveAloneUntilMs, let more = runsAway(i) {
                 burst = i.ms - resumedMs < Self.sameGoMs ? (burst.gb + more.gb, max(burst.perSecond, more.perSecond)) : more
-                leapGb = max(leapGb, min(burst.gb, untilLateLookGb))
+                leapGb = max(leapGb, min(burst.gb, max(burst.perSecond * Self.leapS, takes(late: late(i, withinMs: Self.calmMs)))))
                 isOver = i.usedGb > ownGb
                 return pause(i, forSpeed: true)
             }
@@ -461,10 +485,15 @@ public struct JobGuard: Sendable {
                 return .none
             }
             if leapGb > 0, !i.switchedOff {
-                // Stopped, it may leave something half done over there. So as long as it only takes what it was said to need, there has to be room for what it takes until the next
-                // look; beyond that for all it takes until one that comes late. At it again, it is held again.
-                if leapRoomGb(i) < (i.usedGb <= neededGb ? untilNextLookGb : untilLateLookGb) {
-                    return held >= momentMs.upperBound && looksWhilePaused >= 3 ? .stop(tooFast(i)) : .none
+                // It cannot stand here for long, and stopped it may leave something half done over there. So in the end only how late the looks are right now still counts, not how late
+                // one was before. But whoever has not taken all yet that it was said to need is going to, and with a look that comes late the machine has to stand that, too.
+                // At it again, it is held again.
+                let isLast = held >= momentMs.upperBound && looksWhilePaused >= 3, lateS = late(i, withinMs: isLast ? held : Self.calmMs)
+                let unseen = i.usedGb > neededGb ? 0 : min(burst.perSecond * max(Self.leapS, Self.onTimeS + lateS), restGb(i, late: lateS))
+                // Nor is it stopped for one odd number, or while memory comes back: there may be enough in a moment.
+                let level = newestPct(i), rises = level > steadyPct + 0.25
+                if leapRoomGb(i, atPct: isLast ? level : nil) < max(nextLeapGb(i, late: lateS), unseen) || !isLast && steadyPct < i.limits.brakePct {
+                    return isLast && (!rises || held >= momentMs.upperBound * 2) ? .stop(tooFast(i)) : .none
                 }
             }
             return resume(i)  // at once when it was paused like any other command and only then turned out to be working outside
@@ -487,17 +516,17 @@ public struct JobGuard: Sendable {
             return .stop(.pausedTooLong(minutes: Self.maxPauseMinutes))
         }
         // Another leap like that and the machine is gone. When nobody is going to make room for it, not all the others together or not soon, standing still only keeps them out.
-        if canLeap(i) { hopelessSince = nil } else {
+        if canLeap(i, held: held) { hopelessSince = nil } else {
             // What one of them held is gone from the tickets the moment it ends, and in the level only seconds later; and one that is paused for a moment still has it. So
-            // that has to be so for a while.
-            hopelessSince = leapRoomGb(i) + othersHoldGb(i, all) < nextLeapGb(i) ? hopelessSince ?? i.ms : nil
+            // that has to be so for a while. Looks that come late pass, and are nothing to stop it for.
+            hopelessSince = leapRoomGb(i) + othersHoldGb(i, all) < nextLeapGb(i, late: 0) ? hopelessSince ?? i.ms : nil
             // Asked every time, so that it knows when one of them went.
             let mine = isMyTurn(i, all, toStop: true, from: pausedAt + graceMs, afterMs: graceMs, patienceMs: graceMs)
             if mine, held > makeRoomMs || heldMs + held > graceMs * 3 && hopelessSince.map({ i.ms - $0 >= graceMs }) == true { return .stop(tooFast(i)) }
         }
         // Whose watcher does not look any more cannot go on, and must not keep the others from it.
         let first = Admission.givingWay(all.filter { $0.isFrozen && !$0.isAsleep(now: i.ms) }, worthGb: 0).last
-        guard !need.falling, first == nil || first?.id == me, canLeap(i), hasRoom(i, among: all, held: held) else { roomSince = nil; return .none }
+        guard !need.falling, first == nil || first?.id == me, canLeap(i, held: held), hasRoom(i, among: all, held: held) else { roomSince = nil; return .none }
         let from = roomSince ?? i.ms
         roomSince = from
         return i.ms - from >= brakeMs ? resume(i) : .none

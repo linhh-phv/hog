@@ -193,6 +193,29 @@ import Testing
         #expect(job.code() == 0 && job.out == "saved\nwhole\n")
     }
 
+    /// hog sees by itself that something in it works a screen. One other command has a place next to it, further back than usual; the next one waits for the CPU.
+    @Test func whileAScreenIsTestedOthersGoOneByOne() throws {
+        let box = try Sandbox(freePct: 80, #","cpuIdle":20"#), data = box.dir + "/.config/hog/calm.d", mark = box.dir + "/ran"
+        // In this home `cat` is such a program.
+        try FileManager.default.createDirectory(atPath: data, withIntermediateDirectories: true)
+        try Data(#"{"id":"test","programs":[{"name":"cat"}]}"#.utf8).write(to: URL(fileURLWithPath: data + "/test.json"))
+        let test = try box.start(shell: "\(hog) enter --for $$ --soft --ram 1; /bin/sleep 60 | /bin/cat", ["CFFIXED_USER_HOME": box.dir])
+        #expect(eventually { box.store.all().first?.needsCalm == true })
+        let first = try start(box, "--soft --ram 1 --wait 9 --name first", "ps -o nice= -p $$; /bin/sleep 60")
+        #expect(eventually { box.store.all().contains { $0.name == "first" && $0.state == .running } })
+        #expect(eventually { Int32(first.out.trimmingCharacters(in: .whitespacesAndNewlines)) == max(getpriority(PRIO_PROCESS, 0), 15) }, "\(first.out) \(first.err)")
+        let second = try start(box, "--soft --ram 1 --wait 9 --name second", "touch '\(mark)'")
+        #expect(eventually { box.store.all().contains { $0.name == "second" && $0.why?.contains("needs a calm machine") == true } })
+        #expect(access(mark, F_OK) != 0 && test.process.isRunning && first.process.isRunning)
+        try box.setMachine(freePct: 80, #","cpuIdle":30"#)
+        #expect(second.code() == 0 && access(mark, F_OK) == 0, "\(second.err)")
+        for name in ["first", "shell \(test.process.processIdentifier)"] {
+            let number = try #require(box.store.all().first { $0.name == name }?.id, "\(name): \(box.store.all().map(\.name))")
+            #expect(try box.start(shell: "\(hog) queue cancel \(number)").code() == 0)
+        }
+        #expect(first.code() != nil && test.code() != nil && eventually { box.store.all().isEmpty })
+    }
+
     /// A migration next to a build: it is the last to give way, and then the other side sees a broken connection, not the end of the data.
     @Test func aBigCommandThatWorksOutsideIsStoppedInAnOrderThatHurtsNobody() throws {
         let quick = #","graceMs":4000,"worthGb":0.1"#, box = try Sandbox(freePct: 80, quick), data = box.dir + "/.config/hog/outside.d", table = box.dir + "/table"

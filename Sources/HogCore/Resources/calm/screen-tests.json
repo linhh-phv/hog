@@ -1,0 +1,15 @@
+{
+  "id": "screen-tests",
+  "programs": [
+    { "name": "java", "args_match": "(^| )maestro\\.cli\\.AppKt( .*)? (test|record)( |$)" },
+    { "name": "java", "args_match": "(^| )org\\.gradle\\.(wrapper\\.GradleWrapperMain|launcher\\.GradleMain) .*connected[A-Za-z]*AndroidTest( |$)" },
+    { "name": "xcodebuild", "args_match": "(^| )(test|test-without-building)( |$)" },
+    { "name": "adb", "args_match": "(^| )shell .*am instrument( |$)" },
+    { "name": "dart", "args_match": "(^| )[^ ]*flutter_tools\\.snapshot( .*)? (drive( |$)|test .*integration_test)" },
+    { "name": "playwright", "args_match": "^(?!.*--(ui|debug)( |=|$)).*\\btest( |$)" },
+    { "name": "@playwright", "args_match": "^(?!.*--(ui|debug)( |=|$)).*\\btest( |$)" },
+    { "name": "cypress", "args_match": "(^| )run( |$)" },
+    { "name": "detox", "args_match": "(^| )test( |$)" },
+    { "name": "wdio", "args_match": "(^| )(run( |$)|[^ ]*\\.conf\\.[a-z]+)" }
+  ]
+}

@@ -106,7 +106,7 @@ public struct TicketStore: Sendable {
         drop(t.id)
         unlink(claimed)
         guard t.state == .running, let root = ([t.root] + (t.held ?? [])).lazy.compactMap({ $0 }).first(where: { $0.pid != t.id && $0.isAlive }) else { return nil }
-        (next.id, next.root, next.by, next.soft, next.over, next.quiet, next.firm) = (root.pid, root, Self.heir, true, nil, nil, nil)
+        (next.id, next.root, next.by, next.soft, next.over, next.quiet, next.firm, next.calm) = (root.pid, root, Self.heir, true, nil, nil, nil, nil)
         return save(next) ? next : nil
     }
 
@@ -167,6 +167,8 @@ public struct QueueLog: Sendable {
         public var waited: Double?
         /// The seconds it waited, by reason (`WaitReason.kind`).
         public var waits: [String: Double]?
+        /// How much of the CPU was idle, in percent, when it was let in next to others.
+        public var idle: Double?
         public var peak: Double?
         public var seconds: Double?
         public var code: Int32?
@@ -176,10 +178,10 @@ public struct QueueLog: Sendable {
         /// Why hog stopped or paused it (`StopReason.key`, `signal`). `note` says it in words, for the one who called.
         public var why: String?
 
-        public init(event: String, ticket: Ticket, waited: Double? = nil, waits: [String: Double]? = nil, peak: Double? = nil, seconds: Double? = nil, code: Int32? = nil, note: String? = nil,
-                    kind: String? = nil, why: String? = nil) {
+        public init(event: String, ticket: Ticket, waited: Double? = nil, waits: [String: Double]? = nil, idle: Double? = nil, peak: Double? = nil, seconds: Double? = nil, code: Int32? = nil,
+                    note: String? = nil, kind: String? = nil, why: String? = nil) {
             self.event = event; id = ticket.id; place = ticket.place; name = ticket.name; ram = ticket.ram
-            self.waited = waited; self.waits = waits; self.peak = peak; self.seconds = seconds; self.code = code; self.note = note; self.kind = kind; self.why = why
+            self.waited = waited; self.waits = waits; self.idle = idle; self.peak = peak; self.seconds = seconds; self.code = code; self.note = note; self.kind = kind; self.why = why
         }
     }
 

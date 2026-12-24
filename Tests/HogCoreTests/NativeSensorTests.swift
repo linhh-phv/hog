@@ -122,6 +122,50 @@ final class Child {
         #expect(SystemReader.pressure(3) == nil)
     }
 
+    /// What the queue goes by when somebody waits: the last few seconds, not one moment.
+    @Test func theCPUOfTheLastSeconds() {
+        var window = CPUWindow()
+        func add(_ idle: UInt64, _ busy: UInt64, at ms: Double) { window.add((ms, .init(user: busy, system: 0, idle: idle, nice: 0))) }
+        #expect(window.idlePct(overMs: 500) == nil)
+        add(0, 0, at: 1000)
+        #expect(window.idlePct(overMs: 500) == nil, "one reading says nothing")
+        add(40, 60, at: 1500)
+        #expect(window.idlePct(overMs: 500) == 40)
+        add(60, 340, at: 4000)
+        #expect(window.idlePct(overMs: 3000) == 15, "a calm moment is not a calm machine")
+        add(60, 540, at: 5000)
+        add(160, 540, at: 6000)
+        #expect(window.idlePct(overMs: 500) == 100, "something has just ended: that shows at once")
+        #expect(window.idlePct(overMs: 3000) == 20, "unless it has to be calm for a while")
+        #expect(window.idlePct(overMs: 9000) == nil, "nobody has looked for so long")
+        add(260, 540, at: 7100)
+        #expect(window.idlePct(overMs: 5600) != nil && window.idlePct(overMs: 5601) == nil, "what was before that is over")
+        add(900, 900, at: 60_000)
+        #expect(window.idlePct(overMs: 500) == nil, "nor for a minute")
+        add(950, 950, at: 60_000)
+        #expect(window.idlePct(overMs: 0) == nil)
+    }
+
+    /// Whoever has just come has to wait until it can say, and on a choked machine that takes as long as it takes.
+    @Test func theCPUIsWatchedForAsLongAsItTakes() {
+        /// A fifth of the CPU is idle. `slow`: how much longer every sleep takes than asked for.
+        func measure(_ window: inout CPUWindow, from start: Double, overMs: Double, slow: Double = 0, fails: Bool = false) -> (idle: Double?, slept: Double) {
+            var ms = start, slept = 0.0
+            let idle = window.measure(overMs: overMs, read: { fails && slept > 0 ? nil : (ms, .init(user: UInt64(ms * 4), system: 0, idle: UInt64(ms), nice: 0)) }, sleep: { slept += $0; ms += $0 + slow })
+            return (idle, slept)
+        }
+        var window = CPUWindow()
+        let first = measure(&window, from: 10_000, overMs: 3000)
+        #expect(first.idle == 20 && first.slept == 3000)
+        let again = measure(&window, from: 15_000, overMs: 3000)
+        #expect(again.idle == 20 && again.slept == 0, "it has waited, so it knows")
+        var fresh = CPUWindow()
+        let choked = measure(&fresh, from: 10_000, overMs: 3000, slow: 20_000)
+        #expect(choked.idle == 20 && choked.slept == 3000, "that long nobody remembers anything, and it is not taken for an idle machine")
+        var broken = CPUWindow()
+        #expect(measure(&broken, from: 10_000, overMs: 500, fails: true).idle == nil, "not measured")
+    }
+
     @Test func cpuPercentFromTicks() throws {
         let a = SystemReader.CPUTicks(user: 100, system: 50, idle: 850, nice: 0)
         let b = SystemReader.CPUTicks(user: 200, system: 100, idle: 1700, nice: 0)

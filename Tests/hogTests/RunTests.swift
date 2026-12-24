@@ -137,6 +137,21 @@ import Testing
         #expect(job.err.contains("of 0.1 GB — more than it asked for, next time `--ram 0.5`"), "\(job.err)")
     }
 
+    /// Its caller knows better than hog what it is for.
+    @Test func aCommandThatSaysItNeedsCalmDoesAllAlong() throws {
+        let box = try Sandbox(freePct: 80, #","cpuIdle":20"#)
+        let test = try box.start(["run", "--ram", "1", "--calm", "--", "/bin/sleep", "60"]), other = try box.start(["run", "--ram", "1", "--", "/bin/sleep", "60"])
+        #expect(eventually { box.ticket(test)?.needsCalm == true && box.ticket(other)?.state == .running })
+        let next = try box.start(["run", "--ram", "1", "--", "/bin/echo", "ran"])
+        #expect(eventually { box.ticket(next)?.why?.contains("needs a calm machine") == true })
+        #expect(eventually { box.ticket(test)?.used != nil } && box.ticket(test)?.needsCalm == true, "also at the looks after the first")
+        #expect(try box.start(["queue", "cancel", "\(test.process.processIdentifier)"]).code() == 0 && test.code() == QueueCode.cancelled)
+        #expect(next.code() == 0 && next.out == "ran\n", "it has ended: the others go on")
+        let waited = try String(contentsOfFile: box.log, encoding: .utf8).split(separator: "\n").last { $0.contains(#""event":"start""#) }
+        #expect(waited?.contains(#""calm":"#) == true && waited?.contains(#""idle":20"#) == true, "the log says what it waited for, and how busy the machine was: \(waited ?? "")")
+        #expect(try box.start(["queue", "cancel", "\(other.process.processIdentifier)"]).code() == 0 && other.code() == QueueCode.cancelled)
+    }
+
     /// It may hang, or wait for something elsewhere. Nobody has to wait for it, and it is not stopped for that.
     @Test func aCommandThatDoesNothingGoesOnWithoutHoldingItsPlace() throws {
         let box = try Sandbox(), mark = box.dir + "/ran"

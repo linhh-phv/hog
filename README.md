@@ -84,6 +84,10 @@ there is room, and is stopped only if that was not enough. `--ram` is what is ke
 goes on, but gives way first. Something that is about to take all the memory within a second is held at once, whoever's turn it is.
 `--cap <GB>` adds a limit the kernel enforces, for tools that may ask for one huge block.
 
+Something that works a screen or measures time (Maestro, `xcodebuild test`, Playwright, `hyperfine`…) goes wrong when the CPU is taken: a tap comes too late
+and the test fails though nothing is broken. hog sees such programs run, and as long as one does, there is a place next to it for one other command, and for more only while a quarter of the
+CPU is idle, averaged over seconds. `--calm` says it for a whole command, `--alone` keeps everybody else out. Which programs those are is data, in `Resources/calm/`.
+
 Commands that use less than half a gigabyte are left alone whatever they do. A bigger one that holds something open outside the machine is treated with
 care: a `psql` paused in the middle of a transaction would keep the tables of a server locked for everyone, so it gives way after everybody else and is
 paused for seconds, not minutes. If it has to be stopped its connection is cut first, while whatever feeds it stands still, so that the server drops what was
@@ -161,7 +165,7 @@ What hog knows lives in JSON files, one per entry, in Vietnamese and English:
 Paste it into a chat with Claude (or any assistant), and add the answer as a catalog entry. hog itself never calls an
 assistant and sends nothing anywhere.
 
-Local additions go to `~/.config/hog/catalog.d/`, `rules.d/`, `smc.d/`, `queue.d/` and `outside.d/` next to it (same id overrides; hard protections
+Local additions go to `~/.config/hog/catalog.d/`, `rules.d/`, `smc.d/`, `queue.d/`, `outside.d/` and `calm.d/` next to it (same id overrides; hard protections
 cannot be overridden). Data files cannot contain commands. A file that cannot be read, is not a regular file or is larger than 1 MiB
 is skipped with a warning, and so is a folder that cannot be listed. Check them with `hog catalog check` / `hog rules check`; every warning is also in `hog --json`.
 

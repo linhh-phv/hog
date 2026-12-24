@@ -1,11 +1,18 @@
 import Foundation
 
-/// Programs that hold something open outside this machine: a transaction, a lock, a change in several steps. Paused for long they keep others
-/// out over there — a table that stays locked stops everyone who uses it — so a command that runs one is treated with care (`JobGuard`), and is stopped
-/// in an order that lets the other side take back what was half done (`CommandTree.stop`). An upload that arrives whole or not at all does not
-/// belong here. Data, like the catalog: one file per family in `Resources/outside/`, and a local one in `~/.config/hog/outside.d/` replaces the
-/// bundled one with the same id.
-public struct OutsideWork: Sendable {
+/// Programs that a command is treated differently for while it runs one, known by name and arguments. Data, like the catalog: one file per family in
+/// `Resources/<list>/`, and a local one in `~/.config/hog/<list>.d/` replaces the bundled one with the same id. Each list is read once: whoever watches a command
+/// asks about every program it starts.
+public struct KnownPrograms: Sendable {
+    /// They hold something open outside this machine: a transaction, a lock, a change in several steps. Paused for long they keep others
+    /// out over there — a table that stays locked stops everyone who uses it — so a command that runs one is treated with care (`JobGuard`), and is stopped
+    /// in an order that lets the other side take back what was half done (`CommandTree.stop`). An upload that arrives whole or not at all does not
+    /// belong here. When hog's files are not there (it is being replaced, or was copied without them) the ones that hold locks still count.
+    public static let outside = load(.standard("outside"), otherwise: ["psql", "supabase"])
+    /// They work a screen as a person would, or measure how long something takes. On a machine that is busy with other things a tap comes too late and a time
+    /// says nothing, so others get in more slowly next to them (`Ticket.calm`).
+    public static let calm = load(.standard("calm"))
+
     struct Family: Decodable {
         struct Program: Decodable {
             var name: String
@@ -29,11 +36,9 @@ public struct OutsideWork: Sendable {
     private var programs: [String: [Rx?]] = [:]
     public private(set) var warnings: [DataWarning] = []
 
-    /// Read once: whoever watches a command asks about every program it starts.
-    public static let shared = load()
-
-    public static func load(_ source: DataSource = .standard("outside")) -> OutsideWork {
-        var out = OutsideWork(), families: [String: Family] = [:]
+    /// `otherwise`: the programs that count when there is no data at all.
+    public static func load(_ source: DataSource, otherwise: [String] = []) -> KnownPrograms {
+        var out = KnownPrograms(), families: [String: Family] = [:]
         let (files, warnings) = source.files()
         out.warnings = warnings
         for f in files {
@@ -43,8 +48,7 @@ public struct OutsideWork: Sendable {
             } catch { out.warnings.append(DataWarning(file: f.name, message: "skipped: \(error)")) }
         }
         for f in families.values { for p in f.programs { out.programs[p.name, default: []].append(p.argsMatch.map { Rx($0) }) } }
-        // hog's files are not there (it is being replaced, or was copied without them): the ones that hold locks still count.
-        if families.isEmpty { for name in ["psql", "supabase"] { out.programs[name] = [nil] } }
+        if families.isEmpty { for name in otherwise { out.programs[name] = [nil] } }
         return out
     }
 

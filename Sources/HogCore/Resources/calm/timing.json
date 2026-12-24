@@ -1,0 +1,16 @@
+{
+  "id": "timing",
+  "programs": [
+    { "name": "hyperfine" },
+    { "name": "xctrace", "args_match": "(^| )record( |$)" },
+    { "name": "k6", "args_match": "(^| )run( |$)" },
+    { "name": "wrk" },
+    { "name": "autocannon" },
+    { "name": "lighthouse" },
+    { "name": "lhci" },
+    { "name": "vitest", "args_match": "(^| )bench( |$)" },
+    { "name": "deno", "args_match": "^bench( |$)" },
+    { "name": "cargo", "args_match": "(^| )bench( |$)" },
+    { "name": "go", "args_match": "(^| )test .*-(test\\.)?bench[= ]" }
+  ]
+}

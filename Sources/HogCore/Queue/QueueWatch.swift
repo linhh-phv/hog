@@ -42,7 +42,7 @@ public actor QueueWatch {
 
     public func look(at now: Date = Date(), lang: Lang) -> Look {
         if policyAt.map({ now.timeIntervalSince($0) > 60 || now < $0 }) ?? true { (policy, policyAt) = (QueuePolicy.load(environment: environment).policy, now) }
-        var machine = probe.full(cpu: false)
+        var machine = probe.full()
         if probe.fake == nil {
             let before = ticks
             ticks = SystemReader.cpuTicks()
