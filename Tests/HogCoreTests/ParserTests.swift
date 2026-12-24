@@ -125,6 +125,22 @@ import Testing
         #expect(r.status == 0 && r.stdout == "hello\n" && !r.timedOut)
     }
 
+    /// A reader that starts only after it was told to stop (a busy machine) keeps what the command wrote, and waits for nothing.
+    @Test func aLateReaderKeepsTheOutput() {
+        var fd: [Int32] = [0, 0]
+        #expect(pipe(&fd) == 0)
+        defer { close(fd[0]); close(fd[1]) }  // the write end stays open, as with a stray process
+        #expect(write(fd[1], "hello\n", 6) == 6)
+        let late = Command.Buffer(), start = Date()
+        late.cancel()
+        late.drain(fd[0]) {}
+        #expect(String(decoding: late.data, as: UTF8.self) == "hello\n" && !late.overflowed)
+        let empty = Command.Buffer()
+        empty.cancel()
+        empty.drain(fd[0]) {}
+        #expect(empty.data.isEmpty && Date().timeIntervalSince(start) < 5)
+    }
+
     @Test func killsOnTimeout() throws {
         let r = try #require(Command.run("/bin/sleep", ["5"], timeout: 0.3))
         #expect(r.timedOut)
