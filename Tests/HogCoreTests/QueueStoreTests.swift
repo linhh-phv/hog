@@ -84,6 +84,32 @@ import Testing
         }
     }
 
+    @Test func aRequestIsReadOnceAndGoesWithTheTicket() throws {
+        try withStore { store in
+            let c = QueueControl(store: store), me = getpid()
+            #expect(c.ask(.first, me) && store.takeFlag("first", me) && !store.takeFlag("first", me))
+            #expect(c.ask(.resume, me) && c.ask(.cancel, me))
+            store.drop(me)
+            #expect(!store.takeFlag("resume", me) && !store.cancelAsked(me))
+            #expect(!c.ask(.first, 0))
+        }
+    }
+
+    @Test func theSwitchEndsByItself() throws {
+        try withStore { store in
+            let c = QueueControl(store: store), now = Date()
+            #expect(c.offUntil() == nil)
+            #expect(c.turnOff(minutes: 60, now: now) && c.offUntil(now: now) != nil)
+            #expect(c.offUntil(now: now.addingTimeInterval(3601)) == nil, "forgotten switches turn themselves back on")
+            c.turnOn()
+            #expect(c.offUntil(now: now) == nil)
+            for junk in ["", "soon", "99999999999999", "-5"] {
+                FileManager.default.createFile(atPath: c.switchFile, contents: Data(junk.utf8))
+                #expect(c.offUntil() == nil, "\(junk)")
+            }
+        }
+    }
+
     @Test func onlyOneDecidesAtATime() throws {
         try withStore { store in
             #expect(store.exclusively { 1 } == 1)

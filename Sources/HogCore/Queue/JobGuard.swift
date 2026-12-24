@@ -65,6 +65,10 @@ public struct JobGuard: Sendable {
         public var machine: MachineState
         public var limits: QueueLimits
         public var cancelAsked = false
+        /// A person said: go on now.
+        public var resumeAsked = false
+        /// The queue is switched off: nothing is paused or stopped, except on request.
+        public var switchedOff = false
         public init(ms: Double, usedGb: Double, cpuS: Double, biggest: String = "", biggestGb: Double = 0, machine: MachineState, limits: QueueLimits, cancelAsked: Bool = false) {
             self.ms = ms; self.usedGb = usedGb; self.cpuS = cpuS; self.biggest = biggest; self.biggestGb = biggestGb
             self.machine = machine; self.limits = limits; self.cancelAsked = cancelAsked
@@ -89,6 +93,9 @@ public struct JobGuard: Sendable {
     private var last: (ms: Double, gb: Double)?
     private(set) var growthPerSecond = 0.0
     private(set) var pausedMs: Double?
+    /// After a person said "go on", not paused again until then, unless memory is about to run out.
+    private var leaveAloneUntilMs = 0.0
+    static let leaveAloneMs = 60_000.0
     private var near = true
 
     public init(me: Int32, askedGb: Double, startedMs: Double, stuckMinutes: Double = 10, brakeMs: Double = 3000, graceMs: Double = 10_000, tickMs: Double = 250) {
@@ -105,6 +112,16 @@ public struct JobGuard: Sendable {
         last = (i.ms, i.usedGb)
         if let free = i.machine.freePct { trend.add(ms: i.ms, freePct: free) }
         if i.cancelAsked { return .stop(.cancelled) }
+        if i.switchedOff || i.resumeAsked {
+            lowSince = nil
+            stir = (i.ms, i.cpuS)
+            if isPaused {
+                (pausedMs, roomSince) = (nil, nil)
+                if i.resumeAsked { leaveAloneUntilMs = i.ms + Self.leaveAloneMs }
+                return .resume
+            }
+            if i.switchedOff { return .none }
+        }
         if i.usedGb > askedGb * 1.1 { return .stop(.overAsked(used: i.usedGb, asked: askedGb, biggest: i.biggest, biggestGb: i.biggestGb)) }
 
         let free = i.machine.freePct, critical = (i.machine.pressure ?? 1) >= 4
@@ -119,7 +136,7 @@ public struct JobGuard: Sendable {
         if imminent {
             // No time to agree on one: whoever is growing stops growing, and so does the one whose turn it is to give way.
             if growthPerSecond > 0.3 || giveWay(tickets(), paused: false) { return pause(i.ms) }
-        } else if low {
+        } else if low, i.ms >= leaveAloneUntilMs {
             let since = lowSince ?? i.ms
             lowSince = since
             if i.ms - since >= (critical ? brakeMs / 2 : brakeMs) {

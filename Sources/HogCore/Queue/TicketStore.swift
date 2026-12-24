@@ -50,7 +50,7 @@ public struct TicketStore: Sendable {
 
     public func drop(_ id: Int32) {
         unlink(file(id))
-        unlink("\(directory)/\(id).cancel")
+        for ask in QueueControl.Ask.allCases { unlink(flagFile(ask.rawValue, id)) }
         unlink("\(directory)/.\(id).tmp")
     }
 

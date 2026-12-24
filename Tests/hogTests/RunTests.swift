@@ -191,6 +191,37 @@ import Testing
         #expect(try box.start(["queue", "cancel", "999999"]).code() == 1)
     }
 
+    @Test func firstInLineAndSwitchedOff() throws {
+        let box = try Sandbox(), order = box.dir + "/order"
+        let running = try box.start(["run", "--ram", "8", "--", "/bin/sleep", "1.2"])
+        #expect(eventually { box.ticket(running)?.state == .running })
+        let a = try box.start(["run", "--ram", "8", "--", "echo a >> '\(order)'"])
+        #expect(eventually { box.ticket(a)?.state == .waiting })
+        let b = try box.start(["run", "--ram", "8", "--urgent", "--", "echo b >> '\(order)'"])
+        #expect(eventually { box.ticket(b)?.state == .waiting })
+        #expect(try box.start(["queue", "first", "\(running.process.processIdentifier)"]).code() == 1, "it runs already")
+        #expect(try box.start(["queue", "first", "\(a.process.processIdentifier)"]).code() == 0)
+        #expect(a.code() == 0 && b.code() == 0)
+        #expect(try String(contentsOfFile: order, encoding: .utf8) == "a\nb\n", "ahead of the urgent one")
+
+        try box.setMachine(freePct: 5)
+        #expect(try box.start(["run", "--wait", "0", "--", "/usr/bin/true"]).code() == QueueCode.notYet)
+        #expect(try box.start(["queue", "off", "--minutes", "5"]).code() == 0)
+        #expect(try box.start(["run", "--wait", "0", "--", "/bin/sleep", "0.6"]).code() == 0, "nothing waits and nothing is stopped while off")
+        #expect(try box.start(["queue", "on"]).code() == 0)
+        #expect(try box.start(["run", "--wait", "0", "--", "/usr/bin/true"]).code() == QueueCode.notYet)
+    }
+
+    @Test func aPersonCanResumeAPausedCommand() throws {
+        let box = try Sandbox(freePct: 80, #","graceMs":8000"#)
+        let job = try box.start(["run", "--ram", "1", "--", "/bin/sleep", "0.8"])
+        #expect(eventually { box.ticket(job)?.state == .running })
+        try box.setMachine(freePct: 14, #","graceMs":8000"#)
+        #expect(eventually { box.ticket(job)?.isFrozen == true })
+        #expect(try box.start(["queue", "resume", "\(job.process.processIdentifier)"]).code() == 0)
+        #expect(job.code() == 0, "it goes on although the machine is still short: \(job.err)")
+    }
+
     @Test func aStoppedHogTakesItsCommandAlong() throws {
         let box = try Sandbox(), file = box.dir + "/pid"
         let job = try box.start(["run", "--ram", "1", "--", "/bin/sh", "-c", "echo $$ > '\(file)'; exec /bin/sleep 20"])

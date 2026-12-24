@@ -114,6 +114,13 @@ public struct QueueRunner {
             say(t("đã huỷ khi còn đang chờ.", "cancelled while waiting."))
             return .refused(QueueCode.cancelled)
         }
+        // Asked for from the menu or the command line: in front of everything else that waits.
+        if store.takeFlag(QueueControl.Ask.first.rawValue, me.id) { me.rank = -1 }
+        if QueueControl(store: store).offUntil() != nil {
+            (me.state, me.since, me.why) = (.running, TicketStore.nowMs(), nil)
+            store.save(me)
+            return .go
+        }
         let peers = store.all()
         // The CPU takes half a second to measure: only the first in line needs it, and only when something runs.
         let first = Admission.waiting(peers).first?.id == me.id
@@ -190,8 +197,10 @@ public struct QueueRunner {
                 // What it started while being paused is paused too.
                 if judge.isPaused { hold(members, &paused) }
 
-                let input = JobGuard.Input(ms: now, usedGb: used, cpuS: members.reduce(0) { $0 + Double($1.cpuNs) / 1e9 }, biggest: big?.name ?? "", biggestGb: big?.gb ?? 0,
+                var input = JobGuard.Input(ms: now, usedGb: used, cpuS: members.reduce(0) { $0 + Double($1.cpuNs) / 1e9 }, biggest: big?.name ?? "", biggestGb: big?.gb ?? 0,
                                            machine: probe.memory(), limits: policy.mode(at: Date()).limits, cancelAsked: store.cancelAsked(me.id))
+                input.resumeAsked = judge.isPaused && store.takeFlag(QueueControl.Ask.resume.rawValue, me.id)
+                input.switchedOff = QueueControl(store: store).offUntil() != nil
                 switch judge.step(input, tickets: store.all) {
                 case .none:
                     // After the decision, never before it: when the disk is choked by swapping, writing may take seconds.

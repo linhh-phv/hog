@@ -1,0 +1,52 @@
+import Foundation
+
+/// What a person can ask of the queue, from the menu bar or the command line. Every request is a small file next to the ticket:
+/// the process that owns the ticket sees it and acts, so nobody else has to signal its processes, and an app that crashes takes
+/// nothing with it.
+public struct QueueControl: Sendable {
+    public enum Ask: String, Sendable, CaseIterable {
+        /// Stop it, or take it out of the line.
+        case cancel
+        /// Next in line, before everything else that waits.
+        case first
+        /// Go on now, although the machine is still short of memory.
+        case resume
+    }
+
+    public var store: TicketStore
+    public init(store: TicketStore = .standard()) { self.store = store }
+
+    @discardableResult
+    public func ask(_ what: Ask, _ id: Int32) -> Bool { store.setFlag(what.rawValue, id) }
+
+    // MARK: the switch
+
+    /// While off, commands run at once and unwatched; what ran is still logged. It ends by itself, so it cannot be forgotten.
+    @discardableResult
+    public func turnOff(minutes: Double = 60, now: Date = Date()) -> Bool {
+        guard store.prepare(), minutes.isFinite, minutes > 0 else { return false }
+        let until = now.timeIntervalSince1970 + min(minutes, 24 * 60) * 60
+        return FileManager.default.createFile(atPath: switchFile, contents: Data(String(Int(until)).utf8), attributes: [.posixPermissions: 0o600])
+    }
+
+    public func turnOn() { unlink(switchFile) }
+
+    /// `nil` = coordinating.
+    public func offUntil(now: Date = Date()) -> Date? {
+        guard let d = FileManager.default.contents(atPath: switchFile), d.count < 64, let t = Double(String(decoding: d, as: UTF8.self)),
+              t > now.timeIntervalSince1970, t - now.timeIntervalSince1970 <= 24 * 3600 else { return nil }
+        return Date(timeIntervalSince1970: t)
+    }
+
+    var switchFile: String { store.directory + "/off" }
+}
+
+extension TicketStore {
+    func flagFile(_ flag: String, _ id: Int32) -> String { "\(directory)/\(id).\(flag)" }
+
+    @discardableResult
+    func setFlag(_ flag: String, _ id: Int32) -> Bool { id > 1 && FileManager.default.createFile(atPath: flagFile(flag, id), contents: Data(), attributes: [.posixPermissions: 0o600]) }
+
+    /// True once per request: reading it takes it away.
+    func takeFlag(_ flag: String, _ id: Int32) -> Bool { unlink(flagFile(flag, id)) == 0 }
+}
