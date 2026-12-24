@@ -7,14 +7,12 @@ import SwiftUI
 @MainActor
 final class HogModel: ObservableObject {
     /// Pages of the compact menu (docs/design/compact/screens.html).
-    enum Page: Equatable { case main, entry(group: String, entry: String), all, system, settings }
+    enum Page: Equatable { case main, entry(group: String, entry: String), all, system, settings, queue }
     enum LangSetting: String, CaseIterable { case system, vi, en }
 
     @Published var snapshot: Snapshot?
     @Published var overview: Overview?
     @Published var scanning = false
-    @Published var pressure: Pressure? = SystemReader.pressureNow()
-    @Published var thermal: ThermalState? = SystemReader.thermalNow()
     @Published var page: Page = .main {
         didSet {
             if case .entry = page { back = oldValue == .all ? .all : .main } else if page != .main { back = .main }
@@ -41,18 +39,56 @@ final class HogModel: ObservableObject {
         didSet { UserDefaults.standard.set(langSetting, forKey: "lang"); reloadData(); refresh() }
     }
     @Published var coloredIcon: Bool = UserDefaults.standard.object(forKey: "coloredIcon") as? Bool ?? true {
-        didSet { UserDefaults.standard.set(coloredIcon, forKey: "coloredIcon") }
+        didSet { UserDefaults.standard.set(coloredIcon, forKey: "coloredIcon"); drawCat() }
     }
+    @Published var catRuns: Bool = UserDefaults.standard.object(forKey: "catRuns") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(catRuns, forKey: "catRuns"); drawCat() }
+    }
+
+    // MARK: the queue
+
+    @Published var queue = QueueOverview()
+    /// When `queue` was read: the times on screen count from here.
+    @Published var queueAt = Date()
+    /// "Lệnh của Claude" is on the main page: something runs or waits, nothing more gets in (why the cat is red), or hog does not
+    /// coordinate. Once there it stays until the menu closes, so the page does not jump under the pointer when the last command ends.
+    @Published private(set) var showsQueue = false
+    /// The opened line of "Lệnh của Claude"; one at a time.
+    @Published var openCommand: Int32?
+    /// What a person just asked of a command, until it shows.
+    @Published var asked: [Int32: (what: QueueControl.Ask, at: Date)] = [:]
+    /// The picture behind the running cat: empty while the cat runs, the cat itself when it cannot.
+    @Published var label = CatIcon.image(phase: CatIcon.standing, badge: 0, tint: nil)
+
+    private let control = QueueControl()
+    private let watch = QueueWatch()
+    private let cat = CatRunner()
+    private let notifier = QueueNotifier()
+    private var load = SmoothedLoad()
+    private var full = SteadyFlag()
+    private var thermal: ThermalState? = SystemReader.thermalNow()
+    private var pressure: Pressure?
+    private var look = CatRunner.Look()
+    private var catAttached = false
+    /// One look at a time, off the main thread: a look that hangs leaves the menu with older numbers, never frozen.
+    private var looking = false, lookAgain = false
+    private var menuOpen = false
+    private var openedAt = Date.distantPast
+    /// The window the menu is drawn in. SwiftUI does not promise `onDisappear` for it; the window itself knows whether it is there.
+    weak var menuWindow: NSWindow?
+    /// Nobody sees the menu bar: display asleep, screen locked, another user in front.
+    private var unseen = false
 
     private var scan: Scan?
     private var analyzer: Analyzer
     private(set) var explanations: Explanations
     private(set) var catalog: Catalog
     private var timer: Timer?
-    private var thermalObserver: NSObjectProtocol?
+    private var observers: [NSObjectProtocol] = []
 
     /// Forced language (for --render).
     var overrideLang: Lang?
+    private let live: Bool
 
     var lang: Lang {
         if let overrideLang { return overrideLang }
@@ -65,22 +101,142 @@ final class HogModel: ObservableObject {
 
     func t(_ vi: String, _ en: String) -> String { lang == .vi ? vi : en }
 
-    init() {
+    /// `live` false: nothing is measured or followed (`--render` draws a fixed sample).
+    init(live: Bool = true) {
+        self.live = live
         analyzer = Analyzer.standard(lang: .en, full: true)
         explanations = .load(.standard("explain"))
         catalog = .load(.standard("catalog"))
         reloadData()
-        // Menu closed: only the pressure level and heat, every 10 s. One scan right after launch, so the first menu
-        // opening already has numbers.
-        Task { @MainActor in self.refresh() }
-        timer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.pressure = SystemReader.pressureNow(); self?.thermal = SystemReader.thermalNow() }
+        guard live else { return }
+        notifier.open = { [weak self] in self?.openMenu() }
+        // One scan right after launch, so the first menu opening already has numbers. After that only the queue, memory, CPU and
+        // heat are looked at: every two seconds, every second while the menu is open.
+        Task { @MainActor in self.refresh(); self.lookAtQueue() }
+        schedule()
+        follow(NotificationCenter.default, ProcessInfo.thermalStateDidChangeNotification) { $0.lookAtQueue() }
+        let workspace = NSWorkspace.shared.notificationCenter
+        follow(workspace, NSWorkspace.accessibilityDisplayOptionsDidChangeNotification) { $0.drawCat() }
+        for (gone, back) in [(NSWorkspace.screensDidSleepNotification, NSWorkspace.screensDidWakeNotification),
+                             (NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.sessionDidBecomeActiveNotification)] {
+            follow(workspace, gone) { $0.unseen = true; $0.drawCat() }
+            follow(workspace, back) { $0.unseen = false; $0.drawCat() }
         }
-        // macOS posts this when the thermal state changes: the icon follows at once, not 10 s later.
-        thermalObserver = NotificationCenter.default.addObserver(forName: ProcessInfo.thermalStateDidChangeNotification, object: nil,
-                                                                 queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.thermal = SystemReader.thermalNow() }
+        follow(DistributedNotificationCenter.default(), Notification.Name("com.apple.screenIsLocked")) { $0.unseen = true; $0.drawCat() }
+        follow(DistributedNotificationCenter.default(), Notification.Name("com.apple.screenIsUnlocked")) { $0.unseen = false; $0.drawCat() }
+    }
+
+    private func follow(_ center: NotificationCenter, _ name: Notification.Name, _ act: @escaping @MainActor (HogModel) -> Void) {
+        observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in if let self { act(self) } }
+        })
+    }
+
+    // MARK: Watching the queue
+
+    private func schedule() {
+        timer?.invalidate()
+        let t = Timer(timeInterval: menuOpen ? 1 : 2, repeats: true) { [weak self] _ in Task { @MainActor in self?.lookAtQueue() } }
+        t.tolerance = menuOpen ? 0.1 : 0.5
+        RunLoop.main.add(t, forMode: .common)  // also while a menu or a scroll is tracked
+        timer = t
+    }
+
+    /// The menu was opened or closed: look at once, then more often or less.
+    func menu(open: Bool) {
+        guard open != menuOpen else { return }
+        menuOpen = open
+        if open { openedAt = Date() } else { openCommand = nil }
+        schedule()
+        lookAtQueue()
+    }
+
+    private func lookAtQueue() {
+        // The second: a menu that just opened may not be on the screen yet.
+        if menuOpen, menuWindow?.isVisible != true, Date().timeIntervalSince(openedAt) > 1 { return menu(open: false) }
+        guard !looking else { lookAgain = true; return }
+        looking = true
+        let watch = watch, lang = lang
+        Task { @MainActor in
+            let seen = await watch.look(lang: lang)
+            self.looking = false
+            self.take(seen, at: Date())
+            if self.lookAgain { self.lookAgain = false; self.lookAtQueue() }
         }
+    }
+
+    func take(_ seen: QueueWatch.Look, at now: Date) {
+        if queue != seen.queue { queue = seen.queue }
+        if menuOpen { queueAt = now }
+        let shows = !queue.isEmpty || !queue.accepting || queue.offUntil != nil || (menuOpen && showsQueue)
+        if showsQueue != shows { showsQueue = shows }
+        let commands = Dictionary(QueueList.order(queue).map { ($0.id, $0.state) }, uniquingKeysWith: { a, _ in a })
+        let still = asked.filter { id, ask in
+            guard let state = commands[id], now.timeIntervalSince(ask.at) < 15 else { return false }
+            return switch ask.what {
+            case .cancel: true
+            case .first: if case .waiting(let n) = state { n > 1 } else { false }
+            case .resume: state == .paused
+            }
+        }
+        if still.count != asked.count { asked = still }
+        if let id = openCommand, commands[id] == nil { openCommand = nil }
+
+        if let l = seen.load { load.add(l, at: now) }
+        full.add(!seen.queue.accepting, at: now)
+        (pressure, thermal) = (seen.pressure, SystemReader.thermalNow())
+        drawCat()
+        guard live else { return }  // a render asks for nothing and tells nobody
+        if !queue.isEmpty { notifier.prepare() }
+        notifier.add(seen.news, lang, now: now)
+    }
+
+    /// Writing is off the main thread too: while the machine swaps, one small file may take seconds.
+    func ask(_ what: QueueControl.Ask, _ c: QueueOverview.Command) {
+        asked[c.id] = (what, Date())
+        let control = control, id = c.id
+        Task { @MainActor in
+            guard await !Task.detached(operation: { control.ask(what, id) }).value else { return }
+            asked[id] = nil
+            toast = t("Không ghi được yêu cầu, thử lại.", "Could not write the request, try again.")
+        }
+    }
+
+    func setCoordinating(_ on: Bool) {
+        queue.offUntil = on ? nil : Date().addingTimeInterval(3600)  // shown at once; the next look says how it really is
+        let control = control
+        Task { @MainActor in
+            await Task.detached { if on { control.turnOn() } else { control.turnOff(minutes: 60) } }.value
+            lookAtQueue()
+        }
+    }
+
+    /// From a notification: opens the menu, and leaves it alone when it is open already.
+    func openMenu() { if !menuOpen { cat.openMenu() } }
+
+    // MARK: The cat
+
+    private func drawCat() {
+        let tone: CatRunner.Tone = !coloredIcon ? .normal : full.value || pressure == .critical || thermal == .critical ? .full
+            : pressure == .warn || thermal == .serious ? .warn : .normal
+        let runs = catRuns && !unseen && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        // Steps of a tenth: a change nobody can see is not worth sending to the window server.
+        let new = CatRunner.Look(badge: queue.waiting.count, tone: tone, pace: runs ? (CatRunner.pace(load: load.value) * 10).rounded() / 10 : 0)
+        let attached = live && cat.attach(), old = look, was = catAttached
+        guard new != old || attached != was else { return }
+        (look, catAttached) = (new, attached)
+        cat.show(new, words: catWords)
+        // A new picture behind the cat costs far more than a new pace (the menu bar takes a snapshot of it): only when it differs.
+        guard new.badge != old.badge || new.tone != old.tone || attached != was else { return }
+        label = attached ? CatIcon.blank : CatIcon.image(phase: CatIcon.standing, badge: new.badge, tint: new.tone == .full ? .systemRed : new.tone == .warn ? .systemOrange : nil)
+        label.accessibilityDescription = catWords
+    }
+
+    /// What the cat says, for someone who cannot see it.
+    var catWords: String {
+        let speed = "hog, " + t("máy đang dùng \(Int((load.value * 100).rounded())) % sức", "machine at \(Int((load.value * 100).rounded())) %")
+        let line = queue.waiting.isEmpty ? "" : t(", \(queue.waiting.count) lệnh đang chờ", ", \(queue.waiting.count) waiting")
+        return speed + line + (queue.accepting ? "" : ". " + queue.headline(lang))
     }
 
     func reloadData() {
@@ -89,8 +245,6 @@ final class HogModel: ObservableObject {
         explanations = .load(.standard("explain"))
         catalog = .load(.standard("catalog"))
     }
-
-    var icon: NSImage { PigIcon.image(pressure: pressure, thermal: thermal, colored: coloredIcon) }
 
     /// Menu opened: show the last scan at once and scan again in the background.
     func refresh() {
@@ -113,8 +267,6 @@ final class HogModel: ObservableObject {
         self.snapshot = snapshot
         let o = Overview.make(snapshot, catalog: catalog)
         overview = o
-        pressure = snapshot.memory.pressure.value
-        thermal = snapshot.cpu.thermal.value
         // New suggestions start as hog proposes; the person's own ticks are kept; gone ones are dropped.
         let ids = Set(o.cleanups.map(\.itemId))
         let fresh = o.cleanups.filter { !seenCleanups.contains($0.itemId) && $0.preselected }.map(\.itemId)
