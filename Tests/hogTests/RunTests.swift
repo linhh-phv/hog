@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 import Testing
 @testable import hog
-import HogCore
+@testable import HogCore
 
 /// `hog run` for real: the built program, small processes started by the test, fake numbers for the machine.
 /// Each test has its own queue folder and log, so nothing here can meet a real queue. One at a time: they measure time.
@@ -26,7 +26,8 @@ import HogCore
             try Data(#"{"freePct":\#(freePct),"tickMs":40,"brakeMs":100\#(extra)}"#.utf8).write(to: URL(fileURLWithPath: machine), options: .atomic)
         }
 
-        func start(_ args: [String]) throws -> Job {
+        /// `reader: false`: whoever read hog's messages has already gone.
+        func start(_ args: [String], reader: Bool = true) throws -> Job {
             let p = Process(), out = dir + "/out-\(UUID().uuidString)", err = dir + "/err-\(UUID().uuidString)"
             for f in [out, err] { FileManager.default.createFile(atPath: f, contents: nil) }
             p.executableURL = URL(fileURLWithPath: Self.binary)
@@ -36,6 +37,11 @@ import HogCore
             p.standardInput = FileHandle.nullDevice
             p.standardOutput = try FileHandle(forWritingTo: URL(fileURLWithPath: out))
             p.standardError = try FileHandle(forWritingTo: URL(fileURLWithPath: err))
+            let pipe = Pipe()
+            if !reader {
+                p.standardError = pipe.fileHandleForWriting
+                try pipe.fileHandleForReading.close()
+            }
             try p.run()
             return Job(process: p, outFile: out, errFile: err)
         }
@@ -114,9 +120,10 @@ import HogCore
         #expect(patient.code() == 0 && exists(mark), "it starts by itself once the other program gives the memory back")
     }
 
-    @Test func pausedAndResumedNothingIsLost() throws {
+    /// With `reader: false` hog cannot say anything: it must still wake what it paused.
+    @Test(arguments: [true, false]) func pausedAndResumedNothingIsLost(reader: Bool) throws {
         let box = try Sandbox(freePct: 80, #","graceMs":8000"#), file = box.dir + "/lines"
-        let job = try box.start(["run", "--ram", "1", "--", "/bin/sh", "-c", "i=0; while [ $i -lt 40 ]; do echo $i >> '\(file)'; i=$((i+1)); sleep 0.03; done; echo finished"])
+        let job = try box.start(["run", "--ram", "1", "--", "/bin/sh", "-c", "i=0; while [ $i -lt 40 ]; do echo $i >> '\(file)'; i=$((i+1)); sleep 0.03; done; echo finished"], reader: reader)
         func lines() -> [String] { ((try? String(contentsOfFile: file, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init) }
         #expect(eventually { lines().count >= 3 })
         try box.setMachine(freePct: 14, #","graceMs":8000"#)
@@ -129,7 +136,22 @@ import HogCore
         try box.setMachine(freePct: 80)
         #expect(job.code() == 0)
         #expect(lines() == (0..<40).map(String.init) && job.out == "finished\n", "every line, once, in order")
-        #expect(job.err.contains("paused:") && job.err.contains("going on"), "\(job.err)")
+        if reader { #expect(job.err.contains("paused:") && job.err.contains("going on"), "\(job.err)") }
+        #expect(box.store.all().isEmpty)
+    }
+
+    @Test func aReaderThatLeavesDoesNotTakeHogAlong() throws {
+        let box = try Sandbox()
+        let job = try box.start(["run", "--ram", "1", "--", "/bin/sh", "-c", "sleep 0.3; exit 3"], reader: false)
+        #expect(eventually { box.ticket(job)?.state == .running })
+        #expect(job.code() == 3, "the command's own code, not 141")
+        #expect(box.store.all().isEmpty && !exists(box.store.file(job.process.processIdentifier)))
+    }
+
+    @Test(arguments: [[], ["--cap", "1"]]) func theCommandKeepsTheUsualPipeSignal(cap: [String]) throws {
+        let box = try Sandbox()
+        let job = try box.start(["run", "--ram", "1"] + cap + ["--", "/usr/bin/perl", "-e", #"print $SIG{PIPE} // "usual""#])
+        #expect(job.code() == 0 && job.out == "usual", "\(job.out) \(job.err)")
     }
 
     // MARK: the rest of the contract

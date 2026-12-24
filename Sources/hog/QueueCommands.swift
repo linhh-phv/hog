@@ -8,6 +8,9 @@ enum QueueCommands {
     static func handles(_ argv: [String]) -> Bool { ["run", "queue", "__exec"].contains(argv.first ?? "") }
 
     static func main(_ argv: [String], environment: [String: String] = ProcessInfo.processInfo.environment) -> Int32 {
+        // `hog run … 2>&1 | head -1`: the reader leaves, hog stays. Dying here would leave a command unwatched — or paused for ever.
+        // Not for `__exec`, which becomes the command itself.
+        if argv.first != "__exec" { signal(SIGPIPE, SIG_IGN) }
         var lang = Args.defaultLang(environment)
         if argv.count > 1, ["-h", "--help"].contains(argv[1]), let args = try? Args(["help"], environment: environment) {
             print(CLI(args).help())
@@ -29,7 +32,7 @@ enum QueueCommands {
         }
     }
 
-    static func note(_ s: String) { FileHandle.standardError.write(Data((s + "\n").utf8)) }
+    static func note(_ s: String) { QuietOutput.error(s) }
 
     static func runner(_ env: [String: String], _ lang: Lang) -> QueueRunner {
         let (policy, warning) = QueuePolicy.load(environment: env)

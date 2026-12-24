@@ -90,6 +90,8 @@ vậy đây là lựa chọn của từng lệnh, không bật chung.
 - Vòng chờ và vòng canh không ép kiểu, không chia hay đổi số có thể bẫy; đọc ghi hỏng thì bỏ qua nhịp đó.
 - Thư mục hàng không dùng được (bị thay bằng liên kết, của người khác): vẫn chạy, vẫn canh RAM, chỉ không xếp hàng.
 - `hog run` nhận `SIGINT` / `SIGTERM` / `SIGHUP` thì dọn cây của mình trước khi thoát: không để lệnh nào chạy tiếp mà không ai canh.
+- Lời nói không được làm hại việc canh: người đọc thông báo bỏ đi (`… 2>&1 | head`) hay ngừng đọc thì hog mất câu đó chứ không chết, không kẹt. Lệnh bên trong vẫn nhận tín hiệu đường ống như bình thường.
+- **Còn hở:** hog bị tắt cưỡng bức (`SIGKILL`) thì lệnh nó mở chạy tiếp không ai canh; nếu đúng lúc đang tạm dừng thì lệnh đứng yên. Phần nền luôn chạy sẽ nhận lại những cây như vậy.
 
 ## 9. Lệnh và mã thoát
 

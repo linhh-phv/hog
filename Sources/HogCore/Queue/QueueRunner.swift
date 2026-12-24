@@ -74,7 +74,8 @@ public struct QueueRunner {
         let name = String((request.name ?? Privacy.scrubArgs(request.command)).split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(140))
         var me = Ticket(id: getpid(), rank: request.rank, at: TicketStore.nowMs(), ram: ram, alone: request.alone, name: name,
                         place: request.place ?? (FileManager.default.currentDirectoryPath as NSString).lastPathComponent, by: "hog")
-        for s in [SIGINT, SIGTERM, SIGHUP] { signal(s) { receivedSignal = $0 } }
+        // A signal the caller chose to ignore (`nohup`) stays ignored, for hog and for the command.
+        for s in [SIGINT, SIGTERM, SIGHUP] where !Self.isIgnored(s) { signal(s) { receivedSignal = $0 } }
         store.save(me)
         defer { store.drop(me.id) }
 
@@ -83,6 +84,12 @@ public struct QueueRunner {
     }
 
     func gb(_ v: Double) -> String { QueueText.gb(v, lang) }
+
+    static func isIgnored(_ s: Int32) -> Bool {
+        var now = sigaction()
+        guard sigaction(s, nil, &now) == 0 else { return false }
+        return unsafeBitCast(now.__sigaction_u.__sa_handler, to: Int.self) == unsafeBitCast(SIG_IGN, to: Int.self)
+    }
 
     // MARK: - Waiting
 
@@ -282,8 +289,17 @@ public struct QueueRunner {
         var cArgs: [UnsafeMutablePointer<CChar>?] = argv.map { strdup($0) } + [nil]
         var cEnv: [UnsafeMutablePointer<CChar>?] = env.map { strdup("\($0)=\($1)") } + [nil]
         defer { cArgs.forEach { free($0) }; cEnv.forEach { free($0) } }
+        // hog ignores SIGPIPE for itself; the command gets the usual behaviour back, or `yes | head` inside it would never end.
+        var attributes: posix_spawnattr_t?
+        var usual = sigset_t()
+        sigemptyset(&usual)
+        sigaddset(&usual, SIGPIPE)
+        guard posix_spawnattr_init(&attributes) == 0 else { return nil }
+        defer { posix_spawnattr_destroy(&attributes) }
+        posix_spawnattr_setsigdefault(&attributes, &usual)
+        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSIGDEF))
         var pid: pid_t = 0
-        guard posix_spawnp(&pid, argv[0], nil, nil, &cArgs, &cEnv) == 0 else { return nil }
+        guard posix_spawnp(&pid, argv[0], nil, &attributes, &cArgs, &cEnv) == 0 else { return nil }
         return pid
     }
 
@@ -359,12 +375,12 @@ public enum MemoryCap {
         guard let program = command.first else { return QueueCode.usage }
         if let nice { setpriority(PRIO_PROCESS, 0, nice) }
         guard apply(gb: gb) else {
-            FileHandle.standardError.write(Data("hog: could not set the memory limit\n".utf8))
+            QuietOutput.error("hog: could not set the memory limit")
             return QueueCode.cannotRun
         }
         var argv: [UnsafeMutablePointer<CChar>?] = command.map { strdup($0) } + [nil]
         execvp(program, &argv)
-        FileHandle.standardError.write(Data("hog: \(program): \(String(cString: strerror(errno)))\n".utf8))
+        QuietOutput.error("hog: \(program): \(String(cString: strerror(errno)))")
         return QueueCode.cannotRun
     }
 }
