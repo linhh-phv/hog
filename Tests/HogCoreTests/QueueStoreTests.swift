@@ -270,8 +270,8 @@ import Testing
 
     /// Twelve gigabytes a second, again and again. Each time it goes on is a gamble, and with a quarter of the machine left that is one too many.
     @Test func whatRanAwayGoesOnOnlyWithRoomForItToDoSoAgain() {
-        func held(_ free: Double, worksOutside: Bool = false, others: [Ticket] = [], for seconds: Double = 60) -> (action: JobGuard.Action, after: Double) {
-            var g = JobGuard(me: 1, askedGb: 2, startedMs: 0)
+        func held(_ free: Double, asked: Double = 2, worksOutside: Bool = false, others: [Ticket] = [], for seconds: Double = 60) -> (action: JobGuard.Action, after: Double) {
+            var g = JobGuard(me: 1, askedGb: asked, startedMs: 0)
             func at(_ ms: Double, _ used: Double, _ free: Double) -> JobGuard.Action {
                 var i = input(ms, used: used, free: free)
                 i.worksOutside = worksOutside
@@ -285,7 +285,7 @@ import Testing
                 while !g.isPaused, ms < 60_000 { (ms, used) = (ms + 50, used + 0.62); _ = at(ms, used, 60) }
                 while time < 4, g.isPaused, ms < 60_000 { ms += 250; _ = at(ms, used, 60) }
             }
-            #expect(g.isPaused && g.isOver && used > 3 && used < 4.5, "\(used) GB after \(ms) ms")
+            #expect(g.isPaused && g.isOver == (asked == 2) && used > 3 && used < 4.5, "\(used) GB after \(ms) ms")
             let since = ms
             for ms in stride(from: since + 250, through: since + seconds * 1000, by: 250) {
                 let action = at(ms, used, free)
@@ -305,10 +305,12 @@ import Testing
         small.used = 0.6
         let hopeless = held(20, others: [small], for: 600)
         #expect(isTooFast(hopeless.action) && hopeless.after < 40_000, "\(hopeless)")
-        // What it holds open elsewhere keeps others out over there: it cannot wait for long. It goes on, unless the machine is near the brake.
-        let elsewhere = held(28, worksOutside: true), narrow = held(16, worksOutside: true)
-        #expect(elsewhere.action == .resume && elsewhere.after >= 3000 && elsewhere.after < 4000, "\(elsewhere)")
+        // What it holds open elsewhere keeps others out over there: it cannot wait for long. As long as it only takes what was said for it, it goes on, unless the machine is
+        // near the brake. Beyond that the machine has to stand a look that comes late.
+        let elsewhere = held(28, asked: 5, worksOutside: true), narrow = held(16, asked: 5, worksOutside: true), beyond = held(28, worksOutside: true)
+        #expect(elsewhere.action == .resume && elsewhere.after >= 1000 && elsewhere.after < 4000, "\(elsewhere)")
         #expect(isTooFast(narrow.action) && narrow.after >= 3000 && narrow.after < 4000, "\(narrow)")
+        #expect(isTooFast(beyond.action) && beyond.after >= 3000 && beyond.after < 4000, "\(beyond)")
         #expect(held(40, worksOutside: true).action == .resume)
         // At the speed programs load things nothing is different.
         var usual = JobGuard(me: 1, askedGb: 1, startedMs: 0)
@@ -319,22 +321,27 @@ import Testing
     }
 
     /// One command that holds `base` for a while and then loads blocks as fast as a process can, `apart` from each other, and works on with them. `level`: what the machine has
-    /// free without it, at that moment.
-    func load(_ blocks: [Double], asked: Double, guessed: Bool = false, base: Double = 0.4, at start: Double = 70_000, apart: Double = 15_000, worksOutside: Bool = false,
-              others: [Ticket] = [], level: (Double) -> Double) -> (stopped: StopReason?, lowest: Double, pauses: Int, stood: Double, most: Double) {
-        var g = JobGuard(me: 1, askedGb: asked, soft: guessed, fromNothing: true, startedMs: 0), ms = 0.0, ran = 0.0, isPaused = false, lowest = 100.0, pauses = 0, stood = 0.0, longest = 0.0
-        func holds() -> Double { blocks.enumerated().reduce(min(base, ran / 5000)) { $0 + min($1.element, max(0, ran - start - Double($1.offset) * apart) / 1000 * 13) } }
+    /// free without it, at that moment. `late`: by how much the first look after it went on comes later than planned, `everyLate`: every one. `guess`: what hog had guessed when it had to be let in with less.
+    func load(_ blocks: [Double], asked: Double, guessed: Bool = false, guess: Double? = nil, base: Double = 0.4, at start: Double = 70_000, apart: Double = 15_000, perSecond: Double = 13,
+              worksOutside: Bool = false, late: Double = 0, everyLate: Double = 0, others: (Double) -> [Ticket] = { _ in [] }, level: (Double) -> Double)
+        -> (stopped: StopReason?, lowest: Double, pauses: Int, stood: Double, most: Double) {
+        var g = JobGuard(me: 1, askedGb: asked, soft: guessed, guessedGb: guess, fromNothing: true, startedMs: 0)
+        var ms = 0.0, ran = 0.0, isPaused = false, lowest = 100.0, pauses = 0, stood = 0.0, longest = 0.0, wentOn = false
+        func holds() -> Double { blocks.enumerated().reduce(min(base, ran / 5000)) { $0 + min($1.element, max(0, ran - start - Double($1.offset) * apart) / 1000 * perSecond) } }
         while ran < start + Double(blocks.count) * apart + 200_000 {
-            let wait = g.nextDelayMs(at: ms)
+            let wait = g.nextDelayMs(at: ms) + (wentOn ? late : 0) + everyLate
             ms += wait
+            wentOn = false
             if isPaused { stood += wait } else { (ran, longest, stood) = (ran + wait, max(longest, stood), 0) }
             let free = max(0, level(ms) - holds() / 16 * 100)
             lowest = min(lowest, free)
             var i = input(ms, used: holds(), free: free.rounded())
             i.worksOutside = worksOutside
-            switch g.step(i, tickets: { [self.job(1, since: 1, frozen: isPaused ? true : nil)] + others }) {
-            case .pause: (isPaused, pauses, ran) = (true, pauses + 1, ran + 70)  // for as long as the signal takes
-            case .resume: isPaused = false
+            switch g.step(i, tickets: { [self.job(1, since: 1, frozen: isPaused ? true : nil)] + others(ms) }) {
+            case .pause:
+                (isPaused, pauses, ran) = (true, pauses + 1, ran + 70)  // for as long as the signal takes
+                lowest = min(lowest, max(0, level(ms) - holds() / 16 * 100))
+            case .resume: (isPaused, wentOn) = (false, true)
             case .stop(let why): return (why, lowest, pauses, max(longest, stood), holds())
             case .none, .share, .idle: break
             }
@@ -346,7 +353,7 @@ import Testing
     @Test func whatItAskedForItMayLoadAtAnySpeed() {
         for outside in [false, true] {
             for guessed in [false, true] {
-                for (blocks, base, asked, before) in [([1.3, 1.3, 1.5], 0.4, 5.0, 52.0), ([4.2], 0.8, 5, 57), ([4.2], 0.8, 6, 65), ([5.1], 0.8, 6, 70), ([2, 2, 2], 0.5, 6, 62)] {
+                for (blocks, base, asked, before) in [([1.3, 1.3, 1.5], 0.4, 5.0, 52.0), ([4.2], 0.8, 5, 57), ([4.2], 0.8, 6, 65), ([5.1], 0.8, 6, 70), ([2, 2, 2], 0.5, 6.5, 65)] {
                     let r = load(blocks, asked: asked, guessed: guessed, base: base, worksOutside: outside) { _ in before }
                     #expect(r.stopped == nil && r.stood < 5000 && r.pauses <= 6, "\(blocks) of \(asked), guessed: \(guessed), outside: \(outside): \(r)")
                 }
@@ -361,8 +368,51 @@ import Testing
         // Somebody runs for hours next to it, and has little to give. It does not stand there and wait for that.
         var server = job(2, since: 20)
         server.used = 0.8
-        let next = load([1.4, 1.4, 1.5], asked: 2, guessed: true, apart: 10_000, others: [server]) { _ in 55 }
+        let next = load([1.4, 1.4, 1.5], asked: 2, guessed: true, apart: 10_000, others: { _ in [server] }) { _ in 55 }
         #expect(next.stopped == nil && next.stood < 10_000, "\(next)")
+    }
+
+    /// It waits for the room that the other one holds. That one ends: its ticket is gone at once, and the level takes seconds to say so. That is not the moment to give up on it.
+    @Test func whoWaitsForOthersGoesOnWhenTheyEnd() {
+        for (pausedAt, asked, guessed) in [(-1.0, 4.0, false), (60_000, 4, false), (-1, 4, true)] {
+            let r = load([3.6], asked: asked, guessed: guessed, base: 0.3, at: 10_000, others: { ms in
+                var other = self.job(2, since: 20, frozen: ms >= pausedAt && ms < pausedAt + 3000 && pausedAt > 0 ? true : nil)
+                other.used = 5
+                return ms < 100_000 ? [other] : []
+            }) { ms in ms < 100_000 ? 39.5 : min(75, 39.5 + (ms - 100_000) / 3000 * 35.5) }
+            #expect(r.stopped == nil && r.stood > 60_000 && r.stood < 100_000, "the other one paused at \(pausedAt), guessed: \(guessed): \(r)")
+        }
+    }
+
+    /// It said two gigabytes, takes eight, as fast as it can, and the first look after it was let go on comes late. The machine has to stand that, whatever it holds open elsewhere.
+    @Test func oneLateLookAfterItWentOnIsNotTheEnd() {
+        for outside in [false, true] {
+            for (perSecond, late) in [(8.0, 200.0), (13, 100), (13, 200)] {
+                for before in [45.0, 50, 60] {
+                    let r = load([7.6], asked: 2, at: 20_000, perSecond: perSecond, worksOutside: outside, late: late) { _ in before }
+                    #expect(["memory", "burst"].contains(r.stopped?.key ?? "") && r.lowest > 5, "\(perSecond) GB a second, \(late) ms late, from \(before) %, outside: \(outside): \(r)")
+                }
+            }
+        }
+    }
+
+    /// The machine is choked: every look comes a third of a second late. hog knows, and lets nothing go on that could take all there is until the next one.
+    @Test func whereEveryLookIsLateItTakesMoreRoomToGoOn() {
+        for outside in [false, true] {
+            for before in [55.0, 65, 75] {
+                let calm = load([2, 2], asked: 6, at: 20_000, worksOutside: outside) { _ in before }
+                #expect(calm.stopped == nil, "\(before) %, outside: \(outside): \(calm)")
+                let r = load([12], asked: 4, at: 20_000, worksOutside: outside, everyLate: 330) { _ in before }
+                #expect(["memory", "burst"].contains(r.stopped?.key ?? "") && r.lowest > 5, "\(before) %, outside: \(outside): \(r)")
+            }
+        }
+    }
+
+    /// There was less free than hog had guessed for it, so it was let in with that. It takes what hog had guessed, and the machine is still above the brake.
+    @Test func letInWithLessItMayStillTakeWhatWasGuessed() {
+        let r = load([2.4], asked: 1.5, guessed: true, guess: 3, base: 0.3, at: 5000, perSecond: 8) { _ in 36 }
+        #expect(r.stopped == nil && r.stood < 5000, "\(r)")
+        #expect(load([2.4], asked: 1.5, guessed: true, base: 0.3, at: 5000, perSecond: 8) { _ in 36 }.stopped != nil, "it would not without that")
     }
 
     /// It loaded something when it began. A minute later another program takes the machine to the brake for a moment: that has nothing to do with it.
@@ -1039,7 +1089,8 @@ import Testing
         for ms in stride(from: 500.0, to: 5000, by: 500) { #expect(g.step(outside(ms, used: 3), tickets: { [] }) == .none) }
         #expect(g.step(outside(5000, used: 3, cancel: true), tickets: { [] }) == .stop(.cancelled), "a person may always stop it")
         #expect(g.step(outside(5250, used: 12), tickets: { [] }) == .pause, "nine gigabytes at once: nobody is served by a machine that goes down")
-        #expect(g.step(outside(6000, used: 12), tickets: { [] }) == .none && g.step(outside(6250, used: 12), tickets: { [] }) == .resume, "for a moment, there is enough for that once more")
+        for ms in stride(from: 5500.0, to: 6250, by: 250) { #expect(g.step(outside(ms, used: 12), tickets: { [] }) == .none) }
+        #expect(g.step(outside(6250, used: 12), tickets: { [] }) == .resume, "for a moment, there is enough for that once more")
         for ms in stride(from: 6400.0, to: 9000, by: 100) { #expect(g.step(outside(ms, used: 12, free: nil), tickets: { [] }) == .none, "nor where nothing can be measured") }
         _ = g.step(outside(9000, used: 12), tickets: { [] })
         #expect(g.step(input(9100, used: 21), tickets: { [] }) == .pause, "done elsewhere: the usual rules")

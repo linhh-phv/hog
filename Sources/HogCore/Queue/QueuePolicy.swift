@@ -8,6 +8,8 @@ public struct QueueLimits: Codable, Sendable, Equatable {
     public var keepFreePct: Double
     /// Below this while commands run, one of them gives way.
     public var brakePct: Double
+    /// With less idle CPU than this one more command waits; `nil` = as `QueuePolicy.cpuIdlePct` says.
+    public var cpuIdlePct: Double?
 
     /// Below this the machine is about to go down: 10 % with the brake at 15. One machine panicked at 12, after minutes of getting there.
     public var floorPct: Double { brakePct * 2 / 3 }
@@ -19,8 +21,8 @@ public struct QueueLimits: Codable, Sendable, Equatable {
         return limits
     }
 
-    public init(budgetPct: Double, keepFreePct: Double, brakePct: Double) {
-        self.budgetPct = budgetPct; self.keepFreePct = keepFreePct; self.brakePct = brakePct
+    public init(budgetPct: Double, keepFreePct: Double, brakePct: Double, cpuIdlePct: Double? = nil) {
+        self.budgetPct = budgetPct; self.keepFreePct = keepFreePct; self.brakePct = brakePct; self.cpuIdlePct = cpuIdlePct
     }
 }
 
@@ -38,10 +40,11 @@ public struct QueuePolicy: Codable, Sendable, Equatable {
 
     public var busyHours = BusyHours()
     public var busy = QueueLimits(budgetPct: 25, keepFreePct: 30, brakePct: 20)
-    public var idle = QueueLimits(budgetPct: 60, keepFreePct: 20, brakePct: 15)
+    public var idle = QueueLimits(budgetPct: 60, keepFreePct: 20, brakePct: 15, cpuIdlePct: 10)
     /// Reserved for a command that does not say how much it needs.
     public var defaultRamGb = 3.0
-    /// With less idle CPU than this, a second command waits.
+    /// With less idle CPU than this, a second command waits, unless the limits of the hour say something else. An urgent one never does: it has a better priority than the
+    /// others (`niceness`), and gets its part of the CPU from them.
     public var cpuIdlePct = 25.0
     /// Memory overflows to the disk: with less free disk than this nothing heavy starts.
     public var minDiskGb = 8.0
@@ -68,6 +71,9 @@ public struct QueuePolicy: Codable, Sendable, Equatable {
     }
 
     public enum Mode: String, Codable, Sendable { case busy, idle }
+
+    /// How far a command steps back behind what the person is doing. An urgent one less than the others.
+    static func niceness(_ mode: Mode, rank: Int) -> Int32 { (mode == .busy ? 15 : 10) - (rank <= 0 ? 5 : 0) }
 
     /// The mode and its limits at a moment, with the brake raised to `lowestBrakePct` when a file asks for less.
     public func mode(at date: Date, calendar: Calendar = .current) -> (mode: Mode, limits: QueueLimits) {

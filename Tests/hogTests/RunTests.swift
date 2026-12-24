@@ -94,6 +94,7 @@ import Testing
         #expect(first.code() == 0 && second.code() == 0)
         #expect(exists(mark))
         #expect(second.err.contains("waiting (number \(second.process.processIdentifier))"), "\(second.err)")
+        #expect(second.err.components(separatedBy: "waiting (number").count == 2, "said once, not at every look: \(second.err)")
         #expect(box.store.all().isEmpty)
     }
 

@@ -34,6 +34,7 @@ Phần trăm RAM của máy; đọc từ `~/.config/hog/config.json` › `queue`
 | `budgetPct` | 60 | 25 | tổng phần các lệnh được xin cùng lúc |
 | `keepFreePct` | 20 | 30 | còn trống ít nhất chừng này sau khi cho vào |
 | `brakePct` | 15 | 20 | đang chạy mà thấp hơn thì có lệnh phải nhường |
+| `cpuIdlePct` | 10 | như số chung | CPU rảnh ít hơn thì lệnh mới chờ (lệnh gấp thì không) |
 
 Chung: `defaultRamGb` 3 · `cpuIdlePct` 25 · `minDiskGb` 8 · `stuckMinutes` 10. **Phanh không bao giờ dưới 15** dù file ghi gì: đã có máy 16 GB sập khi mức này là 12.
 
@@ -56,7 +57,7 @@ Mỗi lệnh là một file `<pid>.json` trong một thư mục chung của ngư
   kiểu sập cộng dồn ở mục 1. Còn lại đúng một cái phanh: máy sắp cạn hẳn RAM (dưới 2/3 mức phanh) thì vẫn tạm dừng, vì người tắt điều phối không hề muốn máy sập.
 - Lời xin (`.cancel`, `.first`, `.resume`) chỉ ghi khi phiếu còn đó, và lệnh mới xoá lời xin cũ mang đúng số của mình trước khi vào hàng: số tiến trình được dùng lại, lệnh sau không được chịu lời xin dành cho lệnh
   trước. Hai lệnh cùng được đưa lên đầu thì người bấm sau đứng trước.
-- Nhật ký `~/.local/state/hog/queue.jsonl` sống qua lần khởi động lại ⇒ máy sập thì biết lúc đó đang chạy gì. Ngoài `start`, `end`, `timeout`, `pause`, `resume`, `idle` (mục 6), `adopt` (mục 9) còn có hai dòng của cửa (mục 11): `light` là
+- Nhật ký `~/.local/state/hog/queue.jsonl` sống qua lần khởi động lại ⇒ máy sập thì biết lúc đó đang chạy gì. Ngoài `start`, `end`, `timeout`, `pause`, `resume`, `idle` (mục 6), `late` (nhịp nhìn trễ nhất của lệnh đó, từ 0,15 giây), `adopt` (mục 9) còn có hai dòng của cửa (mục 11): `light` là
   người gọi nói "nhẹ thôi" và được tin, `blocked` là một lệnh dừng quá rộng bị từ chối (tên lệnh đã che thứ bí mật, kèm lý do). Dòng `end` và `pause` có `why` khi hog là bên quyết: `cancelled`, `share` (vượt phần đã xin
   trên máy không đo được RAM trống), `burst` (phình như điên mà máy không đủ chỗ cho nó phình nữa), `memory`, `paused` (nghỉ quá lâu), `signal`; `note` là cùng lý do viết thành lời cho bên gọi, app thì tự đặt câu cho người đọc từ `why`. Dòng `pause` cũng có `why`: `memory` là máy thiếu RAM, `burst` là nó vừa phình rất nhanh (máy có thể còn rộng, nên app không báo cho người). Dòng `start` và `timeout` có `waits`: đã chờ vì gì, bao nhiêu
   giây mỗi loại. Chỉ nhìn vào đó mới biết hàng đang cẩn thận quá mức ở chỗ nào.
@@ -69,15 +70,20 @@ Mỗi lệnh là một file `<pid>.json` trong một thư mục chung của ngư
 trống đo được − mức chừa − (phần các lệnh đang chạy đã xin mà chưa dùng) ≥ phần lệnh này xin
 ```
 
-và tổng phần đã xin không quá `budgetPct`, ổ còn đủ chỗ, macOS không báo căng, CPU còn rảnh (hai điều cuối của lệnh đầu tiên thì không xét CPU). Không đo được RAM trống ⇒ mỗi lúc một lệnh, không kẹt.
+và tổng phần đã xin không quá `budgetPct`, ổ còn đủ chỗ, macOS không báo căng, CPU còn rảnh (lệnh đầu tiên thì không xét CPU). Không đo được RAM trống ⇒ mỗi lúc một lệnh, không kẹt.
 Lệnh đang tạm dừng đi trước mọi lệnh mới. Gọi `hog run` bên trong một `hog run` thì chạy thẳng: phần của lệnh ngoài đã tính cho cả cây.
+
+**CPU thì khác RAM:** thiếu RAM là máy sập, thiếu CPU chỉ là chậm. Mọi lệnh của hàng đã tự lùi sau việc của người ngồi máy (`nice` 10, giờ có người thì 15), nên giờ máy rảnh chỉ cần còn 10 % là cho thêm lệnh. Lệnh gấp không chờ CPU, và lùi ít hơn 5 bậc
+để được chia trước các lệnh khác. Ca thật: một lệnh gấp đứng đầu hàng, RAM thừa, mà phải chờ vì CPU chỉ rảnh 10 %, trong khi thứ dùng CPU toàn là lệnh của hàng. Một phần tư thời gian chờ của giờ đầu tiên chạy thật là như vậy.
 
 **Dùng máy cho hết sức mà không quá sức:**
 
 - **Giữ chỗ theo mức dùng thật.** Phút đầu giữ đủ phần đã xin; sau đó chỉ giữ đỉnh đo được × 1,3. Lệnh thường xin thừa rất nhiều (đo thấy: xin 4 GB, mười phút chỉ dùng 0,7 GB, sáu lệnh khác đứng chờ trong
   khi máy còn trống gần 10 GB). Lệnh nào về sau phình lại thì đã có tạm dừng đỡ. Chỉ áp cho lệnh do hog canh: công cụ khác cùng hàng không biết tạm dừng nên giữ nguyên phần của nó.
-- **Lệnh vừa chỗ chen qua lệnh đứng đầu đang kẹt**, tối đa 3 phút kể từ lúc lệnh đó lên đầu hàng. Sau đó không ai chen được nữa, việc đang chạy vơi dần và nó tới lượt: không lệnh nào bị bỏ đói. Tính từ
-  lúc lên đầu chứ không từ lúc vào hàng, nếu không thì hàng càng đông luật này càng mất tác dụng. Lệnh được người đưa lên đầu thì không ai chen.
+- **Lệnh vừa chỗ chen qua lệnh đứng đầu đang kẹt**, trong 3 phút kể từ lúc lệnh đó lên đầu hàng. Sau đó không ai chen được nữa, việc đang chạy vơi dần và nó tới lượt: không lệnh nào bị bỏ đói. Giữ hàng 5 phút mà vẫn chưa vào được thì
+  thôi giữ, cho chen 3 phút, rồi giữ lại lâu gấp đôi. Ca thật của đêm đầu tiên: một lệnh xin 4 GB giữ hàng 17 phút, cứ sắp đủ chỗ thì một lệnh gấp mới tới lấy mất, và hai mươi lệnh nhỏ đứng sau nó trong khi máy còn trống 62 %. Tính từ
+  lúc lên đầu chứ không từ lúc vào hàng, nếu không thì hàng càng đông luật này càng mất tác dụng. Lệnh được người đưa lên đầu thì không ai chen; phần xin
+  do hog đoán thì khi đó vào ngay với chỗ đang có (từ 1 GB): người bấm muốn nó chạy bây giờ, và cả hàng đang đợi sau nó.
 - **Thiếu một chút thì không bắt cả hàng đợi.** Đứng đầu hàng quá một phút mà vẫn thiếu thì lệnh đó được lấn nửa khoảng giữa mức chừa và phanh (lúc máy rảnh: chừa 17,5 % thay vì 20 %). Ca thật: một lệnh
   xin 5,5 GB, máy cho được 4,7, và cả hàng đứng 8 phút sau nó trong khi thứ đang giữ phần còn lại là một phiên máy ảo sẽ mở hàng giờ. Chỉ áp cho phiếu của hog (công cụ khác không tự lấn thì không ai phải đợi nó), và không
   dùng để vượt một lệnh gấp hơn đang đứng trước.
@@ -119,16 +125,19 @@ Phần đã giữ sẵn cho nó thì trong phút đầu nó được lấy nhanh
 
 Nhưng lần chạy tiếp nào của nó cũng là một lần đánh cược, nên nó chỉ được chạy tiếp khi máy **còn đủ chỗ cho một cú như vậy nữa**, tính từ mức sắp cạn. Một cú như vậy lớn cỡ nào:
 
-- **còn trong phần đã giữ cho nó** (người gọi xin, hay hog đoán): không quá phần nó chưa dùng tới. Nó được vào vì máy có đủ chừng đó. Xin 5 GB, đang dùng 4,5 thì lấy nhanh cỡ nào cũng chỉ còn 0,5 (và một phần mười châm chước).
-  Người gọi có khi khai thiếu, nên ít nhất vẫn phải đủ cho phần nó lấy được tới một nhịp nhìn đúng giờ (0,12 giây) ở tốc độ vừa bùng: 13 GB/s thì 1,6 GB, tức trống 20 %; nạp dữ liệu thường 3–6 GB/s thì 0,7 GB trở xuống, là dưới cả phanh;
+- **còn trong phần nó cần** (người gọi nói, hay hog đoán, dù có khi phải vào với phần nhỏ hơn mức đoán): không quá phần nó chưa dùng tới. Nó được vào vì máy có đủ chừng đó. Xin 5 GB, đang dùng 4,5 thì lấy nhanh cỡ nào cũng chỉ còn 0,5 (và một phần mười châm chước).
+  Người gọi có khi khai thiếu, nên ít nhất vẫn phải đủ cho phần nó lấy được tới nhịp nhìn kế ở tốc độ vừa bùng (0,12 giây, cộng nhịp trễ nhất của phút vừa rồi): 13 GB/s thì 1,6 GB, tức trống 20 %; nạp dữ liệu thường 3–6 GB/s thì 0,7 GB trở xuống,
+  là dưới cả phanh. Qua đúng mức đã xin rồi (chưa quá một phần mười) thì tính cả cú nó từng bùng;
 - **đã vượt phần đó**: bằng cú lớn nhất nó từng bùng, không quá tốc độ của nó × 0,3 giây (hai nhịp nhìn, một nhịp trễ, và tín hiệu), nhưng ít nhất 1,5 GB (một nhịp nhìn và tín hiệu, ở 13 GB/s). Bị cho đứng giữa chừng, vừa được chạy trong 2 giây đã
   bùng tiếp thì vẫn là cú cũ, cộng lại; cách ra thì là cú khác.
+
+**Nhịp nhìn trễ thì hog biết, và đòi thêm chỗ.** Trên máy nghẹt, nhịp nào cũng có thể tới trễ vài trăm mili giây, và thứ đang bùng có thêm chừng đó thời gian. hog so lúc nhìn với lúc đã định, giữ số trễ nhất trong một phút, và cộng vào mọi con số ở trên.
 
 Chỉ tính phần vượt mức cao nhất nó từng dùng: trả lại rồi lấy lại thì không phải là phình, trừ khi hog đã thôi giữ phần đó cho nó và lệnh khác đã vào. Chạy yên được một phút thì chuyện cũ coi như không có.
 
 - Chương trình nạp ba khối 1,3 GB, cách nhau vài giây: mỗi khối nghỉ chừng 3 giây rồi đi tiếp.
 - Thứ bùng mãi ở 13 GB/s: sau ba bốn lần thì cần 3,9 GB, là trống 34 %. Không có, mà các lệnh khác trả lại hết cũng không đủ, thì sau 30 giây nghỉ nó bị dừng hẳn (`burst`), lúc máy vẫn còn dư. Các lệnh khác trả lại đủ thì nó đợi, tối đa 3 phút: có lệnh
-  đang nghỉ thì không ai được vào, nên nó không được giữ cả hàng lâu hơn thế.
+  đang nghỉ thì không ai được vào, nên nó không được giữ cả hàng lâu hơn thế. "Không đủ" phải đúng liền 10 giây: lệnh kia vừa xong thì phiếu mất ngay, còn mức trống vài giây sau mới lên, và bản trước đã dừng oan đúng ở khoảng đó.
 
 Đã thử ba cách khác. Cho chạy tiếp như lệnh thường: mô phỏng thấy máy xuống 0,2 %. Đòi đủ chỗ theo tốc độ ngay từ lần đầu: chạy lại các lệnh thật của một buổi tối thì một lệnh nạp khối lớn bị dừng đi dừng lại cả trăm lần. Cộng dồn mọi cú từ lúc lệnh bắt đầu: lệnh nạp ba khối,
 dùng đúng phần đã xin, bị dừng hẳn khi máy còn trống 24 %, và gọi lại bao nhiêu lần cũng vậy.
@@ -185,7 +194,7 @@ Tìm theo ống chứ không theo nhóm tiến trình: một script có chung m�
 
 - nó **nhường sau cùng**, kể cả sau những lệnh đang nghỉ;
 - nó **không bị cho nghỉ lâu**: chỉ khi máy sắp cạn hẳn liền 1 giây mà không còn ai khác để nhường (hoặc chính nó đang phình nhanh), từ 1 tới 3 giây, rồi chạy tiếp hoặc dừng hẳn;
-- phình như điên thì cũng phải đứng. Máy không đủ chỗ cho một cú nữa thì sau 3 giây nó vẫn được chạy tiếp nếu máy còn cách phanh và đủ cho một nhịp nhìn đúng giờ (bùng nữa thì lại đứng), không thì bị dừng hẳn: máy sập thì chẳng giữ được giao dịch nào;
+- phình như điên thì cũng phải đứng. Nó không đợi được lâu nên luật rộng hơn: còn trong phần nó cần thì đủ cho phần nó lấy được tới nhịp nhìn kế là được chạy tiếp, quá phần đó thì phải đủ cho cả một nhịp trễ (0,3 giây). Bùng nữa thì lại đứng. Sau 3 giây vẫn không đủ thì bị dừng hẳn: máy sập thì chẳng giữ được giao dịch nào;
 - chờ máy chủ mà không dùng CPU thì không phải là đứng yên.
 
 Thứ không giữ khoá của ai (`git push`, `npm publish`, đẩy bản web…) **không** nằm trong danh sách: đứt giữa chừng thì phần đã gửi vẫn đúng, chạy lại là xong, còn chúng hay kéo theo cả bộ test hay bản dựng ngay bên dưới. Nhận

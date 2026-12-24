@@ -85,7 +85,7 @@ import Testing
                 }
                 if commands[n].isStray || Admission.decide(commands[n].ticket, among: tickets, machine: machine, policy: QueuePolicy(), mode: .idle, limits: limits, now: ms) == nil {
                     (commands[n].begins, commands[n].ticket.state, commands[n].ticket.since) = (ms, .running, ms)
-                    commands[n].guardian = JobGuard(me: commands[n].ticket.id, askedGb: commands[n].promised ?? commands[n].ticket.ram, soft: commands[n].promised == nil, fromNothing: true, startedMs: ms)
+                    commands[n].guardian = JobGuard(me: commands[n].ticket.id, askedGb: commands[n].promised ?? commands[n].ticket.ram, soft: commands[n].promised == nil, guessedGb: 3, fromNothing: true, startedMs: ms)
                 } else if commands[n].ticket.front == nil, Admission.waiting(tickets).first?.id == commands[n].ticket.id { commands[n].ticket.front = ms }
             }
             for n in commands.indices where commands[n].isAlive && commands[n].begins <= ms {
@@ -114,7 +114,12 @@ import Testing
                     (commands[n].isPaused, commands[n].ticket.frozen, commands[n].written) = (false, nil, -.infinity)
                     commands[n].longestPause = max(commands[n].longestPause, ms - commands[n].pausedAt)
                 case .stop(let reason):
-                    if case .ranAway = reason { out.ranAway += 1 } else if commands[n].worksOutside {
+                    if case .ranAway = reason {
+                        out.ranAway += 1
+                        // Not while it only takes what was said for it and the machine has plenty, nor before what another one gave back can be seen.
+                        let ended = commands.compactMap { $0.goneAt }.filter { $0 <= ms }.max() ?? -.infinity
+                        if commands[n].used <= commands[n].promised ?? 3, told >= 20 || ms - ended < 5000 { out.forNothing += 1 }
+                    } else if commands[n].worksOutside {
                         out.stoppedOutside += 1
                         if commands.contains(where: { $0.isAlive && $0.begins <= ms && !$0.worksOutside && $0.used >= 0.6 && ms - $0.begins > 2000 && $0.asleep == nil }) { out.stoppedOutsideTooEarly += 1 }
                     }

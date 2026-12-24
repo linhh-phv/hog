@@ -102,6 +102,14 @@ import Testing
         box.store.save(Ticket(id: server.processIdentifier, state: .running, rank: 2, at: 1, ram: 1.2, name: "server", since: TicketStore.nowMs(), used: 1, soft: true, by: TicketStore.heir,
                               root: ProcessMark(living: server.processIdentifier)))
         #expect(try start(box, "--soft --ram 5", "echo ran").out(when: 0) == "ran\n")
+        // A person puts it in front of everybody: it goes in with what there is now, or the whole line would stand behind it.
+        box.store.save(Ticket(id: getpid(), state: .running, at: 1, ram: 4, name: "build", since: TicketStore.nowMs(), used: 4, by: "hog"))
+        let wanted = try start(box, "--soft --ram 6 --wait 9", "ps -o nice= -p $$")
+        #expect(eventually { box.store.all().contains { $0.state == .waiting && $0.why != nil } })
+        let number = try #require(box.store.all().first { $0.state == .waiting }?.id)
+        #expect(try box.start(shell: "\(hog) queue first \(number)").code() == 0)
+        #expect(wanted.code(within: 3) == 0 && Int32(wanted.out.trimmingCharacters(in: .whitespacesAndNewlines)) == max(getpriority(PRIO_PROCESS, 0), 5), "and before the others at the CPU: \(wanted.out) \(wanted.err)")
+        box.store.drop(getpid())
         // One that came through the gate counts as something that ends, but not for ever.
         box.store.drop(server.processIdentifier)
         box.store.save(Ticket(id: getpid(), state: .running, at: 1, ram: 4, name: "build", since: TicketStore.nowMs(), used: 4, by: "hog"))

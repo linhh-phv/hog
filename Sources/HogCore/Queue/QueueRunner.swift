@@ -105,7 +105,7 @@ public struct QueueRunner {
         let start = TicketStore.nowMs()
         begin(me, request, start: start, waits: waiting.waits)
         // Everything the shell starts from here on inherits it.
-        let nice: Int32 = policy.mode(at: Date()).mode == .busy ? 15 : 10
+        let nice = QueuePolicy.niceness(policy.mode(at: Date()).mode, rank: me.rank)
         if getpriority(PRIO_PROCESS, id_t(shell.pid)) < nice { setpriority(PRIO_PROCESS, id_t(shell.pid), nice) }
         me.root = shell
         store.save(me)
@@ -218,7 +218,7 @@ public struct QueueRunner {
         var machine = probe.full(cpu: false)
         // The CPU takes half a second to measure: only when nothing else keeps the command out, and only when something runs.
         let near = Admission.decide(me, among: peers, machine: machine, policy: policy, mode: mode.mode, limits: mode.limits) == nil
-        if near, Admission.running(peers).contains(where: { !$0.isResident(now: at) }) { machine = probe.full(cpu: true) }
+        if near, me.rank > 0, Admission.running(peers).contains(where: { !$0.isResident(now: at) }) { machine = probe.full(cpu: true) }
         var ticket = me, again = false
         let decide = { () -> (go: Bool, reason: WaitReason?) in
             let all = store.all(), reason = Admission.decide(ticket, among: all, machine: machine, policy: policy, mode: mode.mode, limits: mode.limits)
@@ -249,9 +249,11 @@ public struct QueueRunner {
             log.append(.init(event: "timeout", ticket: me, waited: (waited / 1000).rounded(), waits: waiting.waits, note: why))
             return .refused(QueueCode.notYet)
         }
-        if kind != waiting.told || now - waiting.toldAt > 5 * 60_000 {
+        // With many in line the reason changes every few seconds. Whoever called wants to know that it waits, and what for, once in a while.
+        let silent = now - waiting.toldAt
+        if waiting.told.isEmpty || silent > 5 * 60_000 || waiting.told != waiting.kind && silent > 60_000 {
             say(t("chờ (số \(me.id)): \(why)", "waiting (number \(me.id)): \(why)"))
-            (waiting.told, waiting.toldAt) = (kind, now)
+            (waiting.told, waiting.toldAt) = (waiting.kind ?? kind, now)
         }
         takeWhatThereIs(&me, request, answer?.reason, among: peers, machine: machine, limits: mode.limits, now: now, &waiting)
         return .again(ms: (probe.fake?.tickMs ?? 1000) * Double.random(in: 1.5...2.5))
@@ -290,8 +292,10 @@ public struct QueueRunner {
         waiting.tooBigSince = since
         let ends = Admission.drainingHelps(me, among: others, machine: machine, limits: limits, now: now)
         let minute = (probe.fake?.tickMs).map { $0 * 10 } ?? 60_000
-        guard now - since >= (ends ? 3 : 1) * minute, let spare = Admission.spareGb(others, machine: machine, limits: limits, now: now),
-              spare >= max(1, ends ? me.ram * 0.6 : 0) else { return }
+        // A person who puts it in front of everybody wants it now, and until it is in nobody else gets in.
+        let isFirst = me.rank < 0
+        guard isFirst || now - since >= (ends ? 3 : 1) * minute, let spare = Admission.spareGb(others, machine: machine, limits: limits, now: now),
+              spare >= max(1, ends && !isFirst ? me.ram * 0.6 : 0) else { return }
         me.ram = max(1, (spare * 0.8 * 10).rounded(.down) / 10)
         say(t("máy không trống tới mức hog đoán: vào với \(gb(me.ram)) đang có, hog canh sát.",
               "there is less free than hog guessed: it goes in with the \(gb(me.ram)) there is, closely watched."))
@@ -323,7 +327,7 @@ public struct QueueRunner {
     func watch(_ me: inout Ticket, command: [String], _ request: RunRequest, waits: [String: Double]? = nil) -> Int32 {
         let start = TicketStore.nowMs(), mode = policy.mode(at: Date())
         begin(me, request, start: start, waits: waits)
-        guard let child = spawn(command, nice: mode.mode == .busy ? 15 : 10, capGb: request.capGb, turn: me.id) else {
+        guard let child = spawn(command, nice: QueuePolicy.niceness(mode.mode, rank: me.rank), capGb: request.capGb, turn: me.id) else {
             say(cannotRun(command))
             return QueueCode.cannotRun
         }
@@ -336,6 +340,8 @@ public struct QueueRunner {
     static let leftoverGb = 0.3
     /// So long a command that was told to end has for it, together with everything it does on its way out.
     static let farewellMs = 3000.0
+    /// A look that comes this much later than planned is worth a line in the log.
+    static let lateMs = 150.0
 
     static func orphans(_ members: [TreeMember], of root: ProcessMark?) -> [Int32]? {
         let pids = members.filter { $0.ppid == 1 && $0.mark != root }.map(\.pid)
@@ -346,10 +352,13 @@ public struct QueueRunner {
         // The one thread that must run when the machine is at its worst.
         pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0)
         let fake = probe.fake
-        var judge = JobGuard(me: me.id, askedGb: me.ram, soft: request.soft, fromNothing: true, startedMs: start, stuckMinutes: policy.stuckMinutes, brakeMs: fake?.brakeMs ?? 3000,
+        var judge = JobGuard(me: me.id, askedGb: me.ram, soft: request.soft, guessedGb: request.ramGb ?? policy.defaultRamGb, fromNothing: true, startedMs: start, stuckMinutes: policy.stuckMinutes, brakeMs: fake?.brakeMs ?? 3000,
                              graceMs: fake?.graceMs ?? 10_000, tickMs: fake?.tickMs ?? 250, worthGb: fake?.worthGb ?? JobGuard.worthStoppingGb)
         let brakePct = policy.mode(at: Date()).limits.brakePct
         var peak = 0.0, savedAt = 0.0
+        /// When the next look was due, and how much later than that the latest one came: how fast something may grow unseen depends on it.
+        var dueMs = Double.infinity, latestMs = 0.0
+        defer { if latestMs >= Self.lateMs { log.later(.init(event: "late", ticket: me, seconds: latestMs / 1000, kind: request.kind)) } }
         /// The shell has ended, what it left running is still watched. Since when that is too little to bother.
         var orphaned = false, settled = false, smallSince: Double?
         /// The caller has been told that it does nothing.
@@ -364,7 +373,9 @@ public struct QueueRunner {
 
         while true {
             let code: Int32? = autoreleasepool {
-                ended.wait(ms: judge.nextDelayMs(at: TicketStore.nowMs()))
+                let wait = judge.nextDelayMs(at: TicketStore.nowMs())
+                dueMs = TicketStore.nowMs() + wait
+                ended.wait(ms: wait)
                 switch root {
                 case .child(let child):
                     // Always asked, whatever woke us: a command that ended before the kernel could be told to report it sends nothing.
@@ -385,6 +396,8 @@ public struct QueueRunner {
                 let members = tree.members()
                 let used = members.reduce(0) { $0 + $1.gb }, big = members.max { $0.footprintBytes < $1.footprintBytes }
                 let now = TicketStore.nowMs()
+                // Longer than that nobody was looking at all: the machine slept, or hog was stopped.
+                if now - dueMs < JobGuard.gapMs { latestMs = max(latestMs, now - dueMs) }
                 let worksOutside = tree.worksOutside(members)
                 me.orphans = Self.orphans(members, of: me.root)
                 if (me.firm == true) != worksOutside { me.firm = worksOutside ? true : nil; writer.save(me) }

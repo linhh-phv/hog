@@ -94,6 +94,17 @@ import Testing
         #expect(verdict(me, [me, other], machine(cpuIdle: 5)) == "cpu")
     }
 
+    /// At night all that runs here has stepped back already, and one more may use what is left. An urgent one gets its part from the others, whatever the hour.
+    @Test func theCPUKeepsFewerOutAtNightAndNeverAnUrgentOne() {
+        let other = ticket(2) { $0.state = .running; $0.ram = 1; $0.used = 1 }, me = ticket(10), urgent = ticket(11) { $0.rank = 0 }
+        for (idle, atNight, byDay) in [(5.0, "cpu", "cpu"), (12, "go", "cpu"), (30, "go", "go")] {
+            #expect(verdict(me, [me, other], machine(cpuIdle: idle)) == atNight && verdict(me, [me, other], machine(cpuIdle: idle), busy: true) == byDay, "\(idle) % idle")
+            #expect(verdict(urgent, [urgent, other], machine(cpuIdle: idle), busy: true) == "go")
+        }
+        #expect(verdict(urgent, [urgent, other], machine(free: 25, cpuIdle: 5)) == "room", "memory is another matter")
+        #expect([(QueuePolicy.Mode.idle, 1), (.idle, 0), (.busy, 2), (.busy, -1)].map { QueuePolicy.niceness($0, rank: $1) } == [10, 5, 15, 10])
+    }
+
     @Test func unmeasuredMemoryMeansOneAtATimeNeverStuck() {
         let me = ticket(10)
         #expect(verdict(me, [me], machine(free: nil)) == "go")
@@ -125,6 +136,9 @@ import Testing
     @Test func policyFileOverridesOnlyWhatItNames() throws {
         let given = QueuePolicy.load(environment: ["HOG_QUEUE_POLICY": #"{"defaultRamGb": 2, "busyHours": {"days": [1], "ranges": [["08:00", "09:00"]]}}"#], home: "/nonexistent")
         #expect(given.warning == nil && given.policy.defaultRamGb == 2 && given.policy.busyHours.days == [1] && given.policy.minDiskGb == 8)
+        // Limits written down before there was one for the CPU: then the general one counts.
+        let old = QueuePolicy.load(environment: ["HOG_QUEUE_POLICY": #"{"cpuIdlePct": 30, "idle": {"budgetPct": 60, "keepFreePct": 20, "brakePct": 15}, "busy": {"budgetPct": 25, "keepFreePct": 30, "brakePct": 20, "cpuIdlePct": 40}}"#], home: "/nonexistent")
+        #expect(old.warning == nil && old.policy.cpuIdlePct == 30 && old.policy.idle.cpuIdlePct == nil && old.policy.busy.cpuIdlePct == 40)
         #expect(QueuePolicy.load(environment: ["HOG_QUEUE_POLICY": "{oops"], home: "/nonexistent").warning != nil)
         #expect(QueuePolicy.load(environment: ["HOG_QUEUE_POLICY": "/nonexistent/x.json"], home: "/nonexistent").warning != nil)
         #expect(QueuePolicy.load(environment: [:], home: "/nonexistent") == (QueuePolicy(), nil))
@@ -189,7 +203,7 @@ private func == (a: (policy: QueuePolicy, warning: String?), b: (QueuePolicy, St
     @Test func aCommandTheMachineHasNoRoomForDoesNotHoldTheLine() {
         let small = t(3, ago: 1, ram: 0.5), next = t(4, ago: 100, ram: 4.5)
         var huge = t(2, ago: 900, ram: 8)
-        huge.front = 1e9 - 600_000
+        huge.front = 1e9 - 200_000
         #expect(ask(huge, [huge, small], free: 45)?.kind == "room")
         #expect(ask(small, [huge, small], free: 45) == nil, "nothing runs that could give memory back")
         #expect(ask(small, [t(1, ago: 60, ram: 5, running: true, peak: 4), huge, small], free: 45) == .behind(1), "4 to give out and 4 in use: once that ends it gets in")
@@ -198,6 +212,45 @@ private func == (a: (policy: QueuePolicy, warning: String?), b: (QueuePolicy, St
         #expect(ask(small, [server, huge, small], free: 45) == nil, "a server is not going to end")
         #expect(Admission.first([huge, next, small], machine: machine(45), limits: QueuePolicy().idle, now: 1e9)?.id == 3, "neither 8 nor 4.5 is ever going to be there")
         #expect(Admission.first([huge, next, small], machine: machine(80), limits: QueuePolicy().idle, now: 1e9)?.id == 2)
+    }
+
+    @Test func holdingTheLineIsForAWhileOnly() {
+        let minutes = stride(from: 0.5, to: 60, by: 1).filter { Admission.holdsTheLine(afterMs: $0 * 60_000) }
+        #expect(minutes == Array(stride(from: 3.5, to: 8, by: 1)) + Array(stride(from: 11.5, to: 21, by: 1)) + Array(stride(from: 24.5, to: 44, by: 1)) + Array(stride(from: 47.5, to: 60, by: 1)))
+        for ms in [-1.0, 0, .nan, 1e12, 1e18] { _ = Admission.holdsTheLine(afterMs: ms) }
+    }
+
+    /// From the first night: one that asked for 4 GB was first in line for half an hour. Each time there was nearly room for it an urgent one came and took it, and twenty small ones
+    /// stood behind it with 60 % of the machine free.
+    @Test func whoNeverGetsInDoesNotKeepEverybodyOut() {
+        struct Job { var ticket: Ticket; let uses: Double, lasts: Double }
+        func job(_ id: Int32, at: Double, ram: Double, uses: Double, lasts: Double, rank: Int = 1) -> Job {
+            Job(ticket: Ticket(id: id, rank: rank, at: at, ram: ram, name: "c\(id)", by: "hog"), uses: uses, lasts: lasts)
+        }
+        // An hour of urgent ones, each there before the last one is gone; something that stays open; the big one, and ten small ones that come when it has just begun to hold the line.
+        var jobs = [job(1, at: 0, ram: 1.7, uses: 0.5, lasts: 1e9), job(2, at: 1000, ram: 5.5, uses: 2, lasts: 120_000)]
+        jobs += (0..<10).map { job(10 + $0, at: 200_000 + Double($0) * 1000, ram: 1, uses: 0.7, lasts: 60_000) }
+        jobs += (0..<72).map { job(100 + $0, at: Double($0) * 50_000, ram: 3, uses: 1, lasts: 70_000, rank: 0) }
+        var now = 1.0, started: [Int32: Double] = [:]
+        while now < 5_400_000 {
+            jobs.removeAll { j in j.ticket.since.map { now - $0 >= j.lasts } ?? false }
+            let held = jobs.filter { $0.ticket.state == .running }.reduce(0) { $0 + $1.uses }
+            let machine = MachineState(totalGb: 16, freePct: 75 - held / 16 * 100, pressure: 1, cpuIdlePct: 100, diskFreeGb: 100)
+            for n in jobs.indices where jobs[n].ticket.state == .waiting && jobs[n].ticket.at <= now {
+                let all = jobs.map(\.ticket).filter { $0.at <= now }
+                if Admission.decide(jobs[n].ticket, among: all, machine: machine, policy: QueuePolicy(), mode: .idle, limits: QueuePolicy().idle, now: now) == nil {
+                    (jobs[n].ticket.state, jobs[n].ticket.since, jobs[n].ticket.used, jobs[n].ticket.peak) = (.running, now, jobs[n].uses, jobs[n].uses)
+                    started[jobs[n].ticket.id] = now / 60_000
+                } else if jobs[n].ticket.front == nil, Admission.waiting(all).first?.id == jobs[n].ticket.id || Admission.first(all, machine: machine, limits: QueuePolicy().idle, now: now)?.id == jobs[n].ticket.id {
+                    jobs[n].ticket.front = now
+                }
+            }
+            now += 2000
+        }
+        let small = (10..<20).compactMap { started[Int32($0)] }
+        #expect(small.count == 10 && (small.min() ?? 0) > 7 && (small.max() ?? 99) < 25, "minutes until the small ones got in: \(small)")
+        #expect(started.keys.filter { $0 >= 100 }.count == 72, "the urgent ones are not held up by it")
+        #expect((started[2] ?? 99) < 75, "and when the last urgent one is through the big one gets in: \(started[2] ?? .nan)")
     }
 
     /// 5.5 GB asked for, 5.2 to give, and what keeps the rest may run for hours.

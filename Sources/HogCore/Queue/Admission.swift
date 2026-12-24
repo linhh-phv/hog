@@ -191,6 +191,18 @@ public enum Admission {
     /// The first in line lets others past while there is no room for it, but only for this long. After that nobody passes it, what
     /// runs drains, and it gets its turn: no command waits for ever behind a stream of small ones.
     static let passMs = 180_000.0
+    static let holdMs = 300_000.0
+
+    /// Does one that has been first in line for so long keep the others from passing it? Not when even that has not made room for it: urgent ones keep coming, or something runs
+    /// for hours, and twenty stand behind it while most of the machine lies idle. Then they are let past again for a while, and the next time it lasts twice as long.
+    static func holdsTheLine(afterMs first: Double) -> Bool {
+        var ms = first, hold = holdMs
+        while ms >= passMs {
+            if ms < passMs + hold { return true }
+            (ms, hold) = (ms - passMs - hold, hold * 2)
+        }
+        return false
+    }
 
     /// First in line for a minute and still a little short: from then on half of what is kept back above the brake is there for it. Otherwise one that is short by a hair
     /// holds everybody up until something ends, which may take hours, with gigabytes free.
@@ -223,7 +235,7 @@ public enum Admission {
         let kept = ahead.enumerated().contains { i, t in
             // Another tool may not say since when it is first; then its time in the queue counts.
             t.rank < 0
-                || now - (t.front ?? (i == 0 ? t.at : now)) >= passMs && drainingHelps(t, among: tickets, machine: machine, limits: limits, now: now)
+                || holdsTheLine(afterMs: now - (t.front ?? (i == 0 ? t.at : now))) && drainingHelps(t, among: tickets, machine: machine, limits: limits, now: now)
                 || fits(t, among: tickets.filter { $0.id != t.id }, machine: machine, policy: policy, mode: mode, limits: patient(t), now: now) == nil
         }
         if kept { return .behind(ahead.count) }
@@ -247,7 +259,7 @@ public enum Admission {
         if room < me.ram {
             return .room(asked: me.ram, room: max(0, room), free: free / 100 * machine.totalGb, kept: limits.keepFreePct / 100 * machine.totalGb)
         }
-        if !running.isEmpty, let idle = machine.cpuIdlePct, idle < policy.cpuIdlePct { return .cpu(idle: idle) }
+        if !running.isEmpty, me.rank > 0, let idle = machine.cpuIdlePct, idle < limits.cpuIdlePct ?? policy.cpuIdlePct { return .cpu(idle: idle) }
         return nil
     }
 
