@@ -122,15 +122,15 @@ public enum Command {
 
         func cancel() { lock.lock(); cancelled = true; lock.unlock() }
 
-        /// Reads until end of file, overflow or `cancel()`; polls so a cancel is seen within 100 ms.
+        /// Reads until end of file or overflow; after `cancel()` (seen within 100 ms) it still takes what is there and only stops waiting
+        /// for more. With no CPU to spare its first turn may come after the command has ended and it was told to stop.
         func drain(_ fd: Int32, onOverflow: () -> Void) {
             var buf = [UInt8](repeating: 0, count: 64 * 1024)
             var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
             while true {
                 lock.lock(); let stop = cancelled; lock.unlock()
-                if stop { break }
-                let ready = poll(&pfd, 1, 100)
-                if ready == 0 || (ready < 0 && errno == EINTR) { continue }
+                let ready = poll(&pfd, 1, stop ? 0 : 100)
+                if (ready == 0 && !stop) || (ready < 0 && errno == EINTR) { continue }
                 guard ready > 0 else { break }
                 let n = read(fd, &buf, buf.count)
                 guard n > 0 else { break }

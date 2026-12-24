@@ -62,7 +62,7 @@ public enum GateAnswer: Sendable, Equatable {
     }
 }
 
-/// The gate every command of every Claude Code session passes (run-queue design, section 8). Light commands pass untouched. A
+/// The gate every command of every Claude Code session passes (run-queue design, section 11). Light commands pass untouched. A
 /// heavy one gets a line in front that asks for a turn, in the shell it was going to run in: `cd`, functions and quoting stay what
 /// they were. One that would stop everybody's processes is refused.
 public struct Gate: Sendable {

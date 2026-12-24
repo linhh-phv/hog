@@ -32,11 +32,12 @@ system's Liquid Glass.
 ```bash
 git clone https://github.com/linhh-phv/hog.git
 cd hog
-scripts/install.sh        # Hog.app in your user Applications folder + ~/.local/bin/hog
+scripts/install.sh        # Hog.app in your user Applications folder, ~/.local/bin/hog, and the background part at login
 open -a Hog               # start the menu bar app
 ```
 
-`scripts/build-app.sh` only builds `dist/Hog.app` (ad-hoc signed) without installing anything.
+`scripts/build-app.sh` only builds `dist/Hog.app` (ad-hoc signed) without installing anything. Running `install.sh` again updates: the
+new build is tried first, swapped in whole, and the previous version goes back if it does not come up. `scripts/uninstall.sh` removes it.
 
 ## Use
 
@@ -80,21 +81,30 @@ limit the kernel enforces, for tools that may ask for one huge block at once.
 
 ### Every Claude Code session
 
-Several sessions on one machine do not know about each other. Make `hog gate` their hook, in `~/.claude/settings.json`:
+Several sessions on one machine do not know about each other. Make `hog-gate`, a small script that
+`install.sh` puts there, their hook, in `~/.claude/settings.json`:
 
 ```json
-{ "hooks": { "PreToolUse": [ { "matcher": "Bash", "hooks": [ { "type": "command", "command": "\"$HOME/.local/bin/hog\" gate || exit 1", "timeout": 10 } ] } ] } }
+{ "hooks": { "PreToolUse": [ { "matcher": "Bash", "hooks": [ { "type": "command", "command": "\"$HOME/.local/bin/hog-gate\"", "timeout": 20 } ] } ] } }
 ```
 
 Light commands pass untouched. A heavy one (tests, builds, type checks, also inside scripts) gets one line in front that asks for a
 turn, in the session's own shell, so `cd`, functions and exit codes stay what they were. With no room it waits in the background, and
 the session is told its place in line and why. How much it needs is learnt from earlier runs; that number is hog's guess, so passing it
 never stops the command. Commands that would stop everybody's processes (`pkill -f node`, `kill -9 -1`, `reboot`) are refused, with
-the way to do it. If hog itself does not work, commands run as if it were not there; keep the `|| exit 1`, because exit code 2 of a
-hook means "refuse", and that is what a hog without `gate` answers.
+the way to do it.
+
+`hog-gate` asks `hog gate`. When hog is missing, broken or hangs, it asks the command written in `~/.config/hog/gate-fallback` instead, if
+there is one, and otherwise lets the command run: a broken gate must never hold a session.
 
 A command is wrongly taken for heavy? Say why it is light: `HOG_LIGHT="only prints the config" make test`. Off for an hour:
 `hog queue off`. Permission rules like `Bash(yarn test:*)` see the command with the added line.
+
+### Always there
+
+A small background part (`hog keeper`, no window) is started at login and started again by macOS the moment it dies. Nothing depends
+on it to queue or to be watched; it picks up what falls through, such as a command whose watcher was killed while it was paused.
+`hog keeper status` says whether it lives.
 
 Limits live in `~/.config/hog/config.json` under `queue`; exit codes, limits and the reasons behind them are in the
 [design](docs/architecture/run-queue-vi.md) (Vietnamese).

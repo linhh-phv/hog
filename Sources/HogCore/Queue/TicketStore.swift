@@ -62,10 +62,27 @@ public struct TicketStore: Sendable {
             // Unreadable: just removed by its owner, or damaged. Never a reason to stop.
             guard let data = FileManager.default.contents(atPath: file(id)), data.count < 64 * 1024,
                   let t = try? JSONDecoder().decode(Ticket.self, from: data), t.id == id else { return nil }
-            if Self.alive(id), Self.nowMs() - t.beat < Self.staleBeatMs || Self.stillOwner(id) { return t }
-            drop(id)
-            return nil
+            if t.by == Self.heir ? t.root?.isAlive == true : Self.alive(id) && (Self.nowMs() - t.beat < Self.staleBeatMs || Self.stillOwner(id)) { return t }
+            return inherit(t)
         }
+    }
+
+    /// Written in `by` when nobody watches a command any more: its ticket goes under the command's own PID until the keeper takes over.
+    public static let heir = "keeper"
+
+    /// The owner died. What it had paused goes on — nobody else would ever wake it — and if its command still runs, the ticket passes
+    /// to the command itself: its memory still counts, and the keeper finds it and watches it.
+    func inherit(_ t: Ticket) -> Ticket? {
+        // Several readers may see the dead ticket at once: the rename lets one of them have it.
+        let claimed = "\(directory)/.\(t.id).claimed"
+        guard rename(file(t.id), claimed) == 0 else { return nil }
+        for m in t.held ?? [] where m.isAlive { kill(m.pid, SIGCONT) }
+        drop(t.id)
+        unlink(claimed)
+        guard t.state == .running, let root = t.root, root.pid != t.id, root.isAlive else { return nil }
+        var next = t
+        (next.id, next.by, next.frozen, next.held) = (root.pid, Self.heir, nil, nil)
+        return save(next) ? next : nil
     }
 
     public static func alive(_ pid: Int32) -> Bool { pid > 1 && (kill(pid, 0) == 0 || errno == EPERM) }

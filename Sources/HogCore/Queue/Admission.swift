@@ -17,6 +17,8 @@ public struct Ticket: Codable, Sendable, Equatable, Identifiable {
     public var place: String
     public var beat: Double
     public var since: Double?
+    /// Since when it is first in line and still has to wait (see `Admission.passMs`).
+    public var front: Double?
     public var used: Double?
     public var peak: Double?
     public var why: String?
@@ -30,7 +32,7 @@ public struct Ticket: Codable, Sendable, Equatable, Identifiable {
     public var held: [ProcessMark]?
 
     enum CodingKeys: String, CodingKey {
-        case id, state, rank, at, ram, alone, name, place = "where", beat, since, used, peak, why, frozen, by, root, held
+        case id, state, rank, at, ram, alone, name, place = "where", beat, since, front, used, peak, why, frozen, by, root, held
     }
 
     public init(id: Int32, state: State = .waiting, rank: Int = 1, at: Double, ram: Double, alone: Bool = false, name: String,
@@ -42,6 +44,18 @@ public struct Ticket: Codable, Sendable, Equatable, Identifiable {
     }
 
     public var isFrozen: Bool { frozen == true }
+    /// Watched by the keeper, not let in by the queue: a server somebody left running all day must not use up the queue's share or
+    /// keep a command that wants to run alone waiting for ever. What it holds is in the measurement anyway.
+    public var isStray: Bool { by == TicketStore.heir }
+
+    /// What has to be set aside for it. At first all it asked for. Once it has shown for a while what it really takes, that plus a
+    /// margin: most commands ask for far more than they use, and one that grows after all can be paused. Only for commands hog itself
+    /// watches — another tool cannot pause.
+    public func reservedGb(now: Double) -> Double {
+        guard state == .running, by == "hog", let since, now - since > Self.settleMs, let peak else { return ram }
+        return min(ram, max(peak * 1.3, (used ?? 0) + 0.3))
+    }
+    static let settleMs = 60_000.0
 }
 
 /// What the machine looks like right now. `nil` = could not be measured, never "fine".
@@ -125,30 +139,44 @@ public enum Admission {
 
     /// Memory that could still be given out: free now, minus what is kept back, minus what running commands reserved but have not
     /// used yet. Programs outside the queue count by themselves — they lower what is free.
-    public static func roomGb(_ tickets: [Ticket], totalGb: Double, freePct: Double, limits: QueueLimits) -> Double {
-        let pending = running(tickets).reduce(0) { $0 + max(0, $1.ram - ($1.used ?? 0)) }
+    public static func roomGb(_ tickets: [Ticket], totalGb: Double, freePct: Double, limits: QueueLimits, now: Double = TicketStore.nowMs()) -> Double {
+        let pending = running(tickets).reduce(0) { $0 + max(0, $1.reservedGb(now: now) - ($1.used ?? 0)) }
         return (freePct - limits.keepFreePct) / 100 * totalGb - pending
     }
 
+    /// The first in line lets others past while there is no room for it, but only for this long. After that nobody passes it, what
+    /// runs drains, and it gets its turn: no command waits for ever behind a stream of small ones.
+    static let passMs = 180_000.0
+
     /// `nil` = go now.
     public static func decide(_ me: Ticket, among tickets: [Ticket], machine: MachineState, policy: QueuePolicy,
-                              mode: QueuePolicy.Mode, limits: QueueLimits) -> WaitReason? {
+                              mode: QueuePolicy.Mode, limits: QueueLimits, now: Double = TicketStore.nowMs()) -> WaitReason? {
         let others = tickets.filter { $0.id != me.id }
-        let ahead = waiting(others).filter { before($0, me) }.count
-        if ahead > 0 { return .behind(ahead) }
+        let ahead = waiting(others).filter { before($0, me) }
+        // These keep their place: one a person put first, one that has been first for long enough, and one that can start right now.
+        let kept = ahead.enumerated().contains { i, t in
+            // Another tool may not say since when it is first; then its time in the queue counts.
+            t.rank < 0 || now - (t.front ?? (i == 0 ? t.at : now)) >= passMs
+                || fits(t, among: tickets.filter { $0.id != t.id }, machine: machine, policy: policy, mode: mode, limits: limits, now: now) == nil
+        }
+        if kept { return .behind(ahead.count) }
+        return fits(me, among: others, machine: machine, policy: policy, mode: mode, limits: limits, now: now)
+    }
 
-        let running = running(others)
+    /// Is there room for it next to what runs, whatever its place in the line?
+    static func fits(_ me: Ticket, among others: [Ticket], machine: MachineState, policy: QueuePolicy, mode: QueuePolicy.Mode, limits: QueueLimits, now: Double) -> WaitReason? {
+        let everything = running(others), running = everything.filter { !$0.isStray }
         if let solo = running.first(where: \.alone) { return .soloRunning(solo.name) }
         if me.alone, !running.isEmpty { return .wantsSolo(running.count) }
-        if let paused = running.first(where: \.isFrozen) { return .pausedFirst(paused.name) }
+        if let paused = everything.first(where: \.isFrozen) { return .pausedFirst(paused.name) }
 
-        let held = running.reduce(0) { $0 + $1.ram }
+        let held = running.reduce(0) { $0 + $1.reservedGb(now: now) }
         let budget = limits.budgetPct / 100 * machine.totalGb
         if !running.isEmpty, held + me.ram > budget { return .budget(held: held, asked: me.ram, budget: budget, busy: mode == .busy) }
         if let disk = machine.diskFreeGb, disk < policy.minDiskGb { return .disk(free: disk, needed: policy.minDiskGb) }
         if let p = machine.pressure, p > 1 { return .pressure }
         guard let free = machine.freePct else { return running.isEmpty ? nil : .unmeasured }
-        let room = roomGb(others, totalGb: machine.totalGb, freePct: free, limits: limits)
+        let room = roomGb(others, totalGb: machine.totalGb, freePct: free, limits: limits, now: now)
         if room < me.ram {
             return .room(asked: me.ram, room: max(0, room), free: free / 100 * machine.totalGb, kept: limits.keepFreePct / 100 * machine.totalGb)
         }

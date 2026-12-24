@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import Testing
 @testable import HogCore
@@ -129,6 +130,17 @@ import Testing
         let r = try #require(Command.run("/bin/sleep", ["5"], timeout: 0.3))
         #expect(r.timedOut)
         #expect(r.tookMs < 3000)
+    }
+
+    @Test func aReaderToldToStopStillTakesWhatWasWritten() {
+        var ends: [Int32] = [0, 0]
+        #expect(pipe(&ends) == 0)
+        defer { close(ends[0]); close(ends[1]) }  // somebody keeps the other end open: there is no end of file
+        #expect(write(ends[1], "hello\n", 6) == 6)
+        let b = Command.Buffer()
+        b.cancel()
+        b.drain(ends[0]) {}
+        #expect(String(decoding: b.data, as: UTF8.self) == "hello\n")
     }
 
     @Test func missingExecutableIsNil() {

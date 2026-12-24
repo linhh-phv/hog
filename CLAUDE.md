@@ -12,12 +12,13 @@ implementation has to differ from it, update the design in the same change.
 
 - `Sources/HogCore/` — everything: sensors, ownership, rules, catalog, explanations, stop planner + safety gates.
 - `Sources/HogCore/Queue/` — the run queue: rules (`Admission`, `JobGuard`: pure, no system calls), tickets on disk, probes, the
-  runner. The ticket format is a contract with other tools that share the queue: only add optional fields.
+  runner, and `Keeper` (the always-on part, `hog keeper`). The ticket format is a contract with other tools that share the queue: only add optional fields.
 - `Sources/HogCore/Gate/` — reads shell lines: which commands are heavy (`HeavyScan`), which stop too much (`KillRules`), and what the
   hook answers (`Gate`). Pure except for reading scripts and the queue. It leans towards finding too much.
 - `Sources/hog/` — the CLI. Thin: parses arguments, calls `HogCore`, prints.
 - `Sources/HogBar/` — the menu bar app. Thin, like the CLI. UI tokens in `Theme.swift` mirror docs/design/design-system.md.
-- `scripts/` — `build-app.sh` (dist/Hog.app, ad-hoc signed) and `install.sh` (installs for the current user).
+- `scripts/` — `build-app.sh` (dist/Hog.app, ad-hoc signed), `install.sh` (installs or updates for the current user, goes back when the
+  new build does not come up), `uninstall.sh`, `hog-gate` (what a Claude Code hook calls; falls back when hog itself is broken).
 - `Sources/HogCore/Resources/{catalog,rules,explain,smc,queue}/` — data, one JSON file per entry. Never code-like: no commands.
   Explanation texts are plain words, one point per line (`\n`, shown as bullets), ≤ 150 characters each (design 5.2).
 - `Tests/HogCoreTests/` — Swift Testing. Fixtures in `Tests/HogCoreTests/Fixtures/` are **sanitized** real outputs.

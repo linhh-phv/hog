@@ -1,6 +1,6 @@
 # hog — thiết kế hàng chờ (`hog run`)
 
-> Trạng thái: đã có phần lõi (luật, sổ phiếu, phần canh, `hog run` / `hog queue`) và cửa cho phiên Claude (mục 10). Chưa có: phần nền luôn chạy, giao diện.
+> Trạng thái: đã có phần lõi (luật, sổ phiếu, phần canh, `hog run` / `hog queue`), phần nền luôn sống (mục 9), cửa cho phiên Claude (mục 11) và phần hiện trong app thanh menu.
 > Số đo trong tài liệu là đo trên một máy macOS 16 GB, tháng 12/2026.
 
 ## 1. Bài toán
@@ -19,7 +19,7 @@ Kiểu đầu cần **xếp hàng**. Kiểu sau không người canh nào kịp,
 
 Trước đây hog chỉ đo và giải thích, người quyết định. Từ nay có hai vùng, ranh giới là **ai mở**:
 
-- **Lệnh giao cho hog** (`hog run`, và lệnh nặng của phiên Claude đi qua cửa ở mục 10): hog tự quyết chạy ngay hay chờ, tạm dừng, dừng hẳn. Người gọi đã đồng ý bằng cách gọi,
+- **Lệnh giao cho hog** (`hog run`, và lệnh nặng của phiên Claude đi qua cửa ở mục 11): hog tự quyết chạy ngay hay chờ, tạm dừng, dừng hẳn. Người gọi đã đồng ý bằng cách gọi,
   người đặt cửa đã đồng ý bằng cách đặt.
 - **Mọi thứ khác** (app, hệ thống, lệnh không qua hog): như cũ — nhìn, giải thích, dừng chỉ khi người bấm, qua đủ cổng G1–G8. RAM của chúng vẫn được tính, vì mức trống là số đo của cả máy.
 
@@ -48,8 +48,8 @@ Mỗi lệnh là một file `<pid>.json` trong một thư mục chung của ngư
 - `root` là gốc cây của lệnh, `held` là mọi tiến trình đang bị giữ lại lúc tạm dừng (PID + giờ khởi chạy). `held` ghi ra đĩa **trước** khi gửi `SIGSTOP`, chờ đĩa tối đa 30 ms: người canh có chết
   thì ai nhận lại phiếu cũng biết phải cho cái gì chạy tiếp.
 - `<pid>.cancel` là lời xin dừng: tiến trình giữ phiếu tự thấy, tự dọn cây của mình. `<pid>.first` xin lên đầu hàng, `<pid>.resume` xin chạy tiếp ngay.
-- `off` là công tắc tạm ngưng điều phối, tự hết hạn: mọi lệnh chạy thẳng, cửa ở mục 10 im lặng.
-- Nhật ký `~/.local/state/hog/queue.jsonl` sống qua lần khởi động lại ⇒ máy sập thì biết lúc đó đang chạy gì. Ngoài `start`, `end`, `timeout`, `pause`, `resume` còn có hai dòng của cửa (mục 10): `light` là
+- `off` là công tắc tạm ngưng điều phối, tự hết hạn: mọi lệnh chạy thẳng, cửa ở mục 11 im lặng.
+- Nhật ký `~/.local/state/hog/queue.jsonl` sống qua lần khởi động lại ⇒ máy sập thì biết lúc đó đang chạy gì. Ngoài `start`, `end`, `timeout`, `pause`, `resume` còn có hai dòng của cửa (mục 11): `light` là
   người gọi nói "nhẹ thôi" và được tin, `blocked` là một lệnh dừng quá rộng bị từ chối (tên lệnh đã che thứ bí mật, kèm lý do).
 
 ## 5. Vào lượt
@@ -63,6 +63,13 @@ trống đo được − mức chừa − (phần các lệnh đang chạy đã 
 và tổng phần đã xin không quá `budgetPct`, ổ còn đủ chỗ, macOS không báo căng, CPU còn rảnh (hai điều cuối của lệnh đầu tiên thì không xét CPU). Không đo được RAM trống ⇒ mỗi lúc một lệnh, không kẹt.
 Lệnh đang tạm dừng đi trước mọi lệnh mới. Gọi `hog run` bên trong một `hog run` thì chạy thẳng: phần của lệnh ngoài đã tính cho cả cây.
 
+**Dùng máy cho hết sức mà không quá sức:**
+
+- **Giữ chỗ theo mức dùng thật.** Phút đầu giữ đủ phần đã xin; sau đó chỉ giữ đỉnh đo được × 1,3. Lệnh thường xin thừa rất nhiều (đo thấy: xin 4 GB, mười phút chỉ dùng 0,7 GB, sáu lệnh khác đứng chờ trong
+  khi máy còn trống gần 10 GB). Lệnh nào về sau phình lại thì đã có tạm dừng đỡ. Chỉ áp cho lệnh do hog canh: công cụ khác cùng hàng không biết tạm dừng nên giữ nguyên phần của nó.
+- **Lệnh vừa chỗ chen qua lệnh đứng đầu đang kẹt**, tối đa 3 phút kể từ lúc lệnh đó lên đầu hàng. Sau đó không ai chen được nữa, việc đang chạy vơi dần và nó tới lượt: không lệnh nào bị bỏ đói. Tính từ
+  lúc lên đầu chứ không từ lúc vào hàng, nếu không thì hàng càng đông luật này càng mất tác dụng. Lệnh được người đưa lên đầu thì không ai chen.
+
 ## 6. Canh lệnh đang chạy
 
 Cộng `phys_footprint` của cả cây (gồm phần đã nén, đã ra ổ, bộ nhớ GPU). Cây nhận bằng PID + giờ khởi chạy, giữ cả con có cha đã thoát. Chỉ dùng lời gọi hệ thống: lúc cạn RAM thì chính việc mở một
@@ -73,7 +80,7 @@ lệnh phụ là thứ bị treo.
 
 **Vượt 110 % phần xin:** cắt ngay tiến trình lớn nhất, phần còn lại có 2,5 giây tự dọn. Mã 137.
 
-**Phần xin do hog đoán** (`--soft`, cửa ở mục 10 dùng) thì vượt không phải lỗi của ai, nên nó **đi theo mức dùng thật**, còn tạm dừng hay dừng thì chỉ khi máy cạn:
+**Phần xin do hog đoán** (`--soft`, cửa ở mục 11 dùng) thì vượt không phải lỗi của ai, nên nó **đi theo mức dùng thật**, còn tạm dừng hay dừng thì chỉ khi máy cạn:
 
 - vượt thì nâng lên đỉnh × 1,2, để các lệnh sau tính đúng;
 - sau 2 phút mà dùng ít hơn hẳn thì hạ xuống đỉnh × 1,2: một máy chủ mở để thử, một bản dựng chạy xong còn đứng đó, không giữ chỗ của lệnh khác hàng giờ;
@@ -105,20 +112,42 @@ vậy đây là lựa chọn của từng lệnh, không bật chung.
 - Lời nói không được làm hại việc canh: người đọc thông báo bỏ đi (`… 2>&1 | head`) hay ngừng đọc thì hog mất câu đó chứ không chết, không kẹt. Lệnh bên trong vẫn nhận tín hiệu đường ống như bình thường.
 - **Còn hở:** hog bị tắt cưỡng bức (`SIGKILL`) thì lệnh nó mở chạy tiếp không ai canh; nếu đúng lúc đang tạm dừng thì lệnh đứng yên. Phần nền luôn chạy sẽ nhận lại những cây như vậy.
 
-## 9. Lệnh và mã thoát
+## 9. Phần nền luôn sống (`hog keeper`)
+
+Không phần mềm nào hứa được là không bao giờ chết, nên hai điều này giữ cho cái chết không thành chuyện:
+
+- **Không ai cần nó để xếp hàng hay để được canh.** Mỗi `hog run` tự làm việc đó. Phần nền chết thì hàng vẫn chạy.
+- **launchd bật lại nó ngay** (`KeepAlive`): đo ba lần tắt đột ngột, lần nào cũng có lại sau khoảng 0,05 giây. Mọi thứ nó biết đều đọc lại từ file, nên bật lại không mất gì.
+
+Nó nhặt những thứ rơi qua kẽ, mỗi giây một lượt, không mở lệnh ngoài nào:
+
+- **Người canh của một lệnh bị tắt cứng.** Phiếu ghi sẵn gốc cây (`root`) và danh sách đang bị tạm dừng (`held`), ghi **trước** khi gửi `SIGSTOP`. Ai đọc hàng trước (một `hog run` khác, app, hay phần nền) thì
+  người đó cho chạy tiếp những gì đang bị giữ rồi chuyển phiếu sang tên chính lệnh ấy; phần nền thấy và canh tiếp. Không có bước này thì một lệnh có thể đứng im mãi mãi.
+- **Lệnh nặng của phiên Claude không qua cửa** (phiên mở từ trước khi lắp cửa, cửa hỏng, lệnh bộ nhận diện bỏ sót): cả cây giữ từ 1 GB trở lên thì được ghi vào sổ để người đang chờ biết, và nhường trước khi
+  máy thiếu RAM. Nó không chiếm phần của hàng, không bắt lệnh `--alone` chờ: RAM của nó đã nằm trong số đo. Chỉ xét lệnh shell của phiên; máy chủ công cụ và tiến trình phụ của chính Claude thì để yên.
+
+App do người mở (trình duyệt, editor…) không bao giờ bị đụng.
+
+Phần nền chạy dưới launchd nên **không đọc được** `~/Desktop`, `~/Documents` (macOS chặn): sổ của nó nằm ở `~/.local/state/hog/`, và nó chỉ hỏi nhân về tiến trình, không mở file trong thư mục dự án.
+
+`hog keeper status` cho biết nó có đang sống không (nhịp ghi mỗi 5 giây ở `keeper.json`).
+
+**Cập nhật hog** (`scripts/install.sh`): bản mới phải tự chạy được một lệnh thật rồi mới thay, thay nguyên khối; phần nền không lên với bản mới thì trả bản cũ về. Lệnh đang chờ và đang chạy không bị đụng: người
+canh của chúng là tiến trình riêng.
+
+## 10. Lệnh và mã thoát
 
 ```text
 hog run [--ram GB] [--name chữ] [--where chữ] [--urgent | --yield] [--alone] [--wait phút] [--cap GB] -- <lệnh…>
 hog queue [--json]          hog queue cancel|first|resume <số>          hog queue off [--minutes 60] | on
-hog enter --for $$ [--soft] [--kind chữ] [các cờ của hog run]          hog gate          (mục 10)
+hog enter --for $$ [--soft] [--kind chữ] [các cờ của hog run]          hog gate          (mục 11)
+hog keeper status
 ```
 
 Một đối số có dấu cách là cả câu lệnh shell. Lời của hog chỉ ra stderr, stdout là của lệnh. Mã thoát là của lệnh, hoặc `75` chưa tới lượt (chưa chạy gì) · `127` không chạy được · `130` bị huỷ · `137` bị dừng ·
 `2` dùng sai / xin quá sức máy. Lệnh con thấy `HOG_RUN=<số>`; `HOG_RUN_ALIAS` đặt thêm một tên biến cho công cụ khác cùng hàng.
 
-**Chưa làm:** phần nền luôn chạy, macOS tự bật lại · hiện hàng chờ trong app.
-
-## 10. Cửa cho phiên Claude (`hog gate`, `hog enter`)
+## 11. Cửa cho phiên Claude (`hog gate`, `hog enter`)
 
 Claude Code gọi một hook trước mỗi lệnh. `hog gate` là hook đó: đọc JSON ở stdin, trả JSON hoặc im lặng.
 
@@ -169,8 +198,9 @@ kiểu khác, thì lệnh chạy như chưa có hog. Hai mã 137 và 143 cũng g
 **Đặt cửa** (mọi phiên Claude Code của người dùng), trong `~/.claude/settings.json`:
 
 ```json
-{ "hooks": { "PreToolUse": [ { "matcher": "Bash", "hooks": [ { "type": "command", "command": "\"$HOME/.local/bin/hog\" gate || exit 1", "timeout": 10 } ] } ] } }
+{ "hooks": { "PreToolUse": [ { "matcher": "Bash", "hooks": [ { "type": "command", "command": "\"$HOME/.local/bin/hog-gate\"", "timeout": 20 } ] } ] } }
 ```
 
-Giữ nguyên `|| exit 1`: với hook này mã 2 nghĩa là chặn lệnh, mà bản hog chưa có `gate` lại thoát đúng mã 2, tức là chặn mọi lệnh của mọi phiên. Muốn có lớp dự phòng thì giữ lại stdin rồi thay `exit 1` bằng lớp đó.
+`hog-gate` (`scripts/hog-gate`, do `install.sh` đặt) đứng giữa Claude Code và `hog gate`: hỏi hog tối đa 5 giây; hog không còn, lỗi hay treo thì hỏi dòng lệnh khai ở `~/.config/hog/gate-fallback` (nếu có) tối đa 8 giây; hỏng
+nữa thì cho lệnh chạy. Đừng gọi thẳng `hog gate` làm hook: với hook này mã 2 nghĩa là chặn lệnh, mà bản hog chưa có `gate` lại thoát đúng mã 2, tức là chặn mọi lệnh của mọi phiên.
 Từ bản 2.1.314, `matcher` là `Bash` cũng gọi hook cho Monitor. Luật quyền kiểu `Bash(yarn test:*)` so với lệnh **sau** khi thêm dòng xin lượt.
