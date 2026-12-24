@@ -584,7 +584,7 @@ Mã thoát CLI: `0` xong · `1` lỗi · `2` dùng sai · `3` cần người xá
 ### 9.2 App thanh menu `HogBar` (giai đoạn 1: tối thiểu)
 
 ```text
- [icon heo — màu theo áp lực: thường / vàng / đỏ]
+ [mèo chạy — nhanh theo tải; đỏ: hết chỗ cho lệnh nặng, cam: căng hoặc nóng; trên đầu: số lệnh đang chờ]
  ┌────────────────────────────────────────────────────────────┐
  │ Máy chưa thiếu RAM, nhưng có 1 thứ có thể tắt: watchman…   │  ← câu trả lời một dòng
  │ Áp lực ●bình thường ?  Nén 10,4→5,3 GB ?  Ổ đĩa 3,1 GB ?  │  ← mỗi số có "?" → giải nghĩa
@@ -600,14 +600,17 @@ Mã thoát CLI: `0` xong · `1` lỗi · `2` dùng sai · `3` cần người xá
  └────────────────────────────────────────────────────────────┘
 ```
 
-- **Lấy mẫu:** khi menu đóng, mỗi 10 s chỉ đọc mức áp lực (một `sysctl`) để đổi màu icon. Mở menu → hiện ngay bản quét gần
-  nhất, đồng thời quét đầy đủ (~3 s, mục 3.1) rồi cập nhật. Không quét nền nặng.
+- **Lấy mẫu:** khi menu đóng, mỗi 2 s chỉ đọc hàng chờ (vài file nhỏ) và vài số của máy (RAM trống, CPU, nhiệt) cho con mèo. Mở menu → hiện
+  ngay bản quét gần nhất, đồng thời quét đầy đủ (~3 s, mục 3.1) rồi cập nhật; riêng hàng chờ đọc mỗi giây. Không quét nền nặng.
+- **Lệnh của Claude** (2026-12-24): các lệnh qua hàng chờ của [run-queue-vi.md](run-queue-vi.md), mỗi lệnh có nút dừng / chạy tiếp / chạy trước / huỷ. App chỉ
+  đọc thư mục phiếu và ghi cờ như `hog queue …`: app hỏng không ảnh hưởng hàng. Cách hiện: [design-system.md](../design/design-system.md).
 - **Tự đo mình:** dòng cuối luôn hiện RAM của chính hog. Mục tiêu ≤ 50 MB (chưa đo — đo ngay khi có bản chạy đầu tiên).
 - **"Dừng…"** mở hộp thoại kế hoạch của mục 8 (đích, chủ sở hữu, bằng chứng, tắt thì mất gì) → xác nhận. Thứ có `manual` thì nút là
   "Cách đóng" (chỉ hướng dẫn).
 - **"Vì sao?"** mở lời giải thích của finding (mục 5.3).
 - Mở cùng máy (`SMAppService`): tuỳ chọn, mặc định tắt.
-- Chưa có ở giai đoạn 1: "Hỏi Claude", "Lưu vào danh mục", thông báo, biểu đồ theo thời gian.
+- Thông báo của macOS chỉ cho việc hog tự làm với một lệnh (tạm dừng, dừng hẳn, chặn).
+- Chưa có ở giai đoạn 1: "Hỏi Claude", "Lưu vào danh mục", biểu đồ theo thời gian.
 
 ## 10. Kiểm thử và cách xác nhận "xong"
 

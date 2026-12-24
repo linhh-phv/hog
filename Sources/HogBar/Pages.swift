@@ -15,6 +15,7 @@ struct MenuView: View {
                 case .all: AllPage()
                 case .system: SystemPage()
                 case .settings: SettingsPage()
+                case .queue: QueuePage()
                 }
             }
             // Outside that container: a sheet's glass must not blend with the modules under it (user 2026-10-27: the page
@@ -66,6 +67,8 @@ struct MainPage: View {
                 content(o)
             } else {
                 Loading()
+                // The scan may hang on a choked machine; the queue is read without it, and stopping something is what helps then.
+                if model.showsQueue { QueueModule().padding([.horizontal, .bottom], Theme.s3) }
             }
             Divider()
             Footer()
@@ -94,6 +97,7 @@ struct MainPage: View {
                     Text(degrees ?? word?.capitalizedFirst ?? "–").foregroundStyle(Theme.thermal(o.thermal))
                 }
             }
+            if model.showsQueue { QueueModule() }
             if !o.cleanups.isEmpty { cleanups(o) }
         }
         .padding(Theme.s3)
@@ -377,8 +381,14 @@ struct SettingsPage: View {
                     Text("English").tag(HogModel.LangSetting.en.rawValue)
                 }
                 Toggle(model.t("Mở cùng máy", "Open at login"), isOn: Binding(get: { model.launchAtLogin }, set: { model.launchAtLogin = $0 }))
-                Toggle(model.t("Đổi màu icon theo áp lực và nhiệt", "Colour the icon by pressure and heat"), isOn: $model.coloredIcon)
+                Toggle(model.t("Mèo chạy theo tải máy", "The cat runs with the load"), isOn: $model.catRuns)
+                Toggle(model.t("Mèo đổi màu khi máy đầy hoặc nóng", "Colour the cat when the machine is full or hot"), isOn: $model.coloredIcon)
+                Toggle(model.t("Tạm ngưng điều phối 1 giờ", "Stop coordinating for 1 hour"),
+                       isOn: Binding(get: { model.queue.offUntil != nil }, set: { model.setCoordinating(!$0) }))
             }
+            Text(model.t("Khi tạm ngưng, lệnh của Claude chạy thẳng và không ai canh RAM. hog tự điều phối lại sau 1 giờ.",
+                         "While it is off, Claude's commands run at once and nobody watches the memory. hog starts again by itself after an hour."))
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Text(model.t("hog không gửi dữ liệu đi đâu. Nhật ký dừng: ~/.local/state/hog/actions.jsonl",
                          "hog sends nothing anywhere. Stop log: ~/.local/state/hog/actions.jsonl"))
                 .font(.caption).foregroundStyle(.secondary)

@@ -122,15 +122,19 @@ public enum Command {
 
         func cancel() { lock.lock(); cancelled = true; lock.unlock() }
 
-        /// Reads until end of file or overflow; after `cancel()` (seen within 100 ms) it still takes what is there and only stops waiting
-        /// for more. With no CPU to spare its first turn may come after the command has ended and it was told to stop.
+        /// Reads until end of file, overflow or `cancel()`; polls so a cancel is seen within 100 ms. After a cancel it still takes what
+        /// is in the pipe already, without waiting: on a machine with hundreds of runnable threads a reader may get its thread only
+        /// after the command is long done, and used to report "no output" (seen 2026-12-24 at a load of 200).
         func drain(_ fd: Int32, onOverflow: () -> Void) {
             var buf = [UInt8](repeating: 0, count: 64 * 1024)
             var pfd = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+            var left = 16  // reads after a cancel: a stray process that keeps writing must not hold the caller
             while true {
                 lock.lock(); let stop = cancelled; lock.unlock()
+                if stop { left -= 1; if left < 0 { break } }
                 let ready = poll(&pfd, 1, stop ? 0 : 100)
-                if (ready == 0 && !stop) || (ready < 0 && errno == EINTR) { continue }
+                if ready < 0 && errno == EINTR { continue }
+                if ready == 0 { if stop { break }; continue }
                 guard ready > 0 else { break }
                 let n = read(fd, &buf, buf.count)
                 guard n > 0 else { break }

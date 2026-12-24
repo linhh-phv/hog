@@ -22,6 +22,10 @@ many of them never run the machine into the ground.
 
 ![hog menu](docs/design/compact/app/menu-main-light.png)
 
+The cat in the menu bar runs faster the harder the machine works, turns red when there is no room for another heavy command, and
+carries the number of commands waiting in line. The menu shows each of them, with why it waits and a button to stop it, let it go
+first or go on.
+
 hog started as `lps` (list processes by listening port); `hog ports` keeps that view.
 
 ## Install (from source)

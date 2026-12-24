@@ -58,10 +58,53 @@ macos 27"*.
 | `BatchSheet` / `StopSheet` | hộp nền đặc của cửa sổ, kính chỉ ở viền (`rSheet`), trên nền tối mờ 40 %, nằm **ngoài** `GlassEffectContainer` của trang (kính trong suốt và hoà với khối phía sau làm chữ đè lên nhau — chủ dự án 2026-10-27); tiêu đề có RAM lấy lại; từng thứ: an toàn / hỏi trước (kèm lý do của cổng) / bị chặn | |
 | `Footer` | giờ quét · RAM của hog · `arrow.clockwise` · `gearshape` | |
 
+### Con mèo trên thanh menu (`CatIcon`, `CatRunner`)
+
+Chủ dự án 2026-12-24: *"sửa lại thành 1 con mèo chạy nhé, máy nhẹ thì mèo chạy chậm, máy nặng thì mèo chạy nhanh theo kèm đổi màu nếu đạt cực đại của tài nguyên máy và không nhận
+thêm tiến trình mới, phía trên đầu của mèo sẽ có badge theo số lượng queue đang có"*.
+
+| Nhìn thấy | Nghĩa |
+| --- | --- |
+| Chạy chậm → nhanh (0,55 → 2,75 sải mỗi giây) | tải máy: thứ căng hơn giữa CPU cả máy và RAM (`MachineLoad`, làm mượt 3 s) |
+| Đỏ | hog không nhận thêm lệnh nặng nào, hoặc macOS báo rất căng / rất nóng; giữ 3 s mới đổi để không nhấp nháy |
+| Cam | macOS báo căng bộ nhớ hoặc nóng |
+| Số trên đầu | số lệnh đang chờ; 0 thì ẩn, quá 9 là "9+". Có số thì mèo thu nhỏ một chút để đầu không bị che |
+
+- Vẽ bằng mã theo nhịp phi, không dùng hình của ai; đơn sắc theo thanh menu sáng / tối. 8 dáng mỗi sải lúc chậm, bớt dần còn 4 lúc nhanh, để hình đổi tối đa khoảng 11 lần mỗi giây.
+- Chuyển động là **một** hoạt hình của Core Animation trên lớp nằm trên nút: máy chủ cửa sổ lật dáng, hog không làm gì giữa hai lần đọc. Đo bản phát hành trên M1 Pro (% một nhân):
+
+  | Cách | App, chậm nhất | App, nhanh nhất | Máy chủ cửa sổ tốn thêm, nhanh nhất |
+  | --- | --- | --- | --- |
+  | Đổi ảnh của nút theo nhịp (không dùng) | 5 | 15–17 | chưa đo |
+  | Hoạt hình, 22 hình / giây (không dùng) | 0–0,07 | 0–0,07 | 1,3–3,6 |
+  | **Hoạt hình, ≤ 11 hình / giây** | **0,03** | **0,03–0,07** | không phân biệt được với nhiễu (−0,6 đến +0,4) |
+
+- Nút và cách mở menu từ thông báo lấy qua cửa sổ của `MenuBarExtra`, không có API công khai (macOS 27 mở menu bằng "phiên giao diện" của mục thanh menu, `performClick` không còn tác dụng). Bản macOS
+  sau không cho nữa thì còn mèo đứng yên đúng màu + số, và bấm thông báo không mở menu; mọi thứ khác vẫn chạy.
+- Màn hình phụ hiện ảnh chụp của nút nên mèo ở đó đứng yên, số và màu vẫn đúng.
+- "Giảm chuyển động" bật, màn hình tắt hoặc khoá: mèo đứng yên. Tắt / bật chạy và đổi màu trong Cài đặt.
+
+### "Lệnh của Claude" (`QueueModule`, `QueueRow`, `QueuePage`)
+
+Đứng trên "Nên dọn", chỉ hiện khi có điều để nói: có lệnh trong hàng, hết chỗ (lý do mèo đỏ), hoặc đang tạm ngưng điều phối. Đã hiện thì ở lại tới khi đóng menu, để lệnh cuối chạy xong
+không làm cả trang nhảy dưới con trỏ. Mỗi dòng: trạng thái · làm gì bằng lời thường (`CommandWords`) · ở đâu, bao lâu · RAM. Bấm vào mới hiện cả lệnh, lý do và nút; mỗi lúc mở một dòng.
+
+| Trạng thái | Biểu tượng | Nút |
+| --- | --- | --- |
+| Tạm dừng (đứng đầu) | `pause.circle.fill` cam | Dừng hẳn · **Chạy tiếp** |
+| Đang chạy | `play.circle.fill` xanh | **Dừng** (đỏ: dừng thật ngay) |
+| Đang chờ | số thứ tự | Huỷ · **Chạy trước** (không có ở dòng đầu hàng) |
+
+- Đầu khối (`QueueState`): "Còn chỗ cho 4,6 GB nữa" (xám), hoặc vì sao hết chỗ (đỏ): "Chưa đủ RAM cho lệnh nặng mới", "CPU đang kín…", "Ổ đĩa sắp đầy…", "Hết chỗ…". Không viết "máy đầy": hàng
+  chừa sẵn RAM cho máy, nên máy vẫn ổn mà hog đã thôi nhận. Đang tạm ngưng (cam): còn bao nhiêu phút + nút "Bật lại".
+- Đọc và ghi hàng chờ đều ngoài luồng chính, không liệt kê tiến trình (macOS có lúc treo việc đó cả phút khi máy nghẽn). Lần quét đầu chưa xong thì mục này vẫn hiện, vẫn dừng được lệnh.
+- Bấm nút xong, chỗ của nút hiện "Đang dừng…" cùng chiều cao, không nhảy bố cục. Hơn 5 lệnh thì "Xem cả N lệnh" mở trang riêng.
+- Thông báo của macOS khi hog tự tạm dừng, dừng hẳn, hoặc chặn một lệnh; tối đa mỗi 10 s một thông báo, gộp những gì xảy ra từ lần trước; bấm vào thì mở menu.
+
 ## Luật dùng
 
-- Menu đóng: icon heo chỉ đổi màu theo mức xấu hơn giữa áp lực và nhiệt (đọc mỗi 10 s; nhiệt còn theo thông báo của macOS). Mở menu:
-  hiện lần quét gần nhất ngay, quét lại nền (vòng quay nhỏ ở chân).
+- Menu đóng: **con mèo chạy** (mục trên); hog chỉ đọc hàng chờ, RAM, CPU, nhiệt mỗi 2 s. Mở menu: hiện lần quét gần nhất ngay, quét lại nền (vòng quay
+  nhỏ ở chân); hàng chờ đọc mỗi giây.
 - Trạng thái: nặng = áp lực đỏ hoặc nhiệt rất nóng; hơi nặng = áp lực vàng; nóng = nhiệt nóng; "ổn, CPU bận" = CPU cả máy ≥ 80 %.
   Dòng phụ: lý do khi không ổn; khi ổn là việc nên làm ("2 thứ nên dọn · lấy lại 683 MB") hoặc "Không có gì cần dọn".
 - "Nên dọn": có thể tắt (chọn sẵn), hỏi trước và ăn nhiều (chưa chọn); thứ chỉ đóng tay (phiên Claude) có "Cách đóng" thay ô chọn.
