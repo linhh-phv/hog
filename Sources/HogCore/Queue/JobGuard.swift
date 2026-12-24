@@ -86,8 +86,10 @@ public struct JobGuard: Sendable {
         public var resumeAsked = false
         /// The queue is switched off: nothing is stopped, except on request, and paused only when memory is about to run out.
         public var switchedOff = false
-        /// It is changing something outside this machine right now (see `OutsideWork`).
+        /// It is changing something outside this machine right now (see `OutsideWork`), and there is hardly anything else to pause in it.
         public var isOutside = false
+        /// Some of it is working outside, whatever the rest does.
+        public var worksOutside = false
         public init(ms: Double, usedGb: Double, cpuS: Double, biggest: String = "", biggestGb: Double = 0, machine: MachineState, limits: QueueLimits, cancelAsked: Bool = false) {
             self.ms = ms; self.usedGb = usedGb; self.cpuS = cpuS; self.biggest = biggest; self.biggestGb = biggestGb
             self.machine = machine; self.limits = limits; self.cancelAsked = cancelAsked
@@ -110,8 +112,10 @@ public struct JobGuard: Sendable {
     let graceMs: Double
     let tickMs: Double
     static let maxPauseMinutes = 15.0
-    /// A command that works outside the machine and holds less than this is never touched: pausing it would free nothing.
+    /// A command that does nothing but work outside the machine is not touched while it holds less than this.
     static let outsideGb = 1.0
+    /// With less than this besides what works outside, pausing the rest would free nothing.
+    public static let worthPausingGb = 0.3
 
     private var startedMs: Double
     private var trend = FreeTrend()
@@ -169,11 +173,12 @@ public struct JobGuard: Sendable {
         let imminent = free.map { $0 < floor } ?? false || trend.seconds(until: floor).map { $0 < 1 } ?? false
         near = low || imminent || free.map { $0 < i.limits.brakePct + 10 } ?? true || trend.seconds(until: i.limits.brakePct).map { $0 < 4 } ?? false
 
+        // Waiting for a server uses no CPU.
+        if i.worksOutside || i.isOutside { stir = (i.ms, i.cpuS) }
         // Half of what it does must not be left behind on the other side. Only when it is big itself and the machine is about to go
         // down, and the work with it, is it treated like any other.
-        if i.isOutside, !(imminent && i.usedGb >= Self.outsideGb) {
-            (lowSince, roomSince, turn, stir) = (nil, nil, nil, (i.ms, i.cpuS))
-            if isPaused { pausedMs = nil; return .resume }  // it had only just begun when the pause came
+        if i.isOutside, !isPaused, !(imminent && i.usedGb >= Self.outsideGb) {
+            (lowSince, turn) = (nil, nil)
             return .none
         }
         if i.usedGb > askedGb * 1.1 { return .stop(.overAsked(used: i.usedGb, asked: askedGb, biggest: i.biggest, biggestGb: i.biggestGb)) }
@@ -183,7 +188,7 @@ public struct JobGuard: Sendable {
         if abs(i.cpuS - stir.cpuS) >= 1 { stir = (i.ms, i.cpuS) }
         if imminent {
             // No time to agree on one: whoever is growing stops growing, and so does the one whose turn it is to give way.
-            if growthPerSecond > 0.3 || giveWay(tickets(), paused: false, at: i.ms, patienceMs: brakeMs / 3) { return pause(i.ms) }
+            if growthPerSecond > 0.3 || giveWay(tickets(), paused: false, at: i.ms, patienceMs: brakeMs / 3, last: i.isOutside) { return pause(i.ms) }
         } else if low, i.ms >= leaveAloneUntilMs {
             let since = lowSince ?? i.ms
             lowSince = since
@@ -216,7 +221,7 @@ public struct JobGuard: Sendable {
             return .resume
         }
         guard imminent, !(i.isOutside && i.usedGb < Self.outsideGb) else { turn = nil; return .none }
-        return growthPerSecond > 0.3 || giveWay(tickets(), paused: false, at: i.ms, patienceMs: brakeMs / 3) ? pause(i.ms) : .none
+        return growthPerSecond > 0.3 || giveWay(tickets(), paused: false, at: i.ms, patienceMs: brakeMs / 3, last: i.isOutside) ? pause(i.ms) : .none
     }
 
     /// Further apart than this, two looks are not one watch.
@@ -246,7 +251,7 @@ public struct JobGuard: Sendable {
         if i.ms - since > Self.maxPauseMinutes * 60_000 { return .stop(.pausedTooLong(minutes: Self.maxPauseMinutes)) }
         if low {
             roomSince = nil
-            return i.ms - since >= graceMs && giveWay(tickets(), paused: true, at: i.ms, patienceMs: brakeMs) ? .stop(.machineLow(freePct: i.machine.freePct)) : .none
+            return !i.isOutside && i.ms - since >= graceMs && giveWay(tickets(), paused: true, at: i.ms, patienceMs: brakeMs) ? .stop(.machineLow(freePct: i.machine.freePct)) : .none
         }
         let all = tickets()
         let othersRun = Admission.running(all).contains { $0.id != me && !$0.isFrozen }
@@ -267,8 +272,10 @@ public struct JobGuard: Sendable {
     /// Is it this command's turn to give way, among the paused or the not paused ones? Each one gets `patienceMs` to do it; after that
     /// the next one acts as well: a watcher that hangs must not keep the others from saving the machine. A queue that cannot be read
     /// means yes.
-    private mutating func giveWay(_ tickets: [Ticket], paused: Bool, at ms: Double, patienceMs: Double) -> Bool {
-        let line = Admission.givingWay(tickets.filter { $0.isFrozen == paused })
+    ///
+    /// `last`: it is not in that line because it works outside the machine. It is asked too, after all the others.
+    private mutating func giveWay(_ tickets: [Ticket], paused: Bool, at ms: Double, patienceMs: Double, last: Bool = false) -> Bool {
+        let line = Admission.givingWay(tickets.filter { $0.isFrozen == paused && !(last && $0.id == me) }) + (last ? tickets.filter { $0.id == me } : [])
         guard let first = line.first else { return true }
         if turn?.id != first.id { turn = (first.id, ms) }
         let missed = (ms - (turn?.ms ?? ms)) / max(patienceMs, 1)

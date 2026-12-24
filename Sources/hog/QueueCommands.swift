@@ -7,7 +7,10 @@ import HogCore
 enum QueueCommands {
     static func handles(_ argv: [String]) -> Bool { ["run", "enter", "gate", "queue", "__exec", "guard"].contains(argv.first ?? "") }
 
-    static func main(_ argv: [String], environment: [String: String] = ProcessInfo.processInfo.environment) -> Int32 {
+    static func main(_ argv: [String], environment given: [String: String] = ProcessInfo.processInfo.environment) -> Int32 {
+        var environment = given
+        // Made-up numbers belong to a queue of their own: in the real one they would pause real commands for a shortage that is not there.
+        if environment["HOG_QUEUE_DIR"]?.isEmpty != false { environment["HOG_QUEUE_TEST"] = nil }
         // `hog run … 2>&1 | head -1`: the reader leaves, hog stays. Dying here would leave a command unwatched — or paused for ever.
         // Not for `__exec`, which becomes the command itself.
         // Not for `enter` either: it only waits for an answer, and the shell it belongs to must be able to end it.

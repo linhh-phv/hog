@@ -316,6 +316,9 @@ public struct QueueRunner {
         return loop(&me, root: .child(child), CommandTree(ProcessTree(root: child)), request, start: start)
     }
 
+    /// So long a command that has to stop waits for its own work outside the machine.
+    static let doomedMs = 10 * 60_000.0
+
     /// A shell can end and leave heavy work behind (`nohup … &`). Less than this is not worth a watcher.
     static let leftoverGb = 0.3
 
@@ -328,6 +331,8 @@ public struct QueueRunner {
         var peak = 0.0, savedAt = 0.0
         /// The shell has ended, what it left running is still watched. Since when that is too little to bother.
         var orphaned = false, settled = false, smallSince: Double?
+        /// Why it is being stopped, once that is decided, while something of it still works outside the machine.
+        var doomed: (reason: StopReason, since: Double)?
         let writer = TicketWriter(store)
         // However this ends, nothing stays paused: once hog is gone nobody knows whom to wake.
         defer { writer.close(); if !tree.held.isEmpty { tree.letGo() } }
@@ -355,8 +360,8 @@ public struct QueueRunner {
                 let members = tree.members()
                 let used = members.reduce(0) { $0 + $1.gb }, big = members.max { $0.footprintBytes < $1.footprintBytes }
                 let now = TicketStore.nowMs()
-                let outside: Bool? = members.contains(where: \.isOutside) ? true : nil
-                if me.firm != outside { me.firm = outside; writer.save(me) }
+                let outside = OutsideShare(members)
+                if (me.firm == true) != outside.isAll { me.firm = outside.isAll ? true : nil; writer.save(me) }
                 if receivedSignal != 0 {
                     if case .shell = root {
                         // Somebody wants hog to go, not the command. Nothing stays paused, and the ticket stays for whoever watches next.
@@ -385,18 +390,28 @@ public struct QueueRunner {
                     }
                 }
                 peak = max(peak, used)
+                if let doom = doomed {
+                    if outside.works, now - doom.since < Self.doomedMs, !store.cancelAsked(me.id) {
+                        tree.stopRest(members, hard: abs(now - doom.since) > 2500)
+                        return nil
+                    }
+                    return end(&me, request, root, tree, code: doom.reason.code, doom.reason.text(lang), why: doom.reason.key, urgent: doom.reason.urgent, peak: peak, start: start)
+                }
                 // What it started while being paused is paused too.
-                if judge.isPaused, tree.leaks(members) {
-                    me.held = members.map(\.mark)
-                    writer.save(me, waitMs: 30)
-                    tree.hold(members)
+                if judge.isPaused {
+                    tree.release(members)
+                    if tree.leaks(members) {
+                        me.held = Array(tree.held.union(tree.pausable(members).map(\.mark)))
+                        writer.save(me, waitMs: 30)
+                        tree.hold(members)
+                    }
                 }
 
                 var input = JobGuard.Input(ms: now, usedGb: used, cpuS: members.reduce(0) { $0 + Double($1.cpuNs) / 1e9 }, biggest: big?.name ?? "", biggestGb: big?.gb ?? 0,
                                            machine: probe.memory(), limits: policy.mode(at: Date()).limits, cancelAsked: store.cancelAsked(me.id))
                 input.resumeAsked = judge.isPaused && store.takeFlag(QueueControl.Ask.resume.rawValue, me.id)
                 input.switchedOff = QueueControl(store: store).offUntil() != nil
-                input.isOutside = outside == true
+                (input.isOutside, input.worksOutside) = (outside.isAll, outside.works)
                 switch judge.step(input, tickets: store.all) {
                 case .none:
                     if abs(now - savedAt) >= 1000 { (me.used, me.peak, savedAt) = (used, peak, now); writer.save(me) }
@@ -412,9 +427,10 @@ public struct QueueRunner {
                     _ = store.takeFlag(QueueControl.Ask.resume.rawValue, me.id)  // one that came too late for the last pause is not meant for this one
                     // On disk first, so whoever takes over knows what to let go again; but not for long, memory is running out.
                     me.frozen = true
-                    me.held = members.map(\.mark)
+                    // With nothing but work outside in it this is the last resort, and then all of it stops.
+                    me.held = members.filter { outside.isAll || !$0.isSpared }.map(\.mark)
                     writer.save(me, waitMs: 30)
-                    tree.pause(members)
+                    tree.pause(members, everything: outside.isAll)
                     me.held = Array(tree.held)
                     writer.save(me)
                     let left = input.machine.freePct.map { "\(QueueText.whole($0)) %" } ?? "?"
@@ -428,6 +444,13 @@ public struct QueueRunner {
                     log.append(.init(event: "resume", ticket: me, kind: request.kind))
                 case .stop(.stuck) where orphaned:
                     return finish(me, request, code: nil, stop: nil, peak: peak, start: start, left: [])
+                case .stop(let reason) where outside.works && reason != .cancelled:
+                    // The memory comes back at once; what works outside finishes first.
+                    say(t("dừng phần nặng: \(reason.text(lang)) Phần đang ghi ra ngoài máy thì để làm xong đã.", "stopping the heavy part: \(reason.text(lang)) What is changing something elsewhere may finish first."))
+                    doomed = (reason, now)
+                    tree.stopRest(members, hard: false)
+                    (me.frozen, me.held) = (nil, nil)  // nobody else waits for it to go on
+                    writer.save(me)
                 case .stop(let reason):
                     return end(&me, request, root, tree, code: reason.code, reason.text(lang), why: reason.key, urgent: reason.urgent, peak: max(peak, used), start: start)
                 }
@@ -533,6 +556,19 @@ public struct QueueRunner {
     static func delay(ms: Double) -> timespec {
         let ns = ms.isFinite ? Int(min(max(ms, 1), 60_000) * 1_000_000) : 250_000_000
         return timespec(tv_sec: ns / 1_000_000_000, tv_nsec: ns % 1_000_000_000)
+    }
+}
+
+/// How much of a command works outside the machine.
+struct OutsideShare {
+    /// Something in it does.
+    let works: Bool
+    /// And there is nothing else in it worth pausing.
+    let isAll: Bool
+
+    init(_ members: [TreeMember]) {
+        works = members.contains(where: \.isSpared)
+        isAll = works && members.lazy.filter { !$0.isSpared }.reduce(0) { $0 + $1.gb } < JobGuard.worthPausingGb
     }
 }
 

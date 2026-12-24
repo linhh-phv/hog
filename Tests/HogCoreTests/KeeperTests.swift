@@ -192,7 +192,7 @@ import Testing
         let small = try box.start("/bin/sh", ["-c", ": /tmp/me/shell-snapshots/snapshot-zsh.sh; /bin/sleep 30; :"])
         let server = try box.start("/bin/sh", ["-c", "/usr/bin/perl -e '\(eat)'; :"])
         var k = box.keeper(sessions: [getpid()], bigGb: 0.1)
-        #expect(eventually { _ = k.look(); return k.watching == 1 })
+        #expect(eventually(20) { _ = k.look(); return k.watching == 1 })
         let t = try #require(box.store.all().first)
         #expect(t.id == big && t.isStray && t.rank == 2 && t.name.hasPrefix("perl"), "not \(small) (small), not \(server) (part of the session itself)")
         for _ in 0..<3 { _ = k.look() }

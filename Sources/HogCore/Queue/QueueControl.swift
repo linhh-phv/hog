@@ -20,7 +20,8 @@ public struct QueueControl: Sendable {
     public func ask(_ what: Ask, _ id: Int32) -> Bool {
         // Just ended: a request left behind would hit whoever gets this number next.
         guard access(store.file(id), F_OK) == 0 else { return false }
-        if what == .resume, store.wakeIfNobodyWatches(id) { return true }
+        // Written in any case: a keeper that was only slow must not pause it again.
+        if what == .resume { store.wakeIfNobodyWatches(id) }
         return store.setFlag(what.rawValue, id)
     }
 
@@ -54,11 +55,11 @@ extension TicketStore {
     func setFlag(_ flag: String, _ id: Int32) -> Bool { id > 1 && FileManager.default.createFile(atPath: flagFile(flag, id), contents: Data(), attributes: [.posixPermissions: 0o600]) }
 
     /// Paused by a keeper that is gone: nobody would read the request, so it is carried out here.
-    func wakeIfNobodyWatches(_ id: Int32) -> Bool {
+    func wakeIfNobodyWatches(_ id: Int32) {
         guard let data = FileManager.default.contents(atPath: file(id)), var t = try? JSONDecoder().decode(Ticket.self, from: data),
-              t.isStray, t.isFrozen, Self.nowMs() - t.beat > 2 * Self.keeperBeatMs else { return false }
+              t.isStray, t.isFrozen, Self.nowMs() - t.beat > 2 * Self.keeperBeatMs else { return }
         wake(&t)
-        return save(t)
+        save(t)
     }
 
     /// True once per request: reading it takes it away.

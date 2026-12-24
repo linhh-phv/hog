@@ -1,13 +1,13 @@
 {
   "id": "databases",
   "programs": [
-    { "name": "psql", "args_match": "^(?!.*(localhost|127\\.0\\.0\\.1|\\[?::1))" },
-    { "name": "pg_dump", "args_match": "^(?!.*(localhost|127\\.0\\.0\\.1|\\[?::1))" },
-    { "name": "pg_restore", "args_match": "^(?!.*(localhost|127\\.0\\.0\\.1|\\[?::1))" },
-    { "name": "mysql", "args_match": "^(?!.*(localhost|127\\.0\\.0\\.1|\\[?::1))" },
-    { "name": "mysqldump", "args_match": "^(?!.*(localhost|127\\.0\\.0\\.1|\\[?::1))" },
-    { "name": "mongosh", "args_match": "^(?!.*(localhost|127\\.0\\.0\\.1|\\[?::1))" },
-    { "name": "mongorestore", "args_match": "^(?!.*(localhost|127\\.0\\.0\\.1|\\[?::1))" },
+    { "name": "psql" },
+    { "name": "pg_dump" },
+    { "name": "pg_restore" },
+    { "name": "mysql" },
+    { "name": "mysqldump" },
+    { "name": "mongosh" },
+    { "name": "mongorestore" },
     { "name": "prisma", "args_match": "(^| )(migrate (deploy|reset|resolve)|db (push|execute|seed))( |$)" },
     { "name": "drizzle-kit", "args_match": "(^| )(push|migrate)( |$)" }
   ]

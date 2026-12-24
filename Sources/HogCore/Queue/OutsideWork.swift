@@ -1,8 +1,8 @@
 import Foundation
 
 /// Programs that change something outside this machine: a database, a repository, a server, a store. Stopped half-way they leave the
-/// other side waiting — a table that stays locked stops everyone who uses it — so hog neither pauses nor stops a command while one of
-/// them runs in it. Data, like the catalog: one file per family in `Resources/outside/`, and a local one in `~/.config/hog/outside.d/`
+/// other side waiting — a table that stays locked stops everyone who uses it — so hog leaves them alone, and what feeds them; whatever
+/// else a command runs is paused and stopped like any other. Data, like the catalog: one file per family in `Resources/outside/`, and a local one in `~/.config/hog/outside.d/`
 /// replaces the bundled one with the same id.
 public struct OutsideWork: Sendable {
     struct Family: Decodable {
@@ -42,10 +42,12 @@ public struct OutsideWork: Sendable {
             } catch { out.warnings.append(DataWarning(file: f.name, message: "skipped: \(error)")) }
         }
         for f in families.values { for p in f.programs { out.programs[p.name, default: []].append(p.argsMatch.map { Rx($0) }) } }
+        // hog's files are not there (it is being replaced, or was copied without them): the ones that hold locks still count.
+        if families.isEmpty { for name in ["psql", "supabase"] { out.programs[name] = [nil] } }
         return out
     }
 
-    /// Many of these tools are scripts: the program is `node`, and the tool is a folder or a file in the path of its first argument.
+    /// Many of these tools are scripts: the program is `node`, and the tool is the file it is given, or the package that file is in.
     private static let interpreters = ["node", "bun", "deno", "python", "ruby"]
 
     /// `nil` = cannot tell yet: macOS does not show the arguments of a program that is only just starting.
@@ -59,11 +61,12 @@ public struct OutsideWork: Sendable {
         // npm and others write what they do over their own arguments: `npm publish` in one word.
         if let first = words.first, first.contains(" ") { words = first.split(separator: " ").map(String.init) + words.dropFirst() } else { words = Array(words.dropFirst()) }
         guard let at = words.firstIndex(where: { !$0.hasPrefix("-") }) else { return false }
-        let rest = Array(words[(at + 1)...])
-        for part in words[at].split(separator: "/").map(String.init) {
-            for tool in [part, String(part.prefix { $0 != "." })] { if let rules = programs[tool], Self.any(rules, rest) { return true } }
-        }
-        return false
+        let rest = Array(words[(at + 1)...]), path = words[at].split(separator: "/").map(String.init)
+        guard var file = path.last else { return false }
+        if let dot = file.lastIndex(of: "."), dot > file.startIndex { file = String(file[..<dot]) }
+        // Not every folder on the way: a project may be called like a tool.
+        let package = path.lastIndex(of: "node_modules").flatMap { $0 + 1 < path.count ? path[$0 + 1] : nil }
+        return [file, package].contains { tool in tool.flatMap { programs[$0] }.map { Self.any($0, rest) } ?? false }
     }
 
     private static func any(_ rules: [Rx?], _ args: [String]) -> Bool {

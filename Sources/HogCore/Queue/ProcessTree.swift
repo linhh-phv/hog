@@ -25,8 +25,9 @@ public struct TreeMember: Sendable, Equatable {
     /// Its own and that of the children it has collected: a command made of many short steps does not look idle.
     public var cpuNs: UInt64
     public var name: String
-    /// It is changing something outside this machine right now (see `OutsideWork`).
-    public var isOutside = false
+    /// It is changing something outside this machine right now (see `OutsideWork`), or feeds a program that does, or waits for it. Not
+    /// what is big itself: the machine comes first.
+    public var isSpared = false
     /// Stopped by a signal at the moment.
     public var isStopped = false
 
@@ -57,13 +58,16 @@ public struct ProcessTree: Sendable {
     private let outside: OutsideWork
     /// What the programs seen last time are. Asked again when the name changes: the process has become another program.
     private var known: [Identity: (name: String, isOutside: Bool?)] = [:]
+    /// Without a parent: does it stand on its own?
+    private var apart: [Identity: Bool] = [:]
 
     public init(root: Int32, outside: OutsideWork = .shared) { self.root = root; (start, group, self.outside) = (nil, nil, outside) }
 
-    public init(_ root: ProcessMark, outside: OutsideWork = .shared) {
+    /// `alone`: only what is under `root`, whatever else is in its group.
+    public init(_ root: ProcessMark, alone: Bool = false, outside: OutsideWork = .shared) {
         self.root = 0
         start = Identity(pid: root.pid, sec: root.sec, usec: root.usec)
-        group = Self.ownGroup(of: root)
+        group = alone ? nil : Self.ownGroup(of: root)
         self.outside = outside
     }
 
@@ -78,37 +82,90 @@ public struct ProcessTree: Sendable {
     public mutating func members() -> [TreeMember] {
         let rows = Self.table()
         if let start { seen.insert(start) }
-        let found = Self.select(root: root, group: group, leader: start, rows: rows, seen: &seen), before = known
+        var apart: [Identity: Bool] = [:]
+        let found = Self.select(root: root, group: group, leader: start, rows: rows, seen: &seen) { row in
+            let own = self.apart[row.id] ?? Self.standsAlone(row.id.pid)
+            apart[row.id] = own
+            return own
+        }
+        self.apart = apart
+        // The other end of `hog run … | psql` is not under this command, but beside it.
+        let beside = root == 0 ? nil : rows.first { $0.id.pid == root }?.pgid
+        let mine = Set(found.map(\.id)), mates = beside.map { g in rows.filter { $0.pgid == g && !mine.contains($0.id) && $0.id.pid != getpid() } } ?? []
+        let before = known
         known = [:]
-        return found.map { row in
-            let r = ProcessReader.rusage(row.id.pid), name = Self.name(row.id.pid)
+        var working: [Int32] = []
+        func look(_ row: Row) -> String {
+            let name = Self.name(row.id.pid)
             var isOutside: Bool?
             if let k = before[row.id], k.name == name { isOutside = k.isOutside }
             if isOutside == nil { isOutside = outside.matches(name: name) { ProcessReader.procArgs2(row.id.pid)?.argv } }
             known[row.id] = (name, isOutside)
+            if isOutside == true { working.append(row.id.pid) }
+            return name
+        }
+        for row in mates { _ = look(row) }
+        var members = found.map { row in
+            let r = ProcessReader.rusage(row.id.pid), name = look(row)
             return TreeMember(pid: row.id.pid, startSec: row.id.sec, startUsec: row.id.usec,
                               footprintBytes: r.map { Int64(clamping: $0.ri_phys_footprint) } ?? 0,
                               cpuNs: r.map { ProcessReader.machToNanos($0.ri_user_time &+ $0.ri_system_time &+ $0.ri_child_user_time &+ $0.ri_child_system_time) } ?? 0,
-                              name: name, isOutside: isOutside ?? false, isStopped: row.isStopped)
+                              name: name, isStopped: row.isStopped)
         }
+        if !working.isEmpty {
+            let around = Self.around(working, members: members.map(\.pid), parents: Dictionary(found.map { ($0.id.pid, $0.ppid) }) { a, _ in a })
+            for n in members.indices {
+                members[n].isSpared = working.contains(members[n].pid) || around.contains(members[n].pid) && members[n].gb < Self.sparedGb
+            }
+        }
+        return members
     }
 
-    /// Pure part: who belongs to the tree. hog itself and PID 1 never do.
-    static func select(root: Int32, group: Int32? = nil, leader: Identity? = nil, rows: [Row], seen: inout Set<Identity>, me: Int32 = getpid()) -> [Row] {
+    /// What feeds a program that works outside, or waits for it, is left alone only below this.
+    static let sparedGb = 1.0
+
+    /// Who writes into the pipes these processes read from, one after the other to the start of the pipeline, and the parents of them all.
+    private static func around(_ working: [Int32], members: [Int32], parents: [Int32: Int32]) -> Set<Int32> {
+        let out = members.compactMap { pid in ProcessReader.pipes(pid, only: 1).first.map { (pid, $0.own) } }
+        var all = Set(working), next = working
+        while let pid = next.popLast() {
+            let from = Set(ProcessReader.pipes(pid).map(\.other))
+            for (writer, end) in out where from.contains(end) && all.insert(writer).inserted { next.append(writer) }
+        }
+        for pid in all {
+            var at = pid
+            for _ in 0..<64 { guard let up = parents[at], up > 1 else { break }; all.insert(up); at = up }
+        }
+        return all
+    }
+
+    /// An app, or a Claude session: once its parent is gone it belongs to the person, not to the command that opened it.
+    private static func standsAlone(_ pid: Int32) -> Bool {
+        ProcessReader.pidPath(pid).map { $0.contains(".app/Contents/MacOS/") || Keeper.isClaude($0) } ?? false
+    }
+
+    /// Pure part: who belongs to the tree. hog itself and PID 1 never do, nor does what stands on its own, with all that is under it.
+    static func select(root: Int32, group: Int32? = nil, leader: Identity? = nil, rows: [Row], seen: inout Set<Identity>, me: Int32 = getpid(),
+                       standsAlone: (Row) -> Bool = { _ in false }) -> [Row] {
         var inside = Set<Int32>()
         // Once the group is gone its number can go to another process, and with it to that one's own group.
         let own = group.flatMap { g in rows.contains { $0.id.pid == g && $0.id != leader } ? nil : g }
         for r in rows where r.id.pid == root || seen.contains(r.id) || (own != nil && r.pgid == own) { inside.insert(r.id.pid) }
         inside.remove(me)
         inside.remove(1)
-        var grew = true
-        while grew {
-            grew = false
-            for r in rows where r.id.pid > 1 && r.id.pid != me && !inside.contains(r.id.pid) && r.ppid > 1 && inside.contains(r.ppid) {
-                inside.insert(r.id.pid)
-                grew = true
+        func grow(_ set: inout Set<Int32>) {
+            var grew = true
+            while grew {
+                grew = false
+                for r in rows where r.id.pid > 1 && r.id.pid != me && !set.contains(r.id.pid) && r.ppid > 1 && set.contains(r.ppid) {
+                    set.insert(r.id.pid)
+                    grew = true
+                }
             }
         }
+        var apart = Set(rows.lazy.filter { $0.ppid == 1 && inside.contains($0.id.pid) && $0.id != leader && standsAlone($0) }.map(\.id.pid))
+        if !apart.isEmpty { grow(&apart); inside.subtract(apart) }
+        grow(&inside)
         let found = rows.filter { inside.contains($0.id.pid) }
         seen = Set(found.map(\.id))
         return found

@@ -65,6 +65,52 @@ import Testing
         #expect(eventually { !isStopped(child) })
     }
 
+    /// `export | tool`, where the tool changes something elsewhere, next to something unrelated. `cat` plays the tool.
+    @Test func whatWorksOutsideAndWhatFeedsItGoesOn() throws {
+        let work = OutsideWork.load(try source(#"{"id":"test","programs":[{"name":"cat"}]}"#))
+        let p = try start("/bin/sleep 30 | /usr/bin/tr a b | /bin/cat & /usr/bin/perl -e 'sleep 31' & wait"), tree = CommandTree(ProcessTree(root: p.processIdentifier, outside: work))
+        defer { tree.stop(urgent: false) }
+        func spared() -> [String: Bool] { Dictionary(tree.members().map { ($0.name, $0.isSpared) }) { $0 || $1 } }
+        #expect(eventually { spared().filter { ["sleep", "tr", "cat", "perl"].contains($0.key) } == ["sleep": true, "tr": true, "cat": true, "perl": false] }, "\(spared())")
+        tree.pause(tree.members())
+        let by = Dictionary(tree.members().map { ($0.name, $0.pid) }) { a, _ in a }, perl = try #require(by["perl"])
+        #expect(eventually { isStopped(perl) } && tree.held.map(\.pid) == [perl])
+        #expect(!isStopped(by["cat"] ?? 0) && !isStopped(by["sleep"] ?? 0) && !tree.leaks(tree.members()))
+        tree.pause(tree.members(), everything: true)
+        #expect(eventually { ["cat", "sleep", "tr"].allSatisfy { isStopped(by[$0] ?? 0) } }, "the last resort")
+        tree.letGo()
+        #expect(eventually { !isStopped(perl) && !isStopped(by["cat"] ?? 0) })
+        tree.stopRest(tree.members(), hard: false)
+        #expect(eventually { !tree.members().contains { $0.name == "perl" } } && tree.members().contains { $0.name == "cat" })
+    }
+
+    /// `hog run export | tool`: the tool is not under the command, but beside it.
+    @Test func whatReadsItsOutputBesideItCountsToo() throws {
+        let work = OutsideWork.load(try source(#"{"id":"test","programs":[{"name":"cat"}]}"#))
+        let p = try start("/bin/sleep 30 | /bin/cat; :")
+        defer { let t = CommandTree(ProcessTree(root: p.processIdentifier)); t.stop(urgent: false) }
+        var sleep: Int32 = 0
+        #expect(eventually { sleep = ProcessTree.table().first { $0.ppid == p.processIdentifier && ProcessTree.name($0.id.pid) == "sleep" }?.id.pid ?? 0; return sleep > 0 })
+        var tree = ProcessTree(root: sleep, outside: work)
+        #expect(eventually { tree.members().map(\.isSpared) == [true] })
+    }
+
+    /// An app in the same group whose parent has gone is the person's.
+    @Test func anAppLeftBehindIsNotPartOfTheCommand() {
+        func row(_ pid: Int32, _ ppid: Int32) -> ProcessTree.Row { .init(id: .init(pid: pid, sec: 1, usec: 0), ppid: ppid, pgid: 100) }
+        var seen = Set<ProcessTree.Identity>()
+        let rows = [row(101, 1), row(102, 101), row(103, 1), row(104, 103)]
+        let found = ProcessTree.select(root: 0, group: 100, leader: .init(pid: 100, sec: 1, usec: 0), rows: rows, seen: &seen, me: 7) { $0.id.pid == 103 }
+        #expect(found.map(\.id.pid) == [101, 102] && seen.count == 2)
+    }
+
+    func source(_ json: String) throws -> DataSource {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory() + "hog-outside-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try Data(json.utf8).write(to: dir.appendingPathComponent("test.json"))
+        return DataSource(bundledDirectory: dir, localDirectory: nil)
+    }
+
     @Test func stopsWhatIsPausedAndWhatIgnoresTheRequest() throws {
         let p = try start("trap '' TERM; while :; do /bin/sleep 0.1; done"), tree = CommandTree(ProcessTree(root: p.processIdentifier))
         #expect(eventually { !tree.members().isEmpty })

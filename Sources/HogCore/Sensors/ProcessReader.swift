@@ -144,6 +144,23 @@ public enum ProcessReader {
         return ProcArgs(execPath: execPath, argv: argv)
     }
 
+    /// The pipes a process has open: its own end, and the other one.
+    static func pipes(_ pid: Int32, only fd: Int32? = nil) -> [(own: UInt64, other: UInt64)] {
+        func pipe(_ fd: Int32) -> (own: UInt64, other: UInt64)? {
+            var info = pipe_fdinfo()
+            let size = Int32(MemoryLayout<pipe_fdinfo>.size)
+            guard proc_pidfdinfo(pid, fd, PROC_PIDFDPIPEINFO, &info, size) == size else { return nil }
+            return (info.pipeinfo.pipe_handle, info.pipeinfo.pipe_peerhandle)
+        }
+        if let fd { return pipe(fd).map { [$0] } ?? [] }
+        let each = Int32(MemoryLayout<proc_fdinfo>.stride), need = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
+        guard need > 0 else { return [] }
+        var all = [proc_fdinfo](repeating: proc_fdinfo(), count: Int(need / each) + 8)
+        let got = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, &all, Int32(all.count) * each)
+        guard got > 0 else { return [] }
+        return all.prefix(Int(got / each)).filter { $0.proc_fdtype == UInt32(PROX_FDTYPE_PIPE) }.compactMap { pipe($0.proc_fd) }
+    }
+
     static func cwd(_ pid: Int32) -> String? {
         var info = proc_vnodepathinfo()
         let size = Int32(MemoryLayout<proc_vnodepathinfo>.size)

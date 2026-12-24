@@ -58,9 +58,12 @@ struct Args {
         if yes && plan == nil { throw UsageError(description: "--yes only works with --plan <id> (see `hog stop`)") }
     }
 
-    /// `HOG_LANG`, else the first preferred language of the machine.
-    static func defaultLang(_ env: [String: String]) -> Lang {
+    /// `HOG_LANG`, else the one chosen in the menu bar app, else the first preferred language of the machine. What a waiting command says
+    /// about itself is shown in the app too, so both speak the same.
+    static func defaultLang(_ env: [String: String], home: String = NSHomeDirectory()) -> Lang {
         if let l = env["HOG_LANG"].flatMap(Lang.init(rawValue:)) { return l }
+        let settings = FileManager.default.contents(atPath: home + "/Library/Preferences/io.github.linhh-phv.hog.plist").flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) }
+        if let l = ((settings as? [String: Any])?["lang"] as? String).flatMap(Lang.init(rawValue:)) { return l }
         return (Locale.preferredLanguages.first ?? "en").hasPrefix("vi") ? .vi : .en
     }
 }

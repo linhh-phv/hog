@@ -366,15 +366,31 @@ import Testing
         #expect(g.step(outside(202_000, used: 1.5), tickets: { [] }) == .none, "over its share: not now")
         #expect(g.step(input(203_000, used: 1.5), tickets: { [] }) == .stop(.overAsked(used: 1.5, asked: 1, biggest: "node", biggestGb: 1.5)), "done outside: the usual rules")
 
-        var big = JobGuard(me: 1, askedGb: 5, startedMs: 0, brakeMs: 300)
-        #expect(big.step(outside(0, used: 4, free: 5), tickets: { [] }) == .pause, "big itself, and the machine is about to go down with it")
-        #expect(big.step(outside(100, used: 4, free: 30), tickets: { [] }) == .resume, "as soon as that is over")
+        // Big itself, and the machine is about to go down with it: that is the last resort, and it lasts until there is room.
+        var me = job(1, since: 10)
+        me.firm = true
+        let mine = me, other = job(2, since: 20)
+        var big = JobGuard(me: 1, askedGb: 5, startedMs: 0, brakeMs: 300, graceMs: 1000)
+        for ms in [0.0, 200, 400] { #expect(big.step(outside(ms, used: 4, free: 12), tickets: { [mine] }) == .none, "below the brake is not enough") }
+        #expect(big.step(outside(600, used: 4, free: 5), tickets: { [mine, other] }) == .none, "the other one first")
+        #expect(big.step(outside(800, used: 4, free: 5), tickets: { [mine, other] }) == .pause, "which does not do it")
+        me.frozen = true
+        let paused = me
+        for ms in stride(from: 1000.0, through: 9000, by: 500) { #expect(big.step(outside(ms, used: 4, free: 8), tickets: { [paused] }) == .none, "still short: neither let go nor stopped") }
+        _ = big.step(outside(9500, used: 4, free: 40), tickets: { [paused] })
+        #expect(big.step(outside(9900, used: 4, free: 40), tickets: { [paused] }) == .resume)
+        #expect(big.step(outside(10_000, used: 4, cancel: true), tickets: { [paused] }) == .stop(.cancelled), "a person may always stop it")
 
-        var race = JobGuard(me: 1, askedGb: 1, startedMs: 0, brakeMs: 100)
-        _ = race.step(input(0, free: 14), tickets: { [] })
-        #expect(race.step(input(100, free: 14), tickets: { [] }) == .pause)
-        #expect(race.step(outside(200, free: 14), tickets: { [] }) == .resume, "it had just begun when the pause came")
-        #expect(race.step(outside(300, cancel: true), tickets: { [] }) == .stop(.cancelled), "a person may always stop it")
+        // Only part of it works outside: the rest is a command like any other, but waiting for a server is not doing nothing.
+        var mixed = JobGuard(me: 1, askedGb: 5, startedMs: 0, stuckMinutes: 1, brakeMs: 300)
+        func part(_ ms: Double, free: Double = 60) -> JobGuard.Input {
+            var i = input(ms, used: 3, cpu: 0, free: free)
+            i.worksOutside = true
+            return i
+        }
+        for ms in stride(from: 0.0, through: 120_000, by: 1000) { #expect(mixed.step(part(ms), tickets: { [] }) == .none) }
+        _ = mixed.step(part(121_000, free: 14), tickets: { [] })
+        #expect(mixed.step(part(121_400, free: 14), tickets: { [] }) == .pause)
     }
 
     @Test func looksMoreOftenWhenItMatters() {

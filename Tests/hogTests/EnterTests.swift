@@ -161,6 +161,23 @@ import Testing
         #expect(job.code() == 0 && job.out == "saved\nwhole\n")
     }
 
+    /// `git push` whose hook runs the tests, a migration next to a build: the heavy part gives way all the same.
+    @Test func theHeavyPartBesideItIsPausedAndStopped() throws {
+        let low = #","graceMs":300"#, box = try Sandbox(freePct: 80, low), other = try Sandbox(), psql = box.dir + "/psql"
+        try FileManager.default.copyItem(atPath: Sandbox.binary, toPath: psql)
+        let push = #"HOG_QUEUE_TEST='{"freePct":80}' "# + "HOG_QUEUE_DIR='\(other.store.directory)' HOG_QUEUE_LOG=/dev/null '\(psql)' run --ram 1 -- /bin/sleep 3; echo saved"
+        let big = #"/usr/bin/perl -e 'my $x = "x" x (350*1024*1024); sleep 20'"#
+        let job = try start(box, "--soft --ram 1", "(\(push)) & \(big); echo whole")
+        #expect(eventually { (box.store.all().first?.used ?? 0) > 0.3 })
+        #expect(box.store.all().first?.firm == nil, "there is something worth pausing")
+        try box.setMachine(freePct: 14, low)
+        #expect(eventually { box.store.all().first?.isFrozen == true })
+        // Pausing was not enough: the heavy part is stopped, then the rest, once the push is through.
+        #expect(job.code() == SIGKILL && job.out == "saved\n", "\(job.out) \(job.err)")
+        #expect(job.err.contains("may finish first") && job.err.contains("STOPPED (exit 137)"), "\(job.err)")
+        #expect(eventually { box.store.all().isEmpty })
+    }
+
     /// Whoever reads the shell's output sees the end as soon as the shell is done.
     @Test func thePipeIsNotKeptOpen() throws {
         let box = try Sandbox(), start = Date()

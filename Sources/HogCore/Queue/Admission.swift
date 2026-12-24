@@ -26,7 +26,7 @@ public struct Ticket: Codable, Sendable, Equatable, Identifiable {
     public var frozen: Bool?
     /// `ram` is hog's guess and follows what the command uses; otherwise it is what the caller promised, and passing it ends the command.
     public var soft: Bool?
-    /// Its command is changing something outside this machine right now (`OutsideWork`): it is not asked to give way.
+    /// Its command is changing something outside this machine right now (`OutsideWork`) and does little else: it is not asked to give way.
     public var firm: Bool?
     /// Which tool wrote the ticket.
     public var by: String?
