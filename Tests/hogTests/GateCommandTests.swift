@@ -39,6 +39,8 @@ import Testing
         #expect(code == 0 && changed.hasSuffix("\n" + typed) && changed.contains("/hog enter --for $$ --soft --ram 3 "), "\(changed)")
         let job = try box.start(shell: changed)
         #expect(job.out(when: 3) == "yarn test a  b in /private/tmp\n", "\(job.err)")
+        // The shell does not wait for its watcher, which writes the last line a moment later.
+        #expect(EnterTests().eventually { box.store.all().isEmpty })
         let end = try box.end()
         #expect(end["kind"] as? String == "jest" && end["place"] as? String == "tmp" && end["ram"] as? Double == 3, "\(end)")
     }
