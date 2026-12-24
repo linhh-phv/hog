@@ -1,0 +1,251 @@
+import Darwin
+import Foundation
+import Testing
+@testable import HogCore
+
+/// Run queue: tickets on disk, shared with other tools. Every test has its own folder.
+@Suite struct QueueStoreTests {
+    func withStore(_ body: (TicketStore) throws -> Void) throws {
+        let dir = NSTemporaryDirectory() + "hog-queue-test-\(UUID().uuidString)"
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let store = TicketStore(directory: dir)
+        #expect(store.prepare())
+        try body(store)
+    }
+
+    /// A PID that existed a moment ago and is gone.
+    func deadPid() throws -> Int32 {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/true")
+        try p.run()
+        p.waitUntilExit()
+        return p.processIdentifier
+    }
+
+    /// Exactly what the JavaScript side writes: integer milliseconds, no `frozen`, no `by`, and a field hog does not know.
+    @Test func readsATicketWrittenByTheOtherTool() throws {
+        try withStore { store in
+            let me = getpid(), now = Int(TicketStore.nowMs())
+            let json = #"{"id":\#(me),"state":"running","rank":1,"at":\#(now - 9000),"ram":3.5,"alone":false,"name":"yarn jest src/ui","where":"web-app/login","beat":\#(now),"since":\#(now - 8000),"used":1.25,"peak":1.5,"later":true}"#
+            try Data(json.utf8).write(to: URL(fileURLWithPath: store.file(me)))
+            let t = try #require(store.all().first)
+            #expect(t.id == me && t.state == .running && t.ram == 3.5 && t.place == "web-app/login" && t.used == 1.25 && !t.isFrozen)
+            #expect(Admission.roomGb([t], totalGb: 16, freePct: 40, limits: QueuePolicy().idle) < 1, "its unused share is counted")
+        }
+    }
+
+    @Test func writesTheFieldsTheOtherToolReads() throws {
+        try withStore { store in
+            var t = Ticket(id: getpid(), rank: 2, at: 1_793_000_000_000, ram: 2, name: "swift test", place: "tool", by: "hog")
+            t.state = .running
+            t.since = 1_793_000_001_000
+            t.frozen = true
+            #expect(store.save(t))
+            let o = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: store.file(t.id)))) as? [String: Any])
+            for key in ["id", "state", "rank", "at", "ram", "alone", "name", "where", "beat", "since"] { #expect(o[key] != nil, "\(key)") }
+            #expect(o["state"] as? String == "running", "a paused command still counts as running for a reader that does not know `frozen`")
+            #expect(o["why"] == nil && o["used"] == nil, "unset fields are left out")
+            #expect(store.all().first?.isFrozen == true)
+        }
+    }
+
+    @Test func aDeadOwnerNeverBlocksAnyone() throws {
+        try withStore { store in
+            let dead = try deadPid()
+            #expect(store.save(Ticket(id: dead, state: .running, at: 1, ram: 12, name: "gone")))
+            #expect(store.all().isEmpty)
+            #expect(access(store.file(dead), F_OK) != 0, "and its file is removed")
+        }
+    }
+
+    @Test func aRecycledPidIsNotTheOwner() throws {
+        try withStore { store in
+            // This test process is alive but is not a queue command, and the ticket has not been touched for an hour.
+            let old = Int(TicketStore.nowMs()) - 3_600_000
+            try Data(#"{"id":\#(getpid()),"state":"running","rank":1,"at":\#(old),"ram":9,"alone":false,"name":"x","where":"","beat":\#(old)}"#.utf8).write(to: URL(fileURLWithPath: store.file(getpid())))
+            #expect(store.all().isEmpty)
+        }
+    }
+
+    @Test func damagedFilesAreSkipped() throws {
+        try withStore { store in
+            try Data("{half".utf8).write(to: URL(fileURLWithPath: store.file(getpid())))
+            try Data("x".utf8).write(to: URL(fileURLWithPath: store.directory + "/notes.json"))
+            #expect(store.all().isEmpty)
+        }
+    }
+
+    @Test func cancelIsAFileTheOwnerSees() throws {
+        try withStore { store in
+            #expect(!store.cancelAsked(77))
+            #expect(store.askCancel(77) && store.cancelAsked(77))
+            store.drop(77)
+            #expect(!store.cancelAsked(77))
+        }
+    }
+
+    @Test func onlyOneDecidesAtATime() throws {
+        try withStore { store in
+            #expect(store.exclusively { 1 } == 1)
+            #expect(mkdir(store.directory + "/lock", 0o700) == 0)
+            #expect(store.exclusively(waitS: 0.2) { 1 } == nil, "someone else is deciding")
+            var old = [timeval(tv_sec: Int(time(nil)) - 60, tv_usec: 0), timeval(tv_sec: Int(time(nil)) - 60, tv_usec: 0)]
+            #expect(utimes(store.directory + "/lock", &old) == 0)
+            #expect(store.exclusively(waitS: 2) { 2 } == 2, "a lock left by a dead process is taken over")
+            #expect(access(store.directory + "/lock", F_OK) != 0)
+        }
+    }
+
+    @Test func aFolderThatIsNotOursIsRefused() throws {
+        let link = NSTemporaryDirectory() + "hog-queue-link-\(UUID().uuidString)"
+        defer { unlink(link) }
+        #expect(symlink("/tmp", link) == 0)
+        #expect(!TicketStore(directory: link).prepare(), "a link could point anywhere")
+        #expect(!TicketStore(directory: "/usr").prepare(), "owned by another user")
+    }
+
+    @Test func logKeepsTheEndAndNeverFails() throws {
+        let file = NSTemporaryDirectory() + "hog-queue-log-\(UUID().uuidString).jsonl"
+        defer { unlink(file) }
+        try Data(String(repeating: String(repeating: "x", count: 999) + "\n", count: 400).utf8).write(to: URL(fileURLWithPath: file))
+        let t = Ticket(id: 5, at: 1, ram: 1, name: "job", place: "tool")
+        QueueLog(file: file).append(.init(event: "end", ticket: t, peak: 0.5, code: 0))
+        let text = try String(contentsOfFile: file, encoding: .utf8)
+        #expect(text.hasSuffix("\n") && text.split(separator: "\n").last?.contains(#""event":"end""#) == true)
+        QueueLog(file: "/dev/null/no/way.jsonl").append(.init(event: "end", ticket: t))
+    }
+}
+
+/// Run queue: what the guard does as memory changes. Pure; no memory is really used.
+@Suite struct JobGuardTests {
+    let limits = QueueLimits(budgetPct: 60, keepFreePct: 20, brakePct: 15)
+
+    func job(_ id: Int32, since: Double, frozen: Bool? = nil, by: String? = "hog") -> Ticket {
+        Ticket(id: id, state: .running, at: since, ram: 3, name: "job-\(id)", since: since, frozen: frozen, by: by)
+    }
+
+    func input(_ ms: Double, used: Double = 1, cpu: Double? = nil, free: Double? = 60, pressure: Int? = 1, cancel: Bool = false) -> JobGuard.Input {
+        .init(ms: ms, usedGb: used, cpuS: cpu ?? ms / 1000, biggest: "node", biggestGb: used, machine: MachineState(totalGb: 16, freePct: free, pressure: pressure), limits: limits, cancelAsked: cancel)
+    }
+
+    @Test func passingWhatItAskedForStopsItAtOnce() {
+        var g = JobGuard(me: 1, askedGb: 2, startedMs: 0)
+        #expect(g.step(input(100, used: 2.1), tickets: { [] }) == .none, "10 % of grace")
+        #expect(g.step(input(200, used: 2.3), tickets: { [] }) == .stop(.overAsked(used: 2.3, asked: 2, biggest: "node", biggestGb: 2.3)))
+    }
+
+    @Test func shortForAWhilePausesTheLastOneInOnly() {
+        let all = [job(1, since: 10), job(2, since: 20)]
+        var first = JobGuard(me: 1, askedGb: 3, startedMs: 0), second = JobGuard(me: 2, askedGb: 3, startedMs: 0)
+        for ms in stride(from: 0.0, to: 3000, by: 500) {
+            #expect(first.step(input(ms, free: 14), tickets: { all }) == .none && second.step(input(ms, free: 14), tickets: { all }) == .none)
+        }
+        #expect(first.step(input(3000, free: 14), tickets: { all }) == .none, "the other one gives way")
+        #expect(second.step(input(3000, free: 14), tickets: { all }) == .pause)
+        #expect(second.isPaused)
+    }
+
+    @Test func aShortDipIsIgnored() {
+        var g = JobGuard(me: 1, askedGb: 3, startedMs: 0)
+        #expect(g.step(input(0, free: 14), tickets: { [] }) == .none)
+        #expect(g.step(input(1000, free: 16), tickets: { [] }) == .none)
+        #expect(g.step(input(3500, free: 14), tickets: { [] }) == .none, "counted again from here")
+    }
+
+    /// The level is still fine, but at this speed the memory is gone within a second.
+    @Test func aFastFallIsStoppedBeforeTheLevelIsLow() {
+        var g = JobGuard(me: 1, askedGb: 12, startedMs: 0)
+        var action = JobGuard.Action.none, at = 0.0, free = 90.0
+        while action == .none, at < 2000 {
+            at += 50
+            free -= 4  // 80 points a second: 13 GB/s on a 16 GB machine
+            action = g.step(input(at, used: (90 - free) / 100 * 16, free: free), tickets: { [self.job(1, since: 1), self.job(9, since: 99)] })
+        }
+        #expect(action == .pause, "it is the one growing, even though 9 came in later")
+        #expect(free > limits.brakePct, "paused at \(free) % free")
+    }
+
+    @Test func goesOnWhenThereIsRoomAgain() {
+        var g = JobGuard(me: 1, askedGb: 3, startedMs: 0, brakeMs: 1000)
+        _ = g.step(input(0, free: 14), tickets: { [] })
+        #expect(g.step(input(1000, free: 14), tickets: { [] }) == .pause)
+        let frozen = [job(1, since: 1, frozen: true)]
+        #expect(g.step(input(1500, free: 18), tickets: { frozen }) == .none, "not before it has lasted")
+        #expect(g.step(input(2500, free: 18), tickets: { frozen }) == .resume)
+        #expect(!g.isPaused)
+    }
+
+    @Test func pausedOnesGoOnOneAtATimeOldestFirst() {
+        let frozen = [job(1, since: 1, frozen: true), job(2, since: 2, frozen: true)]
+        var g = JobGuard(me: 2, askedGb: 3, startedMs: 0, brakeMs: 100)
+        _ = g.step(input(0, free: 14), tickets: { [] })
+        #expect(g.step(input(100, free: 14), tickets: { [] }) == .pause)
+        _ = g.step(input(200, free: 50), tickets: { frozen })
+        #expect(g.step(input(900, free: 50), tickets: { frozen }) == .none, "number 1 first")
+        #expect(g.step(input(1000, free: 50), tickets: { [self.job(1, since: 1), frozen[1]] }) == .resume)
+    }
+
+    @Test func stoppedOnlyWhenPausingWasNotEnough() {
+        var g = JobGuard(me: 1, askedGb: 3, startedMs: 0, brakeMs: 1000, graceMs: 5000)
+        _ = g.step(input(0, free: 10), tickets: { [] })
+        #expect(g.step(input(1000, free: 10), tickets: { [] }) == .pause)
+        let frozen = [job(1, since: 1, frozen: true)]
+        #expect(g.step(input(4000, free: 10), tickets: { frozen }) == .none)
+        #expect(g.step(input(6100, free: 10), tickets: { frozen }) == .stop(.machineLow(freePct: 10)))
+    }
+
+    /// Another tool's guard cannot pause; hog must not wait for it for ever.
+    @Test func doesNotWaitForeverForAnotherTool() {
+        let all = [job(1, since: 1, frozen: true), job(2, since: 2, by: nil)]
+        var g = JobGuard(me: 1, askedGb: 3, startedMs: 0, brakeMs: 100, graceMs: 1000)
+        _ = g.step(input(0, free: 10), tickets: { [] })
+        #expect(g.step(input(100, free: 10), tickets: { [] }) == .pause)
+        #expect(g.step(input(1200, free: 10), tickets: { all }) == .stop(.machineLow(freePct: 10)))
+    }
+
+    @Test func criticalPressureCountsEvenWithoutALevel() {
+        var g = JobGuard(me: 1, askedGb: 3, startedMs: 0)
+        #expect(g.step(input(0, free: nil, pressure: 4), tickets: { [] }) == .none)
+        #expect(g.step(input(1500, free: nil, pressure: 4), tickets: { [] }) == .pause, "half the usual wait")
+        var calm = JobGuard(me: 1, askedGb: 3, startedMs: 0)
+        for ms in stride(from: 0.0, to: 9000, by: 1000) { #expect(calm.step(input(ms, free: nil), tickets: { [] }) == .none) }
+    }
+
+    @Test func hungAndCancelled() {
+        var g = JobGuard(me: 1, askedGb: 3, startedMs: 0, stuckMinutes: 1)
+        #expect(g.step(input(59_000, cpu: 0), tickets: { [] }) == .none)
+        #expect(g.step(input(61_000, cpu: 0), tickets: { [] }) == .stop(.stuck(minutes: 1)))
+        #expect(g.step(input(61_100, cancel: true), tickets: { [] }) == .stop(.cancelled))
+    }
+
+    @Test func looksMoreOftenWhenItMatters() {
+        var g = JobGuard(me: 1, askedGb: 3, startedMs: 0)
+        _ = g.step(input(100), tickets: { [] })
+        #expect(g.nextDelayMs(at: 100) == 50, "just started")
+        _ = g.step(input(10_000), tickets: { [] })
+        #expect(g.nextDelayMs(at: 10_000) == 250, "calm")
+        _ = g.step(input(10_250, used: 2), tickets: { [] })
+        #expect(g.nextDelayMs(at: 10_250) == 50, "near what it asked for")
+        _ = g.step(input(20_000, used: 1, free: 22), tickets: { [] })
+        #expect(g.nextDelayMs(at: 20_000) == 50, "the machine is near the brake")
+    }
+
+    @Test func treeKeepsOrphansAndDropsRecycledPids() {
+        func row(_ pid: Int32, _ ppid: Int32, _ start: Int64 = 1) -> ProcessTree.Row { .init(id: .init(pid: pid, sec: start, usec: 0), ppid: ppid, name: "p\(pid)") }
+        var seen = Set<ProcessTree.Identity>()
+        func pids(_ rows: [ProcessTree.Row]) -> [Int32] { ProcessTree.select(root: 100, rows: rows, seen: &seen, me: 7).map(\.id.pid).sorted() }
+        #expect(pids([row(100, 7), row(101, 100), row(102, 101), row(200, 1), row(7, 1)]) == [100, 101, 102])
+        #expect(pids([row(101, 1), row(102, 101), row(200, 1)]) == [101, 102], "the parent died; its children were handed to PID 1")
+        #expect(pids([row(101, 1, 9), row(102, 1), row(200, 1)]) == [102], "PID 101 is another process now")
+    }
+
+    @Test func fallIsMeasuredOverTime() {
+        var t = FreeTrend()
+        t.add(ms: 0, freePct: 80)
+        #expect(t.fallPerSecond == 0)
+        t.add(ms: 500, freePct: 60)
+        #expect(t.fallPerSecond == 40 && t.seconds(until: 20) == 1)
+        t.add(ms: 400, freePct: 10)
+        #expect(t.fallPerSecond == 0, "the clock moved back: start again")
+    }
+}

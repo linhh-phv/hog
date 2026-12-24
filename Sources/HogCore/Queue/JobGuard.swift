@@ -1,0 +1,174 @@
+import Foundation
+
+/// Why a running command was stopped.
+public enum StopReason: Sendable, Equatable {
+    case cancelled
+    case overAsked(used: Double, asked: Double, biggest: String, biggestGb: Double)
+    case machineLow(freePct: Double?)
+    case pausedTooLong(minutes: Double)
+    case stuck(minutes: Double)
+
+    /// Memory is about to run out: the biggest process is killed at once instead of being asked.
+    public var urgent: Bool {
+        switch self {
+        case .overAsked, .machineLow: true
+        case .cancelled, .pausedTooLong, .stuck: false
+        }
+    }
+
+    public var code: Int32 { self == .cancelled ? QueueCode.cancelled : QueueCode.stopped }
+
+    public func text(_ lang: Lang) -> String {
+        let vi = lang == .vi
+        func gb(_ v: Double) -> String { QueueText.gb(v, lang) }
+        switch self {
+        case .cancelled: return vi ? "có người xin dừng (hog queue cancel)" : "someone asked it to stop (hog queue cancel)"
+        case .overAsked(let used, let asked, let name, let big):
+            return vi ? "cả cây dùng \(gb(used)), quá \(gb(asked)) đã xin (lớn nhất: \(name) \(gb(big))). Bớt luồng / chia nhỏ dữ liệu; thật sự cần hơn thì xin `--ram` cao hơn."
+                : "it used \(gb(used)), more than the \(gb(asked)) it asked for (biggest: \(name) \(gb(big))). Use fewer workers or smaller batches, or ask for more with `--ram`."
+        case .machineLow(let free):
+            let left = free.map { "\(QueueText.whole($0)) %" } ?? "?"
+            return vi ? "máy chỉ còn trống \(left) RAM, tạm dừng rồi vẫn chưa đủ. Không phải lỗi của lệnh: gọi lại, sẽ chạy khi máy đủ chỗ."
+                : "only \(left) of the memory is free, and pausing it was not enough. Nothing is wrong with the command: run it again and it starts when there is room."
+        case .pausedTooLong(let m):
+            return vi ? "tạm dừng đã \(QueueText.whole(m)) phút mà máy chưa đủ RAM để chạy tiếp. Không phải lỗi của lệnh: gọi lại sau." : "paused for \(QueueText.whole(m)) minutes without enough memory to go on. Nothing is wrong with the command: run it again later."
+        case .stuck(let m):
+            return vi ? "đứng yên \(QueueText.whole(m)) phút (không dùng CPU) — coi như treo, nhả chỗ cho việc sau." : "no CPU used for \(QueueText.whole(m)) minutes: treated as hung, so others can run."
+        }
+    }
+}
+
+/// Exit codes of `hog run` besides the command's own.
+public enum QueueCode {
+    public static let usage: Int32 = 2
+    /// Not its turn yet; nothing was run (EX_TEMPFAIL).
+    public static let notYet: Int32 = 75
+    public static let cannotRun: Int32 = 127
+    public static let cancelled: Int32 = 130
+    public static let stopped: Int32 = 137
+}
+
+/// Watches one running command, one tick at a time. Pure: measurements in, an action out, so every case is tested without
+/// filling a real machine.
+///
+/// Order when memory runs short: **pause** first (nothing is lost, and what stops growing can be compressed), resume when there
+/// is room, and only stop when the machine is still short after that.
+public struct JobGuard: Sendable {
+    public enum Action: Sendable, Equatable { case none, pause, resume, stop(StopReason) }
+
+    public struct Input: Sendable {
+        public var ms: Double
+        public var usedGb: Double
+        public var cpuS: Double
+        public var biggest: String = ""
+        public var biggestGb: Double = 0
+        public var machine: MachineState
+        public var limits: QueueLimits
+        public var cancelAsked = false
+        public init(ms: Double, usedGb: Double, cpuS: Double, biggest: String = "", biggestGb: Double = 0, machine: MachineState, limits: QueueLimits, cancelAsked: Bool = false) {
+            self.ms = ms; self.usedGb = usedGb; self.cpuS = cpuS; self.biggest = biggest; self.biggestGb = biggestGb
+            self.machine = machine; self.limits = limits; self.cancelAsked = cancelAsked
+        }
+    }
+
+    public let me: Int32
+    public let askedGb: Double
+    let stuckMinutes: Double
+    /// Short this long before acting; half of it when macOS says critical.
+    let brakeMs: Double
+    /// How long a pause gets to help before the command is stopped.
+    let graceMs: Double
+    let tickMs: Double
+    static let maxPauseMinutes = 15.0
+
+    private let startedMs: Double
+    private var trend = FreeTrend()
+    private var lowSince: Double?
+    private var roomSince: Double?
+    private var stir: (ms: Double, cpuS: Double)
+    private var last: (ms: Double, gb: Double)?
+    private(set) var growthPerSecond = 0.0
+    private(set) var pausedMs: Double?
+    private var near = true
+
+    public init(me: Int32, askedGb: Double, startedMs: Double, stuckMinutes: Double = 10, brakeMs: Double = 3000, graceMs: Double = 10_000, tickMs: Double = 250) {
+        self.me = me; self.askedGb = askedGb; self.startedMs = startedMs; self.stuckMinutes = stuckMinutes
+        self.brakeMs = brakeMs; self.graceMs = graceMs; self.tickMs = tickMs
+        stir = (startedMs, 0)
+    }
+
+    public var isPaused: Bool { pausedMs != nil }
+
+    /// `tickets` is read only when somebody has to give way.
+    public mutating func step(_ i: Input, tickets: () -> [Ticket]) -> Action {
+        if let l = last, i.ms > l.ms { growthPerSecond = max(0, (i.usedGb - l.gb) / (i.ms - l.ms) * 1000) }
+        last = (i.ms, i.usedGb)
+        if let free = i.machine.freePct { trend.add(ms: i.ms, freePct: free) }
+        if i.cancelAsked { return .stop(.cancelled) }
+        if i.usedGb > askedGb * 1.1 { return .stop(.overAsked(used: i.usedGb, asked: askedGb, biggest: i.biggest, biggestGb: i.biggestGb)) }
+
+        let free = i.machine.freePct, critical = (i.machine.pressure ?? 1) >= 4
+        let low = critical || free.map { $0 < i.limits.brakePct } ?? false
+        let floor = i.limits.brakePct / 2
+        let imminent = free.map { $0 < floor } ?? false || trend.seconds(until: floor).map { $0 < 1 } ?? false
+        near = low || imminent || free.map { $0 < i.limits.brakePct + 10 } ?? true || trend.seconds(until: i.limits.brakePct).map { $0 < 4 } ?? false
+
+        if let pausedAt = pausedMs { return whilePaused(i, since: pausedAt, low: low || imminent, tickets: tickets) }
+
+        if abs(i.cpuS - stir.cpuS) >= 1 { stir = (i.ms, i.cpuS) }
+        if imminent {
+            // No time to agree on one: whoever is growing stops growing, and so does the one whose turn it is to give way.
+            if growthPerSecond > 0.3 || giveWay(tickets(), paused: false) { return pause(i.ms) }
+        } else if low {
+            let since = lowSince ?? i.ms
+            lowSince = since
+            if i.ms - since >= (critical ? brakeMs / 2 : brakeMs) {
+                if giveWay(tickets(), paused: false) { return pause(i.ms) }
+                lowSince = i.ms  // another one gives way first; look again if that was not enough
+            }
+        } else {
+            lowSince = nil
+        }
+        if i.ms - stir.ms > stuckMinutes * 60_000 { return .stop(.stuck(minutes: stuckMinutes)) }
+        return .none
+    }
+
+    private mutating func pause(_ ms: Double) -> Action {
+        (pausedMs, lowSince, roomSince) = (ms, nil, nil)
+        return .pause
+    }
+
+    private mutating func whilePaused(_ i: Input, since: Double, low: Bool, tickets: () -> [Ticket]) -> Action {
+        if i.ms - since > Self.maxPauseMinutes * 60_000 { return .stop(.pausedTooLong(minutes: Self.maxPauseMinutes)) }
+        if low {
+            roomSince = nil
+            return i.ms - since >= graceMs && giveWay(tickets(), paused: true) ? .stop(.machineLow(freePct: i.machine.freePct)) : .none
+        }
+        let all = tickets()
+        let othersRun = Admission.running(all).contains { $0.id != me && !$0.isFrozen }
+        // Alone, a small margin is enough: nobody else is going to give memory back.
+        guard let free = i.machine.freePct, free >= i.limits.brakePct + (othersRun ? 6 : 2) else { roomSince = nil; return .none }
+        let from = roomSince ?? i.ms
+        roomSince = from
+        let first = Admission.running(all).filter(\.isFrozen).min { ($0.rank, $0.since ?? 0, Double($0.id)) < ($1.rank, $1.since ?? 0, Double($1.id)) }
+        guard i.ms - from >= brakeMs, first == nil || first?.id == me else { return .none }
+        (pausedMs, roomSince) = (nil, nil)
+        stir = (i.ms, i.cpuS)
+        return .resume
+    }
+
+    /// Is it this command's turn to give way, among the paused or the not paused ones? A queue that cannot be read means yes.
+    private func giveWay(_ tickets: [Ticket], paused: Bool) -> Bool {
+        guard let y = Admission.yielder(tickets.filter { $0.isFrozen == paused }) else { return true }
+        return y.id == me
+    }
+
+    /// How long to sleep before looking again. A process can take gigabytes in a second, so look twenty times a second while it
+    /// starts, grows fast, nears what it asked for, or the machine nears the brake.
+    public func nextDelayMs(at ms: Double) -> Double {
+        if isPaused { return min(tickMs, 250) }
+        let used = last?.gb ?? 0
+        let close = ms - startedMs < 2000 || used > askedGb * 0.6 || used + growthPerSecond * 1.5 > askedGb || near
+        return close ? min(tickMs, 50) : tickMs
+    }
+}

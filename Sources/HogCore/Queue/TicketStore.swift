@@ -1,0 +1,155 @@
+import Darwin
+import Foundation
+
+/// The queue on disk: one JSON file per command, named after the PID that owns it (run-queue design, section 4). There is no
+/// server to crash: every `hog run` reads the same folder and applies the same rules. A ticket dies with its process, and the
+/// folder is under /tmp, so a restart starts clean.
+public struct TicketStore: Sendable {
+    public var directory: String
+
+    /// A ticket is rewritten every few seconds; older than this, its PID may belong to something else by now.
+    static let staleBeatMs = 120_000.0
+    /// The lock is held for milliseconds, so one older than this belongs to a process that died.
+    static let staleLockS = 5.0
+
+    public init(directory: String) { self.directory = directory }
+
+    /// `HOG_QUEUE_DIR`, else one folder per user that every caller on the machine shares.
+    public static func standard(_ environment: [String: String] = ProcessInfo.processInfo.environment) -> TicketStore {
+        if let d = environment["HOG_QUEUE_DIR"], d.hasPrefix("/") { return TicketStore(directory: d) }
+        return TicketStore(directory: "/tmp/hog-queue-\(getuid())")
+    }
+
+    public static func nowMs() -> Double { (Date().timeIntervalSince1970 * 1000).rounded() }
+
+    /// Creates the folder if needed. False when it cannot be trusted: /tmp is shared, so it must be a real folder of this user.
+    public func prepare() -> Bool {
+        if mkdir(directory, 0o700) != 0 && errno == ENOENT {
+            try? FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        }
+        var st = stat()
+        return lstat(directory, &st) == 0 && st.st_mode & S_IFMT == S_IFDIR && st.st_uid == getuid()
+    }
+
+    func file(_ id: Int32) -> String { "\(directory)/\(id).json" }
+
+    /// Written to a side file and renamed, so a reader never sees half a ticket.
+    @discardableResult
+    public func save(_ ticket: Ticket) -> Bool {
+        var t = ticket
+        t.beat = Self.nowMs()
+        guard let data = try? JSONEncoder().encode(t) else { return false }
+        let side = "\(directory)/.\(t.id).tmp"
+        let fd = open(side, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0o600)
+        guard fd >= 0 else { return false }
+        let written = data.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
+        close(fd)
+        guard written == data.count, rename(side, file(t.id)) == 0 else { unlink(side); return false }
+        return true
+    }
+
+    public func drop(_ id: Int32) {
+        unlink(file(id))
+        unlink("\(directory)/\(id).cancel")
+        unlink("\(directory)/.\(id).tmp")
+    }
+
+    /// Every ticket whose owner is still alive; the others are removed.
+    public func all() -> [Ticket] {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory) else { return [] }
+        return names.compactMap { name in
+            guard name.hasSuffix(".json"), let id = Int32(name.dropLast(5)), id > 1 else { return nil }
+            // Unreadable: just removed by its owner, or damaged. Never a reason to stop.
+            guard let data = FileManager.default.contents(atPath: file(id)), data.count < 64 * 1024,
+                  let t = try? JSONDecoder().decode(Ticket.self, from: data), t.id == id else { return nil }
+            if Self.alive(id), Self.nowMs() - t.beat < Self.staleBeatMs || Self.stillOwner(id) { return t }
+            drop(id)
+            return nil
+        }
+    }
+
+    public static func alive(_ pid: Int32) -> Bool { pid > 1 && (kill(pid, 0) == 0 || errno == EPERM) }
+
+    /// After sleep or a hang the beat is old: is this PID still a queue command, or was the number given to another program?
+    static func stillOwner(_ pid: Int32) -> Bool {
+        guard let args = ProcessReader.procArgs2(pid)?.argv else { return false }
+        return args.prefix(6).contains { a in ["hog", "heavy"].contains((a as NSString).lastPathComponent) }
+    }
+
+    /// Asks a command to stop: its own `hog run` sees the file and cleans up its own processes. Nobody has to send a signal.
+    @discardableResult
+    public func askCancel(_ id: Int32) -> Bool { FileManager.default.createFile(atPath: "\(directory)/\(id).cancel", contents: Data()) }
+
+    public func cancelAsked(_ id: Int32) -> Bool { access("\(directory)/\(id).cancel", F_OK) == 0 }
+
+    /// Runs `body` while no other command is deciding (`mkdir` is atomic). `nil` when the lock could not be had in time: the
+    /// caller tries again at its next turn instead of deciding blind.
+    public func exclusively<T>(waitS: Double = 10, _ body: () -> T) -> T? {
+        let lock = "\(directory)/lock"
+        let until = Date().addingTimeInterval(waitS)
+        while mkdir(lock, 0o700) != 0 {
+            guard errno == EEXIST, Date() < until else { return nil }
+            var st = stat()
+            if stat(lock, &st) == 0, Date().timeIntervalSince1970 - Double(st.st_mtimespec.tv_sec) > Self.staleLockS + 1 { rmdir(lock) }
+            usleep(20_000 + UInt32.random(in: 0..<40_000))
+        }
+        defer { rmdir(lock) }
+        return body()
+    }
+}
+
+/// `~/.local/state/hog/queue.jsonl`: what ran, how much memory it took, why it was stopped. It survives a restart, so after a
+/// crash it says what was running. Not being able to write it never stops anything.
+public struct QueueLog: Sendable {
+    public var file: String
+    static let maxBytes = 256 * 1024
+    static let keptLines = 500
+
+    public init(file: String) { self.file = file }
+
+    public static func standard(_ environment: [String: String] = ProcessInfo.processInfo.environment, home: String = NSHomeDirectory()) -> QueueLog {
+        QueueLog(file: environment["HOG_QUEUE_LOG"] ?? home + "/.local/state/hog/queue.jsonl")
+    }
+
+    public struct Entry: Codable, Sendable, Equatable {
+        public var at = Date()
+        /// `start` · `end` · `timeout` · `pause` · `resume`
+        public var event: String
+        public var id: Int32
+        public var place: String
+        public var name: String
+        public var ram: Double
+        public var waited: Double?
+        public var peak: Double?
+        public var seconds: Double?
+        public var code: Int32?
+        public var note: String?
+
+        public init(event: String, ticket: Ticket, waited: Double? = nil, peak: Double? = nil, seconds: Double? = nil, code: Int32? = nil, note: String? = nil) {
+            self.event = event; id = ticket.id; place = ticket.place; name = ticket.name; ram = ticket.ram
+            self.waited = waited; self.peak = peak; self.seconds = seconds; self.code = code; self.note = note
+        }
+    }
+
+    public func append(_ entry: Entry) {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        guard var line = try? encoder.encode(entry) else { return }
+        line.append(0x0A)
+        let folder = (file as NSString).deletingLastPathComponent
+        try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        trim()
+        let fd = open(file, O_WRONLY | O_CREAT | O_APPEND, 0o600)
+        guard fd >= 0 else { return }
+        _ = line.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
+        close(fd)
+    }
+
+    private func trim() {
+        var st = stat()
+        guard stat(file, &st) == 0, st.st_size > Self.maxBytes, let data = FileManager.default.contents(atPath: file) else { return }
+        let kept = data.split(separator: 0x0A).suffix(Self.keptLines).joined(separator: [0x0A])
+        try? (Data(kept) + Data([0x0A])).write(to: URL(fileURLWithPath: file), options: .atomic)
+    }
+}
