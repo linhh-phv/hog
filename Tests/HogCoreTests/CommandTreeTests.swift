@@ -80,8 +80,10 @@ import Testing
         #expect(eventually { ["cat", "sleep", "tr"].allSatisfy { isStopped(by[$0] ?? 0) } }, "the last resort")
         tree.letGo()
         #expect(eventually { !isStopped(perl) && !isStopped(by["cat"] ?? 0) })
+        #expect(tree.members().filter(\.isWaiting).map(\.pid) == [p.processIdentifier])
         tree.stopRest(tree.members(), hard: false)
         #expect(eventually { !tree.members().contains { $0.name == "perl" } } && tree.members().contains { $0.name == "cat" })
+        #expect(eventually { isStopped(p.processIdentifier) } && !isStopped(by["cat"] ?? 0), "it does not begin its next line")
     }
 
     /// `hog run export | tool`: the tool is not under the command, but beside it.

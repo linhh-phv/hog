@@ -69,9 +69,14 @@ public final class CommandTree {
         (held, holdsEverything) = ([], false)
     }
 
-    /// Stops all but what works outside the machine; `hard` when they have been asked before.
+    /// Stops all but what works outside the machine; `hard` when they have been asked before. Shells that wait for it stand still, or they
+    /// would go on with their next line.
     public func stopRest(_ members: [TreeMember], hard: Bool) {
-        for m in members {
+        for m in members where m.isWaiting && !m.isStopped {
+            ProcessTree.send(SIGSTOP, to: m.mark)
+            held.insert(m.mark)
+        }
+        for m in members where !m.isWaiting {
             guard !m.isSpared else { if held.contains(m.mark) { ProcessTree.send(SIGCONT, to: m.mark); held.remove(m.mark) }; continue }
             ProcessTree.send(hard ? SIGKILL : SIGTERM, to: m.mark)
             if !hard { ProcessTree.send(SIGCONT, to: m.mark) }  // a stopped process does not see SIGTERM

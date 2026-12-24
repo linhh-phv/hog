@@ -13,7 +13,7 @@ import Testing
     @Test(arguments: [
         ("psql", "psql postgresql://me@db.example.com:5432/app -f change.sql"), ("psql", "psql -h localhost -p 6543 app"),
         ("supabase", "supabase db push --include-all"), ("supabase", "supabase --workdir app functions deploy hello --use-api"),
-        ("git", "git push origin main"), ("git", "git -C repo push"), ("git-remote-https", "git-remote-https origin https://example.com/me/web-app.git"),
+        ("git", "git push origin main"), ("git", "git -C repo push"), ("git", "git pack-objects --all-progress-implied --revs --stdout"), ("git-remote-https", "git-remote-https origin https://example.com/me/web-app.git"),
         ("node", "node /opt/lib/node_modules/vercel/dist/index.js deploy --prod"), ("node", "node /home/me/web-app/node_modules/.bin/wrangler deploy"),
         ("node", "node /opt/node_modules/eas-cli/bin/run submit -p ios"), ("node", "node /opt/bin/eas build --profile production"),
         ("python3.12", "python3.12 /opt/bin/twine upload dist/*"), ("terraform", "terraform apply -auto-approve"),

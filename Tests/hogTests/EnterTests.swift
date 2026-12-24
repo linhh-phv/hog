@@ -163,17 +163,20 @@ import Testing
 
     /// `git push` whose hook runs the tests, a migration next to a build: the heavy part gives way all the same.
     @Test func theHeavyPartBesideItIsPausedAndStopped() throws {
-        let low = #","graceMs":300"#, box = try Sandbox(freePct: 80, low), other = try Sandbox(), psql = box.dir + "/psql"
-        try FileManager.default.copyItem(atPath: Sandbox.binary, toPath: psql)
-        let push = #"HOG_QUEUE_TEST='{"freePct":80}' "# + "HOG_QUEUE_DIR='\(other.store.directory)' HOG_QUEUE_LOG=/dev/null '\(psql)' run --ram 1 -- /bin/sleep 3; echo saved"
+        let low = #","graceMs":300"#, box = try Sandbox(freePct: 80, low), data = box.dir + "/.config/hog/outside.d"
+        // In this home `cat` is a program that changes something elsewhere.
+        try FileManager.default.createDirectory(atPath: data, withIntermediateDirectories: true)
+        try Data(#"{"id":"test","programs":[{"name":"cat"}]}"#.utf8).write(to: URL(fileURLWithPath: data + "/test.json"))
         let big = #"/usr/bin/perl -e 'my $x = "x" x (350*1024*1024); sleep 20'"#
-        let job = try start(box, "--soft --ram 1", "(\(push)) & \(big); echo whole")
+        let saved = box.dir + "/saved", push = "/bin/sh -c '/bin/sleep 2; echo all of it' | /bin/cat > '\(saved)'"
+        let job = try box.start(shell: "\(hog) enter --for $$ --soft --ram 1; (\(push); echo next) & \(big); echo whole", ["CFFIXED_USER_HOME": box.dir])
         #expect(eventually { (box.store.all().first?.used ?? 0) > 0.3 })
         #expect(box.store.all().first?.firm == nil, "there is something worth pausing")
         try box.setMachine(freePct: 14, low)
         #expect(eventually { box.store.all().first?.isFrozen == true })
         // Pausing was not enough: the heavy part is stopped, then the rest, once the push is through.
-        #expect(job.code() == SIGKILL && job.out == "saved\n", "\(job.out) \(job.err)")
+        #expect(job.code() == SIGKILL && job.out == "", "nothing new is begun: \(job.out) \(job.err)")
+        #expect(try String(contentsOfFile: saved, encoding: .utf8) == "all of it\n")
         #expect(job.err.contains("may finish first") && job.err.contains("STOPPED (exit 137)"), "\(job.err)")
         #expect(eventually { box.store.all().isEmpty })
     }
@@ -230,13 +233,13 @@ import Testing
 
 extension RunTests.Sandbox {
     /// A shell line, as Claude Code runs one.
-    func start(shell line: String) throws -> RunTests.Job {
+    func start(shell line: String, _ more: [String: String] = [:]) throws -> RunTests.Job {
         let p = Process(), out = dir + "/out-\(UUID().uuidString)", err = dir + "/err-\(UUID().uuidString)"
         for f in [out, err] { FileManager.default.createFile(atPath: f, contents: nil) }
         p.executableURL = URL(fileURLWithPath: "/bin/zsh")
         p.arguments = ["-fc", "eval \"$1\"", "zsh", line]
         p.currentDirectoryURL = URL(fileURLWithPath: dir)
-        p.environment = ["PATH": "/usr/bin:/bin", "HOG_LANG": "en", "HOG_QUEUE_DIR": store.directory, "HOG_QUEUE_LOG": log, "HOG_QUEUE_POLICY": "{}", "HOG_QUEUE_TEST": machine]
+        p.environment = ["PATH": "/usr/bin:/bin", "HOG_LANG": "en", "HOG_QUEUE_DIR": store.directory, "HOG_QUEUE_LOG": log, "HOG_QUEUE_POLICY": "{}", "HOG_QUEUE_TEST": machine].merging(more) { $1 }
         p.standardInput = FileHandle.nullDevice
         p.standardOutput = try FileHandle(forWritingTo: URL(fileURLWithPath: out))
         p.standardError = try FileHandle(forWritingTo: URL(fileURLWithPath: err))

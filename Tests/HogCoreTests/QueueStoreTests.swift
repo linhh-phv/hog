@@ -389,8 +389,8 @@ import Testing
             return i
         }
         for ms in stride(from: 0.0, through: 120_000, by: 1000) { #expect(mixed.step(part(ms), tickets: { [] }) == .none) }
-        _ = mixed.step(part(121_000, free: 14), tickets: { [] })
-        #expect(mixed.step(part(121_400, free: 14), tickets: { [] }) == .pause)
+        #expect(mixed.step(part(130_000, free: 14), tickets: { [] }) == .none)
+        #expect(mixed.step(part(130_400, free: 14), tickets: { [] }) == .pause)
     }
 
     @Test func looksMoreOftenWhenItMatters() {

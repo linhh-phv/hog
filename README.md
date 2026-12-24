@@ -83,9 +83,10 @@ While it runs, hog watches the whole process tree. A command that passes what it
 short, the last one in is **paused**, goes on when there is room, and is stopped only if that was not enough. `--cap <GB>` adds a
 limit the kernel enforces, for tools that may ask for one huge block at once.
 
-A command that is changing something outside the machine is left alone while it does: a `psql` paused in the middle of a transaction
-would keep the tables of a server locked for everyone. Which programs those are (database clients, `git push`, deploys, uploads) is
-data, in `Resources/outside/`.
+A program that is changing something outside the machine is left alone while it does: a `psql` paused in the middle of a transaction
+would keep the tables of a server locked for everyone. What feeds it goes on too; the rest of the command, a test suite in the hook of a
+`git push` for example, is paused like any other. Which programs those are (database clients, `git push`, deploys, uploads) is data, in
+`Resources/outside/`.
 
 ### Every Claude Code session
 

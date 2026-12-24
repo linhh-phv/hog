@@ -28,6 +28,8 @@ public struct TreeMember: Sendable, Equatable {
     /// It is changing something outside this machine right now (see `OutsideWork`), or feeds a program that does, or waits for it. Not
     /// what is big itself: the machine comes first.
     public var isSpared = false
+    /// Spared, but it is only a shell that waits for the others and would go on with its next line.
+    public var isWaiting = false
     /// Stopped by a signal at the moment.
     public var isStopped = false
 
@@ -82,13 +84,14 @@ public struct ProcessTree: Sendable {
     public mutating func members() -> [TreeMember] {
         let rows = Self.table()
         if let start { seen.insert(start) }
-        var apart: [Identity: Bool] = [:]
+        let asked = apart
+        var answers: [Identity: Bool] = [:]
         let found = Self.select(root: root, group: group, leader: start, rows: rows, seen: &seen) { row in
-            let own = self.apart[row.id] ?? Self.standsAlone(row.id.pid)
-            apart[row.id] = own
+            let own = asked[row.id] ?? Self.standsAlone(row.id.pid)
+            answers[row.id] = own
             return own
         }
-        self.apart = apart
+        apart = answers
         // The other end of `hog run … | psql` is not under this command, but beside it.
         let beside = root == 0 ? nil : rows.first { $0.id.pid == root }?.pgid
         let mine = Set(found.map(\.id)), mates = beside.map { g in rows.filter { $0.pgid == g && !mine.contains($0.id) && $0.id.pid != getpid() } } ?? []
@@ -114,8 +117,10 @@ public struct ProcessTree: Sendable {
         }
         if !working.isEmpty {
             let around = Self.around(working, members: members.map(\.pid), parents: Dictionary(found.map { ($0.id.pid, $0.ppid) }) { a, _ in a })
-            for n in members.indices {
-                members[n].isSpared = working.contains(members[n].pid) || around.contains(members[n].pid) && members[n].gb < Self.sparedGb
+            for n in members.indices where members[n].gb < Self.sparedGb || working.contains(members[n].pid) {
+                let waits = around.waiting.contains(members[n].pid)
+                members[n].isSpared = waits || around.feeding.contains(members[n].pid)
+                members[n].isWaiting = waits && Self.shells.contains(members[n].name)
             }
         }
         return members
@@ -124,19 +129,22 @@ public struct ProcessTree: Sendable {
     /// What feeds a program that works outside, or waits for it, is left alone only below this.
     static let sparedGb = 1.0
 
-    /// Who writes into the pipes these processes read from, one after the other to the start of the pipeline, and the parents of them all.
-    private static func around(_ working: [Int32], members: [Int32], parents: [Int32: Int32]) -> Set<Int32> {
+    private static let shells: Set<String> = ["sh", "bash", "zsh", "dash", "ksh", "fish"]
+
+    /// These processes with who writes into the pipes they read from, one after the other to the start of the pipeline; and the parents of
+    /// them all, which wait for them.
+    private static func around(_ working: [Int32], members: [Int32], parents: [Int32: Int32]) -> (feeding: Set<Int32>, waiting: Set<Int32>) {
         let out = members.compactMap { pid in ProcessReader.pipes(pid, only: 1).first.map { (pid, $0.own) } }
-        var all = Set(working), next = working
+        var feeding = Set(working), next = working, waiting = Set<Int32>()
         while let pid = next.popLast() {
             let from = Set(ProcessReader.pipes(pid).map(\.other))
-            for (writer, end) in out where from.contains(end) && all.insert(writer).inserted { next.append(writer) }
+            for (writer, end) in out where from.contains(end) && feeding.insert(writer).inserted { next.append(writer) }
         }
-        for pid in all {
+        for pid in feeding {
             var at = pid
-            for _ in 0..<64 { guard let up = parents[at], up > 1 else { break }; all.insert(up); at = up }
+            for _ in 0..<64 { guard let up = parents[at], up > 1 else { break }; if !feeding.contains(up) { waiting.insert(up) }; at = up }
         }
-        return all
+        return (feeding, waiting)
     }
 
     /// An app, or a Claude session: once its parent is gone it belongs to the person, not to the command that opened it.
@@ -163,7 +171,7 @@ public struct ProcessTree: Sendable {
                 }
             }
         }
-        var apart = Set(rows.lazy.filter { $0.ppid == 1 && inside.contains($0.id.pid) && $0.id != leader && standsAlone($0) }.map(\.id.pid))
+        var apart = Set(rows.filter { $0.ppid == 1 && inside.contains($0.id.pid) && $0.id != leader && standsAlone($0) }.map(\.id.pid))
         if !apart.isEmpty { grow(&apart); inside.subtract(apart) }
         grow(&inside)
         let found = rows.filter { inside.contains($0.id.pid) }

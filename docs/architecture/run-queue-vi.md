@@ -45,7 +45,7 @@ Mỗi lệnh là một file `<pid>.json` trong một thư mục chung của ngư
 - Ghi ra file phụ rồi đổi tên ⇒ không ai đọc phải phiếu viết dở. Lúc xét lượt giữ thư mục `lock` vài mili giây; khoá quá 5 giây là của tiến trình đã chết.
 - Khuôn phiếu là **hợp đồng với công cụ khác** cùng xếp hàng trên máy: `id, state, rank, at, ram, alone, name, where, beat, since, used, peak, why`; thời gian là mili giây, dung lượng là GB, trường lạ
   thì bỏ qua. `front` (không bắt buộc) là lúc bắt đầu đứng đầu hàng mà chưa vào được. `frozen`, `soft`, `firm` và `by` là của riêng hog; lệnh đang tạm dừng vẫn ghi `state: running` để bên kia vẫn tính phần
-  của nó, `soft` là phần xin do hog đoán, `firm` là lệnh đang thay đổi thứ ở ngoài máy (mục 6), `by: keeper` là lệnh phần nền đang canh hộ.
+  của nó, `soft` là phần xin do hog đoán, `firm` là lệnh đang thay đổi thứ ở ngoài máy mà ngoài ra không còn gì đáng tạm dừng (mục 6), `by: keeper` là lệnh phần nền đang canh hộ.
 - `root` là gốc cây của lệnh, `held` là mọi tiến trình đang bị giữ lại lúc tạm dừng (PID + giờ khởi chạy). `held` ghi ra đĩa **trước** khi gửi `SIGSTOP`, chờ đĩa tối đa 30 ms: người canh có chết
   thì ai nhận lại phiếu cũng biết phải cho cái gì chạy tiếp. `root` phải là tiến trình còn sống: gốc xong mà việc nó mở còn chạy thì người canh đổi `root` sang một tiến trình còn sống trong cây.
 - Phiếu chờ mà `beat` cũ quá 20 giây (bình thường ghi lại mỗi 2 giây) là của một tiến trình đang bị dừng hay treo, vd bấm Ctrl-Z trong terminal: nó giữ chỗ trong sổ nhưng không giữ chân ai, tỉnh lại thì về
@@ -90,7 +90,7 @@ lệnh phụ là thứ bị treo.
 được ở 1,2 / 1,1 / 0,6 GB.
 
 **Cây gồm những ai.** Con cháu theo cha, giữ cả con có cha đã thoát. Shell của phiên Claude đứng đầu một nhóm tiến trình riêng, nên mọi thứ trong nhóm đó cũng thuộc cây: `(x &)`, hay `nohup x &` ở dòng cuối, mất
-cha trước khi ai kịp nhìn. Lệnh của `hog run` chung nhóm với người gọi nên chỉ theo cha; thứ lọt ra thì phần nền nhặt (mục 9).
+cha trước khi ai kịp nhìn. Lệnh của `hog run` chung nhóm với người gọi nên chỉ theo cha; thứ lọt ra thì phần nền nhặt (mục 9). App và phiên Claude mà cha đã thoát thì thuộc về người dùng, không thuộc lệnh đã mở nó.
 
 **Vượt 110 % phần xin:** cắt ngay tiến trình lớn nhất, phần còn lại có 2,5 giây tự dọn. Mã 137.
 
@@ -112,10 +112,16 @@ cha trước khi ai kịp nhìn. Lệnh của `hog run` chung nhóm với ngư�
 
 **Đứng yên** 10 phút không dùng CPU: lệnh tự khai phần xin thì coi như treo, dừng. CPU tính cả phần của những con đã xong, nên một lệnh gồm nhiều bước ngắn không bị tưởng là đứng yên.
 
-**Đang thay đổi thứ ở ngoài máy thì không đụng.** Một `psql` bị cho nghỉ giữa giao dịch thì bảng trên máy chủ vẫn khoá, và mọi người dùng bảng đó đứng theo. Trong cây có một chương trình như vậy (đẩy cơ sở dữ
-liệu, `git push`, deploy, nộp app, lệnh qua `ssh`…) thì trong lúc nó chạy hog không tạm dừng, không dừng lệnh đó vì bất cứ lý do gì, người canh khác bỏ qua nó mà chọn lệnh kế; phiếu ghi `firm`. Chỉ hai ngoại lệ: người
-bấm dừng, và cây đó tự nó giữ từ 1 GB lúc máy còn chưa tới một giây là cạn, vì máy sập thì việc dở dang ấy cũng mất. Danh sách là dữ liệu: `Resources/outside/*.json`, thêm hoặc sửa ở `~/.config/hog/outside.d/`; cơ sở dữ liệu
-trên chính máy này thì không tính.
+**Chương trình đang thay đổi thứ ở ngoài máy thì không đụng.** Một `psql` bị cho nghỉ giữa giao dịch thì bảng trên máy chủ vẫn khoá, và mọi người dùng bảng đó đứng theo. Danh sách là dữ liệu: `Resources/outside/*.json`
+(khách cơ sở dữ liệu, `git push`, deploy, nộp app, lệnh qua `ssh`…), thêm hoặc sửa ở `~/.config/hog/outside.d/`.
+
+- Được chừa: chính chương trình đó, thứ đang **đổ dữ liệu vào nó qua ống** (`xuất | psql`, kể cả khi `hog run` chỉ bọc vế trái), và những tiến trình cha đang đợi nó. Hai loại sau chỉ được chừa khi mỗi cái dưới 1 GB.
+- **Phần còn lại của lệnh thì phanh như mọi lệnh.** `git push` có hook chạy test, hay một bản dựng nằm cạnh một lượt đẩy dữ liệu: phần nặng vẫn nghỉ, vẫn dừng. Miễn phanh cho cả cây là sai: đã có máy 16 GB sập ở mức
+  trống 12, mà một hook như vậy ăn vài GB.
+- Phải dừng hẳn một lệnh còn đang ghi ra ngoài: dừng phần nặng ngay cho RAM trở lại, cho shell đứng yên để không bước nào mới bắt đầu, đợi phần kia xong (tối đa 10 phút) rồi mới dừng nốt. Người bấm dừng thì
+  dừng hết ngay.
+- Ngoài phần được chừa mà còn dưới 0,3 GB thì tạm dừng chẳng được gì: phiếu ghi `firm`, người canh khác chọn lệnh kế. Riêng một khách cơ sở dữ liệu tự nó phình quá 1 GB thì tới lúc máy sắp cạn hẳn vẫn phải nghỉ,
+  sau mọi lệnh khác, và chỉ chạy tiếp khi đã đủ chỗ.
 
 **Thời gian không ai nhìn thì không tính.** Hai nhịp canh cách nhau quá 5 giây (máy ngủ, hog bị dừng, đồng hồ chỉnh lại) thì mọi mốc dời theo phần dư: gập máy nửa giờ không biến một lệnh đang chạy thành lệnh
 đứng yên nửa giờ. Phút chờ trong hàng cũng vậy.
@@ -165,7 +171,7 @@ App do người mở (trình duyệt, editor…) không bao giờ bị đụng.
 
 Phần nền chạy dưới launchd nên **không đọc được** `~/Desktop`, `~/Documents` (macOS chặn): sổ của nó nằm ở `~/.local/state/hog/`, và nó chỉ hỏi nhân về tiến trình, không mở file trong thư mục dự án.
 
-**Chạy thử không được đụng máy thật.** Có số đo giả (`HOG_QUEUE_TEST`) thì phần nền đòi một thư mục hàng riêng và không nhìn phiên Claude nào của máy: đã có lần một bản chạy thử tưởng máy cạn RAM và cho một
+**Chạy thử không được đụng máy thật.** Số đo giả (`HOG_QUEUE_TEST`) chỉ có tác dụng khi đi cùng một thư mục hàng riêng (`HOG_QUEUE_DIR`), và phần nền khi đó không nhìn phiên Claude nào của máy: đã có lần một bản chạy thử tưởng máy cạn RAM và cho một
 lệnh thật nghỉ gần một phút.
 
 `hog keeper status` cho biết nó có đang sống không (nhịp ghi mỗi 5 giây ở `keeper.json`).

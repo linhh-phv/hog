@@ -121,7 +121,8 @@ public struct Keeper {
         var shells: [ProcessMark: Bool] = [:], found: [Ticket] = []
         for row in census.rows where sessions.contains(row.ppid) {
             let isCommand = knownShells[row.mark] ?? Self.isSessionCommand(ProcessReader.procArgs2(row.id.pid)?.argv)
-            shells[row.mark] = isCommand
+            // Seen while it is only just starting it still looks like the session that started it: a "no" is kept only once it has settled.
+            if isCommand || TicketStore.nowMs() - Double(row.id.sec) * 1000 > 5000 { shells[row.mark] = isCommand }
             if isCommand, let t = book(row.mark, census.tree(row.id.pid), spoken: spoken, now: now) { found.append(t) }
         }
         knownShells = shells
