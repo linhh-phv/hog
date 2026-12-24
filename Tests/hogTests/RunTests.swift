@@ -201,16 +201,3 @@ import HogCore
         #expect(throws: UsageError.self) { try QueueCommands.parseRun(["--ram", "2"], lang: &lang) }
     }
 }
-
-/// A command can end before hog has asked the kernel to report it. Many quick ones, so the race is met.
-@Suite struct QuickCommandTests {
-    @Test func veryShortCommandsNeverHang() throws {
-        let box = try RunTests.Sandbox()
-        for i in 0..<12 {
-            let job = try box.start(["run", "--ram", "0.5", "--", "/usr/bin/true"])
-            let code = job.code(within: 5)
-            #expect(code == 0, "round \(i): \(job.err)")
-            if code != 0 { break }
-        }
-    }
-}

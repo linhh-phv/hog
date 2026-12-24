@@ -33,6 +33,8 @@ public struct QueueRunner {
     /// This program, to start itself again for `--cap`.
     public var selfPath: String?
     public var say: (String) -> Void
+    /// For tests: runs between starting the command and the first look at it.
+    var afterSpawn: () -> Void = {}
 
     public init(store: TicketStore, policy: QueuePolicy, probe: MachineProbe, log: QueueLog, lang: Lang, environment: [String: String],
                 selfPath: String? = nil, say: @escaping (String) -> Void) {
@@ -84,47 +86,58 @@ public struct QueueRunner {
 
     // MARK: - Waiting
 
+    enum Turn { case go, again(ms: Double), refused(Int32) }
+
     /// `nil` = go; otherwise the exit code.
     func waitTurn(_ me: inout Ticket, patienceMs: Double, folderOk: Bool) -> Int32? {
         var told = "", toldAt = 0.0
         while true {
-            if receivedSignal != 0 { return 128 + receivedSignal }
-            if store.cancelAsked(me.id) {
-                say(t("đã huỷ khi còn đang chờ.", "cancelled while waiting."))
-                return QueueCode.cancelled
+            // A command may wait for hours: whatever a look allocates is given back before the next one.
+            switch autoreleasepool(invoking: { look(&me, patienceMs: patienceMs, folderOk: folderOk, told: &told, toldAt: &toldAt) }) {
+            case .go: return nil
+            case .refused(let code): return code
+            case .again(let ms): Self.sleep(ms: ms)
             }
-            let peers = store.all()
-            // The CPU takes half a second to measure: only the first in line needs it, and only when something runs.
-            let first = Admission.waiting(peers).first?.id == me.id
-            let machine = probe.full(cpu: first && !Admission.running(peers).isEmpty)
-            let mode = policy.mode(at: Date())
-            var ticket = me
-            let decide = { () -> (go: Bool, reason: WaitReason?) in
-                let reason = Admission.decide(ticket, among: store.all(), machine: machine, policy: policy, mode: mode.mode, limits: mode.limits)
-                if reason == nil { ticket.state = .running; ticket.since = TicketStore.nowMs() }
-                ticket.why = reason?.text(lang)
-                store.save(ticket)
-                return (reason == nil, reason)
-            }
-            let answer = folderOk ? store.exclusively(decide) : decide()
-            me = ticket
-            if let answer, answer.go { return nil }
-
-            let now = TicketStore.nowMs(), waited = now - me.at
-            let why = answer?.reason?.text(lang) ?? t("hàng đang bận", "the queue is busy")
-            if waited >= patienceMs {
-                say(t("chưa tới lượt sau \(span(waited)) (\(why)) — CHƯA chạy gì. Làm việc khác rồi gọi lại, đừng chạy thẳng ngoài hàng.",
-                      "no turn after \(span(waited)) (\(why)) — NOTHING was run. Do something else and call again; do not run it outside the queue."))
-                log.append(.init(event: "timeout", ticket: me, waited: (waited / 1000).rounded(), note: why))
-                return QueueCode.notYet
-            }
-            let kind = answer?.reason?.kind ?? "busy"
-            if kind != told || now - toldAt > 5 * 60_000 {
-                say(t("chờ (số \(me.id)): \(why)", "waiting (number \(me.id)): \(why)"))
-                (told, toldAt) = (kind, now)
-            }
-            Self.sleep(ms: (probe.fake?.tickMs ?? 1000) * Double.random(in: 1.5...2.5))
         }
+    }
+
+    func look(_ me: inout Ticket, patienceMs: Double, folderOk: Bool, told: inout String, toldAt: inout Double) -> Turn {
+        if receivedSignal != 0 { return .refused(128 + receivedSignal) }
+        if store.cancelAsked(me.id) {
+            say(t("đã huỷ khi còn đang chờ.", "cancelled while waiting."))
+            return .refused(QueueCode.cancelled)
+        }
+        let peers = store.all()
+        // The CPU takes half a second to measure: only the first in line needs it, and only when something runs.
+        let first = Admission.waiting(peers).first?.id == me.id
+        let machine = probe.full(cpu: first && !Admission.running(peers).isEmpty)
+        let mode = policy.mode(at: Date())
+        var ticket = me
+        let decide = { () -> (go: Bool, reason: WaitReason?) in
+            let reason = Admission.decide(ticket, among: store.all(), machine: machine, policy: policy, mode: mode.mode, limits: mode.limits)
+            if reason == nil { ticket.state = .running; ticket.since = TicketStore.nowMs() }
+            ticket.why = reason?.text(lang)
+            store.save(ticket)
+            return (reason == nil, reason)
+        }
+        let answer = folderOk ? store.exclusively(decide) : decide()
+        me = ticket
+        if let answer, answer.go { return .go }
+
+        let now = TicketStore.nowMs(), waited = now - me.at
+        let why = answer?.reason?.text(lang) ?? t("hàng đang bận", "the queue is busy")
+        if waited >= patienceMs {
+            say(t("chưa tới lượt sau \(span(waited)) (\(why)) — CHƯA chạy gì. Làm việc khác rồi gọi lại, đừng chạy thẳng ngoài hàng.",
+                  "no turn after \(span(waited)) (\(why)) — NOTHING was run. Do something else and call again; do not run it outside the queue."))
+            log.append(.init(event: "timeout", ticket: me, waited: (waited / 1000).rounded(), note: why))
+            return .refused(QueueCode.notYet)
+        }
+        let kind = answer?.reason?.kind ?? "busy"
+        if kind != told || now - toldAt > 5 * 60_000 {
+            say(t("chờ (số \(me.id)): \(why)", "waiting (number \(me.id)): \(why)"))
+            (told, toldAt) = (kind, now)
+        }
+        return .again(ms: (probe.fake?.tickMs ?? 1000) * Double.random(in: 1.5...2.5))
     }
 
     func span(_ ms: Double) -> String { QueueText.span(ms: ms, lang) }
@@ -148,50 +161,55 @@ public struct QueueRunner {
                              graceMs: fake?.graceMs ?? 10_000, tickMs: fake?.tickMs ?? 250)
         var paused = Set<TreeMember.Key>()
         var peak = 0.0, savedAt = 0.0
+        afterSpawn()
         let ended = ExitWaiter(child)
 
         while true {
-            ended.wait(ms: judge.nextDelayMs(at: TicketStore.nowMs()))
-            // Always asked, whatever woke us: a command that ended before the kernel could be told to report it sends nothing.
-            if let code = Self.reap(child) {
-                return finish(me, code: code, stop: nil, peak: peak, start: start, left: tree.members())
-            }
-            let members = tree.members()
-            if receivedSignal != 0 {
-                stop(&tree, urgent: false, wasPaused: judge.isPaused, child: child)
-                return finish(me, code: 128 + receivedSignal, stop: t("nhận tín hiệu dừng", "it was told to stop"), peak: peak, start: start, left: tree.members())
-            }
-            let used = members.reduce(0) { $0 + $1.gb }
-            peak = max(peak, used)
-            let big = members.max { $0.footprintBytes < $1.footprintBytes }
-            let now = TicketStore.nowMs()
-            // What it started while being paused is paused too.
-            if judge.isPaused { hold(members, &paused) }
+            let code: Int32? = autoreleasepool {
+                ended.wait(ms: judge.nextDelayMs(at: TicketStore.nowMs()))
+                // Always asked, whatever woke us: a command that ended before the kernel could be told to report it sends nothing.
+                if let code = Self.reap(child) {
+                    return finish(me, code: code, stop: nil, peak: peak, start: start, left: tree.members())
+                }
+                let members = tree.members()
+                if receivedSignal != 0 {
+                    stop(&tree, urgent: false, wasPaused: judge.isPaused, child: child)
+                    return finish(me, code: 128 + receivedSignal, stop: t("nhận tín hiệu dừng", "it was told to stop"), peak: peak, start: start, left: tree.members())
+                }
+                let used = members.reduce(0) { $0 + $1.gb }
+                peak = max(peak, used)
+                let big = members.max { $0.footprintBytes < $1.footprintBytes }
+                let now = TicketStore.nowMs()
+                // What it started while being paused is paused too.
+                if judge.isPaused { hold(members, &paused) }
 
-            let input = JobGuard.Input(ms: now, usedGb: used, cpuS: members.reduce(0) { $0 + Double($1.cpuNs) / 1e9 }, biggest: big?.name ?? "", biggestGb: big?.gb ?? 0,
-                                       machine: probe.memory(), limits: policy.mode(at: Date()).limits, cancelAsked: store.cancelAsked(me.id))
-            switch judge.step(input, tickets: store.all) {
-            case .none:
-                // After the decision, never before it: when the disk is choked by swapping, writing may take seconds.
-                if now - savedAt >= 1000 { (me.used, me.peak, savedAt) = (used, peak, now); store.save(me) }
-            case .pause:
-                for _ in 0..<4 { if !hold(tree.members(), &paused) { break } }
-                me.frozen = true
-                store.save(me)
-                let left = input.machine.freePct.map { "\(QueueText.whole($0)) %" } ?? "?"
-                say(t("tạm dừng: máy chỉ còn trống \(left) RAM. Đủ chỗ thì tự chạy tiếp, không mất gì.", "paused: only \(left) of the memory is free. It goes on by itself when there is room; nothing is lost."))
-                log.append(.init(event: "pause", ticket: me, peak: Self.short(peak), note: left))
-            case .resume:
-                for m in tree.members() { ProcessTree.send(SIGCONT, to: m) }
-                paused.removeAll()
-                me.frozen = nil
-                store.save(me)
-                say(t("chạy tiếp: máy đã đủ RAM.", "going on: there is enough memory again."))
-                log.append(.init(event: "resume", ticket: me))
-            case .stop(let reason):
-                stop(&tree, urgent: reason.urgent, wasPaused: judge.isPaused, child: child)
-                return finish(me, code: reason.code, stop: reason.text(lang), peak: max(peak, used), start: start, left: tree.members())
+                let input = JobGuard.Input(ms: now, usedGb: used, cpuS: members.reduce(0) { $0 + Double($1.cpuNs) / 1e9 }, biggest: big?.name ?? "", biggestGb: big?.gb ?? 0,
+                                           machine: probe.memory(), limits: policy.mode(at: Date()).limits, cancelAsked: store.cancelAsked(me.id))
+                switch judge.step(input, tickets: store.all) {
+                case .none:
+                    // After the decision, never before it: when the disk is choked by swapping, writing may take seconds.
+                    if now - savedAt >= 1000 { (me.used, me.peak, savedAt) = (used, peak, now); store.save(me) }
+                case .pause:
+                    for _ in 0..<4 { if !hold(tree.members(), &paused) { break } }
+                    me.frozen = true
+                    store.save(me)
+                    let left = input.machine.freePct.map { "\(QueueText.whole($0)) %" } ?? "?"
+                    say(t("tạm dừng: máy chỉ còn trống \(left) RAM. Đủ chỗ thì tự chạy tiếp, không mất gì.", "paused: only \(left) of the memory is free. It goes on by itself when there is room; nothing is lost."))
+                    log.append(.init(event: "pause", ticket: me, peak: Self.short(peak), note: left))
+                case .resume:
+                    for m in tree.members() { ProcessTree.send(SIGCONT, to: m) }
+                    paused.removeAll()
+                    me.frozen = nil
+                    store.save(me)
+                    say(t("chạy tiếp: máy đã đủ RAM.", "going on: there is enough memory again."))
+                    log.append(.init(event: "resume", ticket: me))
+                case .stop(let reason):
+                    stop(&tree, urgent: reason.urgent, wasPaused: judge.isPaused, child: child)
+                    return finish(me, code: reason.code, stop: reason.text(lang), peak: max(peak, used), start: start, left: tree.members())
+                }
+                return nil
             }
+            if let code { return code }
         }
     }
 
@@ -286,9 +304,14 @@ public struct QueueRunner {
 
     /// Returns early when a signal arrives.
     static func sleep(ms: Double) {
-        let ns = Int(min(max(ms, 1), 60_000) * 1_000_000)
-        var ts = timespec(tv_sec: ns / 1_000_000_000, tv_nsec: ns % 1_000_000_000)
+        var ts = delay(ms: ms)
         nanosleep(&ts, nil)
+    }
+
+    /// 1 ms … 1 minute, whatever comes in.
+    static func delay(ms: Double) -> timespec {
+        let ns = ms.isFinite ? Int(min(max(ms, 1), 60_000) * 1_000_000) : 250_000_000
+        return timespec(tv_sec: ns / 1_000_000_000, tv_nsec: ns % 1_000_000_000)
     }
 }
 
@@ -303,8 +326,7 @@ struct ExitWaiter {
     }
 
     func wait(ms: Double) {
-        let ns = Int(min(max(ms, 1), 60_000) * 1_000_000)
-        var ts = timespec(tv_sec: ns / 1_000_000_000, tv_nsec: ns % 1_000_000_000)
+        var ts = QueueRunner.delay(ms: ms)
         var out = kevent()
         if queue < 0 { nanosleep(&ts, nil) } else { _ = kevent(queue, nil, 0, &out, 1, &ts) }
     }

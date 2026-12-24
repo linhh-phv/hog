@@ -17,7 +17,7 @@ public struct TreeMember: Sendable, Equatable {
 /// they were seen before, and they still have to be counted and cleaned up.
 public struct ProcessTree: Sendable {
     struct Identity: Hashable, Sendable { var pid: Int32; var sec: Int64; var usec: Int64 }
-    struct Row: Sendable { var id: Identity; var ppid: Int32; var name: String }
+    struct Row: Sendable { var id: Identity; var ppid: Int32 }
 
     public let root: Int32
     var seen: Set<Identity> = []
@@ -32,7 +32,7 @@ public struct ProcessTree: Sendable {
             let r = ProcessReader.rusage(row.id.pid)
             return TreeMember(pid: row.id.pid, startSec: row.id.sec, startUsec: row.id.usec,
                               footprintBytes: r.map { Int64(clamping: $0.ri_phys_footprint) } ?? 0,
-                              cpuNs: r.map { ProcessReader.machToNanos($0.ri_user_time &+ $0.ri_system_time) } ?? 0, name: row.name)
+                              cpuNs: r.map { ProcessReader.machToNanos($0.ri_user_time &+ $0.ri_system_time) } ?? 0, name: Self.name(row.id.pid))
         }
     }
 
@@ -55,17 +55,22 @@ public struct ProcessTree: Sendable {
         return found
     }
 
-    /// Every process of this user: PID, parent, start time, name. System calls only.
+    /// Every process of this user: PID, parent, start time. System calls only, and nothing that is not needed for all of them:
+    /// this runs up to twenty times a second over hundreds of processes.
     static func table() -> [Row] {
         ProcessReader.allPids().compactMap { pid in
             var info = proc_bsdinfo()
             let size = Int32(MemoryLayout<proc_bsdinfo>.size)
             guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
-            let name = withUnsafeBytes(of: &info.pbi_name) { raw in String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self) }
-            let comm = withUnsafeBytes(of: &info.pbi_comm) { raw in String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self) }
             return Row(id: Identity(pid: pid, sec: Int64(info.pbi_start_tvsec), usec: Int64(info.pbi_start_tvusec)),
-                       ppid: Int32(bitPattern: info.pbi_ppid), name: name.isEmpty ? comm : name)
+                       ppid: Int32(bitPattern: info.pbi_ppid))
         }
+    }
+
+    static func name(_ pid: Int32) -> String {
+        var buf = [UInt8](repeating: 0, count: 64)
+        let n = proc_name(pid, &buf, UInt32(buf.count))
+        return n > 0 ? String(decoding: buf.prefix(Int(n)), as: UTF8.self) : "?"
     }
 
     /// Sends a signal to a member only if the PID is still the same process.

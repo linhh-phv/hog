@@ -9,6 +9,10 @@ enum QueueCommands {
 
     static func main(_ argv: [String], environment: [String: String] = ProcessInfo.processInfo.environment) -> Int32 {
         var lang = Args.defaultLang(environment)
+        if argv.count > 1, ["-h", "--help"].contains(argv[1]), let args = try? Args(["help"], environment: environment) {
+            print(CLI(args).help())
+            return 0
+        }
         do {
             switch argv.first {
             case "run":

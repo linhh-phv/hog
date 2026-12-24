@@ -231,7 +231,7 @@ import Testing
     }
 
     @Test func treeKeepsOrphansAndDropsRecycledPids() {
-        func row(_ pid: Int32, _ ppid: Int32, _ start: Int64 = 1) -> ProcessTree.Row { .init(id: .init(pid: pid, sec: start, usec: 0), ppid: ppid, name: "p\(pid)") }
+        func row(_ pid: Int32, _ ppid: Int32, _ start: Int64 = 1) -> ProcessTree.Row { .init(id: .init(pid: pid, sec: start, usec: 0), ppid: ppid) }
         var seen = Set<ProcessTree.Identity>()
         func pids(_ rows: [ProcessTree.Row]) -> [Int32] { ProcessTree.select(root: 100, rows: rows, seen: &seen, me: 7).map(\.id.pid).sorted() }
         #expect(pids([row(100, 7), row(101, 100), row(102, 101), row(200, 1), row(7, 1)]) == [100, 101, 102])
@@ -247,5 +247,33 @@ import Testing
         #expect(t.fallPerSecond == 40 && t.seconds(until: 20) == 1)
         t.add(ms: 400, freePct: 10)
         #expect(t.fallPerSecond == 0, "the clock moved back: start again")
+    }
+}
+
+/// The runner itself, inside this process: cases that need to choose the moment.
+@Suite struct QueueRunnerTests {
+    /// The command is long gone when hog first looks at it, so the kernel has nothing left to report. hog must not wait for ever.
+    @Test func aCommandThatEndedBeforeTheFirstLookIsCollected() {
+        let dir = NSTemporaryDirectory() + "hog-queue-test-\(UUID().uuidString)"
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        let done = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) var code: Int32 = -1
+        Thread.detachNewThread {
+            let store = TicketStore(directory: dir)
+            _ = store.prepare()
+            var runner = QueueRunner(store: store, policy: QueuePolicy(), probe: MachineProbe(["HOG_QUEUE_TEST": #"{"freePct":80,"tickMs":20}"#]),
+                                     log: QueueLog(file: dir + "/log.jsonl"), lang: .en, environment: ["PATH": "/usr/bin:/bin"], say: { _ in })
+            runner.afterSpawn = { usleep(300_000) }
+            var me = Ticket(id: getpid(), state: .running, at: TicketStore.nowMs(), ram: 1, name: "true")
+            code = runner.watch(&me, command: ["/bin/sh", "-c", "exit 6"], capGb: nil)
+            done.signal()
+        }
+        #expect(done.wait(timeout: .now() + 5) == .success, "hog hung on a command that had already ended")
+        #expect(code == 6)
+    }
+
+    @Test func delaysNeverTrap() {
+        #expect(QueueRunner.delay(ms: .nan).tv_nsec == 250_000_000 && QueueRunner.delay(ms: .infinity).tv_nsec == 250_000_000)
+        #expect(QueueRunner.delay(ms: -5).tv_nsec == 1_000_000 && QueueRunner.delay(ms: 1e12).tv_sec == 60)
     }
 }
