@@ -337,6 +337,7 @@ public struct QueueRunner {
         let fake = probe.fake
         var judge = JobGuard(me: me.id, askedGb: me.ram, soft: request.soft, alone: me.alone, startedMs: start, stuckMinutes: policy.stuckMinutes, brakeMs: fake?.brakeMs ?? 3000,
                              graceMs: fake?.graceMs ?? 10_000, tickMs: fake?.tickMs ?? 250, worthGb: fake?.worthGb ?? JobGuard.worthStoppingGb)
+        let brakePct = policy.mode(at: Date()).limits.brakePct
         var peak = 0.0, savedAt = 0.0
         /// The shell has ended, what it left running is still watched. Since when that is too little to bother.
         var orphaned = false, settled = false, smallSince: Double?
@@ -358,7 +359,8 @@ public struct QueueRunner {
                         result = code
                         // Killed by somebody while all of it was paused: what is left goes on.
                         if !tree.held.isEmpty { tree.letGo() }
-                        if told == nil { return finish(me, request, code: code, stop: nil, peak: peak, start: start, left: tree.members()) }
+                        // Told to end in the same moment: then what it leaves behind is not meant to go on (below).
+                        if told == nil, receivedSignal == 0 { return finish(me, request, code: code, stop: nil, peak: peak, start: start, left: tree.members()) }
                     }
                 case .shell(let shell):
                     if !orphaned, !shell.isAlive {
@@ -383,8 +385,9 @@ public struct QueueRunner {
                         return 128 + receivedSignal
                     }
                     // The command has probably heard it too: a terminal tells the whole group, and so does a program that has waited long enough. Then it is just cleaning up
-                    // after itself, and whoever stops it now leaves that half done. So it gets a moment, watched as before. Told twice means now.
-                    if justTold { (told, receivedSignal) = ((receivedSignal, now), 0) }
+                    // after itself, and whoever stops it now leaves that half done. So it gets a moment, watched as before. Told twice means now; twice in the same moment is
+                    // somebody who tells the group and hog as well.
+                    if justTold { (told, receivedSignal) = ((receivedSignal, now), 0) } else if let told, now - told.ms < 500 { receivedSignal = 0 }
                 }
                 if let told {
                     let text = t("nhận tín hiệu dừng", "it was told to stop"), code = result.flatMap { $0 == 0 ? nil : $0 } ?? 128 + told.signal
@@ -422,7 +425,7 @@ public struct QueueRunner {
                 }
 
                 var input = JobGuard.Input(ms: now, usedGb: used, cpuS: members.reduce(0) { $0 + Double($1.cpuNs) / 1e9 }, biggest: big?.name ?? "", biggestGb: big?.gb ?? 0,
-                                           machine: probe.memory(), limits: policy.mode(at: Date()).limits, cancelAsked: store.cancelAsked(me.id))
+                                           machine: probe.memory(), limits: policy.mode(at: Date()).limits.keeping(brakePct: brakePct), cancelAsked: store.cancelAsked(me.id))
                 // Standing still it could not even clean up.
                 input.resumeAsked = isPaused && (justTold || store.takeFlag(QueueControl.Ask.resume.rawValue, me.id))
                 input.switchedOff = QueueControl(store: store).offUntil() != nil

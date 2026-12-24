@@ -247,7 +247,7 @@ import Testing
         try box.setMachine(freePct: 80)
         #expect(again.code() == 0 && access(mark, F_OK) == 0)
 
-        let running = try start(box, "--soft --ram 1", "sleep 1; echo whole")
+        let running = try start(box, "--soft --ram 1", "sleep 3; echo whole")
         #expect(eventually { box.store.all().contains { $0.state == .running && $0.root != nil } })
         let watcher = try #require(box.store.all().first)
         kill(watcher.id, SIGTERM)

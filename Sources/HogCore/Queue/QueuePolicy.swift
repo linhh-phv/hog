@@ -12,6 +12,13 @@ public struct QueueLimits: Codable, Sendable, Equatable {
     /// Below this the machine is about to go down: 10 % with the brake at 15. One machine panicked at 12, after minutes of getting there.
     public var floorPct: Double { brakePct * 2 / 3 }
 
+    /// For a command that is running already: the brake it was let in with, if that was lower. It must not be stopped because the clock says that somebody is at the machine now.
+    public func keeping(brakePct: Double) -> QueueLimits {
+        var limits = self
+        limits.brakePct = min(self.brakePct, brakePct)
+        return limits
+    }
+
     public init(budgetPct: Double, keepFreePct: Double, brakePct: Double) {
         self.budgetPct = budgetPct; self.keepFreePct = keepFreePct; self.brakePct = brakePct
     }

@@ -160,13 +160,17 @@ public final class CommandTree {
     /// The signal a shell is told to end with. Its `trap … EXIT` has to run, it puts back what a script had changed for a while, and the next line must not. Tried out with
     /// every shell of macOS, standing still when the signal comes:
     ///
-    /// - bash (which `sh` is) and ksh do both with SIGXCPU. Hardly any script has a trap for that one. Many have one for SIGTERM or SIGHUP and forget to exit in it, and those
-    ///   go on with the next line when they get it.
+    /// - bash (which `sh` is) and ksh do both with SIGXCPU. Hardly any script has a trap for that one. Many have one for SIGTERM or SIGHUP besides and forget to exit in it, and
+    ///   those go on with the next line when they get it. Without a trap for EXIT they clean up only in the one for SIGTERM or SIGHUP, so it has to be that. macOS tells
+    ///   which it is, for bash: that one handles SIGXCPU itself only when it has something to do at the end.
     /// - zsh does not clean up then, but it does with SIGHUP. In the shell of a session the gate has set a trap for SIGXCPU that cleans up and ends it (`Gate.entering`).
     /// - dash gets stuck when SIGXCPU comes while it stands still, so SIGHUP as well, like all others. Started with `nohup` they ignore that one: then SIGTERM.
     static func farewell(_ shell: String, _ signals: ProcessReader.Signals?) -> Int32 {
-        let isBash = ["bash", "sh", "ksh"].contains(shell)
-        if isBash && signals?.ignores(SIGXCPU) != true || shell == "zsh" && signals?.catches(SIGXCPU) == true { return SIGXCPU }
+        func catches(_ signal: Int32) -> Bool { signals?.catches(signal) == true }
+        if ["bash", "sh", "ksh"].contains(shell), signals?.ignores(SIGXCPU) != true {
+            return catches(SIGXCPU) || shell == "ksh" ? SIGXCPU : catches(SIGTERM) ? SIGTERM : catches(SIGHUP) ? SIGHUP : SIGXCPU
+        }
+        if shell == "zsh", catches(SIGXCPU) { return SIGXCPU }
         return signals?.ignores(SIGHUP) == true ? SIGTERM : SIGHUP
     }
 

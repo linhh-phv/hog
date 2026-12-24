@@ -146,6 +146,8 @@ public struct JobGuard: Sendable {
     private var recent: [(ms: Double, free: Double)] = []
     private(set) var growthPerSecond = 0.0
     private var last: (ms: Double, gb: Double)?
+    /// The last look came after a long time without any.
+    private var wasAway = false
     /// Since when the machine has been short, below the floor, and there or on its way there: each without a break.
     private var shortSince: Double?, urgentSince: Double?, rushSince: Double?
     private var roomSince: Double?
@@ -200,6 +202,11 @@ public struct JobGuard: Sendable {
             // command. A few seconds always do — on a choked machine that is how far apart two looks can be.
             let gap = i.ms - l.ms
             if gap < 0 || gap > Self.gapMs { shift(gap < 0 ? gap : gap - Self.gapMs) }
+            // Everybody was away for as long, and every other ticket looks abandoned: they are given a moment to say that they are back. Once: on a machine so choked
+            // that every look comes that late nobody would ever be stopped.
+            let away = abs(gap) > Ticket.asleepMs - Self.gapMs
+            if away, !wasAway { goneMs = i.ms }
+            wasAway = away
         }
         last = (i.ms, i.usedGb)
         guard let free = i.machine.freePct else { return }
@@ -321,7 +328,7 @@ public struct JobGuard: Sendable {
         let all = tickets()
         // One at a time here too: with what the first one gives back the others can go on.
         let longest = Self.maxPauseMinutes * 60_000
-        if held > longest, isMyTurn(i, all, toStop: true, from: pausedAt + longest, afterMs: graceMs, patienceMs: graceMs) {
+        if held > longest, !i.switchedOff, isMyTurn(i, all, toStop: true, from: pausedAt + longest, afterMs: graceMs, patienceMs: graceMs) {
             return .stop(.pausedTooLong(minutes: Self.maxPauseMinutes))
         }
         // Whose watcher does not look any more cannot go on, and must not keep the others from it.
@@ -337,10 +344,10 @@ public struct JobGuard: Sendable {
     /// all of them are stopped for it. Going on it either gets done, or makes the machine short again, and then one of them gives way for good.
     private func hasRoom(_ i: Input, among all: [Ticket], held: Double) -> Bool {
         guard i.machine.freePct != nil else { return false }
-        let free = steadyPct
-        if i.switchedOff { return free >= i.limits.floorPct + 3 }
+        let free = steadyPct, soon = held < graceMs * 3
+        if i.switchedOff { return free >= i.limits.floorPct + (soon ? 3 : 0) }
         let othersRun = Admission.running(all).contains { $0.id != me && !$0.isFrozen && !$0.isResident(now: i.ms) && ($0.used ?? $0.ram) >= worthGb }
-        let margin: Double = held < graceMs * 3 ? othersRun ? 6 : 2 : othersRun ? 2 : 0
+        let margin: Double = soon ? othersRun ? 6 : 2 : othersRun ? 2 : 0
         return free >= i.limits.brakePct + margin || (i.machine.unusedGb ?? 0) >= max(1, i.usedGb / 2)
     }
 

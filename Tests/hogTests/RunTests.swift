@@ -328,6 +328,21 @@ import Testing
         #expect(job.err.contains("STOPPED") && box.store.all().isEmpty)
     }
 
+    /// The first process of the command ends at once, the rest does not listen. hog may notice the end before it notices the signal: it must not leave the rest alone.
+    @Test func whatIsLeftAfterASignalIsStoppedToo() throws {
+        let box = try Sandbox(), pid = box.dir + "/pid"
+        let job = try startInAGroup(box, ["/bin/sh", "-c", "/usr/bin/perl -e \"\\$SIG{TERM} = q(IGNORE); print qq(ready\\n); sleep 30\" & echo $! > \"$0\"; wait", pid])
+        #expect(eventually { read(pid).hasSuffix("\n") && box.ticket(job)?.root != nil })
+        let left = try #require(Int32(read(pid).trimmingCharacters(in: .whitespacesAndNewlines)))
+        usleep(300_000)
+        // hog looks late: both have happened when it does.
+        kill(job.process.processIdentifier, SIGSTOP)
+        kill(-job.process.processIdentifier, SIGTERM)
+        usleep(300_000)
+        kill(job.process.processIdentifier, SIGCONT)
+        #expect(job.code() == 128 + SIGTERM && eventually { !TicketStore.alive(left) }, "\(job.err)")
+    }
+
     /// It does not listen. A second signal is meant.
     @Test func toldTwiceItEndsAtOnce() throws {
         let box = try Sandbox(), job = try startInAGroup(box, ["/bin/sh", "-c", "trap : INT; while :; do /bin/sleep 0.2; done"])
@@ -335,7 +350,9 @@ import Testing
         usleep(300_000)
         let began = Date()
         kill(-job.process.processIdentifier, SIGINT)
-        usleep(600_000)
+        usleep(100_000)
+        kill(-job.process.processIdentifier, SIGINT)  // the same one, passed on by somebody
+        usleep(700_000)
         #expect(job.process.isRunning, "it gets a moment")
         kill(-job.process.processIdentifier, SIGINT)
         #expect(job.code() == 128 + SIGINT && Date().timeIntervalSince(began) < 2.5)

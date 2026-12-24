@@ -91,11 +91,11 @@ if ! start_keeper; then
     mv "$PREVIOUS" "$APP"
     # A version from before the keeper has none to start.
     start_keeper || { stop_keeper; rm -f "$PLIST"; }
-    [ "$was_open" = yes ] && open "$APP"
+    [ "$was_open" = yes ] && open "$APP" || true
   fi
   exit 1
 fi
 
-[ "$was_open" = yes ] || [ "$first" = yes ] && open "$APP"
+if [ "$was_open" = yes ] || [ "$first" = yes ]; then open "$APP" || say "the menu bar app did not open, open it by hand: $APP" >&2; fi
 rm -rf "$DEST/.Hog.previous.app"
 say "installed: $("$APP/Contents/MacOS/hog" keeper status)"

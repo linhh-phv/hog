@@ -53,7 +53,7 @@ Mỗi lệnh là một file `<pid>.json` trong một thư mục chung của ngư
   chờ thì lệnh sau vào trước; đang tạm dừng thì lệnh khác vẫn chạy tiếp, lệnh mới vẫn vào; tới lượt nhường thì bỏ qua nó. Tỉnh lại thì về đúng chỗ cũ.
 - `<pid>.cancel` là lời xin dừng: tiến trình giữ phiếu tự thấy, tự dọn cây của mình. `<pid>.first` xin lên đầu hàng, `<pid>.resume` xin chạy tiếp ngay.
 - `off` là công tắc tạm ngưng điều phối, tự hết hạn: lệnh mới chạy thẳng, cửa ở mục 11 im lặng, không ai bị dừng. Lệnh đang chờ thì ra **lần lượt**, cách nhau 5 giây: cả hàng ùa ra trong một giây đúng là
-  kiểu sập cộng dồn ở mục 1. Còn lại đúng một cái phanh: máy sắp cạn hẳn RAM (dưới nửa mức phanh) thì vẫn tạm dừng, vì người tắt điều phối không hề muốn máy sập.
+  kiểu sập cộng dồn ở mục 1. Còn lại đúng một cái phanh: máy sắp cạn hẳn RAM (dưới 2/3 mức phanh) thì vẫn tạm dừng, vì người tắt điều phối không hề muốn máy sập.
 - Lời xin (`.cancel`, `.first`, `.resume`) chỉ ghi khi phiếu còn đó, và lệnh mới xoá lời xin cũ mang đúng số của mình trước khi vào hàng: số tiến trình được dùng lại, lệnh sau không được chịu lời xin dành cho lệnh
   trước. Hai lệnh cùng được đưa lên đầu thì người bấm sau đứng trước.
 - Nhật ký `~/.local/state/hog/queue.jsonl` sống qua lần khởi động lại ⇒ máy sập thì biết lúc đó đang chạy gì. Ngoài `start`, `end`, `timeout`, `pause`, `resume` còn có hai dòng của cửa (mục 11): `light` là
@@ -125,7 +125,13 @@ vậy. Qua 0,5 GB thì nhịp kế tiếp (50 ms) đã xét tới nó.
 - **Mức trống của macOS chậm hơn sự thật.** `kern.memorystatus_level` chỉ trừ phần ghim và phần nén, nên một lệnh vừa bị dừng trả lại 0,8 GB mà con số gần như không nhúc nhích. hog đọc thêm số trang không ai dùng
   (`vm.page_free_count`): có từ 0,6 GB thì chưa phải thiếu, và lệnh đang nghỉ được chạy tiếp khi có đủ nửa phần nó phải lấy lại. Không có số này thì hog dừng oan lệnh kế.
 - Đủ chỗ trở lại liền 3 giây thì **chạy tiếp** (`SIGCONT`), từng lệnh một, cũ trước, lệnh kế lại đợi đủ 3 giây: hai lệnh không được cùng tính một khoảng trống. Không mất gì. Đủ là trên phanh 6 điểm, hoặc 2 điểm khi không còn
-  lệnh lớn nào đang chạy để mà trả thêm. Tạm dừng quá 15 phút thì dừng hẳn, để phiên gọi nó không treo mãi. Lệnh đang nghỉ mà phần lớn của nó đã bị ai đó tắt (còn dưới 0,5 GB) thì chạy tiếp ngay.
+  lệnh lớn nào đang chạy để mà trả thêm; **nghỉ quá 30 giây thì chỉ cần 2 và 0 điểm**. Mọi lệnh cùng nghỉ ở mức 16 % thì không còn gì tự thay đổi nữa: để vậy thì đúng 15 phút sau chúng bị dừng vô ích (mô phỏng: 4 trên 10 lần
+  dừng là vì thế). Chạy tiếp thì hoặc nó xong, hoặc máy lại thiếu và có một lệnh nhường hẳn. Tạm dừng quá 15 phút thì dừng hẳn, để phiên gọi nó không treo mãi. Lệnh đang nghỉ mà phần lớn của nó đã bị ai đó tắt (còn dưới
+  0,25 GB) thì chạy tiếp ngay.
+- **Lệnh đang nghỉ xét theo mức trung bình 3 giây**, không theo từng số đo. hog cho nghỉ đúng lúc mức trống chạm phanh, nên nó nằm lại ngay đó và nhấp nháy giữa 14 và 15: xét từng số thì không bao giờ thiếu đủ lâu, cũng không bao
+  giờ đủ chỗ đủ lâu. Riêng mức sắp cạn vẫn xét theo từng số đo.
+- **Máy vừa ngủ dậy hay vừa nghẹt lâu** thì phiếu nào cũng cũ như nhau, ai cũng tưởng những người khác đã bỏ đi. Nên sau một khoảng hở dài, mọi người canh đợi thêm vài giây cho phiếu được ghi lại rồi mới xét tới lượt ai.
+- Giờ có người ngồi máy thì phanh là 20 %, nhưng lệnh đang chạy từ trước **giữ mức phanh lúc nó vào**: việc chạy qua đêm không bị dừng chỉ vì đồng hồ điểm 8 giờ.
 - Trong lúc tạm dừng, nhịp nào cũng soát lại: thứ gì trong cây còn chạy (vừa sinh ra, lỡ mất tín hiệu vì đang đổi sang chương trình khác, hay bị ai cho chạy tiếp) thì dừng lại lần nữa; thứ đã bị cho đứng mà không còn thuộc
   lệnh (một app nó mở, cha vừa mất) thì được thả ngay. Dừng thì cha trước con sau, chạy
   tiếp thì con trước cha sau: `zsh` thấy con trong `( )` đứng lại sẽ tự đánh thức nó, còn shell có điều khiển việc thấy con đứng thì coi là bị treo và đi tiếp dòng sau.
@@ -160,12 +166,15 @@ hiệu đó sẽ dọn xong rồi **chạy tiếp dòng sau**, với dữ liệu
 
 | Shell | Tín hiệu | Vì sao |
 | --- | --- | --- |
-| `bash` (`sh` là nó), `ksh` | `SIGXCPU` | dọn xong thì kết thúc, và hầu như không script nào đặt trap cho nó. `nohup` cũng không che được |
+| `bash` (`sh` là nó), `ksh` | `SIGXCPU` | chạy `trap … EXIT` rồi kết thúc, và hầu như không script nào đặt trap cho nó. `nohup` cũng không che được |
+| `bash` có trap cho `TERM` hay `HUP` mà không có trap `EXIT` | `SIGTERM` / `SIGHUP` | phần tự dọn chỉ nằm ở trap đó. Nhân nói được là loại nào: có `trap … EXIT` thì shell mới tự bắt `SIGXCPU` |
 | `zsh` | `SIGHUP` | với `SIGXCPU` nó không chạy `trap … EXIT`. Shell của phiên thì cửa đã đặt sẵn trap cho `SIGXCPU` (mục 11), hog hỏi nhân thấy vậy thì dùng nó |
 | `dash` và shell khác | `SIGHUP` | `dash` nhận `SIGXCPU` lúc đang đứng yên thì kẹt; nó vốn không chạy `trap … EXIT` khi bị tín hiệu dừng |
-| shell bỏ qua `SIGHUP` (`nohup`), trừ dòng đầu | `SIGTERM` | |
+| `zsh`, `dash` bỏ qua `SIGHUP` (`nohup`) | `SIGTERM` | |
 
-Còn sót: script `zsh` / `dash` có trap cho `HUP` mà quên `exit` thì vẫn đi tiếp dòng sau, cho tới khi luật ở bước 5 cắt nó.
+Còn sót: script `zsh` / `dash` có trap cho `HUP` mà quên `exit`, và script `bash` có trap cho `TERM` mà vừa không có trap `EXIT` vừa quên `exit`, thì vẫn đi tiếp dòng sau (không có hog thì chúng cũng vậy), cho tới khi luật ở bước 5 cắt nó.
+Trap cho `TERM` gõ thẳng trong dòng lệnh của phiên mà không có `EXIT` thì không chạy: shell của phiên chỉ nhận `SIGXCPU`. `ksh` không có trap `EXIT` thì
+không dọn, và có khi làm nốt một bước trong `( )`.
 
 Điều hog **không** hứa được, đã thử với PostgreSQL thật: câu lệnh máy chủ đang chạy dở vẫn có thể chạy tới hết và được ghi, vì mặc định máy chủ không biết khách đã đi; dữ liệu đổ qua `ssh máy psql` thì đầu bên kia vẫn thấy "hết dữ
 liệu" khi `ssh` đứt. Nên câu hog nói lúc dừng một lệnh như vậy có thêm: kiểm lại bên đó trước khi chạy lại. Không dùng ngắt (`SIGINT`) để huỷ câu đang chạy: `psql` bị ngắt thì đi tiếp câu sau, có khi ghi cả phần dở.
@@ -193,7 +202,7 @@ vậy đây là lựa chọn của từng lệnh, không bật chung.
 - Vòng chờ và vòng canh không ép kiểu, không chia hay đổi số có thể bẫy; đọc ghi hỏng thì bỏ qua nhịp đó.
 - Thư mục hàng không dùng được (bị thay bằng liên kết, của người khác): vẫn chạy, vẫn canh RAM, chỉ không xếp hàng. Phần nền cũng vậy với những lệnh nó đang canh.
 - `hog run` nhận `SIGINT` / `SIGTERM` / `SIGHUP`: tín hiệu thường tới **cả nhóm** (Ctrl-C trong terminal, công cụ gọi nó hết giờ), nghĩa là lệnh cũng đã nghe và đang tự dọn. Dừng nó đúng lúc đó là để lại việc dở, nên hog cho nó
-  tối đa 3 giây, vẫn canh như thường (đang tạm dừng thì thả ra để nó dọn được), rồi mới dừng những gì còn lại. Tín hiệu thứ hai thì dừng ngay. Không để lệnh nào chạy tiếp mà không ai canh.
+  tối đa 3 giây, vẫn canh như thường (đang tạm dừng thì thả ra để nó dọn được), rồi mới dừng những gì còn lại. Tín hiệu thứ hai, cách ít nhất nửa giây, thì dừng ngay. Không để lệnh nào chạy tiếp mà không ai canh.
 - `hog run` nằm trong một lượt đã có thì không còn việc gì để làm: nó **biến thành** chính lệnh đó (cùng số tiến trình), nên tín hiệu và mã thoát là của lệnh.
 - Lời nói không được làm hại việc canh: người đọc thông báo bỏ đi (`… 2>&1 | head`) hay ngừng đọc thì hog mất câu đó chứ không chết, không kẹt. Lệnh bên trong vẫn nhận tín hiệu đường ống như bình thường.
 - hog bị tắt cưỡng bức (`SIGKILL`) thì lệnh chạy tiếp và **phần nền nhận canh** trong khoảng một giây (mục 9); nếu đúng lúc đang tạm dừng thì được cho chạy tiếp. Riêng `hog run` gõ trong một nhóm lệnh của terminal:

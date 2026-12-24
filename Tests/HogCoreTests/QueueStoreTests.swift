@@ -337,6 +337,52 @@ import Testing
         #expect(one.step(input(905_000, free: 30), tickets: { [line[0]] }) == .resume, "with what the other one gave back")
     }
 
+    /// The lid was closed with the machine short of memory. Then every ticket is as old as every other, and everybody takes the others for gone.
+    @Test func afterASleepTheOthersMaySayFirstThatTheyAreBack() {
+        let t0 = 1_000_000.0, wake = t0 + 60_000
+        func ticket(_ id: Int32, frozen: Bool?, beat: Double) -> Ticket {
+            var t = job(id, since: t0 - 100 + Double(id), frozen: frozen)
+            (t.beat, t.firm) = (beat, id == 9 ? true : nil)
+            return t
+        }
+        for (id, worksOutside) in [(Int32(1), false), (2, false), (9, true)] {
+            var g = JobGuard(me: id, askedGb: 5, startedMs: t0)
+            func at(_ ms: Double, _ beat: Double) -> JobGuard.Action {
+                var i = input(ms, used: 2, free: 13)
+                i.worksOutside = worksOutside
+                return g.step(i, tickets: { [ticket(1, frozen: true, beat: beat), ticket(2, frozen: true, beat: beat), ticket(9, frozen: nil, beat: beat)] })
+            }
+            for ms in stride(from: t0, through: t0 + 7000, by: 250) { _ = at(ms, ms) }
+            var stopped: Double?
+            for ms in stride(from: wake, through: wake + 20_000, by: 250) where stopped == nil {
+                if case .stop = at(ms, ms < wake + 750 ? t0 + 7000 : ms) { stopped = ms - wake }
+            }
+            // Nobody leaves in this test, so each one goes when its turn comes: number 2 came in last, number 1, and what works outside after both.
+            switch id {
+            case 2: #expect((stopped ?? 0) >= 3000 && (stopped ?? 99_999) < 7000, "\(stopped ?? -1)")
+            case 1: #expect((stopped ?? 0) >= 6000, "\(stopped ?? -1)")
+            default: #expect((stopped ?? 99_999) > 15_000, "\(stopped ?? -1)")
+            }
+        }
+    }
+
+    /// The machine is so choked that whoever watches gets to look three times a minute. Every look comes after a long absence, and something has to be done all the same.
+    @Test(arguments: [(16_000.0, 8.0), (25_000, 5), (40_000, 12)]) func looksThatAreFarApartStillSaveTheMachine(apart: Double, free: Double) {
+        var g = JobGuard(me: 1, askedGb: 5, startedMs: 1_000_000)
+        for n in 0..<8 {
+            let ms = 1_000_000 + Double(n) * apart
+            if case .stop = g.step(input(ms, used: 3, free: free), tickets: { [self.job(1, since: 1)] }) { #expect(n >= 1); return }
+        }
+        Issue.record("nobody was stopped in \(8 * apart / 1000) s")
+    }
+
+    /// Eight o'clock: from now on more is kept free. What has run all night goes on by what it was let in with.
+    @Test func theClockAloneStopsNobody() {
+        let night = QueueLimits(budgetPct: 60, keepFreePct: 20, brakePct: 15), day = QueueLimits(budgetPct: 25, keepFreePct: 30, brakePct: 20)
+        #expect(day.keeping(brakePct: night.brakePct).brakePct == 15 && day.keeping(brakePct: 15).keepFreePct == 30)
+        #expect(night.keeping(brakePct: day.brakePct).brakePct == 15, "and it is not held to more than others are")
+    }
+
     /// One that keeps crossing half a gigabyte steps in and out of the line in front of the others.
     @Test func aSizeThatFlickersDoesNotHoldUpTheLine() {
         var other = job(2, since: 20)
@@ -531,6 +577,13 @@ import Testing
         #expect(paused.step(input(100, free: 14), tickets: { [] }) == .pause)
         #expect(paused.step(off(300, free: 14), tickets: { [] }) == .none)
         #expect(paused.step(off(400, free: 14), tickets: { [] }) == .resume, "switched off while it was paused")
+
+        // With just a little more than the last resort: not at once, but not stopped for having waited either.
+        var low = JobGuard(me: 1, askedGb: 3, startedMs: 0)
+        _ = low.step(input(0, free: 5), tickets: { [] })
+        for ms in stride(from: 250.0, to: 30_000, by: 250) { #expect(low.step(off(ms, free: 11), tickets: { [] }) == .none) }
+        for ms in stride(from: 30_000.0, to: 33_000, by: 250) { #expect(low.step(off(ms, free: 11), tickets: { [] }) == .none) }
+        #expect(low.step(off(33_000, free: 11), tickets: { [] }) == .resume)
     }
 
     /// Pausing gives nothing back, it only stops the growth: with the machine about to go down that has no time to help.

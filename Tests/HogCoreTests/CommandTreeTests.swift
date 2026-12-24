@@ -158,10 +158,11 @@ import Testing
 
     /// Whatever the shell, however the step was written: one that hog ended is the last one, and what the script does on its way out is still done.
     @Test(arguments: ["/bin/sh", "/bin/bash", "/bin/ksh", "/bin/zsh", "/bin/dash"],
-          ["", "trap 'echo clean >> \"$0\"' EXIT", "trap 'echo clean >> \"$0\"' EXIT INT TERM", "trap 'echo clean >> \"$0\"' EXIT HUP INT TERM", "trap 'echo clean >> \"$0\"' HUP INT TERM", "trap '' TERM"])
+          ["", "trap 'echo clean >> \"$0\"' EXIT", "trap 'echo clean >> \"$0\"' EXIT INT TERM", "trap 'echo clean >> \"$0\"' EXIT HUP INT TERM", "trap 'echo clean >> \"$0\"; exit 1' HUP INT TERM", "trap 'echo clean >> \"$0\"; exit 1' INT TERM",
+           "trap 'echo clean >> \"$0\"; exit 1' HUP", "trap '' TERM"])
     func noShellGoesOnWithItsNextLine(shell: String, trap: String) throws {
         // Known: those two have to be told with a hang-up, and go on when a trap for it forgets to exit. See `aNextStepThatTakesMemoryEndsItAll`.
-        guard !trap.contains("HUP") || !["/bin/zsh", "/bin/dash"].contains(shell) else { return }
+        guard !trap.contains("EXIT HUP") || !["/bin/zsh", "/bin/dash"].contains(shell) else { return }
         let file = NSTemporaryDirectory() + "hog-next-\(UUID().uuidString)"
         defer { unlink(file) }
         for urgent in [true, false] {
@@ -177,7 +178,10 @@ import Testing
             #expect(!p.isRunning || eventually { !p.isRunning })
             // ksh may finish one more step of what it runs in `( )`: it sees the end of the last one before it sees the signal.
             #expect(!read(file).contains(shell == "/bin/ksh" ? "outer" : "er"), "\(read(file))")
-            if trap.contains("EXIT"), shell != "/bin/dash" { #expect(read(file).contains("clean"), "dash never does that when a signal ends it") }
+            // dash does nothing at its EXIT when a signal ends it. Without a trap for that the others have to be told with the signal they have one for, and only bash lets
+            // on which.
+            let hears = trap.contains("EXIT") ? shell != "/bin/dash" : shell == "/bin/zsh" || shell == "/bin/dash" ? trap.contains("HUP") : shell != "/bin/ksh"
+            if trap.contains("clean"), hears { #expect(read(file).contains("clean"), "\(shell): \(trap)") }
         }
     }
 

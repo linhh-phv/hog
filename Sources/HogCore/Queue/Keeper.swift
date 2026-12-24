@@ -17,6 +17,8 @@ public struct Keeper {
         let tree: CommandTree
         let writer: TicketWriter
         var judge: JobGuard
+        /// The brake when the watch began.
+        let brakePct: Double
         var peak = 0.0
         /// It is on its way out.
         var ending: Ending?
@@ -208,7 +210,8 @@ public struct Keeper {
         // short pauses it.
         wards[t.id] = Ward(ticket: t, tree: CommandTree(ProcessTree(root, alone: alone)), writer: TicketWriter(store),
                            judge: JobGuard(me: t.id, askedGb: max(t.ram, 0.1), soft: true, startedMs: now, stuckMinutes: policy.stuckMinutes,
-                                           brakeMs: probe.fake?.brakeMs ?? 3000, graceMs: probe.fake?.graceMs ?? 10_000, worthGb: probe.fake?.worthGb ?? JobGuard.worthStoppingGb))
+                                           brakeMs: probe.fake?.brakeMs ?? 3000, graceMs: probe.fake?.graceMs ?? 10_000, worthGb: probe.fake?.worthGb ?? JobGuard.worthStoppingGb),
+                           brakePct: policy.mode(at: Date()).limits.brakePct)
         log.later(.init(event: "adopt", ticket: t))
     }
 
@@ -236,7 +239,7 @@ public struct Keeper {
             }
         }
         var input = JobGuard.Input(ms: now, usedGb: used, cpuS: members.reduce(0) { $0 + Double($1.cpuNs) / 1e9 }, biggest: big?.name ?? "", biggestGb: big?.gb ?? 0,
-                                   machine: probe.memory(), limits: policy.mode(at: Date()).limits, cancelAsked: store.cancelAsked(w.ticket.id))
+                                   machine: probe.memory(), limits: policy.mode(at: Date()).limits.keeping(brakePct: w.brakePct), cancelAsked: store.cancelAsked(w.ticket.id))
         input.resumeAsked = w.judge.isPaused && store.takeFlag(QueueControl.Ask.resume.rawValue, w.ticket.id)
         input.switchedOff = QueueControl(store: store).offUntil() != nil
         input.worksOutside = worksOutside
