@@ -42,7 +42,7 @@ import Testing
         // The shell does not wait for its watcher, which writes the last line a moment later.
         #expect(EnterTests().eventually { box.store.all().isEmpty })
         let end = try box.end()
-        #expect(end["kind"] as? String == "jest" && end["place"] as? String == "tmp" && end["ram"] as? Double == 3, "\(end)")
+        #expect(end["kind"] as? String == "jest:part" && end["place"] as? String == "tmp" && end["ram"] as? Double == 3, "\(end)")
     }
 
     @Test func nothingToSayMeansNoOutput() throws {
@@ -75,6 +75,13 @@ import Testing
         #expect(code == 1 && out.isEmpty && Date().timeIntervalSince(start) < 10)
     }
 
+    /// The whole program, as a session waits for it: a long document must not cost more than a moment.
+    @Test func aLongDocumentCostsNoTime() throws {
+        let box = try Sandbox(), code = String(repeating: "std::cout << x << \"it's\" << std::endl; // don't\n", count: 6000)
+        let start = Date(), (exit, out) = try gate(box, call("cat > x.cpp <<'END-1'\n\(code)END-1\nyarn test"))
+        #expect(exit == 0 && out.contains(" enter --for $$ ") && Date().timeIntervalSince(start) < 3)
+    }
+
     /// `hog run` writes down what it ran, so the gate knows better than the family's number the next time.
     @Test func theGateLearnsFromHogRun() throws {
         let box = try Sandbox(), script = box.dir + "/yarn"
@@ -82,7 +89,7 @@ import Testing
         chmod(script, 0o755)
         #expect(try box.start(["run", "--ram", "3", "--", script, "test"]).code() == 0)
         let end = try box.end(), peak = try #require(end["peak"] as? Double)
-        #expect(end["kind"] as? String == "jest" && peak >= 0.68, "\(end)")
+        #expect(end["kind"] as? String == "jest:all" && peak >= 0.68, "\(end)")
         let (_, out) = try gate(box, call("yarn test", ["cwd": box.dir]))
         let asked = String(format: "--ram %.1f ", (peak * 1.2 * 10).rounded(.up) / 10)
         #expect(out.contains(asked), "\(asked): \(out)")

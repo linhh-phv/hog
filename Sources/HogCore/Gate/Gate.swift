@@ -97,14 +97,16 @@ public struct Gate: Sendable {
 
     public func answer(_ call: GateCall, now: Date = Date()) -> GateAnswer {
         if QueueControl(store: store).offUntil(now: now) != nil { return .silent }
-        let kills = KillRules.check(call.command) + hogProcesses(in: call.command)
+        let found = scan.look(at: call.command, cwd: call.cwd)
+        // `kill 123` is fine, unless 123 is what keeps the machine alive.
+        let kills = found.kills + found.stopped.filter(Self.keepsWatch).map { .hogItself("kill \($0)") }
         if !kills.isEmpty {
             // The menu tells the person at the machine about it.
-            let typed = Privacy.scrubArgs(ShellText.words(ShellText.stripHeredocs(call.command))), why = kills.map { $0.text(lang) }.joined(separator: "; ")
+            let typed = Privacy.scrubArgs(ShellText.words(call.command)), why = kills.map { $0.text(lang) }.joined(separator: "; ")
             log.append(.init(event: "blocked", ticket: ticket(ram: 0, name: typed, place: Self.place(call.cwd), now: now), note: Privacy.scrubArgs(why.split(separator: " ").map(String.init))))
             return .deny(t("hog: chặn lệnh dừng tiến trình quá rộng.", "hog: refused, this stops too much.") + "\n- " + kills.map { $0.text(lang) }.joined(separator: "\n- ") + "\n" + KillRules.hint(lang))
         }
-        let hits = scan.hits(in: call.command, cwd: call.cwd)
+        let hits = found.hits
         guard !hits.isEmpty else { return .silent }
 
         var machine = probe.full(cpu: false)
@@ -125,7 +127,10 @@ public struct Gate: Sendable {
 
         let kind = Self.kind(heavy), place = Self.place(heavy[0].folder ?? call.cwd)
         let usual = heavy.map { scan.tools.ramGb($0.family, or: policy.defaultRamGb) }.max() ?? policy.defaultRamGb
-        let ram = log.usualPeak(kind: kind, place: place).map { min(max(($0 * 1.2 * 10).rounded(.up) / 10, 0.5), max(usual * 2, 8)) } ?? usual
+        let ram = log.usualPeak(kind: kind, place: place).map { peak in
+            let like = min(max((peak.gb * 1.2 * 10).rounded(.up) / 10, 0.5), max(usual * 2, 8))
+            return peak.ofSuchRuns ? like : max(like, usual)
+        } ?? usual
         let named = (call.input["description"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? heavy[0].text(lang)
         guard call.tool != "Monitor" else {
             return .deny(t("hog: lệnh nặng (\(heavy[0].text(lang))) phải vào hàng của máy, mà lệnh của Monitor thì hog không tự thêm được. Gọi lại với lệnh nặng bọc bằng: \(hogPath) run --ram \(Self.number(ram)) -- <lệnh>",
@@ -172,23 +177,6 @@ public struct Gate: Sendable {
         Ticket(id: getpid(), at: (now.timeIntervalSince1970 * 1000).rounded(), ram: ram, name: name, place: place, by: "hog")
     }
 
-    /// `kill 123` is fine, unless 123 is what keeps the machine alive.
-    func hogProcesses(in command: String) -> [KillRules.Reason] {
-        guard command.contains("kill") || command.contains("queue") else { return [] }
-        var out: [KillRules.Reason] = []
-        for segment in ShellText.segments(ShellText.stripHeredocs(command)) {
-            let t = ShellText.words(segment), i = HeavyScan.program(t)
-            guard i < t.count else { continue }
-            let prog = ShellText.base(t[i]), args = Array(t[(i + 1)...])
-            // The switch is for the person at the machine, in hog's menu.
-            if prog == "hog", args.first == "queue", args.contains("off") { out.append(.hogItself("hog queue off")) }
-            if prog == "kill" {
-                for a in args { if let pid = Int32(a), pid > 1, Self.keepsWatch(pid) { out.append(.hogItself("kill \(pid)")) } }
-            }
-        }
-        return out
-    }
-
     static func keepsWatch(_ pid: Int32) -> Bool {
         guard let path = ProcessReader.pidPath(pid) else { return false }
         switch ShellText.base(path) {
@@ -198,8 +186,13 @@ public struct Gate: Sendable {
         }
     }
 
-    /// The families in a line, for the log: commands of the same kind in the same place need about the same memory.
-    static func kind(_ hits: [HeavyHit]) -> String { Set(hits.map(\.family)).sorted().joined(separator: "+") }
+    /// What a line is, for the log: its families and how much of the project it looks at (`jest:files`, `eslint+typescript:all`).
+    /// Commands of the same kind in the same place need about the same memory.
+    static func kind(_ hits: [HeavyHit]) -> String {
+        let extents = hits.compactMap(\.extent), families = Set(hits.map(\.family)).sorted().joined(separator: "+")
+        guard extents.count == hits.count, let most = extents.max() else { return families }
+        return families + ":" + most.rawValue
+    }
 
     /// For a command given to `hog run`; `nil` when hog does not know what it is.
     public static func kind(of command: [String], cwd: String = FileManager.default.currentDirectoryPath, scan: HeavyScan? = nil) -> String? {
@@ -223,20 +216,42 @@ public struct Gate: Sendable {
 }
 
 extension QueueLog {
+    /// What commands like this one took before.
+    public struct Peak: Equatable, Sendable {
+        public var gb: Double
+        /// False = only related runs are known: of fewer files, or written down before hog told them apart. They can show that more is
+        /// needed than usual, never that less is enough.
+        public var ofSuchRuns: Bool
+    }
+
     /// The highest peak of the last few commands of this kind in this place, or else in the same project (`shop/search` and
-    /// `shop/cart` are two checkouts of one); `nil` when there were none worth learning from.
-    public func usualPeak(kind: String, place: String, last: Int = 5) -> Double? {
+    /// `shop/cart` are two checkouts of one); `nil` when there were none worth learning from. Five quick runs of one test file say nothing
+    /// about the whole suite, so runs of files, of a part and of everything are kept apart (`Gate.kind`).
+    public func usualPeak(kind: String, place: String, last: Int = 5) -> Peak? {
         guard let data = FileManager.default.contents(atPath: file), data.count <= Self.maxBytes * 2 else { return nil }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        let project = place.split(separator: "/").first
-        var peaks: [Double] = [], near: [Double] = []
+        let project = place.split(separator: "/").first, (family, extent) = Self.parts(kind)
+        var peaks: [Double] = [], near: [Double] = [], related: [Double] = []
         for line in data.split(separator: 0x0A).reversed() where peaks.count < last {
             // Cheap first: most lines are about something else.
             guard line.range(of: Data(#""event":"end""#.utf8)) != nil, let e = try? decoder.decode(Entry.self, from: line),
-                  e.kind == kind, e.code != QueueCode.cancelled, let p = e.peak, p > 0, (e.seconds ?? 0) >= 5 || p >= 0.5 else { continue }
-            if e.place == place { peaks.append(p) } else if near.count < last, project != nil, e.place.split(separator: "/").first == project { near.append(p) }
+                  let other = e.kind.map(Self.parts), other.family == family, e.code != QueueCode.cancelled, let p = e.peak, p > 0, (e.seconds ?? 0) >= 5 || p >= 0.5 else { continue }
+            if let extent, other.extent == extent {
+                if e.place == place { peaks.append(p) } else if near.count < last, project != nil, e.place.split(separator: "/").first == project { near.append(p) }
+            } else if e.place == place, related.count < last, Self.isNarrower(other.extent, than: extent) { related.append(p) }
         }
-        return peaks.max() ?? near.max()
+        return (peaks.max() ?? near.max()).map { Peak(gb: $0, ofSuchRuns: true) } ?? related.max().map { Peak(gb: $0, ofSuchRuns: false) }
+    }
+
+    private static func isNarrower(_ a: HeavyHit.Extent?, than b: HeavyHit.Extent?) -> Bool {
+        guard let a, let b else { return true }
+        return a < b
+    }
+
+    /// `jest:files` → `jest`, `files`; without an end hog knows: no extent.
+    private static func parts(_ kind: String) -> (family: String, extent: HeavyHit.Extent?) {
+        guard let at = kind.lastIndex(of: ":"), let extent = HeavyHit.Extent(rawValue: String(kind[kind.index(after: at)...])) else { return (kind, nil) }
+        return (String(kind[..<at]), extent)
     }
 }

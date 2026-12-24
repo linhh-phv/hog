@@ -7,7 +7,8 @@
     { "name": "webpack" },
     { "name": "rollup" },
     { "name": "tsup" },
-    { "name": "turbo", "first": ["run", "build", "test"] }
+    { "name": "turbo", "first": ["run", "build", "test"] },
+    { "name": "nx", "first": ["run", "run-many", "affected", "build", "test", "e2e", "lint"] }
   ],
   "script_words": ["build"]
 }

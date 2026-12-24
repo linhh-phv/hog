@@ -1,0 +1,8 @@
+{
+  "id": "cocoapods",
+  "ram_gb": 1.5,
+  "programs": [
+    { "name": "pod", "first": ["install", "update"] },
+    { "name": "pod-install" }
+  ]
+}

@@ -1,0 +1,583 @@
+import Foundation
+
+/// Which processes a piece of text names, as far as the refusal rules care: `pgrep`, `ps` and what filters their lines.
+struct PidList: Sendable, Equatable {
+    /// Every process there is, or nearly.
+    var everything = false
+    /// Found by something that matches too much.
+    var reasons: [KillRules.Reason] = []
+    /// Read by a `while read x` whose input is only named after its `done`.
+    var readLater = false
+
+    var isEmpty: Bool { !everything && reasons.isEmpty }
+
+    static func + (a: PidList, b: PidList) -> PidList {
+        PidList(everything: a.everything || b.everything, reasons: a.reasons + b.reasons.filter { !a.reasons.contains($0) }, readLater: a.readLater || b.readLater)
+    }
+}
+
+/// One argument once the shell has worked it out. What hog cannot know stays as typed (`$x`), a substitution becomes `$_`.
+struct ShellArg: Sendable {
+    var text: String
+    var pids = PidList()
+    /// Nothing but a variable or a substitution hog does not know, not in quotes: when it is empty the argument is not there at all.
+    var maybeNothing = false
+
+    /// One variable or substitution, and nothing else.
+    static let lone = Rx(#"^\$(\w+|\{[^}]*\})$"#)
+}
+
+/// What a command writes, or gets to read.
+struct ShellStream: Sendable {
+    /// `nil` = not known.
+    var text: String?
+    var pids = PidList()
+
+    static let unknown = ShellStream(text: nil)
+    static let nothing = ShellStream(text: "")
+
+    /// One after the other. In place: a loop may write thousands of lines.
+    static func += (a: inout ShellStream, b: ShellStream) {
+        if let more = b.text { a.text?.append(more) } else { a.text = nil }
+        if !b.pids.isEmpty || b.pids.readLater { a.pids = a.pids + b.pids }
+    }
+}
+
+/// Follows a line through everything it starts: `cd`, variables, arguments, functions, `eval`, `bash -c`, scripts and package scripts,
+/// files the line itself writes. One walk collects both what is heavy and what stops too much, so both see the same line.
+///
+/// Nothing is executed and only small files are read. How far it goes is bounded; what it did not reach counts as not found.
+final class ShellWalk {
+    struct Value {
+        /// `nil` = not known.
+        var words: [String]?
+        /// The words of a `for`: one of them at a time.
+        var choices = false
+        var pids = PidList()
+    }
+
+    struct Shell {
+        var cwd: String
+        var vars: [String: Value]
+        /// `nil` = a function nobody called.
+        var args: [ShellArg]?
+        /// `$0`
+        var name: String?
+        /// Scripts, `eval`, `bash -c` around this one.
+        var depth = 0
+        var calls = 0
+        /// Programs that start another one with their own arguments: `npx npx npx x`.
+        var nest = 0
+        /// Which word of a `for` is looked at, and whether a command around this one goes through them already.
+        var choice = 0
+        var isChoosing = false
+        /// It has its turn already: only what stops too much still counts.
+        var queued = false
+        /// In a file that was read with `source`, or in a function from one.
+        var library = false
+        /// In a container: its files are not the ones here.
+        var elsewhere = false
+
+        /// `( … )`, `$(…)`, `bash x.sh`: sees everything, and what it changes stays inside.
+        func inside() -> Shell { self }
+
+        func inside(args: [ShellArg], name: String?) -> Shell {
+            var s = self
+            (s.args, s.name, s.depth) = (args, name, depth + 1)
+            return s
+        }
+    }
+
+    struct Function { var body: [ShellNode]; var shell: Shell; var called = false }
+
+    let scan: HeavyScan
+    private(set) var hits: [HeavyHit] = []
+    private(set) var kills: [KillRules.Reason] = []
+    /// Numbers given to `kill`.
+    private(set) var stopped: [Int32] = []
+    /// Heavy things met so far, counted even when they already have a turn.
+    private(set) var met = 0
+
+    /// What the line itself writes.
+    var files: [String: String] = [:]
+    /// What is on disk, read once.
+    private var disk: [String: Script?] = [:]
+    struct Script { var text: String; var nodes: [ShellNode]? }
+    /// Scripts that put their own work in the queue.
+    var queueing: [String: Bool] = [:]
+    /// How many scripts around the command at hand.
+    private var scripts = 0
+    /// Files looked into for heavy libraries, and how many imports deep.
+    var searched: [String: Int] = [:]
+    var packages: [String: [String: String]] = [:]
+    private var functions: [String: Function] = [:]
+    /// What a function wrote when it was called with the same arguments in the same folder. A library of functions that call each
+    /// other would take for ever otherwise, and one that calls itself too.
+    private var answers: [String: ShellStream] = [:]
+    /// Goes up with every variable set outside a function: the same call may do something else now.
+    private var settings = 0
+    private var defined: [String] = []
+    private var hasTurn = false
+    private var killsWhatIsRead = false
+    private var pipes = 0
+
+    /// Enough for any script people write; one made to be endless stops here. The line itself is always read to its end. Libraries
+    /// have a share of their own: a version manager that `~/.zprofile` loads must not use up what comes after it needs.
+    private var steps = 0, librarySteps = 0, bytes = 0, filled = 0
+    private static let maxSteps = 12_000, maxLibrarySteps = 3_000, maxBytes = 4_000_000, maxDepth = 5, maxCalls = 12, maxChoices = 8, maxHits = 200
+    static let maxNest = 8, maxSearched = 400
+
+    init(_ scan: HeavyScan) { self.scan = scan }
+
+    // MARK: - Findings
+
+    func add(_ hit: HeavyHit, _ sh: Shell) {
+        met += 1
+        guard !sh.queued, !hasTurn, hits.count < Self.maxHits else { return }
+        var h = hit
+        h.folder = h.folder ?? sh.cwd
+        if !hits.contains(h) { hits.append(h) }
+    }
+
+    private func add(_ reasons: [KillRules.Reason]) { for r in reasons where kills.count < Self.maxHits && !kills.contains(r) { kills.append(r) } }
+
+    /// Room for text that takes the place of something shorter: `x=$x$x`, `cat f >> f` double it every time.
+    private func hasRoom(for text: some StringProtocol) -> Bool {
+        filled += text.utf8.count + 1
+        return filled <= Self.maxBytes
+    }
+
+    /// hog's own installer stops the hog that runs and starts the new one. So a script may stop hog, which launchd starts again; it may
+    /// not stop everybody else.
+    private func refuse(_ reasons: [KillRules.Reason]) {
+        add(scripts == 0 ? reasons : reasons.filter { if case .hogItself = $0 { false } else { true } })
+    }
+
+    /// A file on disk.
+    func onDisk(_ path: String) -> Script? {
+        if let known = disk[path] { return known }
+        let found = scan.readFile(path).map { Script(text: $0) }
+        disk[path] = .some(found)
+        return found
+    }
+
+    /// A script taken apart, once however often it is called.
+    private func nodes(_ path: String?, _ line: String) -> [ShellNode] {
+        guard let path, files[path] == nil, let script = onDisk(path) else { return ShellReader.read(line) }
+        if let known = script.nodes { return known }
+        let fresh = ShellReader.read(line)
+        disk[path]??.nodes = fresh
+        return fresh
+    }
+
+    /// Runs `body` and says in which file what it found is.
+    func naming(_ script: String, _ body: () -> Void) {
+        let (h, k) = (hits.count, kills.count)
+        scripts += 1
+        body()
+        scripts -= 1
+        for n in h..<hits.count { hits[n].script = script }
+        for n in k..<kills.count { kills[n] = .inside(script, kills[n].bare) }
+    }
+
+    /// The caller says why what `body` finds is light.
+    func believing(_ light: String?, _ body: () -> Void) {
+        let h = hits.count
+        body()
+        if let light { for n in h..<hits.count { hits[n].light = light } }
+    }
+
+    // MARK: - Lines
+
+    /// `path`: the file these lines are. `isLibrary`: read into the running shell (`source`), mostly for its functions.
+    @discardableResult
+    func text(_ line: String, _ sh: inout Shell, _ input: ShellStream = .unknown, path: String? = nil, isLibrary: Bool = false) -> ShellStream {
+        if sh.depth > 0 {
+            guard sh.depth <= Self.maxDepth, bytes + line.utf8.count <= Self.maxBytes else { return .unknown }
+            bytes += line.utf8.count
+        }
+        let mark = defined.count, outer = sh.library
+        sh.library = outer || isLibrary
+        let out = run(nodes(path, line), &sh, input)
+        sh.library = outer
+        // A function nobody called may still be called in a way hog does not see.
+        for name in defined[mark...] where !isLibrary {
+            guard let f = functions[name], !f.called else { continue }
+            functions[name]?.called = true
+            var inner = f.shell
+            inner.args = nil
+            _ = run(f.body, &inner, .unknown)
+        }
+        return out
+    }
+
+    private func run(_ nodes: [ShellNode], _ sh: inout Shell, _ input: ShellStream) -> ShellStream {
+        var out = ShellStream.nothing, last = ShellStream.nothing
+        for (n, node) in nodes.enumerated() {
+            if sh.library {
+                librarySteps += 1
+                guard librarySteps <= Self.maxLibrarySteps else { return .unknown }
+            } else if sh.depth > 0 || sh.calls > 0 {
+                steps += 1
+                guard steps <= Self.maxSteps else { return .unknown }
+            }
+            let fed = node.piped ? last : input, feeds = n + 1 < nodes.count && nodes[n + 1].piped
+            switch node {
+            case .group(let g):
+                if case .function(let name) = g.kind {
+                    functions[name] = Function(body: g.body, shell: sh)
+                    answers = [:]
+                    defined.append(name)
+                    last = .nothing
+                    continue
+                }
+                let (stdin, target) = redirects(g.redirects, &sh, fed)
+                if g.kind == .subshell {
+                    var inner = sh.inside()
+                    last = run(g.body, &inner, stdin)
+                } else { last = run(g.body, &sh, stdin) }
+                last = write(last, to: target, sh)
+            case .command(let c) where c.words.isEmpty:
+                let (stdin, _) = redirects(c.redirects, &sh, .nothing)
+                // `while read p; do kill $p; done < <(pgrep x)`
+                if killsWhatIsRead, !stdin.pids.isEmpty { refuse(KillRules.reasons(stdin.pids)) }
+                // `done | xargs kill`: everything the loop wrote.
+                last = feeds ? out : .nothing
+            case .command(let c): last = command(c, &sh, fed)
+            }
+            if !feeds { out += last }
+        }
+        return out
+    }
+
+    // MARK: - One command
+
+    /// `x > file`: which file, and whether it keeps what it had.
+    private typealias Target = (path: String, adds: Bool)
+
+    private func redirects(_ all: [ShellRedirect], _ sh: inout Shell, _ fed: ShellStream) -> (stdin: ShellStream, target: Target?) {
+        var stdin = fed, target: Target?
+        for r in all {
+            if case .here(let here) = r.kind {
+                for nodes in here.runs {
+                    var inner = sh.inside()
+                    _ = run(nodes, &inner, .nothing)
+                }
+                if r.standard { stdin = ShellStream(text: here.text) }
+                continue
+            }
+            let args = evaluate(r.target, &sh, split: false)
+            guard r.standard, let arg = args.first else { continue }
+            let path = ShellText.resolve(sh.cwd, arg.text, home: scan.home)
+            switch r.kind {
+            case .read: stdin = ShellStream(text: files[path], pids: arg.pids)
+            case .text: stdin = ShellStream(text: arg.text + "\n", pids: arg.pids)
+            case .write: target = (path, false)
+            case .append: target = (path, true)
+            case .here: break
+            }
+        }
+        return (stdin, target)
+    }
+
+    /// What went into a file is not seen by whoever reads the output, but the file may be the next thing to run.
+    private func write(_ out: ShellStream, to target: Target?, _ sh: Shell, or body: String? = nil) -> ShellStream {
+        guard let target else { return out }
+        if let text = out.text ?? body, target.path != "/dev/null", hasRoom(for: text) {
+            if target.adds { files[target.path, default: ""] += text } else { files[target.path] = text }
+            queueing[target.path] = nil
+        }
+        return .nothing
+    }
+
+    private static let declares: Set<String> = ["export", "local", "readonly", "declare", "typeset"]
+
+    private func command(_ c: ShellCommand, _ sh: inout Shell, _ fed: ShellStream) -> ShellStream {
+        let (stdin, target) = redirects(c.redirects, &sh, fed)
+        let own = c.words.prefix { $0.assignment != nil }.compactMap(\.assignment), rest = c.words[own.count...]
+        guard !rest.isEmpty else {
+            for a in own { assign(a, &sh) }
+            return .nothing
+        }
+        if let head = rest.first?.plain, Self.declares.contains(head) {
+            for w in rest.dropFirst() { if let a = w.assignment { assign(a, &sh) } else { _ = evaluate(w, &sh) } }
+            return .nothing
+        }
+        var env: [String: String] = [:]
+        for a in own { env[a.name] = evaluate(a.value, &sh, split: false).first?.text ?? "" }
+        // `for t in lint test; do yarn $t; done`: once for each.
+        let turns = sh.isChoosing ? 1 : min(rest.map { choices($0.parts, sh) }.max() ?? 1, Self.maxChoices), before = turns > 1 ? sh : nil
+        if turns > 1 { sh.isChoosing = true }
+        defer { if turns > 1 { sh.isChoosing = false } }
+        var out = call(rest.flatMap { evaluate($0, &sh) }, env: env, stdin: stdin, in: &sh)
+        for n in stride(from: 1, to: turns, by: 1) {
+            guard var again = before else { break }
+            (again.choice, again.isChoosing) = (n, true)
+            out += call(rest.flatMap { evaluate($0, &again) }, env: env, stdin: stdin, in: &again)
+        }
+        let body = c.redirects.lazy.compactMap { r in if case .here(let h) = r.kind, r.standard { h.text } else { nil } }.first
+        return write(out, to: target, sh, or: body)
+    }
+
+    private func choices(_ parts: [ShellWord.Part], _ sh: Shell) -> Int {
+        parts.map { p in
+            guard case .variable(let v) = p, let value = sh.vars[v.name], value.choices else { return 1 }
+            return value.words?.count ?? 1
+        }.max() ?? 1
+    }
+
+    private func assign(_ a: (name: String, adds: Bool, value: ShellWord), _ sh: inout Shell) {
+        var value: Value
+        if case .array(let items)? = a.value.parts.first {
+            let words = items.flatMap { evaluate($0, &sh) }
+            value = Value(words: words.map(\.text), pids: words.reduce(PidList()) { $0 + $1.pids })
+        } else {
+            let arg = evaluate(a.value, &sh, split: false).first ?? ShellArg(text: "")
+            value = Value(words: [arg.text], pids: arg.pids)
+        }
+        if a.adds, let old = sh.vars[a.name] {
+            let joined = a.value.parts.contains { if case .array = $0 { true } else { false } }
+            value = Value(words: joined ? (old.words ?? []) + (value.words ?? []) : [((old.words ?? []) + (value.words ?? [])).joined()], pids: old.pids + value.pids)
+        }
+        sh.vars[a.name] = value
+        if sh.calls == 0 { settings += 1 }
+    }
+
+    // MARK: - Words
+
+    /// What the shell makes of a word: none, one or several arguments.
+    private func evaluate(_ w: ShellWord, _ sh: inout Shell, split: Bool = true) -> [ShellArg] {
+        var out: [ShellArg] = [], cur: ShellArg?
+        func glue(_ s: String, _ pids: PidList = PidList()) {
+            var a = cur ?? ShellArg(text: "")
+            a.text += s
+            a.pids = a.pids + pids
+            cur = a
+        }
+        /// Several words where one stood: the first goes on, the last can still be added to.
+        func glue(words: [String], _ pids: PidList) {
+            for (n, s) in words.enumerated() {
+                if n > 0, let done = cur { out.append(done); cur = nil }
+                glue(s, pids)
+            }
+        }
+        func pieces(_ s: String) -> [String] { s.split(whereSeparator: \.isWhitespace).map(String.init) }
+
+        for p in w.parts {
+            switch p {
+            case .text(let s, _): glue(s)
+            case .variable(let v):
+                let value = look(v, &sh)
+                guard let words = value.words, words.allSatisfy({ hasRoom(for: $0) }) else {
+                    glue(v.raw, value.pids)
+                    cur?.maybeNothing = !v.quoted && w.parts.count == 1
+                    continue
+                }
+                if v.all, split { glue(words: words, value.pids) } else if v.quoted || !split { glue(words.joined(separator: " "), value.pids) } else {
+                    glue(words: words.flatMap(pieces), value.pids)
+                    if w.parts.count == 1, words.count == 1, let s = cur?.text, ShellArg.lone.test(s) { cur?.maybeNothing = true }
+                }
+            case .run(let nodes, let quoted):
+                var inner = sh.inside()
+                let s = run(nodes, &inner, .unknown)
+                if var text = s.text, hasRoom(for: text) {
+                    while text.last?.isNewline == true { text.removeLast() }
+                    if quoted || !split { glue(text, s.pids) } else { glue(words: pieces(text), s.pids) }
+                } else {
+                    glue("$_", s.pids)
+                    cur?.maybeNothing = !quoted && w.parts.count == 1
+                }
+            case .file(let nodes):
+                var inner = sh.inside()
+                let s = run(nodes, &inner, .unknown), path = "/dev/fd/\(100 + pipes)"
+                pipes += 1
+                files[path] = s.text
+                glue(path, s.pids)
+            case .array(let items):
+                let words = items.flatMap { evaluate($0, &sh) }
+                glue("(" + words.map(\.text).joined(separator: " ") + ")")
+            }
+        }
+        if let cur { out.append(cur) }
+        return out
+    }
+
+    private func look(_ v: ShellVariable, _ sh: inout Shell) -> Value {
+        let rest = v.rest.isEmpty ? [] : evaluate(ShellWord(parts: v.rest), &sh, split: false)
+        let known = value(of: v.name, sh)
+        func usable(_ x: Value?) -> Bool { x?.words.map { !v.op.hasPrefix(":") || !$0.joined().isEmpty } ?? false }
+        switch v.op {
+        case "": return known ?? Value(words: nil)
+        case ":-", "-", ":=", "=":
+            if let known, usable(known) { return known }
+            return Value(words: [rest.first?.text ?? ""], pids: (known?.pids ?? PidList()) + (rest.first?.pids ?? PidList()))
+        case ":+", "+": return usable(known) ? Value(words: [rest.first?.text ?? ""]) : Value(words: nil)
+        default: return Value(words: nil, pids: known?.pids ?? PidList())
+        }
+    }
+
+    private func value(of name: String, _ sh: Shell) -> Value? {
+        switch name {
+        case "@", "*": return sh.args.map { a in Value(words: a.map(\.text), pids: a.reduce(PidList()) { $0 + $1.pids }) }
+        case "#": return sh.args.map { Value(words: [String($0.count)]) }
+        case "0": return sh.name.map { Value(words: [$0]) }
+        case "PWD": return Value(words: [sh.cwd])
+        default: break
+        }
+        if let n = Int(name) { return n >= 1 ? sh.args.flatMap { n <= $0.count ? Value(words: [$0[n - 1].text], pids: $0[n - 1].pids) : nil } : nil }
+        guard var v = sh.vars[name] else { return nil }
+        if v.choices, let words = v.words, !words.isEmpty { v.words = [words[min(sh.choice, words.count - 1)]] }
+        return v
+    }
+
+    // MARK: - What a command does
+
+    /// A command with its arguments worked out: first what it does to the shell, then whether it stops too much or is heavy.
+    @discardableResult
+    func call(_ all: [ShellArg], env given: [String: String] = [:], stdin: ShellStream = .unknown, in sh: inout Shell) -> ShellStream {
+        let t = all.map(\.text), at = HeavyScan.program(t), isFed = t.prefix(at).contains { ShellText.base($0) == "xargs" }
+        guard at < t.count else { return isFed ? stdin : .unknown }
+        var env = given
+        for w in t[..<at] { if let a = ShellText.assignment(w) { env[a.name] = a.value } }
+        if isFed, !stdin.pids.isEmpty { sh.vars["XARGS"] = Value(words: nil, pids: stdin.pids) }
+        let a = isFed ? feed(Array(all[at...]), stdin, flags: t[..<at]) : Array(all[at...])
+        let words = a.map(\.text), prog = ShellText.base(words[0]), args = Array(a.dropFirst())
+
+        if let inner = HeavyScan.queued(words) {
+            if HeavyScan.entersQueue(words) { hasTurn = true }
+            // The switch is for the person at the machine, in hog's menu. With a folder of its own it is a queue somebody tries out.
+            if inner.isEmpty, words.contains("queue"), words.contains("off"), env["HOG_QUEUE_DIR"] == nil, sh.vars["HOG_QUEUE_DIR"] == nil { add([.hogItself("hog queue off")]) }
+            var quiet = sh.inside()
+            (quiet.queued, quiet.depth) = (true, sh.depth + 1)
+            text(inner, &quiet)
+            return .unknown
+        }
+        // A function named like a tool mostly calls that tool, in a way hog may not see: both count.
+        let own = functions[words[0]] != nil ? function(words[0], args, stdin, &sh) : nil
+        if let out = builtin(prog, args, stdin, &sh) { return own ?? out }
+
+        refuse(KillRules.reasons(prog, args, stdin))
+        if prog == "kill" {
+            stopped += words.dropFirst().compactMap { Int32($0) }.filter { $0 > 1 }
+            if args.contains(where: \.pids.readLater) { killsWhatIsRead = true }
+        }
+
+        let before = met
+        for inner in sh.nest < Self.maxNest ? Self.carried(prog, args) : [] {
+            var there = sh.inside()
+            there.nest += 1
+            call(inner, env: env, in: &there)
+        }
+        inspect(a, env, stdin, &sh)
+        if met == before, HeavyScan.asksForBigHeap(prog, words, env, exported: sh.vars["NODE_OPTIONS"]?.words?.joined(separator: " ")) {
+            add(HeavyHit(family: "js-in-memory", what: prog, note: .bigHeap), sh)
+        }
+        return own ?? output(prog, args, stdin, sh)
+    }
+
+    /// Commands given to a program as its arguments: `find … -exec x {} \;`, `perl -e 'alarm shift; exec @ARGV' 600 x`: macOS has no
+    /// `timeout`, so that is how it is done.
+    private static func carried(_ prog: String, _ args: [ShellArg]) -> [[ShellArg]] {
+        if prog == "find" {
+            let starts = args.indices.filter { ["-exec", "-execdir", "-ok", "-okdir"].contains(args[$0].text) }
+            return starts.map { Array(args[($0 + 1)...].prefix { ![";", "+"].contains($0.text) }) }
+        }
+        if prog == "perl", let n = args.firstIndex(where: { HeavyScan.isDigits($0.text) }) { return [Array(args[(n + 1)...])] }
+        return []
+    }
+
+    /// The arguments `xargs` adds from its input, as far as hog knows them.
+    private func feed(_ a: [ShellArg], _ stdin: ShellStream, flags: ArraySlice<String>) -> [ShellArg] {
+        let known = stdin.text.flatMap { $0.utf8.count <= 4096 ? $0.split(whereSeparator: \.isWhitespace).map { ShellArg(text: String($0), pids: stdin.pids) } : nil }
+        let extra = known ?? (stdin.pids.isEmpty ? [] : [ShellArg(text: "$_", pids: stdin.pids)])
+        // `-I {}`: in place, not at the end.
+        guard let i = flags.firstIndex(where: { $0.hasPrefix("-I") || $0.hasPrefix("-J") }) else { return a + extra }
+        let mark = flags[i].count > 2 ? String(flags[i].dropFirst(2)) : flags[(i + 1)...].first ?? ""
+        guard !mark.isEmpty, !extra.isEmpty else { return a }
+        return a.flatMap { x -> [ShellArg] in
+            if x.text == mark { return extra }
+            guard x.text.contains(mark) else { return [x] }
+            return [ShellArg(text: x.text.replacingOccurrences(of: mark, with: known == nil ? "$XARGS" : extra.map(\.text).joined(separator: " ")), pids: stdin.pids)]
+        }
+    }
+
+    private func function(_ name: String, _ args: [ShellArg], _ stdin: ShellStream, _ sh: inout Shell) -> ShellStream {
+        functions[name]?.called = true
+        guard sh.calls < Self.maxCalls, let f = functions[name] else { return .unknown }
+        let key = ([name, sh.cwd, stdin.pids.isEmpty ? "" : "|", "\(settings) \(sh.choice)"] + args.map(\.text)).joined(separator: "\0")
+        if let known = answers[key] { return known }
+        answers[key] = .unknown
+        let outer = (sh.args, sh.library)
+        (sh.args, sh.calls, sh.library) = (args, sh.calls + 1, sh.library || f.shell.library)
+        defer { (sh.args, sh.calls, sh.library) = (outer.0, sh.calls - 1, outer.1) }
+        let out = run(f.body, &sh, stdin)
+        answers[key] = out
+        return out
+    }
+
+    /// Commands of the shell itself, and small ones whose output says where the next command runs. `nil` = none of them.
+    private func builtin(_ prog: String, _ args: [ShellArg], _ stdin: ShellStream, _ sh: inout Shell) -> ShellStream? {
+        let t = args.map(\.text), plain = t.filter { !$0.hasPrefix("-") }
+        switch prog {
+        case "cd", "pushd":
+            if let to = plain.first { if !to.isEmpty { sh.cwd = ShellText.resolve(sh.cwd, to, home: scan.home) } } else if t.isEmpty, prog == "cd" { sh.cwd = scan.home }
+            return .nothing
+        case "for", "select":
+            guard let name = t.first, ShellText.isName(name) else { return .nothing }
+            let items = t.count > 1 && t[1] == "in" ? Array(args.dropFirst(2)) : sh.args ?? []
+            let unknown = items.isEmpty || items.allSatisfy { $0.text == "$_" }
+            sh.vars[name] = Value(words: unknown ? nil : items.map(\.text), choices: true, pids: items.reduce(PidList()) { $0 + $1.pids })
+            if sh.calls == 0 { settings += 1 }
+            return .nothing
+        case "read", "mapfile", "readarray":
+            for name in plain where ShellText.isName(name) {
+                var pids = stdin.pids
+                pids.readLater = true
+                sh.vars[name] = Value(words: nil, pids: pids)
+            }
+            return .nothing
+        case "unset":
+            for name in plain { sh.vars[name] = nil }
+            return .nothing
+        case "shift":
+            if let a = sh.args { sh.args = Array(a.dropFirst(plain.first.flatMap { Int($0) }.map { max(0, $0) } ?? 1)) }
+            return .nothing
+        case "eval":
+            sh.depth += 1
+            defer { sh.depth -= 1 }
+            return text(t.joined(separator: " "), &sh, stdin)
+        case "trap":
+            guard t.count > 1 else { return .nothing }
+            var inner = sh.inside()
+            inner.depth += 1
+            text(t[0], &inner)
+            return .nothing
+        case "true", ":", "case", "sleep", "wait", "set", "shopt", "setopt", "mkdir", "chmod", "touch", "rm": return .nothing
+        case "echo", "print":
+            let said = t.drop { ["-n", "-e", "-E", "-r", "-ne", "-en"].contains($0) }
+            return ShellStream(text: said.joined(separator: " ") + "\n", pids: args.reduce(PidList()) { $0 + $1.pids })
+        case "printf":
+            let format = t.first ?? "", said = format.contains("%") && t.count > 1 ? t.dropFirst().joined(separator: "\n") + "\n" : format
+            return ShellStream(text: said.replacingOccurrences(of: "\\n", with: "\n"), pids: args.reduce(PidList()) { $0 + $1.pids })
+        case "pwd": return sh.cwd.contains("$") ? .unknown : ShellStream(text: sh.cwd + "\n")
+        case "dirname", "basename":
+            guard let path = plain.first, !path.contains("$") else { return .unknown }
+            if prog == "basename" { return ShellStream(text: ShellText.base(path) + "\n") }
+            let folder = (path as NSString).deletingLastPathComponent
+            return ShellStream(text: (folder.isEmpty ? "." : folder) + "\n")
+        default: return nil
+        }
+    }
+
+    private func output(_ prog: String, _ args: [ShellArg], _ stdin: ShellStream, _ sh: Shell) -> ShellStream {
+        var out = ShellStream(text: nil, pids: KillRules.output(prog, args, stdin.pids))
+        guard prog == "cat" || prog == "tee" else { return out }
+        let named = args.map(\.text).filter { !$0.hasPrefix("-") }.map { ShellText.resolve(sh.cwd, $0, home: scan.home) }
+        if prog == "cat" { out.text = named.isEmpty ? stdin.text : named.count == 1 ? files[named[0]] : nil }
+        if prog == "tee" {
+            out.text = stdin.text
+            for path in named { files[path] = stdin.text }
+        }
+        return out
+    }
+}

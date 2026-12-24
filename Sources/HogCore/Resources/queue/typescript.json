@@ -2,7 +2,11 @@
   "id": "typescript",
   "ram_gb": 3,
   "programs": [
-    { "name": "tsc" }
+    {
+      "name": "tsc",
+      "names_files": true,
+      "value_flags": ["-p", "--project", "-t", "--target", "-m", "--module", "--moduleResolution", "--lib", "--jsx", "--outDir", "--declarationDir", "--tsBuildInfoFile"]
+    }
   ],
   "script_words": ["typecheck", "tsc"]
 }
