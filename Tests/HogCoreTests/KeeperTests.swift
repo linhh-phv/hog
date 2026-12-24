@@ -182,8 +182,49 @@ import Testing
         #expect(eventually { !isStopped(pid) }, "a person said go on")
         #expect(QueueControl(store: box.store).ask(.cancel, pid))
         _ = k.look(at: 1600)
-        #expect(eventually { !box.started[0].isRunning } && k.watching == 0 && box.store.all().isEmpty)
-        #expect(box.log.contains(#""event":"adopt""#) && box.log.contains(#""event":"pause""#))
+        #expect(eventually { _ = k.look(at: 1700); return !box.started[0].isRunning && k.watching == 0 && box.store.all().isEmpty })
+        k.log.flush()
+        #expect(box.log.contains(#""event":"adopt""#) && box.log.contains(#""event":"pause""#) && box.log.contains(#""why":"cancelled""#))
+    }
+
+    /// One of them cleans up after itself for seconds. The others can take all the memory there is in that time.
+    @Test func stoppingOneLeavesTheOthersWatched() throws {
+        let box = try Box(), slow = try box.start("/bin/sh", ["-c", "trap '/bin/sleep 3' EXIT; /bin/sleep 30; :"]), other = try box.start("/bin/sleep", ["30"])
+        #expect(eventually { ProcessTree.table().contains { $0.ppid == slow } })
+        for pid in [slow, other] { box.store.save(Ticket(id: pid, state: .running, at: 1, ram: 2, name: "x", since: 1, soft: true, by: TicketStore.heir, root: ProcessMark(living: pid))) }
+        var k = box.keeper()
+        _ = k.look(at: 1000)
+        #expect(k.watching == 2 && QueueControl(store: box.store).ask(.cancel, slow))
+        let began = Date()
+        _ = k.look(at: 1100)
+        try box.setMachine(10)
+        for ms in [1200.0, 1350, 1500] { _ = k.look(at: ms) }
+        #expect(eventually(1) { isStopped(other) } && Date().timeIntervalSince(began) < 2)
+        #expect(k.watching == 2 && box.store.all().contains { $0.id == slow && $0.leaving != nil }, "still on its way out, and nobody takes it a second time")
+        try box.setMachine(80)
+        #expect(eventually { _ = k.look(at: 2000 + Date().timeIntervalSince(began) * 1000); return k.watching == 1 && !isStopped(other) })
+        #expect(!box.started[0].isRunning && box.store.all().map(\.id) == [other])
+        // Told to go in the middle of it: that is finished first.
+        #expect(QueueControl(store: box.store).ask(.cancel, other))
+        _ = k.look(at: 60_000)
+        k.letGo()
+        #expect(eventually { !box.started[1].isRunning } && box.store.all().isEmpty)
+    }
+
+    /// Somebody puts a link in the place of the queue's folder while a command stands still.
+    @Test func withoutItsFolderWhatIsWatchedStillIs() throws {
+        let box = try Box(), pid = try box.start("/bin/sleep", ["30"])
+        box.store.save(Ticket(id: pid, state: .running, at: 1, ram: 2, name: "server", since: 1, soft: true, by: TicketStore.heir, root: ProcessMark(living: pid)))
+        var k = box.keeper()
+        _ = k.look(at: 1000)
+        try box.setMachine(10)
+        for ms in [1100.0, 1250, 1400] { _ = k.look(at: ms) }
+        #expect(eventually { isStopped(pid) })
+        #expect(rename(box.store.directory, box.dir + "/moved") == 0 && symlink(box.dir + "/moved", box.store.directory) == 0 && !box.store.prepare())
+        try box.setMachine(80)
+        for ms in [1600.0, 1750, 1900] { _ = k.look(at: ms) }
+        #expect(eventually { !isStopped(pid) } && k.watching == 1)
+        #expect(box.keeper().watching == 0)
     }
 
     @Test func aBigCommandThatCameRoundTheGateIsPutInTheBooks() throws {

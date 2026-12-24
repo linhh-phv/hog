@@ -50,6 +50,7 @@ public struct OutsideWork: Sendable {
 
     /// Many of these tools are scripts: the program is `node`, and the tool is the file it is given, or the package that file is in.
     private static let interpreters = ["node", "bun", "deno", "python", "ruby", "perl"]
+    static func isInterpreter(_ name: String) -> Bool { interpreters.contains { name.lowercased().hasPrefix($0) } }
 
     /// `nil` = cannot tell yet: macOS does not show the arguments of a program that is only just starting.
     func matches(name: String, argv: () -> [String]?) -> Bool? {
@@ -57,7 +58,7 @@ public struct OutsideWork: Sendable {
             if rules.contains(where: { $0 == nil }) { return true }
             return argv().map { words in Self.any(rules, Array(words.dropFirst())) }
         }
-        guard Self.interpreters.contains(where: { name.lowercased().hasPrefix($0) }) else { return false }
+        guard Self.isInterpreter(name) else { return false }
         guard var words = argv() else { return nil }
         // npm and others write what they do over their own arguments: `npm publish` in one word.
         if let first = words.first, first.contains(" ") { words = first.split(separator: " ").map(String.init) + words.dropFirst() } else { words = Array(words.dropFirst()) }

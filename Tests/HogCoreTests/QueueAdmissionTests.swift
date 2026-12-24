@@ -76,6 +76,15 @@ import Testing
         #expect(verdict(me, [me], machine(free: 45), busy: true) == "room")
     }
 
+    /// Ctrl-Z in the terminal of a paused `hog run`: nobody waits for that person to come back.
+    @Test func aPausedCommandWhoseWatcherStandsStillKeepsNobodyOut() {
+        let now = TicketStore.nowMs(), me = ticket(10)
+        let paused = ticket(2) { $0.state = .running; $0.ram = 1; $0.used = 1; $0.frozen = true; $0.beat = now - 1000 }
+        #expect(verdict(me, [me, paused]) == "paused")
+        #expect(verdict(me, [me, ticket(2) { $0 = paused; $0.beat = now - 25_000 }]) == "go")
+        #expect(verdict(me, [me, ticket(2) { $0 = paused; $0.beat = now - 25_000 }], machine(free: 35)) == "room", "what it holds is still counted")
+    }
+
     @Test func pressureDiskAndCPU() {
         let me = ticket(10)
         let other = ticket(2) { $0.state = .running; $0.ram = 1; $0.used = 1 }

@@ -164,12 +164,12 @@ public struct Gate: Sendable {
 
     /// The line that asks for a turn, then the command exactly as it was typed. It does not run without a turn (75), when it was
     /// cancelled (130), or when somebody killed the hog that was waiting (137, 143): then all that wait would start at once. If hog
-    /// is not there or does not work, the command runs, unwatched. When hog has to stop it the shell gets a hang-up, so that it still cleans up after itself,
-    /// and says 137, like everything hog stops.
+    /// is not there or does not work, the command runs, unwatched. When hog has to stop it, it uses a signal the command has no trap for itself: the shell still cleans up,
+    /// says 137 like everything hog stops, and does not go on with the next line (`CommandTree.farewell`).
     func entering(_ command: String, ram: Double, kind: String, name: String, place: String, minutes: Double) -> String {
         let name = String(name.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(100))
         let words = [hogPath, "enter", "--for", "$$", "--soft", "--ram", Self.number(ram), "--wait", Self.number(minutes), "--kind", kind, "--where", place, "--name", name]
-        return words.map { $0 == "$$" ? $0 : ShellText.quote($0) }.joined(separator: " ") + "; case $? in 75|130|137|143) exit;; esac; trap 'exit 137' HUP\n" + command
+        return words.map { $0 == "$$" ? $0 : ShellText.quote($0) }.joined(separator: " ") + "; case $? in 75|130|137|143) exit;; esac; trap 'exit 137' XCPU\n" + command
     }
 
     static func number(_ v: Double) -> String { v == v.rounded() ? String(QueueText.whole(v)) : String(format: "%.1f", v) }

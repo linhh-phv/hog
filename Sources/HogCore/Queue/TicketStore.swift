@@ -62,8 +62,8 @@ public struct TicketStore: Sendable {
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory) else { return [] }
         return names.compactMap { name in
             guard name.hasSuffix(".json"), let id = Int32(name.dropLast(5)), id > 1 else { return nil }
-            // Unreadable: just removed by its owner, or damaged. Never a reason to stop.
-            guard let data = FileManager.default.contents(atPath: file(id)), data.count < 64 * 1024,
+            // Unreadable: just removed by its owner, or damaged. Never a reason to stop. A paused command with as many processes as macOS allows one user fits.
+            guard let data = FileManager.default.contents(atPath: file(id)), data.count < 1024 * 1024,
                   let t = try? JSONDecoder().decode(Ticket.self, from: data), t.id == id else { return nil }
             if t.by == Self.heir { return kept(t) }
             return Self.alive(id) && (Self.nowMs() - t.beat < Self.staleBeatMs || Self.stillOwner(id)) ? t : inherit(t)
@@ -91,8 +91,8 @@ public struct TicketStore: Sendable {
 
     /// Lets everything go on that the ticket says was paused. Nobody else would ever wake it.
     func wake(_ t: inout Ticket) {
-        for m in t.held ?? [] { ProcessTree.send(SIGCONT, to: m) }
-        (t.frozen, t.held, t.leaving) = (nil, nil, nil)
+        for m in (t.held ?? []) + (t.beside ?? []) { ProcessTree.send(SIGCONT, to: m) }
+        (t.frozen, t.held, t.beside, t.leaving) = (nil, nil, nil, nil)
     }
 
     /// The owner died. What it had paused goes on, and if its command still runs, the ticket passes to the command itself: its memory
@@ -179,6 +179,18 @@ public struct QueueLog: Sendable {
             self.event = event; id = ticket.id; place = ticket.place; name = ticket.name; ram = ticket.ram
             self.waited = waited; self.peak = peak; self.seconds = seconds; self.code = code; self.note = note; self.kind = kind; self.why = why
         }
+    }
+
+    /// Written on a thread of its own: with the disk choked by swapping that can take seconds, and whoever watches a command must not wait for it.
+    private static let writer = DispatchQueue(label: "hog.log", qos: .userInitiated)
+
+    func later(_ entry: Entry) { Self.writer.async { append(entry) } }
+
+    /// Before hog ends: what was to be written later, but not at any price.
+    func flush(withinMs ms: Int = 1000) {
+        let done = DispatchSemaphore(value: 0)
+        Self.writer.async { done.signal() }
+        _ = done.wait(timeout: .now() + .milliseconds(ms))
     }
 
     public func append(_ entry: Entry) {

@@ -110,6 +110,56 @@ import Testing
         #expect(eventually { !TicketStore.alive(left[0]) } && TicketStore.alive(left[1]))
     }
 
+    /// A build daemon: it has left the group of the command that started it, and the watcher of that command looks after it. Two watchers would stop one half of the command.
+    @Test func whatHasAWatcherAlreadyIsNotTakenTwice() throws {
+        let box = try Sandbox(), other = try Sandbox(), mark = "HOG_TEST_MARK=\(UUID().uuidString)", parts = mark.split(separator: "=").map(String.init), pids = box.dir + "/pids"
+        let daemon = "/usr/bin/perl -MPOSIX -e 'if (fork) { select(undef,undef,undef,0.6); exit } POSIX::setsid(); exec @ARGV' '\(Sandbox.binary)' run --ram 1 -- /bin/sleep 60"
+        let job = try box.start(shell: "'\(Sandbox.binary)' enter --for $$ --soft --ram 1; HOG_QUEUE_DIR='\(other.store.directory)' HOG_QUEUE_LOG=/dev/null HOG_QUEUE_TEST='{\"freePct\":80}' \(daemon); echo ready > '\(pids)'; /bin/sleep 60",
+                                [parts[0]: parts[1]])
+        #expect(eventually { access(pids, F_OK) == 0 && box.store.all().first?.orphans?.isEmpty == false }, "\(box.store.all())")
+        let orphan = try #require(box.store.all().first?.orphans?.first)
+        let k = try keeper(box, ["HOG_KEEPER_MARK": mark, "HOG_KEEPER_BIG_GB": "0.001"])
+        defer { k.terminate(); k.waitUntilExit() }
+        #expect(eventually { KeeperPulse.living(box.dir + "/keeper.json") != nil })
+        usleep(2_500_000)
+        #expect(box.store.all().count == 1 && box.store.all().first?.isStray == false, "\(box.store.all())")
+        // Its command is gone: now it is nobody's.
+        kill(job.process.processIdentifier, SIGKILL)
+        kill(try #require(box.store.all().first?.id), SIGKILL)
+        #expect(eventually { box.store.all().contains { $0.isStray } })
+        for t in box.store.all() { _ = try box.start(["queue", "cancel", "\(t.id)"]).code() }
+        #expect(eventually { box.store.all().isEmpty && !TicketStore.alive(orphan) })
+    }
+
+    /// A command had opened an app, and everything between the two was ended while all of it stood still. The app is the person's now, and nobody else would ever wake it.
+    @Test(arguments: [true, false]) func anAppThatACommandLeftStandingGoesOn(restEndsToo: Bool) throws {
+        let calm = #","graceMs":60000"#, box = try Sandbox(freePct: 80, calm), other = try Sandbox(), app = box.dir + "/Applications/Browser.app/Contents/MacOS", pids = box.dir + "/pids"
+        try FileManager.default.createDirectory(atPath: app, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(atPath: Sandbox.binary, toPath: app + "/Browser")  // any program that stays
+        let opens = "(HOG_QUEUE_DIR='\(other.store.directory)' HOG_QUEUE_LOG=/dev/null HOG_QUEUE_TEST='{\"freePct\":80}' '\(app)/Browser' run --ram 1 -- /bin/sleep 60 & echo $! >> '\(pids)'; exec /bin/sleep 50)"
+        // In a session of its own, as Claude Code runs its commands: otherwise macOS itself wakes a group that has lost its parents.
+        let line = "'\(Sandbox.binary)' enter --for $$ --soft --ram 1; \(opens) & echo $! >> '\(pids)'; /bin/sleep 60; :", file = box.dir + "/line.sh"
+        try Data(line.utf8).write(to: URL(fileURLWithPath: file))
+        _ = try box.start(shell: "/usr/bin/perl -MPOSIX -e 'exit if fork; POSIX::setsid(); exec @ARGV' /bin/zsh -f '\(file)'").code()
+        func ids() -> [Int32] { ((try? String(contentsOfFile: pids, encoding: .utf8)) ?? "").split(separator: "\n").compactMap { Int32($0) } }
+        #expect(eventually { ids().count == 2 && box.store.all().first?.root != nil })
+        let parent = try #require(ids().first { ProcessTree.name($0) == "sleep" }), browser = try #require(ids().first { $0 != parent }), shell = try #require(box.store.all().first?.root?.pid)
+        defer { for p in [browser, parent, shell] { kill(p, SIGCONT); kill(p, SIGTERM) } }
+        // The keeper watches it.
+        kill(try #require(box.store.all().first?.id), SIGKILL)
+        let k = try keeper(box)
+        defer { k.terminate(); k.waitUntilExit() }
+        #expect(eventually { KeeperPulse.living(box.dir + "/keeper.json")?.watching == 1 })
+        try box.setMachine(freePct: 14, calm)
+        #expect(eventually { isStopped(browser) && isStopped(parent) && isStopped(shell) })
+        let rest = ProcessTree.table().filter { $0.ppid == shell && $0.id.pid != parent }.map(\.id.pid)
+        if restEndsToo { for p in rest + [shell] { kill(p, SIGKILL) } }
+        kill(parent, SIGKILL)
+        #expect(eventually { !isStopped(browser) } && TicketStore.alive(browser))
+        if restEndsToo { #expect(eventually { box.store.all().isEmpty }) } else { #expect(isStopped(shell) && box.store.all().first?.isFrozen == true) }
+        for p in rest + [shell] { kill(p, SIGCONT); kill(p, SIGKILL) }
+    }
+
     /// Made-up numbers must never decide about real commands.
     @Test func aRehearsalNeedsAQueueOfItsOwn() throws {
         let box = try Sandbox(), p = Process()

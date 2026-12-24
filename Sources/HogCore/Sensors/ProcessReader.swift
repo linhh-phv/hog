@@ -80,11 +80,18 @@ public enum ProcessReader {
                        startSec: Int64(start.tv_sec), startUsec: Int64(start.tv_usec), pgid: info.kp_eproc.e_pgid)
     }
 
-    /// Started with `nohup`, or by something else that made it deaf to a hang-up. `nil` = not known. macOS may take its time to answer.
-    static func ignoresHangup(_ pid: Int32) -> Bool? {
+    /// The signals it ignores (one started with `nohup` ignores a hang-up) and those it handles itself. `nil` = not known. macOS may take its time to answer.
+    static func signals(_ pid: Int32) -> Signals? {
         var info = kinfo_proc(), size = MemoryLayout<kinfo_proc>.size, mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
         guard sysctl(&mib, UInt32(mib.count), &info, &size, nil, 0) == 0, size > 0 else { return nil }
-        return info.kp_proc.p_sigignore & (1 << UInt32(SIGHUP - 1)) != 0
+        return Signals(ignored: info.kp_proc.p_sigignore, caught: info.kp_proc.p_sigcatch)
+    }
+
+    /// One bit for each signal.
+    struct Signals: Sendable, Equatable {
+        var ignored: UInt32 = 0, caught: UInt32 = 0
+        func ignores(_ signal: Int32) -> Bool { ignored & (1 << UInt32(signal - 1)) != 0 }
+        func catches(_ signal: Int32) -> Bool { caught & (1 << UInt32(signal - 1)) != 0 }
     }
 
     /// Resolved executable path. Empty when the binary was deleted or replaced while running.

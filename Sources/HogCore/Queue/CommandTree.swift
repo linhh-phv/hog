@@ -26,7 +26,7 @@ public final class CommandTree {
     /// What is paused at the moment.
     public private(set) var held: Set<ProcessMark> = []
     /// See `TreeLook`, at the last look.
-    private var beside: [ProcessMark] = []
+    public private(set) var beside: [ProcessMark] = []
 
     public init(_ tree: ProcessTree) {
         let box = Box(tree)
@@ -49,6 +49,16 @@ public final class CommandTree {
     /// While paused: is something of it running all the same? It was started in between, or the signal was lost — a program that is just
     /// replacing itself with another one does not notice it — or somebody else let it go on.
     public func leaks(_ members: [TreeMember]) -> Bool { members.contains { !$0.isStopped || !held.contains($0.mark) } }
+
+    /// While paused: something that was stopped does not belong to the command any more. An app or a service it had opened belongs to the person once its parent is gone, and
+    /// goes on at once: nobody would think of looking for it here.
+    public func letGoOfOthers(_ members: [TreeMember]) {
+        guard isFresh else { return }
+        for m in held.subtracting(members.map(\.mark)) {
+            ProcessTree.send(SIGCONT, to: m)
+            held.remove(m)
+        }
+    }
 
     /// Stops members that are not stopped, parents first; true when there were any.
     @discardableResult
@@ -90,9 +100,9 @@ public final class CommandTree {
     /// 1. All of it stands still: no shell goes on with its next line, no pipe is closed, nothing grows.
     /// 2. The programs that work outside are told to end while they, and what feeds them, still stand; then they go on, with what they started. The other side sees
     ///    a connection that broke, and takes back what was not finished. If the feeding side ended first it would see the end of the data, and keep half of it.
-    /// 3. Everything else is told to end before any of it moves again. When memory is running out the biggest is killed at once. Shells get a hang-up: a script
-    ///    that forgets to exit in its trap for SIGTERM would go on with its next line, but it still cleans up after itself.
-    /// 4. What is left after a few seconds is killed; all of it at once when something new begins to work outside.
+    /// 3. Everything else is told to end before any of it moves again. When memory is running out the biggest is killed at once. Shells are told in a way that lets
+    ///    them clean up, but not go on with their next line (`farewell`).
+    /// 4. What is left after a few seconds is killed; all of it at once when something new begins to work outside, or to take memory: a shell has gone on after all.
     ///
     /// `root` is what the command began with: it is stopped even if macOS never said what belongs to the command.
     public func stop(_ known: [TreeMember] = [], urgent: Bool, root: ProcessMark? = nil) {
@@ -100,9 +110,9 @@ public final class CommandTree {
         box.ask()
         holdStill(known)
         var told = endWhatWorksOutside(withinS: urgent ? 1.5 : 5)
-        let rest = members(), deaf = Self.ignoringHangup(rest.filter(\.isShell).map(\.pid))
+        let rest = members(), shells = Self.signals(rest.filter(\.isShell).map(\.pid))
         let big = urgent ? rest.filter { !$0.isShell }.max { $0.footprintBytes < $1.footprintBytes }?.mark : nil
-        for m in rest { ProcessTree.send(m.mark == big ? SIGKILL : m.isShell && !deaf.contains(m.pid) ? SIGHUP : SIGTERM, to: m.mark) }
+        for m in rest { ProcessTree.send(m.mark == big ? SIGKILL : m.isShell ? Self.farewell(m.name, shells[m.pid]) : SIGTERM, to: m.mark) }
         if let root, !rest.contains(where: { $0.mark == root }) { ProcessTree.send(SIGTERM, to: root) }
         letGo()  // a stopped process does not see any of that
         told.formUnion(rest.map(\.mark))
@@ -110,7 +120,7 @@ public final class CommandTree {
         let programs = Set(rest.lazy.filter { !$0.isShell }.map(\.mark)), began = Date()
         while Date().timeIntervalSince(began) < 5 {
             let left = members()
-            if left.isEmpty || left.contains(where: { $0.isOutside && !told.contains($0.mark) }) { break }
+            if left.isEmpty || left.contains(where: { !told.contains($0.mark) && ($0.isOutside || $0.gb >= Self.nextStepGb) }) { break }
             if Date().timeIntervalSince(began) > 2.5 { for m in left where programs.contains(m.mark) { ProcessTree.send(SIGKILL, to: m.mark) } }
             usleep(50_000)
         }
@@ -144,10 +154,26 @@ public final class CommandTree {
         }
     }
 
+    /// What cleans up takes no more than this. More is the next step of a script.
+    static let nextStepGb = 0.3
+
+    /// The signal a shell is told to end with. Its `trap … EXIT` has to run, it puts back what a script had changed for a while, and the next line must not. Tried out with
+    /// every shell of macOS, standing still when the signal comes:
+    ///
+    /// - bash (which `sh` is) and ksh do both with SIGXCPU. Hardly any script has a trap for that one. Many have one for SIGTERM or SIGHUP and forget to exit in it, and those
+    ///   go on with the next line when they get it.
+    /// - zsh does not clean up then, but it does with SIGHUP. In the shell of a session the gate has set a trap for SIGXCPU that cleans up and ends it (`Gate.entering`).
+    /// - dash gets stuck when SIGXCPU comes while it stands still, so SIGHUP as well, like all others. Started with `nohup` they ignore that one: then SIGTERM.
+    static func farewell(_ shell: String, _ signals: ProcessReader.Signals?) -> Int32 {
+        let isBash = ["bash", "sh", "ksh"].contains(shell)
+        if isBash && signals?.ignores(SIGXCPU) != true || shell == "zsh" && signals?.catches(SIGXCPU) == true { return SIGXCPU }
+        return signals?.ignores(SIGHUP) == true ? SIGTERM : SIGHUP
+    }
+
     /// Asked on a thread of its own: macOS can take long to answer this one.
-    private static func ignoringHangup(_ pids: [Int32]) -> Set<Int32> {
-        guard !pids.isEmpty else { return [] }
-        return Patient<Set<Int32>>([]) { Set(pids.filter { ProcessReader.ignoresHangup($0) == true }) }.answer(withinMs: 300).value
+    private static func signals(_ pids: [Int32]) -> [Int32: ProcessReader.Signals] {
+        guard !pids.isEmpty else { return [:] }
+        return Patient<[Int32: ProcessReader.Signals]>([:]) { Dictionary(pids.compactMap { pid in ProcessReader.signals(pid).map { (pid, $0) } }) { a, _ in a } }.answer(withinMs: 300).value
     }
 }
 

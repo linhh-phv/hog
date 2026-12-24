@@ -106,11 +106,13 @@ public struct ProcessTree: Sendable {
             return own
         })
         apart = answers
+        let now = Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e6, again = closely || now - beside.at >= Self.besideMs
         let before = known
         known = [:]
-        func worksOutside(_ row: Row, _ name: String) -> Bool {
+        func worksOutside(_ row: Row, _ name: String, again: Bool = false) -> Bool {
             var isOutside: Bool?
-            if let k = before[row.id], k.name == name { isOutside = k.isOutside }
+            // `poetry run alembic …` is one Python that becomes another: the same process, the same name, something else to do.
+            if let k = before[row.id], k.name == name, !(again && k.isOutside == false && OutsideWork.isInterpreter(name)) { isOutside = k.isOutside }
             if isOutside == nil { isOutside = outside.matches(name: name) { ProcessReader.procArgs2(row.id.pid)?.argv } }
             known[row.id] = (name, isOutside)
             return isOutside == true
@@ -120,10 +122,9 @@ public struct ProcessTree: Sendable {
             return TreeMember(pid: row.id.pid, ppid: row.ppid, startSec: row.id.sec, startUsec: row.id.usec,
                               footprintBytes: r.map { Int64(clamping: $0.ri_phys_footprint) } ?? 0,
                               cpuNs: r.map { ProcessReader.machToNanos($0.ri_user_time &+ $0.ri_system_time &+ $0.ri_child_user_time &+ $0.ri_child_system_time) } ?? 0,
-                              name: name, isOutside: worksOutside(row, name), isStopped: row.isStopped)
+                              name: name, isOutside: worksOutside(row, name, again: again), isStopped: row.isStopped)
         }
-        let now = Double(clock_gettime_nsec_np(CLOCK_UPTIME_RAW)) / 1e6
-        if closely || now - beside.at >= Self.besideMs {
+        if again {
             let mine = Set(found.map(\.id))
             let others = rows.filter { !mine.contains($0.id) && worksOutside($0, Self.name($0.id.pid)) }
             beside = (others.isEmpty || members.isEmpty ? [] : Self.reading(others.map(\.mark), from: Set(members.map(\.pid)), all: rows.map(\.id.pid)), now)

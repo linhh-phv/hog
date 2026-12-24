@@ -34,11 +34,15 @@ public struct Ticket: Codable, Sendable, Equatable, Identifiable {
     /// take over when the one watching dies.
     public var root: ProcessMark?
     public var held: [ProcessMark]?
+    /// Programs that are not its own and stand still for a moment while it is stopped (`TreeLook.beside`). Woken like the others, but never taken for the command.
+    public var beside: [ProcessMark]?
+    /// Processes of its command whose parents are gone. Whoever goes by parents cannot tell whose they are.
+    public var orphans: [Int32]?
     /// hog is stopping it, since then.
     public var leaving: Double?
 
     enum CodingKeys: String, CodingKey {
-        case id, state, rank, at, ram, alone, name, place = "where", beat, since, front, used, peak, why, frozen, soft, firm, by, root, held, leaving
+        case id, state, rank, at, ram, alone, name, place = "where", beat, since, front, used, peak, why, frozen, soft, firm, by, root, held, beside, orphans, leaving
     }
 
     public init(id: Int32, state: State = .waiting, rank: Int = 1, at: Double, ram: Double, alone: Bool = false, name: String,
@@ -51,8 +55,8 @@ public struct Ticket: Codable, Sendable, Equatable, Identifiable {
 
     public var isFrozen: Bool { frozen == true }
     /// Its memory is coming back, so nobody else has to go yet. A watcher that hangs half-way does not hold up the others for long.
-    public func isLeaving(now: Double) -> Bool { leaving.map { abs(now - $0) < Self.leavingMs } ?? false }
-    static let leavingMs = 8000.0
+    public func isLeaving(now: Double, withinMs ms: Double = leavingMs) -> Bool { leaving.map { abs(now - $0) < ms } ?? false }
+    public static let leavingMs = 8000.0
     /// Watched by the keeper, not let in by the queue.
     public var isStray: Bool { by == TicketStore.heir }
 
@@ -62,9 +66,9 @@ public struct Ticket: Codable, Sendable, Equatable, Identifiable {
     public func isResident(now: Double) -> Bool { isStray || (state == .running && soft == true && now - (since ?? now) > Self.residentMs) }
     static let residentMs = 30 * 60_000.0
 
-    /// In the line, but whoever waits there has not looked for a while (it looks every two seconds): its process is stopped, or hangs.
-    /// It could not take its turn, so it does not keep others from theirs; when it wakes up it is back in its old place.
-    public func isAsleep(now: Double) -> Bool { state == .waiting && beat > 0 && now - beat > Self.asleepMs }
+    /// Whoever waits or watches there has not looked for a while (it writes the ticket every second or two): its process is stopped — Ctrl-Z in a terminal — or hangs.
+    /// It could not take its turn, give way, or let its command go on, so it does not keep others from it; when it wakes up it is back in its old place.
+    public func isAsleep(now: Double) -> Bool { beat > 0 && now - beat > Self.asleepMs }
     static let asleepMs = 20_000.0
 
     /// What has to be set aside for it. At first all it asked for. Once it has shown for a while what it really takes, that plus a
@@ -214,7 +218,7 @@ public enum Admission {
         let everything = running(others), running = everything.filter { !$0.isResident(now: now) }
         if let solo = running.first(where: \.alone) { return .soloRunning(solo.name) }
         if me.alone, !running.isEmpty { return .wantsSolo(running.count) }
-        if let paused = everything.first(where: \.isFrozen) { return .pausedFirst(paused.name) }
+        if let paused = everything.first(where: { $0.isFrozen && !$0.isAsleep(now: now) }) { return .pausedFirst(paused.name) }
 
         let held = running.reduce(0) { $0 + $1.reservedGb(now: now) }
         let budget = limits.budgetPct / 100 * machine.totalGb
@@ -231,10 +235,10 @@ public enum Admission {
     }
 
     /// Who gives way when the machine runs short, in that order: the lowest rank, then whoever came in last; and after all of them, in the same order, the
-    /// commands that hold something open elsewhere. Every guard computes the same line. Small ones are not in it: nothing would come back.
+    /// commands that hold something open elsewhere. Every guard computes the same line. Small ones are not in it, nothing would come back; a paused one is, it was big.
     public static func givingWay(_ tickets: [Ticket], worthGb: Double = JobGuard.worthStoppingGb) -> [Ticket] {
         func key(_ t: Ticket) -> (Int, Int, Double, Double) { (t.firm == true ? 0 : 1, t.rank, t.since ?? 0, Double(t.id)) }
-        return running(tickets).filter { ($0.used ?? $0.ram) >= worthGb }.sorted { key($0) > key($1) }
+        return running(tickets).filter { $0.isFrozen || ($0.used ?? $0.ram) >= worthGb }.sorted { key($0) > key($1) }
     }
 }
 

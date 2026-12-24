@@ -302,6 +302,56 @@ import Testing
         #expect(job.code() == 128 + SIGTERM)
         #expect(eventually(3) { !TicketStore.alive(pid) }, "the command must not go on unwatched")
         #expect(box.store.all().isEmpty)
+        #expect(try box.end()["why"] as? String == "signal")
+    }
+
+    /// `hog run` at the head of a group of its own, as a terminal or a session starts it.
+    func startInAGroup(_ box: Sandbox, _ command: [String]) throws -> Job {
+        try box.start(shell: "exec /usr/bin/perl -e 'setpgrp; exec @ARGV' '\(Sandbox.binary)' run --ram 1 -- " + command.map { "'\($0)'" }.joined(separator: " "))
+    }
+
+    func read(_ file: String) -> String { (try? String(contentsOfFile: file, encoding: .utf8)) ?? "" }
+
+    /// Ctrl-C, or a tool whose time is up: the whole group hears it, the script puts back what it had changed, and hog is not in its way. Also when all of it stands still.
+    @Test(arguments: [SIGINT, SIGTERM, SIGHUP], [false, true]) func aScriptToldToEndPutsThingsBack(signal: Int32, paused: Bool) throws {
+        let calm = #","graceMs":60000"#, box = try Sandbox(freePct: 80, calm), file = box.dir + "/source", script = box.dir + "/try.sh"
+        try Data("trap \"/bin/sleep 0.4; /usr/bin/true; echo original > '\(file)'\" EXIT\necho changed > '\(file)'\n/bin/sleep 20\necho next >> '\(file)'\n".utf8).write(to: URL(fileURLWithPath: script))
+        let job = try startInAGroup(box, ["/bin/bash", script])
+        #expect(eventually { read(file) == "changed\n" && box.ticket(job)?.root != nil })
+        if paused {
+            try box.setMachine(freePct: 14, calm)
+            #expect(eventually { box.ticket(job)?.isFrozen == true })
+        }
+        usleep(100_000)
+        #expect(kill(-job.process.processIdentifier, signal) == 0)
+        #expect(job.code() == 128 + signal && read(file) == "original\n", "\(read(file)) \(job.err)")
+        #expect(job.err.contains("STOPPED") && box.store.all().isEmpty)
+    }
+
+    /// It does not listen. A second signal is meant.
+    @Test func toldTwiceItEndsAtOnce() throws {
+        let box = try Sandbox(), job = try startInAGroup(box, ["/bin/sh", "-c", "trap : INT; while :; do /bin/sleep 0.2; done"])
+        #expect(eventually { box.ticket(job)?.root != nil })
+        usleep(300_000)
+        let began = Date()
+        kill(-job.process.processIdentifier, SIGINT)
+        usleep(600_000)
+        #expect(job.process.isRunning, "it gets a moment")
+        kill(-job.process.processIdentifier, SIGINT)
+        #expect(job.code() == 128 + SIGINT && Date().timeIntervalSince(began) < 2.5)
+        #expect(box.store.all().isEmpty)
+    }
+
+    /// Whoever stops the inner `hog run` means its command.
+    @Test func aNestedRunIsTheCommandItself() throws {
+        let box = try Sandbox(), file = box.dir + "/pid", hog = "'\(Sandbox.binary)'"
+        let job = try box.start(["run", "--ram", "1", "--", "\(hog) run --ram 1 -- /bin/sleep 20 & echo $! > '\(file)'; wait $!; echo ended $?; \(hog) run -- /no/such/program; echo $?"])
+        #expect(eventually { read(file).hasSuffix("\n") })
+        let pid = try #require(Int32(read(file).trimmingCharacters(in: .whitespacesAndNewlines)))
+        #expect(eventually { ProcessTree.name(pid) == "sleep" })
+        kill(pid, SIGTERM)
+        #expect(job.code() == 0 && job.out == "ended 143\n127\n", "\(job.out)")
+        #expect(job.err.contains("cannot run /no/such/program"))
     }
 
     /// The case no watcher is fast enough for: one huge block. The kernel refuses it.

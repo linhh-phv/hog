@@ -11,7 +11,7 @@ import Testing
 
     /// The line the gate puts in front, and then `rest`, the way Claude Code runs it.
     func start(_ box: Sandbox, _ flags: String, _ rest: String) throws -> RunTests.Job {
-        try box.start(shell: "\(hog) enter --for $$ \(flags); case $? in 75|130|137|143) exit;; esac; trap 'exit 137' HUP\n\(rest)")
+        try box.start(shell: "\(hog) enter --for $$ \(flags); case $? in 75|130|137|143) exit;; esac; trap 'exit 137' XCPU\n\(rest)")
     }
 
     func eventually(_ s: Double = 8, _ ready: () -> Bool) -> Bool {
@@ -196,9 +196,7 @@ import Testing
     }
 
     /// Scripts put back what they changed for a while (`trap … EXIT`), and some forget to exit when they are told to end.
-    @Test(arguments: ["EXIT", "EXIT INT TERM"], ["", "/usr/bin/nohup "]) func aScriptThatIsStoppedPutsThingsBack(signals: String, nohup: String) throws {
-        // Deaf to a hang-up and with a trap that forgets to exit: that one does go on.
-        guard nohup.isEmpty || signals == "EXIT" else { return }
+    @Test(arguments: ["EXIT", "EXIT INT TERM", "EXIT HUP INT TERM"], ["", "/usr/bin/nohup "]) func aScriptThatIsStoppedPutsThingsBack(signals: String, nohup: String) throws {
         let box = try Sandbox(), file = box.dir + "/source", script = box.dir + "/try.sh"
         try Data("trap \"echo original > '\(file)'\" \(signals)\necho changed > '\(file)'\n/bin/sleep 20\necho next >> '\(file)'\n".utf8).write(to: URL(fileURLWithPath: script))
         let job = try start(box, "--soft --ram 1", "\(nohup)/bin/bash '\(script)' > /dev/null 2>&1; echo after >> '\(file)'")
@@ -206,6 +204,16 @@ import Testing
         usleep(100_000)
         let id = try #require(box.store.all().first?.id)
         #expect(try box.start(["queue", "cancel", "\(id)"]).code() == 0)
+        #expect(job.code() == QueueCode.stopped && lines(file) == ["original"], "\(lines(file))")
+    }
+
+    /// The same trap in the line of the session itself.
+    @Test(arguments: ["EXIT", "EXIT HUP INT TERM"]) func aTrapInTheLineItselfDoesNotLetItGoOn(signals: String) throws {
+        let box = try Sandbox(), file = box.dir + "/source"
+        let job = try start(box, "--soft --ram 1", "trap \"echo original > '\(file)'\" \(signals); echo changed > '\(file)'; /bin/sleep 20; echo next >> '\(file)'")
+        #expect(eventually { lines(file) == ["changed"] })
+        usleep(100_000)
+        #expect(try box.start(["queue", "cancel", "\(try #require(box.store.all().first?.id))"]).code() == 0)
         #expect(job.code() == QueueCode.stopped && lines(file) == ["original"], "\(lines(file))")
     }
 

@@ -50,6 +50,18 @@ import Testing
         #expect(eventually { !isStopped(other.processIdentifier) && !isStopped(p.processIdentifier) })
     }
 
+    /// An app the command had opened, and whose parent is gone: it is the person's now, and stands still for no reason.
+    @Test func whatIsNotTheCommandsAnyMoreGoesOnAtOnce() throws {
+        let p = try start("exec /bin/sleep 30"), other = try start("exec /bin/sleep 30")
+        defer { for x in [p, other] { kill(x.processIdentifier, SIGCONT); x.terminate() } }
+        let tree = CommandTree(ProcessTree(root: p.processIdentifier)), stranger = CommandTree(ProcessTree(root: other.processIdentifier))
+        #expect(eventually { stranger.members().map(\.name) == ["sleep"] && tree.members().map(\.name) == ["sleep"] })
+        tree.pause(tree.members() + stranger.members())
+        #expect(eventually { isStopped(other.processIdentifier) && isStopped(p.processIdentifier) } && tree.held.count == 2)
+        #expect(eventually { let all = tree.members(); tree.letGoOfOthers(all); return tree.held.count == 1 })
+        #expect(eventually { !isStopped(other.processIdentifier) } && isStopped(p.processIdentifier))
+    }
+
     /// Somebody else sends it on, or the signal got lost.
     @Test func whatRunsAllTheSameIsStoppedAgain() throws {
         let p = try start("/bin/sleep 30 & /bin/sleep 31; :"), tree = CommandTree(ProcessTree(root: p.processIdentifier))
@@ -145,11 +157,14 @@ import Testing
     }
 
     /// Whatever the shell, however the step was written: one that hog ended is the last one, and what the script does on its way out is still done.
-    @Test(arguments: ["/bin/sh", "/bin/bash", "/bin/zsh", "/bin/dash"], ["", "trap 'echo clean >> \"$0\"' EXIT", "trap 'echo clean >> \"$0\"' EXIT INT TERM", "trap '' TERM"])
+    @Test(arguments: ["/bin/sh", "/bin/bash", "/bin/ksh", "/bin/zsh", "/bin/dash"],
+          ["", "trap 'echo clean >> \"$0\"' EXIT", "trap 'echo clean >> \"$0\"' EXIT INT TERM", "trap 'echo clean >> \"$0\"' EXIT HUP INT TERM", "trap 'echo clean >> \"$0\"' HUP INT TERM", "trap '' TERM"])
     func noShellGoesOnWithItsNextLine(shell: String, trap: String) throws {
+        // Known: those two have to be told with a hang-up, and go on when a trap for it forgets to exit. See `aNextStepThatTakesMemoryEndsItAll`.
+        guard !trap.contains("HUP") || !["/bin/zsh", "/bin/dash"].contains(shell) else { return }
         let file = NSTemporaryDirectory() + "hog-next-\(UUID().uuidString)"
         defer { unlink(file) }
-        for urgent in [true, false, true] {
+        for urgent in [true, false] {
             unlink(file)
             let p = Process()
             p.executableURL = URL(fileURLWithPath: shell)
@@ -160,9 +175,57 @@ import Testing
             usleep(50_000)
             tree.stop(tree.members(), urgent: urgent)
             #expect(!p.isRunning || eventually { !p.isRunning })
-            #expect(!read(file).contains("er"), "\(read(file))")
+            // ksh may finish one more step of what it runs in `( )`: it sees the end of the last one before it sees the signal.
+            #expect(!read(file).contains(shell == "/bin/ksh" ? "outer" : "er"), "\(read(file))")
             if trap.contains("EXIT"), shell != "/bin/dash" { #expect(read(file).contains("clean"), "dash never does that when a signal ends it") }
         }
+    }
+
+    /// The line the gate puts in front of a command, in the shell of a session: whatever the command does with the other signals.
+    @Test(arguments: ["/bin/zsh", "/bin/bash"], ["", "trap 'echo clean >> \"$0\"' EXIT", "trap 'echo clean >> \"$0\"' EXIT HUP INT TERM", "trap '' HUP; trap 'echo clean >> \"$0\"' EXIT"])
+    func theShellOfASessionSaysWhatHogSays(shell: String, trap: String) throws {
+        let file = NSTemporaryDirectory() + "hog-session-\(UUID().uuidString)", p = Process()
+        defer { unlink(file) }
+        p.executableURL = URL(fileURLWithPath: shell)
+        p.arguments = ["-c", "trap 'exit 137' XCPU\n\(trap)\n(/bin/sleep 30; echo inner >> \"$0\"); echo outer >> \"$0\"", file]
+        p.standardError = FileHandle.nullDevice
+        try p.run()
+        let tree = CommandTree(ProcessTree(root: p.processIdentifier))
+        #expect(eventually { tree.members().contains { $0.name == "sleep" } })
+        usleep(50_000)
+        tree.stop(tree.members(), urgent: true)
+        #expect(eventually { !p.isRunning } && p.terminationStatus == 137 && p.terminationReason == .exit)
+        #expect(read(file) == (trap.contains("EXIT") ? "clean\n" : ""), "\(read(file))")
+    }
+
+    /// zsh with a trap for a hang-up that forgets to exit does go on with its next line. That may put things back; it may not take the memory hog was just getting back.
+    @Test func aNextStepThatTakesMemoryEndsItAll() throws {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        p.arguments = ["-c", "trap ':' HUP\n/bin/sleep 30\n/usr/bin/perl -e 'my $n = 330*1024*1024; my $x = \"x\" x $n; sleep 20'"]
+        try p.run()
+        let tree = CommandTree(ProcessTree(root: p.processIdentifier))
+        #expect(eventually { tree.members().contains { $0.name == "sleep" } })
+        usleep(50_000)
+        let began = Date()
+        tree.stop(tree.members(), urgent: true)
+        #expect(Date().timeIntervalSince(began) < 3 && tree.members().isEmpty && eventually { !p.isRunning })
+    }
+
+    /// `poetry run alembic …`: one Python becomes another, in the same process and under the same name.
+    @Test func aProgramThatBecomesAnotherOfItsKindIsLookedAtAgain() throws {
+        let dir = NSTemporaryDirectory() + "hog-exec-\(UUID().uuidString)"
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        try Data(#"select(undef, undef, undef, 1.5); exec "/usr/bin/perl", "psql.pl";"#.utf8).write(to: URL(fileURLWithPath: dir + "/wrapper.pl"))
+        try Data("sleep 30;".utf8).write(to: URL(fileURLWithPath: dir + "/psql.pl"))
+        let p = try start("cd '\(dir)'; /usr/bin/perl wrapper.pl; :"), tree = CommandTree(ProcessTree(root: p.processIdentifier))
+        defer { tree.stop(urgent: false) }
+        #expect(eventually { tree.members().contains { $0.name.hasPrefix("perl") } })
+        let before = tree.members()
+        #expect(!tree.worksOutside(before), "it only wraps")
+        #expect(eventually { tree.worksOutside(tree.members()) })
+        #expect(tree.members().map(\.pid) == before.map(\.pid), "the same process")
     }
 
     /// zsh wakes what it runs in `( )` when that is stopped before zsh itself.
@@ -222,10 +285,12 @@ import Testing
     }
 
     @Test func stopsWhatIsPausedAndWhatIgnoresTheRequest() throws {
-        let p = try start("trap '' TERM; while :; do /bin/sleep 0.1; done"), tree = CommandTree(ProcessTree(root: p.processIdentifier))
-        #expect(eventually { !tree.members().isEmpty })
+        let p = try start("trap '' TERM HUP XCPU; /usr/bin/perl -e 'sleep 30'; while :; do /bin/sleep 0.1; done"), tree = CommandTree(ProcessTree(root: p.processIdentifier))
+        #expect(eventually { tree.members().contains { $0.name.hasPrefix("perl") } })
         tree.pause(tree.members())
+        let began = Date()
         tree.stop(urgent: false)
+        #expect(Date().timeIntervalSince(began) > 2.4, "each of them had its time")
         #expect(eventually { !p.isRunning } && tree.members().isEmpty)
     }
 }

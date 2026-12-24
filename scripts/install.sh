@@ -54,7 +54,8 @@ mv "$HOME/.local/bin/.hog-gate.new" "$HOME/.local/bin/hog-gate"
 # 3. The always-on part.
 stop_keeper() {
   launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
-  for _ in $(seq 1 50); do launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1 || return 0; sleep 0.1; done
+  # It may be stopping a command, and finishes that first.
+  for _ in $(seq 1 130); do launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1 || return 0; sleep 0.1; done
 }
 start_keeper() {
   cat >"$PLIST" <<XML
@@ -67,6 +68,7 @@ start_keeper() {
   <key>KeepAlive</key><true/>
   <key>ThrottleInterval</key><integer>2</integer>
   <key>ProcessType</key><string>Interactive</string>
+  <key>ExitTimeOut</key><integer>12</integer>
   <key>StandardOutPath</key><string>/dev/null</string>
   <key>StandardErrorPath</key><string>$STATE/keeper.err</string>
 </dict></plist>

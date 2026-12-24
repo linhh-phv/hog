@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import os
 
 /// The part of hog that is always there: no window, started at login, started again by launchd the moment it dies. Nothing needs it
 /// to queue or to be watched — every `hog run` does that for itself — so its death costs nothing. It picks up what falls through:
@@ -17,6 +18,29 @@ public struct Keeper {
         let writer: TicketWriter
         var judge: JobGuard
         var peak = 0.0
+        /// It is on its way out.
+        var ending: Ending?
+    }
+
+    /// Stopping a command on a thread of its own: that takes seconds when something cleans up after itself, and the others have to be watched in the meantime.
+    final class Ending: Sendable {
+        private let over = OSAllocatedUnfairLock(initialState: false)
+        private let done = DispatchSemaphore(value: 0)
+
+        init(_ work: @escaping () -> Void) {
+            nonisolated(unsafe) let work = work  // nobody else touches the command from here on
+            let thread = Thread { [over, done] in
+                work()
+                over.withLock { $0 = true }
+                done.signal()
+            }
+            thread.name = "hog.ending"
+            thread.qualityOfService = .userInteractive
+            thread.start()
+        }
+
+        var isOver: Bool { over.withLock { $0 } }
+        func wait(until: DispatchTime) { if !isOver { _ = done.wait(timeout: until) } }
     }
 
     public var store: TicketStore
@@ -51,13 +75,20 @@ public struct Keeper {
 
     /// One look at everything. Returns how long to sleep, in milliseconds.
     public mutating func look(at now: Double = TicketStore.nowMs()) -> Double {
-        guard store.prepare() else { return 5000 }
-        let tickets = store.all()
-        for t in tickets where t.by == TicketStore.heir && wards[t.id] == nil { take(over: t, now: now) }
-        if abs(now - searched) >= Self.searchMs { search(tickets, now: now) }
+        // Without its folder there is no queue, but what is being watched still is.
+        if store.prepare() {
+            let tickets = store.all()
+            for t in tickets where t.by == TicketStore.heir && wards[t.id] == nil { take(over: t, now: now) }
+            if abs(now - searched) >= Self.searchMs { search(tickets, now: now) }
+        } else if wards.isEmpty { return 5000 }
         var next = 1000.0
         for id in wards.keys.sorted() {
             guard var w = wards[id] else { continue }
+            if let ending = w.ending {
+                // Its ticket stays fresh until it is gone, or whoever reads it takes the command for abandoned.
+                if ending.isOver { wards[id] = nil } else { w.writer.save(w.ticket); next = min(next, 250) }
+                continue
+            }
             wards[id] = watch(&w, now: now) ? w : nil
             if wards[id] != nil { next = min(next, max(w.judge.nextDelayMs(at: now), 100)) }
         }
@@ -103,7 +134,8 @@ public struct Keeper {
         guard rows.fresh else { return }
         searched = now
         var census = Census(rows.value)
-        let spoken = Set(tickets.map(\.id) + tickets.compactMap { $0.root?.pid } + wards.keys + wards.values.compactMap { $0.ticket.root?.pid })
+        let known = tickets + wards.values.map(\.ticket)
+        let spoken = Set(known.map(\.id) + known.compactMap { $0.root?.pid } + known.flatMap { $0.orphans ?? [] })
         let sessions = Set(sessions())
         for t in strays(&census, sessions: sessions, spoken: spoken, now: now) + leftovers(&census, sessions: sessions, spoken: spoken, now: now) {
             store.clearFlags(t.id)
@@ -177,7 +209,7 @@ public struct Keeper {
         wards[t.id] = Ward(ticket: t, tree: CommandTree(ProcessTree(root, alone: alone)), writer: TicketWriter(store),
                            judge: JobGuard(me: t.id, askedGb: max(t.ram, 0.1), soft: true, startedMs: now, stuckMinutes: policy.stuckMinutes,
                                            brakeMs: probe.fake?.brakeMs ?? 3000, graceMs: probe.fake?.graceMs ?? 10_000, worthGb: probe.fake?.worthGb ?? JobGuard.worthStoppingGb))
-        log.append(.init(event: "adopt", ticket: t))
+        log.later(.init(event: "adopt", ticket: t))
     }
 
     /// False once the command is gone.
@@ -194,10 +226,14 @@ public struct Keeper {
         w.ticket.firm = worksOutside ? true : nil
         // The ticket has to name a process that lives, or whoever reads it takes the command for ended.
         if let big, w.ticket.root?.isAlive != true { w.ticket.root = big.mark; w.writer.save(w.ticket, waitMs: 30) }
-        if w.judge.isPaused, w.tree.leaks(members) {
-            w.ticket.held = Array(w.tree.held.union(members.map(\.mark)))
-            w.writer.save(w.ticket, waitMs: 30)
-            w.tree.hold(members)
+        w.ticket.orphans = QueueRunner.orphans(members, of: w.ticket.root)
+        if w.judge.isPaused {
+            w.tree.letGoOfOthers(members)
+            if w.tree.leaks(members) {
+                w.ticket.held = Array(w.tree.held.union(members.map(\.mark)))
+                w.writer.save(w.ticket, waitMs: 30)
+                w.tree.hold(members)
+            }
         }
         var input = JobGuard.Input(ms: now, usedGb: used, cpuS: members.reduce(0) { $0 + Double($1.cpuNs) / 1e9 }, biggest: big?.name ?? "", biggestGb: big?.gb ?? 0,
                                    machine: probe.memory(), limits: policy.mode(at: Date()).limits, cancelAsked: store.cancelAsked(w.ticket.id))
@@ -215,26 +251,32 @@ public struct Keeper {
             w.writer.save(w.ticket, waitMs: 30)
             w.tree.pause(members)
             w.ticket.held = Array(w.tree.held)
-            log.append(.init(event: "pause", ticket: w.ticket, peak: QueueRunner.short(w.peak), note: input.machine.freePct.map { "\(QueueText.whole($0)) %" }, why: "memory"))
+            log.later(.init(event: "pause", ticket: w.ticket, peak: QueueRunner.short(w.peak), note: input.machine.freePct.map { "\(QueueText.whole($0)) %" }, why: "memory"))
         case .resume:
             w.tree.letGo()
             (w.ticket.frozen, w.ticket.held) = (nil, nil)
-            log.append(.init(event: "resume", ticket: w.ticket))
+            log.later(.init(event: "resume", ticket: w.ticket))
         case .stop(let reason):
-            (w.ticket.frozen, w.ticket.held, w.ticket.leaving) = (true, members.map(\.mark), TicketStore.nowMs())
+            (w.ticket.frozen, w.ticket.held, w.ticket.beside, w.ticket.leaving) = (true, members.map(\.mark), w.tree.beside, TicketStore.nowMs())
             w.writer.save(w.ticket, waitMs: 30)
-            w.tree.stop(members, urgent: reason.urgent)
-            leave(w, now: now, code: reason.code, note: reason.text(.en), why: reason.key)
-            return false
+            let ward = w, leave = self.leave
+            w.ending = Ending {
+                ward.tree.stop(members, urgent: reason.urgent)
+                leave(ward, now, reason.code, reason.text(.en), reason.key)
+            }
+            return true
         }
         w.writer.save(w.ticket)
         return true
     }
 
-    /// hog is updated, removed or the person logs out. What is paused goes on, and the tickets stay for whoever watches next.
+    /// hog is updated, removed or the person logs out. What is being stopped is stopped, what is paused goes on, and the tickets stay for whoever watches next.
     public mutating func letGo() {
+        defer { log.flush() }
+        let until = DispatchTime.now() + 8
+        for w in wards.values { w.ending?.wait(until: until) }
         for id in wards.keys.sorted() {
-            guard var w = wards[id] else { continue }
+            guard var w = wards[id], w.ending == nil else { continue }
             if w.judge.isPaused || !w.tree.held.isEmpty { w.tree.letGo() }
             (w.ticket.frozen, w.ticket.held) = (nil, nil)
             w.writer.save(w.ticket, waitMs: 500)
@@ -243,10 +285,13 @@ public struct Keeper {
         wards = [:]
     }
 
+    /// `code`, `note` and `why`: what hog stopped it for.
     func leave(_ w: Ward, now: Double, code: Int32? = nil, note: String? = nil, why: String? = nil) {
+        // What was paused with it, but is not its own any more, is not forgotten: nobody would ever wake it.
+        if !w.tree.held.isEmpty { w.tree.letGo() }
         w.writer.close()
         store.drop(w.ticket.id)
-        log.append(.init(event: "end", ticket: w.ticket, peak: QueueRunner.short(w.peak), seconds: ((now - (w.ticket.since ?? now)) / 1000).rounded(), code: code, note: note, why: why))
+        log.later(.init(event: "end", ticket: w.ticket, peak: QueueRunner.short(w.peak), seconds: ((now - (w.ticket.since ?? now)) / 1000).rounded(), code: code, note: note, why: why))
     }
 
     // MARK: who is a session
