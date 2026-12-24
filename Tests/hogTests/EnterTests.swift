@@ -11,7 +11,7 @@ import Testing
 
     /// The line the gate puts in front, and then `rest`, the way Claude Code runs it.
     func start(_ box: Sandbox, _ flags: String, _ rest: String) throws -> RunTests.Job {
-        try box.start(shell: "\(hog) enter --for $$ \(flags); case $? in 75|130) exit;; esac\n\(rest)")
+        try box.start(shell: "\(hog) enter --for $$ \(flags); case $? in 75|130|137|143) exit;; esac\n\(rest)")
     }
 
     func eventually(_ s: Double = 8, _ ready: () -> Bool) -> Bool {
@@ -59,7 +59,7 @@ import Testing
     /// hog itself does not work: the command runs all the same.
     @Test func aBrokenHogDoesNotStopTheCommand() throws {
         let box = try Sandbox()
-        #expect(try box.start(shell: "/no/such/hog enter --for $$; case $? in 75|130) exit;; esac\necho ran").out(when: 0) == "ran\n")
+        #expect(try box.start(shell: "/no/such/hog enter --for $$; case $? in 75|130|137|143) exit;; esac\necho ran").out(when: 0) == "ran\n")
         #expect(try start(box, "--no-such-flag", "echo ran").out(when: 0) == "ran\n")
         #expect(try box.start(["enter", "--for", "1"]).code() == QueueCode.usage)
     }
@@ -76,6 +76,15 @@ import Testing
         #expect(strict.code() == SIGKILL && strict.process.terminationReason == .uncaughtSignal, "a shell cannot be told to exit: 128 + 9 is 137")
         #expect(!strict.out.contains("whole") && !strict.out.contains("after"), "\(strict.out)")
         #expect(strict.err.contains("STOPPED (exit 137)"), "said before the shell is gone: \(strict.err)")
+    }
+
+    /// On a machine with a lot open, what hog guesses may never be free.
+    @Test func aGuessDoesNotKeepACommandOutForEver() throws {
+        let box = try Sandbox(freePct: 40)
+        let job = try start(box, "--soft --ram 5", "echo ran")
+        #expect(job.out(when: 0) == "ran\n")
+        #expect(job.err.contains("with the 2.5 GB there is"), "\(job.err)")
+        #expect(try start(box, "--ram 5 --wait 0.02", "echo ran").code() == QueueCode.notYet, "the caller's own number is kept")
     }
 
     @Test func pausedAndResumedNothingIsLost() throws {
@@ -121,6 +130,33 @@ import Testing
         let box = try Sandbox()
         let job = try start(box, "--ram 8", "\(hog) run --ram 8 --wait 0 -- /bin/echo inside; \(hog) enter --for $$ --ram 8 --wait 0; echo $?")
         #expect(job.out(when: 0) == "inside\n0\n", "\(job.err)")
+    }
+
+    /// `killall hog`: what waits must not start all at once, and what runs must not be stopped.
+    @Test func withoutItsWatcherNothingNewStartsAndNothingRunningStops() throws {
+        let box = try Sandbox(freePct: 20), mark = box.dir + "/ran"
+        let waiting = try start(box, "--ram 3", "touch '\(mark)'")
+        #expect(eventually { box.store.all().first?.state == .waiting })
+        kill(try #require(box.store.all().first?.id), SIGTERM)
+        #expect(waiting.code() == QueueCode.cancelled && access(mark, F_OK) != 0)
+        // Killed without a chance to answer: another one waits in its place.
+        let again = try start(box, "--ram 3", "touch '\(mark)'")
+        #expect(eventually { box.store.all().first?.state == .waiting })
+        let first = try #require(box.store.all().first?.id)
+        kill(first, SIGKILL)
+        #expect(eventually { box.store.all().contains { $0.id != first && $0.state == .waiting } })
+        #expect(access(mark, F_OK) != 0)
+        try box.setMachine(freePct: 80)
+        #expect(again.code() == 0 && access(mark, F_OK) == 0)
+
+        let running = try start(box, "--soft --ram 1", "sleep 1; echo whole")
+        #expect(eventually { box.store.all().contains { $0.state == .running && $0.root != nil } })
+        let watcher = try #require(box.store.all().first)
+        kill(watcher.id, SIGTERM)
+        #expect(eventually { !TicketStore.alive(watcher.id) })
+        let left = FileManager.default.contents(atPath: box.store.file(watcher.id)).flatMap { try? JSONDecoder().decode(Ticket.self, from: $0) }
+        #expect(left?.root == watcher.root, "whoever watches next finds it")
+        #expect(running.out(when: 0) == "whole\n")
     }
 
     /// The session gives up while the command still waits.

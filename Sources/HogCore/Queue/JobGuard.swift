@@ -54,7 +54,13 @@ public enum QueueCode {
 /// Order when memory runs short: **pause** first (nothing is lost, and what stops growing can be compressed), resume when there
 /// is room, and only stop when the machine is still short after that.
 public struct JobGuard: Sendable {
-    public enum Action: Sendable, Equatable { case none, pause, resume, raise(Double), stop(StopReason) }
+    public enum Action: Sendable, Equatable { 
+        case none, pause, resume, stop(StopReason)
+        /// The share hog guessed no longer fits: from now on it is this much.
+        case share(Double)
+        /// No CPU for a long time. A command whose share the caller named is stopped then; a guessed one only gives its place back.
+        case idle
+    }
 
     public struct Input: Sendable {
         public var ms: Double
@@ -77,9 +83,13 @@ public struct JobGuard: Sendable {
 
     public let me: Int32
     public private(set) var askedGb: Double
-    /// The share was hog's own guess, not the caller's word: growing past it raises the share instead of stopping the command. Only
-    /// the machine itself running short pauses or stops it.
+    /// The share was hog's own guess, not the caller's word: it follows what the command really uses, and only the machine itself
+    /// running short pauses or stops the command.
     let soft: Bool
+    /// So long the guess counts even if much less is used; then what it has really needed is the better guess. Otherwise a server, or
+    /// a build that stays open afterwards, would keep others out for hours.
+    static let guessMs = 120_000.0
+    private var peakGb = 0.0
     let stuckMinutes: Double
     /// Short this long before acting; half of it when macOS says critical.
     let brakeMs: Double
@@ -125,9 +135,13 @@ public struct JobGuard: Sendable {
             }
             if i.switchedOff { return .none }
         }
-        if soft, i.usedGb > askedGb {
-            askedGb = i.usedGb * 1.2
-            return .raise(askedGb)
+        if soft {
+            peakGb = max(peakGb, i.usedGb)
+            let fit = max(peakGb * 1.2, 0.1)
+            if i.usedGb > askedGb || (!isPaused && i.ms - startedMs >= Self.guessMs && fit < askedGb * 0.9) {
+                askedGb = fit
+                return .share(fit)
+            }
         }
         if i.usedGb > askedGb * 1.1 { return .stop(.overAsked(used: i.usedGb, asked: askedGb, biggest: i.biggest, biggestGb: i.biggestGb)) }
 
@@ -153,8 +167,19 @@ public struct JobGuard: Sendable {
         } else {
             lowSince = nil
         }
-        if i.ms - stir.ms > stuckMinutes * 60_000 { return .stop(.stuck(minutes: stuckMinutes)) }
+        if i.ms - stir.ms > stuckMinutes * 60_000 {
+            guard soft else { return .stop(.stuck(minutes: stuckMinutes)) }
+            stir = (i.ms, i.cpuS)
+            settle(i.usedGb)
+            return .idle
+        }
         return .none
+    }
+
+    /// What it needed before no longer matters: the share follows what is used now.
+    public mutating func settle(_ usedGb: Double) {
+        guard soft else { return }
+        (peakGb, askedGb) = (usedGb, max(usedGb * 1.2, 0.1))
     }
 
     private mutating func pause(_ ms: Double) -> Action {
@@ -192,7 +217,9 @@ public struct JobGuard: Sendable {
     public func nextDelayMs(at ms: Double) -> Double {
         if isPaused { return min(tickMs, 250) }
         let used = last?.gb ?? 0
-        let close = ms - startedMs < 2000 || used > askedGb * 0.6 || used + growthPerSecond * 1.5 > askedGb || near
+        // Passing a guessed share costs nothing, so only its growth matters.
+        let nearShare = soft ? growthPerSecond > 0.3 : used > askedGb * 0.6 || used + growthPerSecond * 1.5 > askedGb
+        let close = ms - startedMs < 2000 || nearShare || near
         return close ? min(tickMs, 50) : tickMs
     }
 }

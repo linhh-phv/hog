@@ -130,7 +130,20 @@ enum QueueCommands {
         if request.soft { args.append("--soft") }
         if request.alone { args.append("--alone") }
         if request.rank != 1 { args.append(request.rank == 0 ? "--urgent" : "--yield") }
-        return Watcher.start(args, environment: env) ?? Exit.error.rawValue
+        for attempt in 1...3 {
+            if let code = Watcher.start(args, environment: env) { return code }
+            // Ended without a word: killed, or hog's own fault. Never everybody again at the same moment.
+            usleep(UInt32.random(in: 100_000...1_000_000) * UInt32(attempt))
+        }
+        // hog cannot watch it. With plenty of memory the command runs all the same; without, this is how a machine goes down.
+        let policy = QueuePolicy.load(environment: env).policy, machine = MachineProbe(env).memory(), vi = lang == .vi
+        let need = policy.mode(at: Date()).limits.keepFreePct + (request.ramGb ?? policy.defaultRamGb) / max(machine.totalGb, 1) * 100
+        guard let free = machine.freePct, free >= need else {
+            note(vi ? "hog: không mở được người canh mà máy đang chật — CHƯA chạy gì. Gọi lại sau." : "hog: could not start its watcher and memory is short — NOTHING was run. Try again later.")
+            return QueueCode.notYet
+        }
+        note(vi ? "hog: không mở được người canh, lệnh vẫn chạy vì máy còn dư." : "hog: could not start its watcher; there is plenty of memory, so the command runs unwatched.")
+        return Exit.error.rawValue
     }
 
     /// The process `hog enter` leaves behind.

@@ -34,6 +34,13 @@ import Testing
     @Test(arguments: heavy) func finds(_ c: String) { #expect(!hits(c).isEmpty, "\(c)") }
     @Test(arguments: light) func letsPass(_ c: String) { #expect(hits(c).isEmpty, "\(c): \(hits(c))") }
 
+    /// Little memory, but minutes of several cores: in line, so that others see it.
+    @Test(arguments: ["find / -name x 2>/dev/null", "find ~ -type f -name '*.p8' | head", "cd /tmp && find \"$HOME\" -iname '*x*'", "grep -rln token / --include=*.json", "rg foo ~ | wc -l", "du -sh ~ 2>/dev/null"])
+    func aSearchOfTheWholeDiskCounts(_ c: String) { #expect(hits(c).first?.family == "whole-disk-search", "\(c): \(hits(c))") }
+
+    @Test(arguments: ["find . -name x", "find ~ -maxdepth 2 -name x", "find ~/code/web-app -name x", "find . -path / -prune", "grep -rn / src", "grep -rn foo src", "grep foo /etc/hosts", "rg foo", "du -sh node_modules", "ls ~"])
+    func aSearchOfOneFolderDoesNot(_ c: String) { #expect(hits(c).isEmpty, "\(c): \(hits(c))") }
+
     /// `(cd tools && node --run check)`: a runner of package scripts hog does not count, like the other tool.
     @Test func nodeRunIsNotCounted() { #expect(hits("(cd tools && node --run check)").isEmpty) }
 

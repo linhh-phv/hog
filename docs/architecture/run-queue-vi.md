@@ -1,6 +1,6 @@
 # hog — thiết kế hàng chờ (`hog run`)
 
-> Trạng thái: phần lõi đã có (luật, sổ phiếu, phần canh, `hog run` / `hog queue`). Chưa có: cửa đăng ký cho phiên Claude, phần nền luôn chạy, giao diện (mục 9).
+> Trạng thái: đã có phần lõi (luật, sổ phiếu, phần canh, `hog run` / `hog queue`) và cửa cho phiên Claude (mục 10). Chưa có: phần nền luôn chạy, giao diện.
 > Số đo trong tài liệu là đo trên một máy macOS 16 GB, tháng 12/2026.
 
 ## 1. Bài toán
@@ -19,7 +19,8 @@ Kiểu đầu cần **xếp hàng**. Kiểu sau không người canh nào kịp,
 
 Trước đây hog chỉ đo và giải thích, người quyết định. Từ nay có hai vùng, ranh giới là **ai mở**:
 
-- **Lệnh giao cho hog** (`hog run`): hog tự quyết chạy ngay hay chờ, tạm dừng, dừng hẳn. Người gọi đã đồng ý bằng cách gọi.
+- **Lệnh giao cho hog** (`hog run`, và lệnh nặng của phiên Claude đi qua cửa ở mục 10): hog tự quyết chạy ngay hay chờ, tạm dừng, dừng hẳn. Người gọi đã đồng ý bằng cách gọi,
+  người đặt cửa đã đồng ý bằng cách đặt.
 - **Mọi thứ khác** (app, hệ thống, lệnh không qua hog): như cũ — nhìn, giải thích, dừng chỉ khi người bấm, qua đủ cổng G1–G8. RAM của chúng vẫn được tính, vì mức trống là số đo của cả máy.
 
 Máy được chạy tải cao. Máy không được sập.
@@ -44,7 +45,10 @@ Mỗi lệnh là một file `<pid>.json` trong một thư mục chung của ngư
 - Ghi ra file phụ rồi đổi tên ⇒ không ai đọc phải phiếu viết dở. Lúc xét lượt giữ thư mục `lock` vài mili giây; khoá quá 5 giây là của tiến trình đã chết.
 - Khuôn phiếu là **hợp đồng với công cụ khác** cùng xếp hàng trên máy: `id, state, rank, at, ram, alone, name, where, beat, since, used, peak, why`; thời gian là mili giây, dung lượng là GB, trường lạ
   thì bỏ qua. `frozen` và `by` là của riêng hog; lệnh đang tạm dừng vẫn ghi `state: running` để bên kia vẫn tính phần của nó.
-- `<pid>.cancel` là lời xin dừng: tiến trình giữ phiếu tự thấy, tự dọn cây của mình.
+- `root` là gốc cây của lệnh, `held` là mọi tiến trình đang bị giữ lại lúc tạm dừng (PID + giờ khởi chạy). `held` ghi ra đĩa **trước** khi gửi `SIGSTOP`, chờ đĩa tối đa 30 ms: người canh có chết
+  thì ai nhận lại phiếu cũng biết phải cho cái gì chạy tiếp.
+- `<pid>.cancel` là lời xin dừng: tiến trình giữ phiếu tự thấy, tự dọn cây của mình. `<pid>.first` xin lên đầu hàng, `<pid>.resume` xin chạy tiếp ngay.
+- `off` là công tắc tạm ngưng điều phối, tự hết hạn: mọi lệnh chạy thẳng, cửa ở mục 10 im lặng.
 - Nhật ký `~/.local/state/hog/queue.jsonl` sống qua lần khởi động lại ⇒ máy sập thì biết lúc đó đang chạy gì.
 
 ## 5. Vào lượt
@@ -68,13 +72,20 @@ lệnh phụ là thứ bị treo.
 
 **Vượt 110 % phần xin:** cắt ngay tiến trình lớn nhất, phần còn lại có 2,5 giây tự dọn. Mã 137.
 
+**Phần xin do hog đoán** (`--soft`, cửa ở mục 10 dùng) thì vượt không phải lỗi của ai, nên nó **đi theo mức dùng thật**, còn tạm dừng hay dừng thì chỉ khi máy cạn:
+
+- vượt thì nâng lên đỉnh × 1,2, để các lệnh sau tính đúng;
+- sau 2 phút mà dùng ít hơn hẳn thì hạ xuống đỉnh × 1,2: một máy chủ mở để thử, một bản dựng chạy xong còn đứng đó, không giữ chỗ của lệnh khác hàng giờ;
+- đứng yên 10 phút không dùng CPU: không dừng, chỉ hạ xuống mức đang dùng;
+- đứng đầu hàng, không còn gì chạy mà máy vẫn không trống tới mức đoán, quá 1 phút: vào với phần đang có (từ 1 GB). Máy mở nhiều app có thể không bao giờ trống tới con số đoán.
+
 **Máy sắp cạn** (dưới phanh 3 giây, macOS báo nguy hiểm, hoặc đang tụt nhanh tới mức còn dưới 1 giây):
 
 1. **Tạm dừng** (`SIGSTOP`) cả cây của lệnh phải nhường: hạng thấp nhất, rồi lệnh vào sau cùng. Đang tụt rất nhanh thì lệnh đang phình tự dừng luôn, không đợi tới lượt nhường.
 2. Đủ chỗ trở lại thì **chạy tiếp** (`SIGCONT`), từng lệnh một, cũ trước. Không mất gì.
 3. Sau 10 giây vẫn cạn thì mới **dừng hẳn** một lệnh. Tạm dừng quá 15 phút cũng dừng hẳn, để phiên gọi nó không treo mãi.
 
-**Đứng yên** 10 phút không dùng CPU: coi như treo, dừng.
+**Đứng yên** 10 phút không dùng CPU: lệnh tự khai phần xin thì coi như treo, dừng.
 
 ## 7. Trần của nhân (`--cap`)
 
@@ -97,10 +108,66 @@ vậy đây là lựa chọn của từng lệnh, không bật chung.
 
 ```text
 hog run [--ram GB] [--name chữ] [--where chữ] [--urgent | --yield] [--alone] [--wait phút] [--cap GB] -- <lệnh…>
-hog queue [--json]          hog queue cancel <số>
+hog queue [--json]          hog queue cancel|first|resume <số>          hog queue off [--minutes 60] | on
+hog enter --for $$ [--soft] [--kind chữ] [các cờ của hog run]          hog gate          (mục 10)
 ```
 
 Một đối số có dấu cách là cả câu lệnh shell. Lời của hog chỉ ra stderr, stdout là của lệnh. Mã thoát là của lệnh, hoặc `75` chưa tới lượt (chưa chạy gì) · `127` không chạy được · `130` bị huỷ · `137` bị dừng ·
 `2` dùng sai / xin quá sức máy. Lệnh con thấy `HOG_RUN=<số>`; `HOG_RUN_ALIAS` đặt thêm một tên biến cho công cụ khác cùng hàng.
 
-**Chưa làm:** cửa đăng ký cho mọi phiên Claude (hook) · chặn lệnh dừng tiến trình quá rộng · phần nền luôn chạy, macOS tự bật lại · hiện hàng chờ trong app · học đỉnh RAM từ nhật ký.
+**Chưa làm:** phần nền luôn chạy, macOS tự bật lại · hiện hàng chờ trong app.
+
+## 10. Cửa cho phiên Claude (`hog gate`, `hog enter`)
+
+Claude Code gọi một hook trước mỗi lệnh. `hog gate` là hook đó: đọc JSON ở stdin, trả JSON hoặc im lặng.
+
+| Lệnh của phiên | hog trả lời |
+| --- | --- |
+| nhẹ, hoặc đã ở trong hàng (`hog run`, `hog enter`, `<công cụ> heavy …`) | im lặng: chạy đúng như đã gõ |
+| nặng, máy còn chỗ | thêm một dòng xin lượt ở trước, lệnh gốc nguyên văn ở dòng sau |
+| nặng, máy hết chỗ, phiên chính | như trên và cho chạy nền. Phiên được báo: đứng thứ mấy, vì sao chờ, xong sẽ có thông báo |
+| nặng, máy hết chỗ, agent phụ | như trên nhưng chờ tại chỗ, tối đa 10 phút: việc nền của agent phụ có thể mất khi nó kết thúc |
+| bật thứ ở lại lâu (máy ảo, container) mà thiếu RAM | từ chối, kèm cần bao nhiêu và đang trống bao nhiêu |
+| dừng tiến trình quá rộng, tắt máy, đóng app của người dùng, dừng chính hog | từ chối, kèm cách làm đúng |
+| nặng, trong Monitor | từ chối, kèm cách gọi `hog run`: Claude Code không cho hook sửa lệnh của Monitor |
+
+Hook không nói "cho phép" hay "không": quyền chạy vẫn do luật của phiên. Phiên Claude cũng không tắt được hàng (`hog queue off`), công tắc đó của người ngồi máy.
+
+**Vào cửa bằng chính shell của phiên.** Dòng thêm vào:
+
+```text
+hog enter --for $$ --soft --ram 3 --wait 240 --kind jest --where web-app --name '…'; case $? in 75|130|137|143) exit;; esac
+<lệnh gốc, nguyên văn>
+```
+
+Không bọc trong `bash -c`, nên `cd`, biến, hàm, heredoc, dấu trích dẫn giữ đúng nghĩa, `cd` còn hiệu lực ở lệnh sau, mã thoát là của lệnh gốc. `hog enter` mở một tiến trình canh tách khỏi shell (phiên riêng
+của nhân, chỉ giữ stderr), tiến trình đó giữ phiếu từ lúc chờ tới lúc xong; tới lượt thì shell được hạ mức ưu tiên và đi tiếp, từ đó áp đúng mục 6 cho cả cây của shell. `--for` phải là một tiến trình cha của lệnh gọi: gõ nhầm số thì từ chối chứ không canh nhầm ai.
+
+- Shell xong thì người canh **nhả stderr ngay**, người đọc kết quả không phải đợi hog.
+- Shell xong mà để lại việc nặng (`nohup … &`, từ 0,3 GB) thì hog **canh tiếp** tới khi việc đó xong: đây là một trong những thứ đã làm sập máy. Thứ nhỏ hơn thì thả sau vài giây; thứ đứng yên 10 phút
+  (một máy chủ chẳng hạn) thì chỉ thả chỗ, không dừng.
+- Phiên bỏ cuộc lúc còn đang chờ thì phiếu tự rút.
+- Lúc phải dừng (137) hog nói lý do trước rồi mới dừng: shell mất thì không còn ai đọc.
+
+**Nhận ra lệnh nặng.** Đọc câu lệnh như shell đọc: `cd`, biến, `$(…)`, heredoc, vòng lặp, lệnh bọc ngoài (`nice`, `timeout`, `xargs`…), script được gọi và cả script do chính câu lệnh đó sắp ghi ra. Nghiêng về
+bắt nhầm: nhầm thì tốn một lượt chờ, sót thì có thể mất máy. Tên công cụ, từ khoá trong `package.json`, thư viện nặng và RAM mặc định của từng họ là dữ liệu: `Resources/queue/*.json`, thêm hoặc sửa ở
+`~/.config/hog/queue.d/`. Tìm trên cả ổ (`find /`, `grep -r … ~`) cũng vào hàng: gần như không tốn RAM nhưng ăn vài nhân CPU cả phút, người khác cần thấy nó. Đo trên 18.449 lệnh thật của một ngày: 733 lệnh nặng, khớp với bộ nhận ra đã chạy thật trước đó; giữa 0,5 ms, lâu nhất 0,17 giây.
+
+**Xin bao nhiêu.** Đỉnh lớn nhất trong 5 lượt gần nhất cùng họ công cụ, cùng chỗ (không có thì cùng dự án) trong nhật ký, nhân 1,2. Chưa có thì theo họ. `hog run` cũng ghi họ, nên cửa học được từ cả hai lối vào.
+
+**Người gọi nói "nhẹ thôi":** `HOG_LIGHT="lý do" <lệnh>`. Tin khi máy còn dư, ghi vào nhật ký; máy chật thì vẫn xếp hàng. (`<TÊN>_LIGHT` của công cụ khác cùng hàng cũng nhận.)
+
+**Dừng quá rộng.** Trên macOS mọi thứ sau mẫu của `pkill` đều là một mẫu nữa: `pkill -f '<mẫu>' -u $(id -u)` khớp cả `--user-data-dir`, đã từng đóng trình soạn thảo cùng mọi phiên trong đó. Từ chối: mẫu chung
+(`node`, `code`, `zsh`…), cờ sau mẫu, `kill $(pgrep <mẫu chung>)`, `kill -1` cho tất cả, `shutdown` / `reboot`, `osascript … quit`. `kill <số>` thì cho qua, trừ khi số đó là hog.
+
+**hog hỏng thì lệnh vẫn chạy.** `hog gate` lỗi thì thoát 1 và không in gì, để lớp sau nó (nếu có) hỏi tiếp; quá 5 giây thì tự thoát. Trong dòng xin lượt, mã 75 (chưa tới lượt) và 130 (bị huỷ) giữ lệnh lại; hog không còn trên máy, hay hỏng
+kiểu khác, thì lệnh chạy như chưa có hog. Hai mã 137 và 143 cũng giữ lệnh lại: có người vừa tắt hog, mà mọi lệnh đang chờ cùng chạy một lúc thì đúng là kiểu sập ở mục 1. Người canh chết lúc còn chờ thì
+`hog enter` mở người canh khác, tối đa ba lần; vẫn không được thì chỉ cho chạy khi máy còn dư. Người canh bị xin dừng (`SIGTERM`) lúc lệnh đang chạy thì buông lệnh ra chứ không dừng nó, và để lại phiếu cho ai canh tiếp.
+
+**Đặt cửa** (mọi phiên Claude Code của người dùng), trong `~/.claude/settings.json`:
+
+```json
+{ "hooks": { "PreToolUse": [ { "matcher": "Bash", "hooks": [ { "type": "command", "command": "\"$HOME/.local/bin/hog\" gate", "timeout": 10 } ] } ] } }
+```
+
+Từ bản 2.1.314, `matcher` là `Bash` cũng gọi hook cho Monitor. Luật quyền kiểu `Bash(yarn test:*)` so với lệnh **sau** khi thêm dòng xin lượt.

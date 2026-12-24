@@ -1,0 +1,10 @@
+{
+  "id": "whole-disk-search",
+  "ram_gb": 0.3,
+  "programs": [
+    { "name": "find", "args_match": "^(?!.* -maxdepth )(-[A-Za-z]+ )*([^-(! ][^ ]* )*(/|~/?|/Users(/[^/ ]+)?/?|/System/?|/Library/?)( |$)" },
+    { "name": "grep", "args_match": "^(?=(.* )?(-[A-Za-z]*[rR]|--(dereference-)?recursive)).* (/|~/?|/Users(/[^/ ]+)?/?)( -.*)?$" },
+    { "name": "rg", "args_match": "^.* (/|~/?|/Users(/[^/ ]+)?/?)( -.*)?$" },
+    { "name": "du", "args_match": "^(.* )?(/|~/?|/Users(/[^/ ]+)?/?)( -.*)?$" }
+  ]
+}

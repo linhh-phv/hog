@@ -70,7 +70,7 @@ public struct QueueRunner {
         store.save(me)
         defer { store.drop(me.id) }
 
-        if let refused = waitTurn(&me, patienceMs: request.waitMinutes * 60_000, folderOk: folderOk) { return refused }
+        if let refused = waitTurn(&me, request, folderOk: folderOk) { return refused }
         return watch(&me, command: command, request)
     }
 
@@ -84,9 +84,12 @@ public struct QueueRunner {
         guard var me = ticket(request) else { answer(QueueCode.usage); return QueueCode.usage }
         catchSignals()
         store.save(me)
-        defer { store.drop(me.id) }
+        var letGo = false
+        defer { if !letGo { store.drop(me.id) } }
 
-        if let refused = waitTurn(&me, patienceMs: request.waitMinutes * 60_000, folderOk: folderOk, wanted: { wanted() && shell.isAlive }) {
+        if var refused = waitTurn(&me, request, folderOk: folderOk, wanted: { wanted() && shell.isAlive }) {
+            // Told to go away while it waited: "no turn", or all that wait would start at the same moment.
+            if refused > 128 { refused = QueueCode.cancelled }
             answer(refused)
             return refused
         }
@@ -98,7 +101,9 @@ public struct QueueRunner {
         me.root = shell
         store.save(me)
         answer(0)
-        return loop(&me, root: .shell(shell), request, start: start)
+        let code = loop(&me, root: .shell(shell), request, start: start)
+        letGo = receivedSignal != 0
+        return code
     }
 
     /// The ticket for a request; `nil` (after saying so) when the machine could never give that much.
@@ -153,13 +158,20 @@ public struct QueueRunner {
 
     enum Turn { case go, again(ms: Double), refused(Int32) }
 
-    /// `nil` = go; otherwise the exit code.
-    func waitTurn(_ me: inout Ticket, patienceMs: Double, folderOk: Bool, wanted: () -> Bool = { true }) -> Int32? {
+    /// What a waiting command remembers from look to look.
+    struct Waiting {
         var told = "", toldAt = 0.0
+        /// Since when only its own size keeps it out: first in line and nothing running.
+        var tooBigSince: Double?
+    }
+
+    /// `nil` = go; otherwise the exit code.
+    func waitTurn(_ me: inout Ticket, _ request: RunRequest, folderOk: Bool, wanted: () -> Bool = { true }) -> Int32? {
+        var waiting = Waiting()
         while true {
             if !wanted() { return QueueCode.cancelled }
             // A command may wait for hours: whatever a look allocates is given back before the next one.
-            switch autoreleasepool(invoking: { look(&me, patienceMs: patienceMs, folderOk: folderOk, told: &told, toldAt: &toldAt) }) {
+            switch autoreleasepool(invoking: { look(&me, request, folderOk: folderOk, &waiting) }) {
             case .go: return nil
             case .refused(let code): return code
             case .again(let ms): Self.sleep(ms: ms)
@@ -167,7 +179,7 @@ public struct QueueRunner {
         }
     }
 
-    func look(_ me: inout Ticket, patienceMs: Double, folderOk: Bool, told: inout String, toldAt: inout Double) -> Turn {
+    func look(_ me: inout Ticket, _ request: RunRequest, folderOk: Bool, _ waiting: inout Waiting) -> Turn {
         if receivedSignal != 0 { return .refused(128 + receivedSignal) }
         if store.cancelAsked(me.id) {
             say(t("đã huỷ khi còn đang chờ.", "cancelled while waiting."))
@@ -199,18 +211,31 @@ public struct QueueRunner {
 
         let now = TicketStore.nowMs(), waited = now - me.at
         let why = answer?.reason?.text(lang) ?? t("hàng đang bận", "the queue is busy")
-        if waited >= patienceMs {
+        if waited >= request.waitMinutes * 60_000 {
             say(t("chưa tới lượt sau \(span(waited)) (\(why)) — CHƯA chạy gì. Làm việc khác rồi gọi lại, đừng chạy thẳng ngoài hàng.",
                   "no turn after \(span(waited)) (\(why)) — NOTHING was run. Do something else and call again; do not run it outside the queue."))
             log.append(.init(event: "timeout", ticket: me, waited: (waited / 1000).rounded(), note: why))
             return .refused(QueueCode.notYet)
         }
         let kind = answer?.reason?.kind ?? "busy"
-        if kind != told || now - toldAt > 5 * 60_000 {
+        if kind != waiting.told || now - waiting.toldAt > 5 * 60_000 {
             say(t("chờ (số \(me.id)): \(why)", "waiting (number \(me.id)): \(why)"))
-            (told, toldAt) = (kind, now)
+            (waiting.told, waiting.toldAt) = (kind, now)
         }
+        takeWhatThereIs(&me, request, answer?.reason, alone: Admission.running(peers).isEmpty, now: now, &waiting)
         return .again(ms: (probe.fake?.tickMs ?? 1000) * Double.random(in: 1.5...2.5))
+    }
+
+    /// Nothing else runs and the machine still never has as much free as hog guessed: that guess would keep the command out for
+    /// ever. After a minute it takes what there is; if it does need more, the brake is still there.
+    func takeWhatThereIs(_ me: inout Ticket, _ request: RunRequest, _ reason: WaitReason?, alone: Bool, now: Double, _ waiting: inout Waiting) {
+        guard request.soft, alone, case .room(_, let room, _, _)? = reason else { waiting.tooBigSince = nil; return }
+        let since = waiting.tooBigSince ?? now
+        waiting.tooBigSince = since
+        guard room >= 1, now - since >= (probe.fake?.tickMs).map({ $0 * 10 }) ?? 60_000 else { return }
+        me.ram = max(1, (room * 0.8 * 10).rounded(.down) / 10)
+        say(t("không có gì khác đang chạy mà máy vẫn không trống tới mức hog đoán: vào với \(gb(me.ram)) đang có, hog canh sát.",
+              "nothing else runs and there is still less free than hog guessed: it goes in with the \(gb(me.ram)) there is, closely watched."))
     }
 
     func span(_ ms: Double) -> String { QueueText.span(ms: ms, lang) }
@@ -262,7 +287,7 @@ public struct QueueRunner {
         var paused = Set<TreeMember.Key>()
         var peak = 0.0, savedAt = 0.0
         /// The shell has ended, what it left running is still watched. Since when that is too little to bother.
-        var orphaned = false, smallSince: Double?
+        var orphaned = false, settled = false, smallSince: Double?
         let writer = TicketWriter(store)
         defer { writer.close() }
         afterSpawn()
@@ -288,13 +313,27 @@ public struct QueueRunner {
                 let used = members.reduce(0) { $0 + $1.gb }
                 let now = TicketStore.nowMs()
                 if receivedSignal != 0 {
+                    if case .shell = root {
+                        // Somebody wants hog to go, not the command. Nothing stays paused, and the ticket stays for whoever watches next.
+                        for m in members where judge.isPaused { ProcessTree.send(SIGCONT, to: m) }
+                        (me.frozen, me.held, me.used, me.peak) = (nil, nil, used, max(peak, used))
+                        writer.save(me, waitMs: 500)
+                        return 128 + receivedSignal
+                    }
                     return end(&me, request, root, &tree, code: 128 + receivedSignal, t("nhận tín hiệu dừng", "it was told to stop"), urgent: false, wasPaused: judge.isPaused, peak: peak, start: start)
                 }
                 if orphaned {
+                    if members.isEmpty { return finish(me, request, code: nil, stop: nil, peak: peak, start: start, left: []) }
+                    if !settled {
+                        settled = true
+                        judge.settle(used)
+                        (me.ram, me.used) = (judge.askedGb, used)
+                        writer.save(me)
+                    }
                     if used >= Self.leftoverGb { smallSince = nil }
                     let since = smallSince ?? now
                     smallSince = used < Self.leftoverGb ? since : nil
-                    if members.isEmpty || (used < Self.leftoverGb && !judge.isPaused && now - since >= min(5000, judge.tickMs * 20)) {
+                    if used < Self.leftoverGb, !judge.isPaused, now - since >= min(5000, judge.tickMs * 20) {
                         return finish(me, request, code: nil, stop: nil, peak: peak, start: start, left: [])
                     }
                 }
@@ -314,8 +353,13 @@ public struct QueueRunner {
                 switch judge.step(input, tickets: store.all) {
                 case .none:
                     if now - savedAt >= 1000 { (me.used, me.peak, savedAt) = (used, peak, now); writer.save(me) }
-                case .raise(let ram):
+                case .share(let ram):
                     (me.ram, me.used, me.peak, savedAt) = (ram, used, peak, now)
+                    writer.save(me)
+                case .idle:
+                    // Left running by the shell on purpose, a server perhaps: it no longer holds a place at all.
+                    if orphaned { return finish(me, request, code: nil, stop: nil, peak: peak, start: start, left: []) }
+                    (me.ram, me.used, me.peak, savedAt) = (judge.askedGb, used, peak, now)
                     writer.save(me)
                 case .pause:
                     // On disk first, so whoever takes over knows what to let go again; but not for long, memory is running out.
@@ -336,7 +380,6 @@ public struct QueueRunner {
                     say(t("chạy tiếp: máy đã đủ RAM.", "going on: there is enough memory again."))
                     log.append(.init(event: "resume", ticket: me, kind: request.kind))
                 case .stop(.stuck) where orphaned:
-                    // Not a hung command: something the shell left running on purpose, a server perhaps. It only no longer holds a place.
                     return finish(me, request, code: nil, stop: nil, peak: peak, start: start, left: [])
                 case .stop(let reason):
                     return end(&me, request, root, &tree, code: reason.code, reason.text(lang), urgent: reason.urgent, wasPaused: judge.isPaused, peak: max(peak, used), start: start)

@@ -244,6 +244,29 @@ import Testing
         #expect(g.step(input(61_100, cancel: true), tickets: { [] }) == .stop(.cancelled))
     }
 
+    /// hog guessed the share: the command is not to blame for passing it, and does not keep others out by needing less.
+    @Test func aGuessFollowsWhatIsReallyUsed() {
+        var big = JobGuard(me: 1, askedGb: 3, soft: true, startedMs: 0)
+        #expect(big.step(input(1000, used: 5), tickets: { [] }) == .share(6) && big.askedGb == 6)
+        #expect(big.step(input(130_000, used: 1), tickets: { [] }) == .none, "its peak counts, not the moment")
+        var small = JobGuard(me: 1, askedGb: 3, soft: true, startedMs: 0)
+        #expect(small.step(input(60_000, used: 0.5), tickets: { [] }) == .none, "the guess still counts")
+        #expect(small.step(input(121_000, used: 0.5), tickets: { [] }) == .share(0.6))
+        #expect(small.step(input(122_000, used: 0.5), tickets: { [] }) == .none && small.nextDelayMs(at: 122_000) == 250)
+        #expect(small.step(input(130_000, used: 0.5, free: 14), tickets: { [] }) == .none)
+        #expect(small.step(input(133_000, used: 0.5, free: 14), tickets: { [] }) == .pause, "the machine comes first all the same")
+    }
+
+    @Test func aQuietCommandWithAGuessedShareIsLeftAlone() {
+        var g = JobGuard(me: 1, askedGb: 3, soft: true, startedMs: 0, stuckMinutes: 1)
+        #expect(g.step(input(59_000, used: 2, cpu: 0), tickets: { [] }) == .none)
+        #expect(g.step(input(61_000, used: 1, cpu: 0), tickets: { [] }) == .idle && g.askedGb == 1.2, "it only gives its place back")
+        #expect(g.step(input(62_000, used: 1, cpu: 0), tickets: { [] }) == .none)
+        var strict = JobGuard(me: 1, askedGb: 3, startedMs: 0)
+        strict.settle(1)
+        #expect(strict.askedGb == 3, "the caller's number stays")
+    }
+
     @Test func looksMoreOftenWhenItMatters() {
         var g = JobGuard(me: 1, askedGb: 3, startedMs: 0)
         _ = g.step(input(100), tickets: { [] })

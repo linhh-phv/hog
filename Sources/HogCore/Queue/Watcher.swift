@@ -45,7 +45,10 @@ public enum Watcher {
             if n <= 0 || byte == 0x0A { break }
             said.append(byte)
         }
-        return Int32(String(decoding: said, as: UTF8.self))
+        if let code = Int32(String(decoding: said, as: UTF8.self)) { return code }
+        // It has ended. Until it is collected its number still looks alive, and so does its ticket, in front of the next one's.
+        for _ in 0..<50 where waitpid(pid, nil, WNOHANG) == 0 { usleep(20_000) }
+        return nil
     }
 
     /// Called in the watcher, once.

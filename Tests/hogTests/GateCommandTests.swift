@@ -1,0 +1,81 @@
+import Foundation
+import Testing
+@testable import hog
+@testable import HogCore
+
+/// `hog gate` as a session's hook runs it: JSON in, JSON or nothing out, and then the changed command in a real shell.
+@Suite(.serialized) struct GateCommandTests {
+    typealias Sandbox = RunTests.Sandbox
+
+    func gate(_ box: Sandbox, _ sent: String?, keepOpen: Bool = false) throws -> (code: Int32?, out: String) {
+        let p = Process(), stdin = Pipe(), out = box.dir + "/gate-\(UUID().uuidString)"
+        FileManager.default.createFile(atPath: out, contents: nil)
+        p.executableURL = URL(fileURLWithPath: Sandbox.binary)
+        p.arguments = ["gate"]
+        p.environment = ["PATH": "/usr/bin:/bin", "HOG_LANG": "en", "HOG_QUEUE_DIR": box.store.directory, "HOG_QUEUE_LOG": box.log, "HOG_QUEUE_POLICY": "{}", "HOG_QUEUE_TEST": box.machine]
+        p.standardInput = stdin
+        p.standardOutput = try FileHandle(forWritingTo: URL(fileURLWithPath: out))
+        p.standardError = FileHandle.nullDevice
+        try p.run()
+        if let sent { try stdin.fileHandleForWriting.write(contentsOf: Data(sent.utf8)) }
+        if !keepOpen { try stdin.fileHandleForWriting.close() }
+        let job = RunTests.Job(process: p, outFile: out, errFile: "/dev/null"), code = job.code()
+        if keepOpen { try? stdin.fileHandleForWriting.close() }
+        return (code, job.out)
+    }
+
+    func call(_ command: String, _ more: [String: Any] = [:]) throws -> String {
+        var o: [String: Any] = ["session_id": "s", "hook_event_name": "PreToolUse", "tool_name": "Bash", "cwd": "/private/tmp", "tool_input": ["command": command]]
+        for (k, v) in more { o[k] = v }
+        return String(decoding: try JSONSerialization.data(withJSONObject: o), as: UTF8.self)
+    }
+
+    /// From the hook's answer to the command's own exit code.
+    @Test func aHeavyCommandGoesThroughTheWholeWay() throws {
+        let box = try Sandbox(), typed = "yarn() { echo \"yarn $* in $PWD\"; return 3; }\ncd /private/tmp && yarn test 'a  b' <<'E'\n$(not run)\nE"
+        let (code, out) = try gate(box, call(typed))
+        let answer = try #require(try JSONSerialization.jsonObject(with: Data(out.utf8)) as? [String: Any], "exit \(String(describing: code)): \(out)")
+        let changed = try #require(((answer["hookSpecificOutput"] as? [String: Any])?["updatedInput"] as? [String: Any])?["command"] as? String)
+        #expect(code == 0 && changed.hasSuffix("\n" + typed) && changed.contains("/hog enter --for $$ --soft --ram 3 "), "\(changed)")
+        let job = try box.start(shell: changed)
+        #expect(job.out(when: 3) == "yarn test a  b in /private/tmp\n", "\(job.err)")
+        let end = try box.end()
+        #expect(end["kind"] as? String == "jest" && end["place"] as? String == "tmp" && end["ram"] as? Double == 3, "\(end)")
+    }
+
+    @Test func nothingToSayMeansNoOutput() throws {
+        let box = try Sandbox(), other = #"{"tool_name":"Read","tool_input":{"file_path":"/a"}}"#
+        for sent in [try call("git status"), other] {
+            let (code, out) = try gate(box, sent)
+            #expect(code == 0 && out.isEmpty, "\(sent): \(out)")
+        }
+    }
+
+    /// Whatever stands behind hog can tell "no objection" from "hog does not work".
+    @Test func aBrokenHookFailsAndDoesNotAnswer() throws {
+        let box = try Sandbox()
+        for sent in ["", "{", "[1]"] {
+            let (code, out) = try gate(box, sent)
+            #expect(code == 1 && out.isEmpty, "\(sent): \(out)")
+        }
+    }
+
+    /// Every command of every session waits for it.
+    @Test func itNeverHangs() throws {
+        let box = try Sandbox(), start = Date(), (code, out) = try gate(box, "{", keepOpen: true)
+        #expect(code == 1 && out.isEmpty && Date().timeIntervalSince(start) < 10)
+    }
+
+    /// `hog run` writes down what it ran, so the gate knows better than the family's number the next time.
+    @Test func theGateLearnsFromHogRun() throws {
+        let box = try Sandbox(), script = box.dir + "/yarn"
+        try Data("#!/bin/sh\nexec /usr/bin/perl -e 'my $x = \"x\" x (700*1024*1024); select(undef,undef,undef,0.4)'\n".utf8).write(to: URL(fileURLWithPath: script))
+        chmod(script, 0o755)
+        #expect(try box.start(["run", "--ram", "3", "--", script, "test"]).code() == 0)
+        let end = try box.end(), peak = try #require(end["peak"] as? Double)
+        #expect(end["kind"] as? String == "jest" && peak >= 0.68, "\(end)")
+        let (_, out) = try gate(box, call("yarn test", ["cwd": box.dir]))
+        let asked = String(format: "--ram %.1f ", (peak * 1.2 * 10).rounded(.up) / 10)
+        #expect(out.contains(asked), "\(asked): \(out)")
+    }
+}

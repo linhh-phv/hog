@@ -49,8 +49,8 @@ Nguyên tắc xuyên suốt:
   nghĩa được (mục 5).
 - **Khôn dần bằng dữ liệu.** Gặp thứ lạ thì thêm một file vào danh mục, quy tắc hoặc bảng giải nghĩa — không thêm `case` vào code.
 - **Chỉ đọc cho tới khi người xác nhận.** Cảm biến không được khởi động, đánh thức hay thay đổi bất cứ thứ gì (mục 3.2).
-  Ngoại lệ từ 2026-12-24: lệnh được **giao** cho hog bằng `hog run` thì hog tự quyết chạy, chờ, tạm dừng, dừng
-  ([thiết kế hàng chờ](run-queue-vi.md)). Mọi thứ khác giữ nguyên nguyên tắc này.
+  Ngoại lệ từ 2026-12-24: lệnh được **giao** cho hog, bằng `hog run` hoặc qua cửa của phiên Claude (`hog gate`), thì hog tự
+  quyết chạy, chờ, tạm dừng, dừng ([thiết kế hàng chờ](run-queue-vi.md)). Mọi thứ khác giữ nguyên nguyên tắc này.
 - **Claude không có đường tắt.** Claude đọc snapshot, đề xuất, còn việc dừng đi qua đúng các cổng an toàn như người.
 - **hog không được là thứ ăn RAM.** App thường trú phải nhẹ và tự hiển thị nó đang dùng bao nhiêu (mục 9.2).
 

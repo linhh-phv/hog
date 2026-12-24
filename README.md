@@ -16,8 +16,9 @@ hog answers four questions, in this order:
 3. **Can I stop it, and what do I lose?** — suggestions backed by measurements, never guesses.
 4. **What does this number mean?** — every number has a plain-language explanation, with the Activity Monitor name.
 
-And one thing it does by itself: **decide when a heavy command may run.** Tests and builds started through `hog run` start at
-once when there is memory for them and wait in line when there is not, so many of them never run the machine into the ground.
+And one thing it does by itself: **decide when a heavy command may run.** Tests and builds started through `hog run`, or by any
+Claude Code session once `hog gate` is its hook, start at once when there is memory for them and wait in line when there is not, so
+many of them never run the machine into the ground.
 
 ![hog menu](docs/design/compact/app/menu-main-light.png)
 
@@ -52,7 +53,8 @@ hog ports | hog orphans      # listening ports grouped by project (the old lps v
 hog stop <item|pid|port|container>
 hog stop --yes --plan <id>   # run a plan a person agreed to (valid 10 minutes)
 hog run --ram 3 -- swift test  # heavy command: now if there is memory, else when there is
-hog queue                    # what runs, what waits and why (--json); hog queue cancel <number>
+hog queue                    # what runs, what waits and why (--json); hog queue cancel|first|resume <number>, off, on
+hog gate                     # hook for Claude Code: heavy commands of every session get in line by themselves
 hog catalog list|show|check · hog rules list|check · hog version · hog help
 ```
 
@@ -76,12 +78,29 @@ While it runs, hog watches the whole process tree. A command that passes what it
 short, the last one in is **paused**, goes on when there is room, and is stopped only if that was not enough. `--cap <GB>` adds a
 limit the kernel enforces, for tools that may ask for one huge block at once.
 
+### Every Claude Code session
+
+Several sessions on one machine do not know about each other. Make `hog gate` their hook, in `~/.claude/settings.json`:
+
+```json
+{ "hooks": { "PreToolUse": [ { "matcher": "Bash", "hooks": [ { "type": "command", "command": "\"$HOME/.local/bin/hog\" gate", "timeout": 10 } ] } ] } }
+```
+
+Light commands pass untouched. A heavy one (tests, builds, type checks, also inside scripts) gets one line in front that asks for a
+turn, in the session's own shell, so `cd`, functions and exit codes stay what they were. With no room it waits in the background, and
+the session is told its place in line and why. How much it needs is learnt from earlier runs; that number is hog's guess, so passing it
+never stops the command. Commands that would stop everybody's processes (`pkill -f node`, `kill -9 -1`, `reboot`) are refused, with
+the way to do it. If hog itself does not work, commands run as if it were not there.
+
+A command is wrongly taken for heavy? Say why it is light: `HOG_LIGHT="only prints the config" make test`. Off for an hour:
+`hog queue off`. Permission rules like `Bash(yarn test:*)` see the command with the added line.
+
 Limits live in `~/.config/hog/config.json` under `queue`; exit codes, limits and the reasons behind them are in the
 [design](docs/architecture/run-queue-vi.md) (Vietnamese).
 
 ## Safety
 
-hog decides on its own only about commands handed to it with `hog run`. For everything else it measures and explains, and a person
+hog decides on its own only about commands handed to it, with `hog run` or by the hook above. For everything else it measures and explains, and a person
 decides. Stopping those always goes through the same gates, in the CLI, in the app and for Claude:
 
 - never hog itself or anything running it; never processes of other users or macOS itself; never `sudo`;
@@ -109,6 +128,7 @@ What hog knows lives in JSON files, one per entry, in Vietnamese and English:
 - `Sources/HogCore/Resources/catalog/` — what a process is and what stopping it does;
 - `Sources/HogCore/Resources/rules/` — when to suggest, watch or protect (three-valued logic: a missing measurement never
   supports a stop);
+- `Sources/HogCore/Resources/queue/` — which tools are heavy, how to recognise them, and how much memory they usually take;
 - `Sources/HogCore/Resources/explain/` — the glossary and the one-line headlines;
 - `Sources/HogCore/Resources/smc/` — which SMC keys are the CPU and GPU temperatures, per chip
   (`machdep.cpu.brand_string`).
@@ -118,7 +138,7 @@ What hog knows lives in JSON files, one per entry, in Vietnamese and English:
 Paste it into a chat with Claude (or any assistant), and add the answer as a catalog entry. hog itself never calls an
 assistant and sends nothing anywhere.
 
-Local additions go to `~/.config/hog/catalog.d/`, `~/.config/hog/rules.d/` and `~/.config/hog/smc.d/` (same id overrides; hard protections
+Local additions go to `~/.config/hog/catalog.d/`, `rules.d/`, `smc.d/` and `queue.d/` next to it (same id overrides; hard protections
 cannot be overridden). Data files cannot contain commands. A file that cannot be read, is not a regular file or is larger than 1 MiB
 is skipped with a warning, and so is a folder that cannot be listed. Check them with `hog catalog check` / `hog rules check`; every warning is also in `hog --json`.
 

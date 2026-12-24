@@ -96,7 +96,8 @@ public struct Gate: Sendable {
         let hits = scan.hits(in: call.command, cwd: call.cwd)
         guard !hits.isEmpty else { return .silent }
 
-        let machine = probe.full(cpu: false), mode = policy.mode(at: now)
+        var machine = probe.full(cpu: false)
+        let mode = policy.mode(at: now)
         let free = machine.freePct.map { $0 / 100 * machine.totalGb }, keep = mode.limits.keepFreePct / 100 * machine.totalGb
         for h in hits where h.stays {
             guard let family = scan.tools.families[h.family], let free, free - family.ramGb < keep else { continue }
@@ -121,32 +122,36 @@ public struct Gate: Sendable {
         }
 
         let tickets = store.all(), me = ticket(ram: ram, name: named, place: place, now: now)
+        // Half a second, only when something runs already: then a busy CPU keeps it waiting too, and the session should know now.
+        if !Admission.running(tickets).isEmpty { machine.cpuIdlePct = probe.full(cpu: true).cpuIdlePct }
         let wait = Admission.decide(me, among: tickets, machine: machine, policy: policy, mode: mode.mode, limits: mode.limits)
         var minutes = Self.sessionWaitMinutes
         var entry = GateAnswer.Entry(command: "")
         if let wait {
-            let line = Admission.waiting(tickets).count + 1, why = wait.text(lang), last = heavy.count > 1 ? " +\(heavy.count - 1)" : ""
+            let line = Admission.waiting(tickets).filter { Admission.before($0, me) }.count + 1, why = wait.text(lang), last = heavy.count > 1 ? " +\(heavy.count - 1)" : ""
             if call.agent != nil {
                 minutes = Self.agentWaitMinutes
                 entry.timeoutMs = max(Self.agentTimeoutMs, (call.input["timeout"] as? NSNumber)?.intValue ?? 0)
-                entry.context = t("hog: máy đang hết chỗ cho lệnh nặng (\(heavy[0].text(lang))\(last)): \(why). Lệnh vào hàng, đứng thứ \(line), và chờ ngay tại đây tối đa 10 phút; tới lượt thì tự chạy. Đừng gọi lại lệnh này. Xem hàng: hog queue.",
-                                  "hog: no room for a heavy command now (\(heavy[0].text(lang))\(last)): \(why). It is number \(line) in line and waits right here, 10 minutes at most; it starts by itself. Do not call it again. See: hog queue.")
+                // Read together with the result, when the waiting is over.
+                entry.context = t("hog: lúc gọi, máy hết chỗ cho lệnh nặng (\(heavy[0].text(lang))\(last)): \(why). Lệnh đã đứng hàng thứ \(line) và chờ ngay tại đây, tối đa 10 phút. Kết quả nhận được là của chính lệnh; riêng mã 75 là chưa tới lượt, CHƯA chạy gì: làm việc khác rồi gọi lại.",
+                                  "hog: there was no room for a heavy command (\(heavy[0].text(lang))\(last)): \(why). It stood number \(line) in line and waited right here, 10 minutes at most. The result is the command's own; only exit code 75 means it got no turn and NOTHING was run: do something else, then call again.")
             } else {
                 entry.background = true
-                entry.context = t("hog: máy đang hết chỗ cho lệnh nặng (\(heavy[0].text(lang))\(last)): \(why). Lệnh đã vào hàng, đứng thứ \(line), và chạy nền: tới lượt thì tự chạy, xong sẽ có thông báo. Làm việc khác trong lúc chờ, đừng gọi lại lệnh này. Xem hàng: hog queue.",
-                                  "hog: no room for a heavy command now (\(heavy[0].text(lang))\(last)): \(why). It is number \(line) in line, in the background: it starts by itself and you are told when it is done. Do something else meanwhile, do not call it again. See: hog queue.")
+                entry.context = t("hog: máy đang hết chỗ cho lệnh nặng (\(heavy[0].text(lang))\(last)): \(why). Lệnh đã vào hàng, đứng thứ \(line), và chạy nền: tới lượt thì tự chạy, xong sẽ có thông báo. Làm việc khác hoặc dừng ở đây, đừng ngồi chờ bằng sleep, đừng gọi lại lệnh này. Xem hàng: hog queue.",
+                                  "hog: no room for a heavy command now (\(heavy[0].text(lang))\(last)): \(why). It is number \(line) in line, in the background: it starts by itself and you are told when it is done. Do something else or stop here; do not sleep to wait for it, and do not call it again. See: hog queue.")
             }
         }
         entry.command = entering(call.command, ram: ram, kind: kind, name: named, place: place, minutes: minutes)
         return .enter(entry)
     }
 
-    /// The line that asks for a turn, then the command exactly as it was typed. Only "not your turn" and "cancelled" keep it from
-    /// running; if hog itself fails the command runs, unwatched.
+    /// The line that asks for a turn, then the command exactly as it was typed. It does not run without a turn (75), when it was
+    /// cancelled (130), or when somebody killed the hog that was waiting (137, 143): then all that wait would start at once. If hog
+    /// is not there or does not work, the command runs, unwatched.
     func entering(_ command: String, ram: Double, kind: String, name: String, place: String, minutes: Double) -> String {
         let name = String(name.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(100))
         let words = [hogPath, "enter", "--for", "$$", "--soft", "--ram", Self.number(ram), "--wait", Self.number(minutes), "--kind", kind, "--where", place, "--name", name]
-        return words.map { $0 == "$$" ? $0 : ShellText.quote($0) }.joined(separator: " ") + "; case $? in 75|130) exit;; esac\n" + command
+        return words.map { $0 == "$$" ? $0 : ShellText.quote($0) }.joined(separator: " ") + "; case $? in 75|130|137|143) exit;; esac\n" + command
     }
 
     static func number(_ v: Double) -> String { v == v.rounded() ? String(QueueText.whole(v)) : String(format: "%.1f", v) }

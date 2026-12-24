@@ -2,7 +2,7 @@
 
 hog tells a macOS developer what is eating the machine (RAM incl. compressed memory, CPU), who owns it (app, VS Code
 window, project, Claude session), explains every number in plain words, and stops things only through hard safety gates. Commands
-handed to `hog run` are the exception: hog itself decides when they run, pauses them, and stops them
+handed to `hog run`, or sent into the queue by the Claude Code hook `hog gate`, are the exception: hog itself decides when they run, pauses them, and stops them
 ([run-queue-vi.md](docs/architecture/run-queue-vi.md)).
 
 The design is the source of truth: [docs/architecture/design-vi.md](docs/architecture/design-vi.md) (Vietnamese). When the
@@ -13,10 +13,12 @@ implementation has to differ from it, update the design in the same change.
 - `Sources/HogCore/` — everything: sensors, ownership, rules, catalog, explanations, stop planner + safety gates.
 - `Sources/HogCore/Queue/` — the run queue: rules (`Admission`, `JobGuard`: pure, no system calls), tickets on disk, probes, the
   runner. The ticket format is a contract with other tools that share the queue: only add optional fields.
+- `Sources/HogCore/Gate/` — reads shell lines: which commands are heavy (`HeavyScan`), which stop too much (`KillRules`), and what the
+  hook answers (`Gate`). Pure except for reading scripts and the queue. It leans towards finding too much.
 - `Sources/hog/` — the CLI. Thin: parses arguments, calls `HogCore`, prints.
 - `Sources/HogBar/` — the menu bar app. Thin, like the CLI. UI tokens in `Theme.swift` mirror docs/design/design-system.md.
 - `scripts/` — `build-app.sh` (dist/Hog.app, ad-hoc signed) and `install.sh` (installs for the current user).
-- `Sources/HogCore/Resources/{catalog,rules,explain,smc}/` — data, one JSON file per entry. Never code-like: no commands.
+- `Sources/HogCore/Resources/{catalog,rules,explain,smc,queue}/` — data, one JSON file per entry. Never code-like: no commands.
   Explanation texts are plain words, one point per line (`\n`, shown as bullets), ≤ 150 characters each (design 5.2).
 - `Tests/HogCoreTests/` — Swift Testing. Fixtures in `Tests/HogCoreTests/Fixtures/` are **sanitized** real outputs.
 
@@ -39,6 +41,8 @@ swift run hog        # run the CLI
 - Tests only signal processes the test itself spawned. Never touch real processes of the machine.
 - `hog run` must not crash or hang while a command runs: no force unwraps, no trapping conversions, no external command in the
   waiting and watching loops. Its tests use fake machine numbers (`HOG_QUEUE_TEST`) and their own queue folder.
+- `hog gate` runs before every command of every session: no network, no other program, milliseconds, at most 5 s. When hog fails it exits 1 without
+  output and the command runs. Never print a half answer. The original command is passed on word for word.
 - This repo is public: no real names, work emails, company or private project names, or machine paths in code, fixtures,
   docs or commit messages. Fixtures use fake user, project and path names (`me`, `web-app`).
 - Commits: Conventional Commits in English (`feat(core): …`, `test(sensors): …`, `docs: …`).

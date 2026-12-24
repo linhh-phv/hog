@@ -14,9 +14,9 @@ import Testing
         }
         deinit { try? FileManager.default.removeItem(atPath: dir) }
 
-        func gate(freePct: Double = 80, lang: Lang = .en, files: [String: String] = [:]) -> Gate {
+        func gate(freePct: Double = 80, cpuIdle: Double = 100, lang: Lang = .en, files: [String: String] = [:]) -> Gate {
             Gate(scan: HeavyScan(tools: HeavyScanTests.tools, home: "/Users/me") { files[$0] }, store: store, policy: QueuePolicy(),
-                 probe: MachineProbe(["HOG_QUEUE_TEST": #"{"freePct":\#(freePct)}"#]), log: log, lang: lang, hogPath: "/opt/hog tools/hog")
+                 probe: MachineProbe(["HOG_QUEUE_TEST": #"{"freePct":\#(freePct),"cpuIdle":\#(cpuIdle)}"#]), log: log, lang: lang, hogPath: "/opt/hog tools/hog")
         }
 
         func entry(_ command: String, freePct: Double = 80, agent: String? = nil, input: [String: Any]? = nil, tool: String = "Bash", files: [String: String] = [:]) throws -> GateAnswer.Entry {
@@ -41,7 +41,7 @@ import Testing
         let e = try box.entry(typed, input: ["command": typed, "description": "Run the cart's tests", "timeout": 300_000])
         let parts = e.command.split(separator: "\n", maxSplits: 1).map(String.init)
         #expect(parts.count == 2 && parts[1] == typed, "word for word: \(e.command)")
-        #expect(parts[0] == #"'/opt/hog tools/hog' enter --for $$ --soft --ram 3 --wait 240 --kind jest --where web-app --name 'Run the cart'\''s tests'; case $? in 75|130) exit;; esac"#, "\(parts[0])")
+        #expect(parts[0] == #"'/opt/hog tools/hog' enter --for $$ --soft --ram 3 --wait 240 --kind jest --where web-app --name 'Run the cart'\''s tests'; case $? in 75|130|137|143) exit;; esac"#, "\(parts[0])")
         #expect(!e.background && e.context == nil && e.timeoutMs == nil)
         #expect(box.gate().answer(GateCall(command: e.command, cwd: "/")) == .silent, "asked once is enough")
         #expect(!HeavyScanTests().hits("yarn jest && hog enter --for $$ --ram 2").isEmpty, "what comes before it has no turn")
@@ -68,6 +68,10 @@ import Testing
         let e = try box.entry("yarn test")
         #expect(e.background && e.timeoutMs == nil)
         #expect(e.context?.contains("running commands hold 8.0 GB") == true && e.context?.contains("do not call it again") == true, "\(e.context ?? "")")
+        box.store.save(Ticket(id: getppid(), state: .running, at: 1, ram: 2, name: "tests", since: 1, used: 2))
+        guard case .enter(let busy) = box.gate(cpuIdle: 5).answer(GateCall(command: "yarn test", cwd: "/")) else { Issue.record("not queued"); return }
+        #expect(busy.background && busy.context?.contains("only 5 % of the CPU is idle") == true, "\(busy)")
+        box.store.save(Ticket(id: getppid(), state: .running, at: 1, ram: 8, name: "tests", since: 1, used: 8))
         let already = try box.entry("yarn test", input: ["command": "yarn test", "run_in_background": true])
         #expect(already.background && already.context != nil)
     }
@@ -76,7 +80,7 @@ import Testing
     @Test func aSubAgentWaitsWhereItIs() throws {
         let box = try Box(), e = try box.entry("yarn test", freePct: 20, agent: "a1", input: ["command": "yarn test", "timeout": 60_000])
         #expect(!e.background && e.timeoutMs == 600_000 && e.command.contains("--wait 9.5 "))
-        #expect(e.context?.contains("waits right here") == true)
+        #expect(e.context?.contains("waited right here") == true)
         let room = try box.entry("yarn test", agent: "a1")
         #expect(room.timeoutMs == nil && room.context == nil)
     }
