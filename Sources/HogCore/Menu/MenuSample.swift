@@ -188,7 +188,7 @@ private struct SampleScene {
         MenuCleanup(id: "small-orphans", name: "adb + Python", tag: .orphan(count: 2), tagText: MenuText.tag(.orphan(count: 2), lang), detail: t("rảnh 15 giờ · rất nhẹ", "idle for 15 hours · very light"), bytes: Self.bytes(0.024),
                     pids: [84521, 34381],
                     what: MenuPoint(t("2 orphan process", "2 orphan processes"), t("· process cha đã thoát, không ai kết nối, gần như không dùng CPU.", "· their parents exited, nothing connects to them, and they use next to no CPU.")),
-                    loses: MenuPoint(MenuText.losesNothing(lang), t("adb tự bật lại khi bạn gọi lệnh adb.", "adb starts again when you call adb.")), losesNothing: true)
+                    loses: MenuPoint(MenuText.losesNothing(lang), t("adb tự bật lại khi bạn gọi lệnh adb.", "adb starts again when you call adb.")), losesNothing: true, isSmall: true)
     }
     func spotlight() -> MenuNotice {
         MenuNotice(id: "spotlight", name: "Spotlight", tagText: MenuText.flag(.cpuHigh, lang), measure: t("1,4 / 8 core", "1.4 / 8 cores"), detail: t("đang index · tự xong", "indexing · ends by itself"),

@@ -1,0 +1,139 @@
+import Foundation
+import Testing
+@testable import HogCore
+
+/// "Nên dọn" and what cannot be cleaned up, from a made-up scan and the bundled catalog.
+@Suite struct MenuCleanupTests {
+    let catalog: Catalog = .load(DataSource(bundledDirectory: DataSource.standard("catalog").bundledDirectory, localDirectory: nil))
+    let notices = NoticeEntry.load(DataSource(bundledDirectory: DataSource.standard("notices").bundledDirectory, localDirectory: nil))
+
+    func stop(_ strategy: StopStrategy, _ respawns: Respawns = .never) -> StopAdvice { StopAdvice(strategy: strategy, respawns: respawns, effect: "") }
+    func finding(_ item: String, _ rules: [String], _ verdict: Verdict = .mayStop, reason: String = "Không ai dùng tới nó.", _ advice: StopAdvice? = nil) -> Finding {
+        Finding(itemId: item, verdict: verdict, confidence: .high, rules: rules, reason: reason, evidence: [:], unmeasured: [], stop: advice ?? stop(.signal))
+    }
+    func thing(_ pid: Int32, _ exe: String, mb: Int64, catalogId: String? = nil, orphan: Bool = false, project: String? = nil, port: Int? = nil, ageS: Int = 54_000,
+               kind: ItemKind = .process) -> (ProcessRecord, Item) {
+        let id = "proc:\(pid):1"
+        return (ProcessRecord(pid: pid, ppid: Measured(1), exe: Measured(exe), footprintBytes: Measured(mb << 20), project: Measured(project), orphan: Measured(orphan),
+                              net: ProcessNet(listen: port.map { [ListenSocket(addr: "*", port: $0)] } ?? []), catalogId: Measured(catalogId), itemId: Measured(id)),
+                Item(id: id, kind: kind, label: exe, catalogId: catalogId, pids: [pid], footprintBytes: Measured(mb << 20), facts: ["age_s": .int(Int64(ageS))]))
+    }
+    func cleanups(_ things: [(ProcessRecord, Item)], _ findings: [Finding], _ lang: Lang = .vi) -> [MenuCleanup] {
+        var s = SampleSnapshot.make()
+        (s.lang, s.host.ncpu, s.owners) = (lang, 8, [])
+        (s.processes, s.items, s.findings) = (things.map(\.0), things.map(\.1), findings)
+        return MenuCleanup.make(s, overview: Overview.make(s, catalog: catalog), catalog: catalog, lang: lang)
+    }
+    var watchman: (ProcessRecord, Item) { thing(500, "watchman", mb: 1843, catalogId: "watchman", ageS: 10_800) }
+    var vite: (ProcessRecord, Item) { thing(600, "node", mb: 410, catalogId: "vite-dev", orphan: true, project: "design-kit", port: 5173) }
+    var adb: (ProcessRecord, Item) { thing(700, "adb", mb: 14, catalogId: "adb-server", orphan: true) }
+    var python: (ProcessRecord, Item) { thing(701, "python3", mb: 10, orphan: true) }
+
+    @Test func watchmanWithNoClientsIsCleanedAtOnePress() throws {
+        let c = try #require(cleanups([watchman], [finding("proc:500:1", ["watchman-no-subscribers"], .mayStop, reason: "Watchman đã chạy 3 giờ mà không công cụ nào dùng tới nó.", stop(.watchmanShutdown, .onDemand))]).first)
+        #expect(c.id == "proc:500:1" && c.itemIds == ["proc:500:1"] && c.pids == [500] && c.name == "Watchman" && c.tag == .noClients && c.tagText == "0 client" && c.detail == "file watcher · rảnh 3 giờ")
+        #expect(c.losesNothing && c.sheet == nil && !c.manual && !c.isSmall && c.bytes == 1843 << 20)
+        #expect(c.loses == MenuPoint("Dọn: không mất gì.", "Lần sau có công cụ cần, nó tự bật lại và quét lại thư mục một lần. macOS chỉ tự bật lại nó khi nó bị lỗi, không phải khi bạn tắt."))
+        #expect(c.what == MenuPoint("Watchman", "Báo cho các công cụ lập trình (Metro, Jest…) biết file nào vừa được sửa. Watchman đã chạy 3 giờ mà không công cụ nào dùng tới nó."))
+        let unsure = try #require(cleanups([watchman], [finding("proc:500:1", ["memory-heavy"], .ask, stop(.watchmanShutdown, .onDemand))]).first)
+        #expect(!unsure.losesNothing && unsure.sheet != nil && unsure.tag != .noClients, "hog has not measured that nobody uses it: it asks")
+        #expect(cleanups([watchman], [finding("proc:500:1", ["watchman-no-subscribers"], .mayStop, stop(.watchmanShutdown, .onDemand))], .en).first?.tagText == "0 clients")
+    }
+
+    @Test func aDevServerSomebodyLeftIsAskedAboutAndSaysWhatIsLost() throws {
+        let c = try #require(cleanups([vite], [finding("proc:600:1", ["orphan-quiet"])]).first)
+        #expect(c.name == "Vite dev server · design-kit" && c.tag == .orphan(count: 1) && c.tagText == "orphan" && c.detail == "dev server port 5173 · rảnh 15 giờ" && c.what == MenuText.orphan(.vi))
+        #expect(!c.losesNothing && c.loses == MenuPoint("Dọn thì mất:", "trang xem thử ở localhost ngắt kết nối."))
+        let sheet = try #require(c.sheet)
+        #expect(sheet.title == "Dừng Vite dev server · design-kit?" && sheet.confirm == "Dừng")
+        #expect(sheet.points == [MenuPoint("Mất:", "trang xem thử ở localhost ngắt kết nối."), MenuPoint("Không mất:", "code và file đã lưu."), MenuPoint(nil, "Cần lại thì chạy lại lệnh dev của dự án.")])
+        #expect(cleanups([vite], [finding("proc:600:1", ["orphan-quiet"])], .en).first?.sheet?.points.map(\.lead) == ["Lost:", "Kept:", nil])
+    }
+
+    @Test func smallOrphansAreOneLineAndOnlyWhatTheCatalogNamesLosesNothing() throws {
+        let both = cleanups([adb, python], [finding("proc:700:1", ["orphan-quiet"]), finding("proc:701:1", ["orphan-quiet"])])
+        let c = try #require(both.first)
+        #expect(both.count == 1 && c.id == "small-orphans" && c.itemIds == ["proc:700:1", "proc:701:1"] && c.pids == [700, 701] && c.name == "adb + python3" && c.tag == .orphan(count: 2) && c.tagText == "orphan ×2")
+        #expect(c.isSmall && c.bytes == 24 << 20 && c.detail == "rảnh 15 giờ · rất nhẹ" && c.what.lead == "2 orphan process")
+        #expect(!c.losesNothing && c.sheet?.title == "Dừng 2 orphan process?", "hog does not know the Python program: it asks")
+        let alone = try #require(cleanups([adb], [finding("proc:700:1", ["orphan-quiet"])]).first)
+        #expect(alone.losesNothing && alone.isSmall && alone.id == "proc:700:1" && alone.name == "adb server" && alone.sheet == nil)
+        #expect(alone.loses == MenuPoint("Dọn: không mất gì.", "Lần sau bạn dùng lệnh `adb` (hoặc Android Studio cần tới), nó tự bật lại."))
+        let big = cleanups([vite, adb, python], [finding("proc:600:1", ["orphan-quiet"]), finding("proc:700:1", ["orphan-quiet"]), finding("proc:701:1", ["orphan-quiet"])])
+        #expect(big.map(\.id) == ["proc:600:1", "small-orphans"] && !big[0].isSmall, "one worth its own line stays apart")
+    }
+
+    @Test func whatOnlyAPersonCanCloseSaysHowAndOffersNoButton() throws {
+        let session = thing(800, "claude", mb: 300, catalogId: "claude-code-session", kind: .claudeSession)
+        let c = try #require(cleanups([session], [finding("proc:800:1", ["claude-session-abandoned"], .ask, stop(.manual))]).first)
+        #expect(c.manual && !c.losesNothing && c.sheet?.confirm == "" && c.sheet?.points.count == 2 && c.sheet?.title.hasPrefix("Tự đóng") == true)
+        #expect(!c.stopsAtOnce([]))
+    }
+
+    @Test func onePressNeverSkipsASafetyGate() throws {
+        func plan(_ gates: [GateCheck], action: StopAction = .watchmanShutdown, reason: String? = "nobody uses it", unmeasured: [String] = []) -> StopPlan {
+            StopPlan(planId: "p", createdAt: Date(), expiresAt: Date(), identity: .process(500, startSec: 1, startUsec: 0), action: action, label: "watchman", itemId: "proc:500:1", rules: [], reason: reason, evidence: [:],
+                     unmeasured: unmeasured, effect: "", steps: [], gates: gates)
+        }
+        let c = try #require(cleanups([watchman], [finding("proc:500:1", ["watchman-no-subscribers"], .mayStop, stop(.watchmanShutdown, .onDemand))]).first)
+        let agreed = GateCheck(gate: "G7", result: .confirm, reason: "a person agrees")
+        #expect(c.stopsAtOnce([plan([GateCheck(gate: "G1", result: .pass, reason: ""), agreed])]), "pressing the button is the agreement")
+        #expect(!c.stopsAtOnce([plan([GateCheck(gate: "G1", result: .block, reason: "it is hog itself")])]), "a gate that says no")
+        #expect(!c.stopsAtOnce([plan([GateCheck(gate: "G2", result: .confirm, reason: "another owner"), agreed])]) && !c.stopsAtOnce([plan([agreed], unmeasured: ["net.established"])]))
+        #expect(!c.stopsAtOnce([plan([agreed], reason: nil)]) && !c.stopsAtOnce([plan([agreed], action: .manual)]) && !c.stopsAtOnce([]), "nothing planned is nothing agreed to")
+        var asks = c
+        asks.losesNothing = false
+        #expect(!asks.stopsAtOnce([plan([agreed])]))
+    }
+
+    // MARK: the data
+
+    @Test func theCatalogNamesWhatLosesNothingOneByOne() {
+        #expect(catalog.warnings.isEmpty, "\(catalog.warnings)")
+        #expect(catalog.entries.values.filter { $0.losesNothing == true }.map(\.id).sorted() == ["adb-server", "watchman"])
+        for e in catalog.entries.values {
+            let missing = (e.loses?.missingLanguages ?? []) + (e.keeps?.missingLanguages ?? [])
+            #expect(missing.isEmpty, "\(e.id)")
+            #expect((e.loses == nil) == (e.keeps == nil), "\(e.id): what is lost and what is kept are said together")
+            if e.losesNothing == true { #expect(e.respawns == .onDemand && e.stop.strategy != .manual && e.loses == nil, "\(e.id): whoever needs it starts it again") }
+        }
+    }
+
+    @Test func noticesLoadAndOnlyOpenSystemSettings() throws {
+        #expect(notices.warnings.isEmpty && notices.entries.map(\.id) == ["spotlight"], "\(notices.warnings)")
+        #expect(notices.entries.allSatisfy { $0.settingsUrl?.hasPrefix("x-apple.systempreferences:") != false })
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("hog-notices-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        func entry(_ extra: String) -> String {
+            #"{"id":"x","name":{"vi":"X","en":"X"},"processes":["x"],"min_cpu_pct":5,"detail":{"vi":"a","en":"a"},"what":{"vi":"a","en":"a"},"why_not":{"vi":"a","en":"a"},"provenance":{"added":"2026-12-25","source":"docs","verified":false}\#(extra)}"#
+        }
+        try Data(entry("").utf8).write(to: dir.appendingPathComponent("good.json"))
+        try Data(entry(#","settings_url":"https://example.com""#).utf8).write(to: dir.appendingPathComponent("link.json"))
+        try Data(entry(#","command":"killall x""#).utf8).write(to: dir.appendingPathComponent("code.json"))
+        let read = NoticeEntry.load(DataSource(bundledDirectory: dir, localDirectory: nil))
+        #expect(read.entries.count == 1 && read.warnings.map(\.file).sorted() == ["code.json", "link.json"], "\(read.warnings)")
+    }
+
+    @Test func spotlightIsToldAboutWhileItUsesTheCPU() throws {
+        func overview(mds: Double) -> Overview {
+            var s = SampleSnapshot.make()
+            (s.lang, s.host.ncpu) = (.vi, 8)
+            s.cpu = CPUInfo(idlePct: Measured(60), thermal: Measured(.nominal), systemPct: 200, system: [CPUUser(id: "mds_stores", label: "mds_stores", pct: mds, count: 1), CPUUser(id: "mds", label: "mds", pct: 16, count: 1),
+                                                                                                    CPUUser(id: "WindowServer", label: "WindowServer", pct: 40, count: 1)], restPct: 16)
+            return Overview.make(s, catalog: catalog)
+        }
+        let n = try #require(MenuNotice.make(overview: overview(mds: 96), entries: notices.entries, cores: 8, lang: .vi).first)
+        #expect(n.id == "spotlight" && n.name == "Spotlight" && n.tagText == "CPU cao" && n.measure == "1,1 / 8 core" && n.detail == "đang index · tự xong" && n.what.lead == "mds_stores")
+        #expect(n.whyNot == MenuPoint("Không dọn được:", "kill thì macOS bật lại và index từ đầu.") && n.tip?.lead == "Cách bớt hẳn:" && n.settingsURL == "x-apple.systempreferences:com.apple.Spotlight-Settings.extension")
+        #expect(n.processes.contains("mds") && MenuNotice.make(overview: overview(mds: 96), entries: notices.entries, cores: 8, lang: .en).first?.measure == "1.1 / 8 cores")
+        #expect(MenuNotice.make(overview: overview(mds: 40), entries: notices.entries, cores: 8, lang: .vi).isEmpty, "7 % of the machine is what Spotlight always does")
+    }
+
+    @Test func whatTheMenuSaysAfterwards() {
+        #expect(MenuText.cleaned("watchman", bytes: 1843 << 20, .vi) == "Đã dọn watchman · lấy lại 1,8 GB." && MenuText.cleaned("watchman", bytes: nil, .en) == "Cleaned watchman.")
+        #expect(MenuText.removed("Jest · web-app", .vi) == "Đã bỏ Jest · web-app khỏi queue." && MenuText.isRunning("Jest · web-app", .en) == "Jest · web-app is running.")
+        #expect(MenuText.movedFirst("Jest · web-app", shortGb: 0.6, .vi) == "Jest · web-app lên đầu queue. Còn thiếu 600 MB RAM." && MenuText.movedFirst("Jest · web-app", shortGb: 0, .vi) == "Jest · web-app lên đầu queue.")
+        #expect(MenuText.resumed("swift build · web-app", .vi) == "swift build · web-app chạy tiếp. Máy có thể khựng vì RAM còn thiếu." && MenuText.stopped("Jest · web-app", usedGb: 1.1, .vi) == "Đã dừng Jest · web-app · trả 1,1 GB.")
+    }
+}

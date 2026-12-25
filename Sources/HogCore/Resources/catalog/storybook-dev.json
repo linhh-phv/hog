@@ -23,6 +23,14 @@
       "args_contains": "storybook/dist/bin/dispatcher.js dev"
     }
   ],
+  "loses": {
+    "vi": "trang Storybook trong trình duyệt ngắt kết nối.",
+    "en": "the Storybook page in the browser goes away."
+  },
+  "keeps": {
+    "vi": "code và file đã lưu.",
+    "en": "code and saved files."
+  },
   "provenance": {
     "added": "2026-10-27",
     "source": "claude",

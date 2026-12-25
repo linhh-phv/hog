@@ -31,6 +31,14 @@
       "args_contains": "metro"
     }
   ],
+  "loses": {
+    "vi": "app đang chạy thử mất kết nối với máy tính, sửa code không còn tự cập nhật.",
+    "en": "the app under test loses its link to this machine; code changes no longer reach it."
+  },
+  "keeps": {
+    "vi": "code, file đã lưu và app đã cài trên máy thử.",
+    "en": "code, saved files, and the app installed on the device."
+  },
   "provenance": {
     "added": "2026-10-26",
     "source": "docs",

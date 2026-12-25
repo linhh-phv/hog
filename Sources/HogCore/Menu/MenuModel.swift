@@ -335,8 +335,11 @@ public struct MenuQueue: Sendable, Equatable, Codable {
 }
 
 public struct MenuCleanup: Sendable, Equatable, Codable, Identifiable {
-    public enum Tag: Sendable, Equatable, Codable { case orphan(count: Int), noClients, idle }
+    /// Why it is listed. `heavy`, `broken`: it is in use or failing, and worth a look all the same.
+    public enum Tag: Sendable, Equatable, Codable { case orphan(count: Int), noClients, idle, heavy, broken }
     public var id: String
+    /// What the stop planner knows them as (`Stopper.resolve`): several for small things listed as one.
+    public var itemIds: [String]
     public var name: String
     public var tag: Tag
     /// "0 client", "orphan ×2".
@@ -350,13 +353,21 @@ public struct MenuCleanup: Sendable, Equatable, Codable, Identifiable {
     public var loses: MenuPoint
     /// One press is enough. The safety gates are asked all the same, and when one of them says no the question comes after all.
     public var losesNothing: Bool
-    /// The question for everything else.
+    /// The question for everything else. For what only a person can close it says how, and `confirm` is empty.
     public var sheet: MenuSheet?
+    /// hog cannot stop it: a Claude session, a window. Its button opens `sheet`, and nothing is stopped.
+    public var manual: Bool
+    /// Orphans too small to matter one by one. A setting hides them.
+    public var isSmall: Bool
 
-    public init(id: String, name: String, tag: Tag, tagText: String, detail: String, bytes: Int64?, pids: [Int32], what: MenuPoint, loses: MenuPoint, losesNothing: Bool, sheet: MenuSheet? = nil) {
-        self.id = id; self.name = name; self.tag = tag; self.tagText = tagText; self.detail = detail; self.bytes = bytes; self.pids = pids; self.what = what; self.loses = loses
-        self.losesNothing = losesNothing; self.sheet = sheet
+    public init(id: String, itemIds: [String]? = nil, name: String, tag: Tag, tagText: String, detail: String, bytes: Int64?, pids: [Int32], what: MenuPoint, loses: MenuPoint, losesNothing: Bool,
+                sheet: MenuSheet? = nil, manual: Bool = false, isSmall: Bool = false) {
+        self.id = id; self.itemIds = itemIds ?? [id]; self.name = name; self.tag = tag; self.tagText = tagText; self.detail = detail; self.bytes = bytes; self.pids = pids; self.what = what
+        self.loses = loses; self.losesNothing = losesNothing; self.sheet = sheet; self.manual = manual; self.isSmall = isSmall
     }
+
+    /// One press is enough: it loses nothing, and every gate lets every part of it pass without a question. Otherwise the question comes first, with the gate's reason.
+    public func stopsAtOnce(_ plans: [StopPlan]) -> Bool { losesNothing && !manual && plans.count == itemIds.count && plans.allSatisfy { $0.blocked == nil && $0.askFirst == nil && $0.action != .manual } }
 }
 
 public struct MenuNotice: Sendable, Equatable, Codable, Identifiable {

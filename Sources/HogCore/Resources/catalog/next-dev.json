@@ -26,6 +26,14 @@
       "args_contains": "next-server"
     }
   ],
+  "loses": {
+    "vi": "trang web chạy thử ở localhost ngắt kết nối.",
+    "en": "the site under test at localhost goes away."
+  },
+  "keeps": {
+    "vi": "code và file đã lưu.",
+    "en": "code and saved files."
+  },
   "provenance": {
     "added": "2026-10-26",
     "source": "docs",

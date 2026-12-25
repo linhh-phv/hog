@@ -23,6 +23,14 @@
       "args_contains": "vite"
     }
   ],
+  "loses": {
+    "vi": "trang xem thử ở localhost ngắt kết nối.",
+    "en": "the preview at localhost goes away."
+  },
+  "keeps": {
+    "vi": "code và file đã lưu.",
+    "en": "code and saved files."
+  },
   "provenance": {
     "added": "2026-10-26",
     "source": "docs",

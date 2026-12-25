@@ -1,0 +1,36 @@
+{
+  "id": "spotlight",
+  "name": {
+    "vi": "Spotlight",
+    "en": "Spotlight"
+  },
+  "processes": [
+    "mds_stores",
+    "mds",
+    "mdworker_shared",
+    "mdworker"
+  ],
+  "min_cpu_pct": 10,
+  "detail": {
+    "vi": "đang index · tự xong",
+    "en": "indexing · ends by itself"
+  },
+  "what": {
+    "vi": "là process lập index tìm kiếm của macOS. Nó đang đọc file mới (thư mục build, `node_modules`, worktree) nên ăn CPU.",
+    "en": "is the process that builds macOS's search index. It is reading new files (build folders, `node_modules`, worktrees), so it uses the CPU."
+  },
+  "why_not": {
+    "vi": "kill thì macOS bật lại và index từ đầu.",
+    "en": "when it is killed macOS starts it again, and it indexes from the beginning."
+  },
+  "tip": {
+    "vi": "thêm thư mục chứa code vào System Settings › Spotlight › Search Privacy. Làm một lần.",
+    "en": "add the folder that holds your code in System Settings › Spotlight › Search Privacy. Once is enough."
+  },
+  "settings_url": "x-apple.systempreferences:com.apple.Spotlight-Settings.extension",
+  "provenance": {
+    "added": "2026-12-25",
+    "source": "measured",
+    "verified": false
+  }
+}

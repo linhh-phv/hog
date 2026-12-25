@@ -321,6 +321,8 @@ public enum MenuText {
         case .orphan(let n): n > 1 ? "orphan ×\(n)" : "orphan"
         case .noClients: t(lang, "0 client", "0 clients")
         case .idle: t(lang, "để không", "idle")
+        case .heavy: t(lang, "nặng", "heavy")
+        case .broken: t(lang, "lỗi", "failing")
         }
     }
 
@@ -328,6 +330,52 @@ public enum MenuText {
     public static func losesLead(_ lang: Lang) -> String { t(lang, "Dọn thì mất:", "Cleaning loses:") }
     public static func cannotLead(_ lang: Lang) -> String { t(lang, "Không dọn được:", "Cannot be cleaned:") }
     public static func tipLead(_ lang: Lang) -> String { t(lang, "Cách bớt hẳn:", "To stop it for good:") }
+    public static func orphan(_ lang: Lang) -> MenuPoint {
+        MenuPoint("Orphan process", t(lang, "· process cha đã thoát, không còn ai điều khiển.", "· its parent exited; nothing controls it."))
+    }
+    public static func smallOrphans(_ n: Int, _ lang: Lang) -> MenuPoint {
+        MenuPoint(t(lang, "\(n) orphan process", "\(n) orphan processes"), t(lang, "· process cha đã thoát, không ai kết nối, gần như không dùng CPU.", "· their parents exited, nothing connects to them, and they use next to no CPU."))
+    }
+    public static func veryLight(_ lang: Lang) -> String { t(lang, "rất nhẹ", "very light") }
+    /// What a family of the catalog is called in a line: a term a developer knows, not a translation of it.
+    public static func family(_ family: String?) -> String? {
+        ["file-watcher": "file watcher", "dev-server": "dev server", "bundler": "bundler", "language-server": "language server", "build-daemon": "build daemon", "test-runner": "test runner",
+         "container": "container", "compiler": "compiler", "ai-session": "Claude session", "package-manager": "package manager", "terminal-multiplexer": "terminal multiplexer"][family ?? ""]
+    }
+    /// The question before something is stopped that may lose work. `loses`, `keeps`: what its catalog entry says; where it says nothing, what stopping does stands alone.
+    public static func stopCleanup(name: String, loses: String?, keeps: String?, effect: [String], _ lang: Lang) -> MenuSheet {
+        let vi = lang == .vi
+        var points: [MenuPoint] = []
+        if let loses {
+            points = [MenuPoint(vi ? "Mất:" : "Lost:", loses), MenuPoint(vi ? "Không mất:" : "Kept:", keeps ?? (vi ? "file đã lưu trên ổ đĩa." : "files saved on disk."))] + effect.dropFirst().map { MenuPoint(nil, $0) }
+        } else if effect.isEmpty {
+            points = [MenuPoint(vi ? "Mất:" : "Lost:", vi ? "việc nó đang làm dở, nếu có." : "whatever it is in the middle of, if anything."), MenuPoint(vi ? "Không mất:" : "Kept:", vi ? "file đã lưu trên ổ đĩa." : "files saved on disk.")]
+        } else {
+            points = effect.map { MenuPoint(nil, $0) }
+        }
+        return MenuSheet(title: vi ? "Dừng \(name)?" : "Stop \(name)?", points: points, confirm: vi ? "Dừng" : "Stop")
+    }
+    /// For what only a person can close: how, and no button that would do it.
+    public static func closeYourself(name: String, effect: [String], _ lang: Lang) -> MenuSheet {
+        MenuSheet(title: t(lang, "Tự đóng \(name)", "Close \(name) yourself"), points: effect.map { MenuPoint(nil, $0) }, confirm: "")
+    }
+    public static func cores(_ used: Double, of cores: Int, _ lang: Lang) -> String { Format.number(used, 1, lang) + " / \(cores) " + (lang == .vi || cores == 1 ? "core" : "cores") }
+
+    // MARK: what the menu says after something was done
+
+    public static func cleaned(_ name: String, bytes: Int64?, _ lang: Lang) -> String {
+        t(lang, "Đã dọn \(name)", "Cleaned \(name)") + (bytes.map { t(lang, " · lấy lại \(Format.bytes($0, lang)).", " · freed \(Format.bytes($0, lang)).") } ?? ".")
+    }
+    public static func removed(_ title: String, _ lang: Lang) -> String { t(lang, "Đã bỏ \(title) khỏi queue.", "Removed \(title) from the queue.") }
+    public static func stopped(_ title: String, usedGb: Double?, _ lang: Lang) -> String {
+        t(lang, "Đã dừng \(title)", "Stopped \(title)") + (usedGb.map { t(lang, " · trả \(gb($0, lang)).", " · \(gb($0, lang)) back.") } ?? ".")
+    }
+    public static func isRunning(_ title: String, _ lang: Lang) -> String { t(lang, "\(title) đang chạy.", "\(title) is running.") }
+    public static func movedFirst(_ title: String, shortGb: Double?, _ lang: Lang) -> String {
+        t(lang, "\(title) lên đầu queue.", "\(title) moved to the front.") + (shortGb.flatMap { $0 > 0 ? t(lang, " Còn thiếu \(gb($0, lang)) RAM.", " Still \(gb($0, lang)) of RAM short.") : nil } ?? "")
+    }
+    public static func resumed(_ title: String, _ lang: Lang) -> String { t(lang, "\(title) chạy tiếp. Máy có thể khựng vì RAM còn thiếu.", "\(title) resumed. The machine may stall while RAM is short.") }
+
     public static func frees(_ bytes: Int64, _ lang: Lang) -> String { t(lang, "lấy lại \(Format.bytes(bytes, lang))", "frees \(Format.bytes(bytes, lang))") }
 
     // MARK: the line at the top

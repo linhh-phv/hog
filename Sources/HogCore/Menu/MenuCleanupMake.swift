@@ -1,0 +1,99 @@
+import Foundation
+
+/// Something that uses a lot and cannot be stopped, from `Resources/notices/<id>.json`: which programs it is, from how much CPU it is worth a line, and what does help. Data,
+/// like the catalog.
+public struct NoticeEntry: Codable, Sendable, Equatable {
+    public var id: String
+    public var name: LocalizedText
+    /// Programs of macOS by name, as the scan lists them.
+    public var processes: [String]
+    /// Together they use at least this share of the whole machine.
+    public var minCpuPct: Double
+    public var detail: LocalizedText
+    public var what: LocalizedText
+    public var whyNot: LocalizedText
+    public var tip: LocalizedText?
+    public var settingsUrl: String?
+    public var provenance: CatalogEntry.Provenance
+
+    static let keys: Set<String> = ["id", "name", "processes", "min_cpu_pct", "detail", "what", "why_not", "tip", "settings_url", "provenance"]
+
+    /// Bundled entries, then local ones (same id: local wins). A bad file is skipped with a warning.
+    public static func load(_ source: DataSource = .standard("notices")) -> (entries: [NoticeEntry], warnings: [DataWarning]) {
+        var entries: [String: NoticeEntry] = [:]
+        var (files, warnings) = source.files()
+        for file in files {
+            do {
+                let obj = try StrictJSON.object(file.data)
+                try StrictJSON.check(obj, allowed: keys)
+                let e = try StrictJSON.decoder().decode(NoticeEntry.self, from: file.data)
+                // Only pages of System Settings: what a file says is opened when a person presses the button.
+                guard e.settingsUrl?.hasPrefix("x-apple.systempreferences:") != false, !e.processes.isEmpty, e.minCpuPct > 0 else {
+                    throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "needs processes, a share of the CPU above 0, and a settings_url of System Settings"))
+                }
+                entries[e.id] = e
+                for lang in [e.name, e.detail, e.what, e.whyNot, e.tip].compactMap({ $0 }).flatMap(\.missingLanguages) { warnings.append(DataWarning(file: file.name, message: "missing \(lang.rawValue) translation")) }
+            } catch {
+                warnings.append(DataWarning(file: file.name, message: "skipped: \(error)"))
+            }
+        }
+        return (entries.values.sorted { $0.id < $1.id }, warnings)
+    }
+}
+
+extension MenuNotice {
+    /// The notices a scan gives rise to: an entry whose programs, among macOS's own, use its share of the CPU or more right now.
+    public static func make(overview o: Overview, entries: [NoticeEntry], cores: Int, lang: Lang) -> [MenuNotice] {
+        guard let system = o.groups.first(where: { $0.kind == .system }) else { return [] }
+        return entries.compactMap { e in
+            let its = system.entries.filter { e.processes.contains($0.name) }.sorted { ($0.cpu ?? 0, $1.name) > ($1.cpu ?? 0, $0.name) }
+            let cpu = its.compactMap(\.cpu).reduce(0, +)
+            guard let top = its.first, cpu >= e.minCpuPct, let name = e.name.text(lang) else { return nil }
+            return MenuNotice(id: e.id, name: name, tagText: MenuText.flag(.cpuHigh, lang), measure: MenuText.cores(cpu / 100 * Double(max(1, cores)), of: cores, lang), detail: e.detail.text(lang) ?? "",
+                              what: MenuPoint(top.name, e.what.text(lang) ?? ""), whyNot: MenuPoint(MenuText.cannotLead(lang), e.whyNot.text(lang) ?? ""),
+                              tip: e.tip?.text(lang).map { MenuPoint(MenuText.tipLead(lang), $0) }, settingsURL: e.settingsUrl, processes: e.processes)
+        }
+    }
+}
+
+extension MenuCleanup {
+    /// An orphan below this is listed with the other small ones, as one line.
+    public static let smallBytes: Int64 = 50 << 20
+
+    /// "Nên dọn", from what the analyzer concluded (`Overview.cleanups`) and what the catalog says about each thing. Made once for each scan.
+    public static func make(_ s: Snapshot, overview o: Overview, catalog: Catalog, lang: Lang) -> [MenuCleanup] {
+        let items = Dictionary(s.items.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }), findings = Dictionary(s.findings.map { ($0.itemId, $0) }, uniquingKeysWith: { a, _ in a })
+        let processes = Dictionary(s.processes.compactMap { p in p.itemId.value.map { ($0, p) } }, uniquingKeysWith: { a, _ in a })
+        var out: [MenuCleanup] = [], small: [(cleanup: MenuCleanup, why: String)] = []
+        for c in o.cleanups {
+            let item = items[c.itemId], finding = findings[c.itemId], process = processes[c.itemId]
+            let entry = (process?.catalogId.value ?? item?.catalogId.value).flatMap { catalog.entries[$0] }
+            let isOrphan = process?.orphan.value == true, rules = Set(finding?.rules ?? [])
+            let tag: Tag = !rules.isDisjoint(with: ["watchman-no-subscribers", "container-no-clients"]) ? .noClients : isOrphan ? .orphan(count: 1) : c.whyKind == .heavy ? .heavy : c.whyKind == .broken ? .broken : .idle
+            let effect = (entry?.stopping(orphan: process?.orphan.value, lang).effect ?? finding?.stop.effect ?? "").split(separator: "\n").map(String.init)
+            // One press only for what the catalog names, and only while hog has measured that nobody uses it.
+            let losesNothing = entry?.losesNothing == true && c.verdict == .mayStop && !c.manual
+            let port = process?.net.listen.map(\.port).min().map { " port \($0)" } ?? ""
+            let name = c.name + (c.project.map { " · " + $0 } ?? "")
+            let summary = entry?.summary.text(lang)?.split(separator: "\n").first.map(String.init)
+            let what = isOrphan && tag != .noClients ? MenuText.orphan(lang) : MenuPoint(entry?.name.text(lang) ?? c.name, [summary, finding?.reason].compactMap { $0 }.joined(separator: " "))
+            let loses = losesNothing ? MenuPoint(MenuText.losesNothing(lang), effect.dropFirst().joined(separator: " "))
+                : entry?.loses?.text(lang).map { MenuPoint(MenuText.losesLead(lang), $0) } ?? MenuPoint(nil, effect.first ?? "")
+            let sheet = losesNothing ? nil : c.manual ? MenuText.closeYourself(name: name, effect: effect, lang)
+                : MenuText.stopCleanup(name: name, loses: entry?.loses?.text(lang), keeps: entry?.keeps?.text(lang), effect: effect, lang)
+            let m = MenuCleanup(id: c.itemId, name: name, tag: tag, tagText: MenuText.tag(tag, lang), detail: [MenuText.family(entry?.family).map { $0 + port }, c.why].compactMap { $0 }.joined(separator: " · "),
+                                bytes: c.bytes, pids: item?.pids ?? [], what: what, loses: loses, losesNothing: losesNothing, sheet: sheet, manual: c.manual)
+            if case .orphan = tag, !c.manual, let bytes = c.bytes, bytes < smallBytes { small.append((m, c.why)) } else { out.append(m) }
+        }
+        guard small.count > 1 else { return out + small.map { var m = $0.cleanup; m.isSmall = true; return m } }
+        // Each of them is next to nothing; together they are one line, and one press.
+        let all = small.map(\.cleanup), names = all.map { $0.name.split(separator: " ").first.map(String.init) ?? $0.name }.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+        let tag = Tag.orphan(count: all.count), losesNothing = all.allSatisfy(\.losesNothing), whys = Set(small.map(\.why))
+        let what = MenuText.smallOrphans(all.count, lang)
+        return out + [MenuCleanup(id: "small-orphans", itemIds: all.flatMap(\.itemIds), name: names.prefix(2).joined(separator: " + ") + (names.count > 2 ? " +\(names.count - 2)" : ""), tag: tag,
+                                  tagText: MenuText.tag(tag, lang), detail: (whys.count == 1 ? whys.map { $0 } : []).joined() + (whys.count == 1 ? " · " : "") + MenuText.veryLight(lang),
+                                  bytes: all.reduce(0) { $0 + ($1.bytes ?? 0) }, pids: all.flatMap(\.pids), what: what,
+                                  loses: losesNothing ? (all.first?.loses ?? MenuPoint(MenuText.losesNothing(lang), "")) : MenuPoint(nil, lang == .vi ? "Việc chúng đang làm dở, nếu có, sẽ dừng." : "Whatever they are in the middle of, if anything, stops."),
+                                  losesNothing: losesNothing, sheet: losesNothing ? nil : MenuText.stopCleanup(name: what.lead ?? "", loses: nil, keeps: nil, effect: [], lang), isSmall: true)]
+    }
+}

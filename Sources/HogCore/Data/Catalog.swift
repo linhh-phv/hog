@@ -44,10 +44,16 @@ public struct CatalogEntry: Codable, Sendable, Equatable {
     public var stop: Stop
     public var match: [Match]
     public var detachedByDesign: Bool?
+    /// Stopping it loses nothing at all, and whoever needs it starts it again: the menu stops it at one press, without asking first. The safety gates are asked all the same.
+    /// Named entry by entry; everything else is asked about.
+    public var losesNothing: Bool?
+    /// For the question before it is stopped: what is lost, and what is not. Where an entry does not say, `stopEffect` is all there is.
+    public var loses: LocalizedText?
+    public var keeps: LocalizedText?
     public var provenance: Provenance
 
     static let keys: Set<String> = ["id", "name", "family", "summary", "stop_effect", "respawns", "stop", "match",
-                                    "detached_by_design", "provenance"]
+                                    "detached_by_design", "loses_nothing", "loses", "keeps", "provenance"]
 
     /// How stopping one process of this entry works. A program its parent starts again (`by-parent`) whose parent has exited
     /// (`orphan` measured true) is an ordinary program: nothing starts it again, so hog may signal it, and the catalog's
@@ -94,7 +100,7 @@ public struct Catalog: Sendable {
             do {
                 let e = try parse(file.data)
                 entries[e.id] = e
-                for lang in e.summary.missingLanguages + e.stopEffect.missingLanguages + e.name.missingLanguages {
+                for lang in e.summary.missingLanguages + e.stopEffect.missingLanguages + e.name.missingLanguages + (e.loses?.missingLanguages ?? []) + (e.keeps?.missingLanguages ?? []) {
                     warnings.append(DataWarning(file: file.name, message: "missing \(lang.rawValue) translation"))
                 }
             } catch {
