@@ -28,6 +28,36 @@ public struct QueueOverview: Sendable, Equatable {
         public var why: String?
         /// A person has said that it is to run now, and there is not enough memory for it yet.
         public var isWanted = false
+        /// Why it waits, worked out from the tickets and the machine as they are now (`Admission.decide`). `nil` = it is about to get in, or it does not wait.
+        public var reason: WaitReason?
+        /// The sum the queue does for it, short or not; `nil` = free memory is not measured, or it does not wait.
+        public var sum: Sum?
+        /// Only the memory that is really there counts for it (`Admission.needsOnlyRoom`): first in line, nothing a person could press would get it in any sooner.
+        public var onlyRoom = false
+        /// What the ticket says it is for (`JobLabel`); `nil` on a ticket that does not say.
+        public var project: String?
+        public var tool: String?
+        public var unattended: Bool?
+        /// The top of its tree of processes, once it runs.
+        public var rootPid: Int32?
+        /// It works a screen or measures time: next to it others get in more slowly.
+        public var needsCalm = false
+    }
+
+    /// What is compared when a command asks for memory, as `Admission.fits` does it: there is room when `freeGb − keptGb − claimedGb` is at least what it asks for.
+    public struct Sum: Sendable, Equatable {
+        public var freeGb: Double
+        /// Kept back from this command: what the hour keeps (`usualKeptGb`), less `patientGb` once it has been first in line for a minute, more by `warnedGb` while macOS warns.
+        public var keptGb: Double
+        /// What those that run have asked for and not taken yet, as far as they count against this one.
+        public var claimedGb: Double
+        /// Below this a running command gives way (`QueueLimits.brakePct`).
+        public var floorGb: Double
+        public var usualKeptGb: Double
+        public var patientGb: Double
+        public var warnedGb: Double
+        /// Only those like it count against it (`Admission.rivals`).
+        public var ownOnly: Bool
     }
 
     public var running: [Command] = []
@@ -46,6 +76,13 @@ public struct QueueOverview: Sendable, Equatable {
     public var offUntil: Date?
     /// Every command in the queue was let in by another tool that shares it: hog itself is not coordinating right now.
     public var byBackup = false
+    /// The sum for the first in line, or for an ordinary command when nobody waits; `nil` = free memory is not measured.
+    public var sum: Sum?
+    /// Some sessions work on their own here (`QueuePolicy.unattended`), so a command is either theirs or the person's.
+    public var hasUnattended = false
+    /// The machine as it was measured for all of the above, and where its brake is at this hour.
+    public var machine = MachineState(totalGb: 0, freePct: nil)
+    public var floorGb = 0.0
 
     public init() {}
 
@@ -65,7 +102,17 @@ public struct QueueOverview: Sendable, Equatable {
         let running = Admission.running(tickets), (mode, limits) = policy.mode(at: now)
         o.running = running.filter { !$0.isFrozen }.map { command($0, .running, lang) }
         o.paused = running.filter(\.isFrozen).map { command($0, .paused, lang) }
-        o.waiting = Admission.waiting(tickets).enumerated().map { command($1, .waiting(position: $0 + 1), lang) }
+        o.hasUnattended = !policy.unattended.isEmpty
+        (o.machine, o.floorGb) = (machine, limits.brakePct / 100 * machine.totalGb)
+        o.waiting = Admission.waiting(tickets).enumerated().map { i, t in
+            var c = command(t, .waiting(position: i + 1), lang)
+            // Switched off: nobody waits for room.
+            if offUntil == nil { c.reason = Admission.decide(t, among: tickets, machine: machine, policy: policy, mode: mode, limits: limits, now: nowMs) }
+            c.sum = Admission.sum(for: t, among: tickets, machine: machine, limits: limits, now: nowMs)
+            c.onlyRoom = Admission.needsOnlyRoom(t, limits)
+            return c
+        }
+        o.sum = o.waiting.first?.sum ?? Admission.sum(for: Ticket(id: 0, at: nowMs, ram: 0, name: ""), among: tickets, machine: machine, limits: limits, now: nowMs)
 
         o.roomGb = Admission.spareGb(tickets, machine: machine, limits: limits, now: nowMs)
         let small = Ticket(id: 0, at: nowMs, ram: smallestGb, name: "")
@@ -86,7 +133,8 @@ public struct QueueOverview: Sendable, Equatable {
         let (name, kind) = CommandWords.read(t.name, lang)
         let waits = if case .waiting = state { true } else { false }
         return Command(id: t.id, kind: kind, name: name, isDescribed: !t.isStray && CommandWords.isDescription(t.name), place: t.place, state: state, askedGb: t.ram, usedGb: t.used.map { $0 + (t.elsewhere ?? 0) }, isOver: t.over == true, rescued: t.isStray, isOutside: t.firm == true,
-                       since: Date(timeIntervalSince1970: (waits ? t.at : t.since ?? t.at) / 1000), why: waits ? t.why : nil, isWanted: waits && t.rank < 0 && t.lineOnly != true)
+                       since: Date(timeIntervalSince1970: (waits ? t.at : t.since ?? t.at) / 1000), why: waits ? t.why : nil, isWanted: waits && t.rank < 0 && t.lineOnly != true,
+                       project: t.project, tool: t.tool, unattended: t.unattended, rootPid: waits ? nil : t.root?.pid, needsCalm: t.needsCalm)
     }
 
     /// One line above the list: is there room, why not, and is hog coordinating at all. The machine may be fine and still have no
@@ -121,6 +169,20 @@ public struct QueueOverview: Sendable, Equatable {
         guard !parts.isEmpty else { return nil }
         return vi ? parts.joined(separator: " và ") + " sẽ lần lượt chạy ngay, hog chỉ còn can thiệp khi máy sắp cạn hẳn RAM."
             : parts.joined(separator: " and ") + " will start right away, one after another. hog then only steps in when memory is about to run out."
+    }
+}
+
+extension Admission {
+    /// The numbers `fits` compares for `me`, for whoever shows them: also when there is room, and something else keeps it waiting. Put together from the same parts as `look` does
+    /// it, so the two cannot say different things.
+    static func sum(for me: Ticket, among tickets: [Ticket], machine: MachineState, limits: QueueLimits, now: Double) -> QueueOverview.Sum? {
+        guard let free = machine.freePct else { return nil }
+        // A more urgent one that came later is not overtaken by one that has had the first place for longer.
+        let isOvertaken = waiting(tickets).contains { $0.id != me.id && before($0, me) && !$0.isAsleep(now: now) && $0.rank < me.rank }
+        let patient = isOvertaken ? limits : Self.limits(limits, for: me, now: now), own = Self.limits(patient, warnedBy: machine, for: me)
+        let rivals = rivals(running(tickets.filter { $0.id != me.id }), of: me, own), gb = machine.totalGb / 100
+        return .init(freeGb: free * gb, keptGb: own.keepFreePct * gb, claimedGb: claimedGb(rivals, now: now), floorGb: limits.brakePct * gb, usualKeptGb: limits.keepFreePct * gb,
+                     patientGb: (limits.keepFreePct - patient.keepFreePct) * gb, warnedGb: (own.keepFreePct - patient.keepFreePct) * gb, ownOnly: needsOnlyRoom(me, limits))
     }
 }
 

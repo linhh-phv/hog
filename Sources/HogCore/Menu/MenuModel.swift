@@ -63,6 +63,18 @@ public struct MenuPoint: Sendable, Equatable, Codable {
     public init(_ lead: String? = nil, _ text: String) { self.lead = lead; self.text = text }
 }
 
+/// A piece of a sentence. Where a number or a name has to stand out inside one, the sentence comes as pieces and the menu draws the `bold` ones in bold.
+public struct MenuRun: Sendable, Equatable, Codable {
+    public var text: String
+    public var bold: Bool
+    public init(_ text: String, bold: Bool = false) { self.text = text; self.bold = bold }
+}
+
+extension Array where Element == MenuRun {
+    /// The sentence without its emphasis.
+    public var plain: String { map(\.text).joined() }
+}
+
 /// One more question before something is stopped: what is lost, what is not, and how to get it back.
 public struct MenuSheet: Sendable, Equatable, Codable {
     public var title: String
@@ -183,8 +195,10 @@ public struct MenuUsage: Sendable, Equatable, Codable {
 
     public init(rows: [Row], system: Row? = nil, unassigned: Row? = nil) { self.rows = rows; self.system = system; self.unassigned = unassigned }
 
+    /// Small apps together stay last, whatever they add up to: no one of them is worth a place among the first.
     public func sorted(by sort: Sort) -> [Row] {
         rows.sorted { a, b in
+            if (a.kind == .other) != (b.kind == .other) { return b.kind == .other }
             let (ra, rb) = (a.bytes ?? 0, b.bytes ?? 0), (ca, cb) = (a.cpuPct ?? 0, b.cpuPct ?? 0)
             return sort == .cpu && ca != cb ? ca > cb : ra != rb ? ra > rb : a.id < b.id
         }
@@ -210,12 +224,12 @@ public struct MenuQueue: Sendable, Equatable, Codable {
     public struct Short: Sendable, Equatable, Codable {
         /// As they are shown: `askedGb` minus `roomGb` is `shortGb`.
         public var shortGb: Double, roomGb: Double, askedGb: Double
-        /// "Còn nhận được 900 MB / cần 1,5 GB. Đủ là tự chạy."
-        public var text: String
+        /// "Có **900 MB** / cần **1,5 GB** · đủ là tự chạy."
+        public var text: [MenuRun]
         public var fix: Fix?
         /// Without anything to clean up: who holds the memory, and that it comes back.
         public var holder: MenuPoint?
-        public init(shortGb: Double, roomGb: Double, askedGb: Double, text: String, fix: Fix? = nil, holder: MenuPoint? = nil) {
+        public init(shortGb: Double, roomGb: Double, askedGb: Double, text: [MenuRun], fix: Fix? = nil, holder: MenuPoint? = nil) {
             self.shortGb = shortGb; self.roomGb = roomGb; self.askedGb = askedGb; self.text = text; self.fix = fix; self.holder = holder
         }
     }
@@ -223,10 +237,10 @@ public struct MenuQueue: Sendable, Equatable, Codable {
     /// One thing to clean up that helps a job that is short.
     public struct Fix: Sendable, Equatable, Codable {
         public var cleanupId: String
-        /// "Dọn watchman (1,8 GB) là đủ."
-        public var text: String
+        /// "Dọn **watchman** (1,8 GB) là đủ."
+        public var text: [MenuRun]
         public var isEnough: Bool
-        public init(cleanupId: String, text: String, isEnough: Bool) { self.cleanupId = cleanupId; self.text = text; self.isEnough = isEnough }
+        public init(cleanupId: String, text: [MenuRun], isEnough: Bool) { self.cleanupId = cleanupId; self.text = text; self.isEnough = isEnough }
     }
 
     /// What stands at the right end of a job's line. One of them at a time, so nothing is ever offered that does nothing.
@@ -359,8 +373,11 @@ public struct MenuNotice: Sendable, Equatable, Codable, Identifiable {
     public var tip: MenuPoint?
     /// The page of System Settings where `tip` is carried out.
     public var settingsURL: String?
+    /// The programs it is about, by name: among what runs they get a line of their own.
+    public var processes: [String]
 
-    public init(id: String, name: String, tagText: String, measure: String, detail: String, what: MenuPoint, whyNot: MenuPoint, tip: MenuPoint? = nil, settingsURL: String? = nil) {
+    public init(id: String, name: String, tagText: String, measure: String, detail: String, what: MenuPoint, whyNot: MenuPoint, tip: MenuPoint? = nil, settingsURL: String? = nil, processes: [String] = []) {
         self.id = id; self.name = name; self.tagText = tagText; self.measure = measure; self.detail = detail; self.what = what; self.whyNot = whyNot; self.tip = tip; self.settingsURL = settingsURL
+        self.processes = processes
     }
 }

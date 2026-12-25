@@ -53,14 +53,14 @@ import Testing
     @Test func aJobSomebodyWaitsForSaysWhatItIsShortOfAndWhatWouldHelp() throws {
         let first = try #require(scene(.yoursFirst).queue.waiting.first)
         guard case .short(let card)? = first.slot else { Issue.record("\(String(describing: first.slot))"); return }
-        #expect(first.owner == .you && card.shortGb == 0.6 && card.roomGb == 0.9 && card.text == "Còn nhận được 900 MB / cần 1,5 GB. Đủ là tự chạy.")
-        #expect(card.fix == MenuQueue.Fix(cleanupId: "watchman", text: "Dọn watchman (1,8 GB) là đủ.", isEnough: true))
+        #expect(first.owner == .you && card.shortGb == 0.6 && card.roomGb == 0.9 && card.text.plain == "Có 900 MB / cần 1,5 GB · đủ là tự chạy." && card.text.filter(\.bold).map(\.text) == ["900 MB", "1,5 GB"])
+        #expect(card.fix?.cleanupId == "watchman" && card.fix?.isEnough == true && card.fix?.text.plain == "Dọn watchman (1,8 GB) là đủ." && card.fix?.text.filter(\.bold) == [MenuRun("watchman", bold: true)])
         #expect(first.explain.map(\.text) == ["khả dụng 4,9 GB − chừa 4,0 GB cho macOS và app = còn nhận được 900 MB", "· thiếu 600 MB."])
         #expect(first.notes == ["Chừa 4,0 GB thay vì 4,8 GB vì job số 1 đã chờ hơn 1 phút.", "Job của bạn chỉ trừ phần job của chính bạn đã đặt trước."])
 
         let tight = try #require(scene(.tight).queue.waiting.first)
         guard case .short(let short)? = tight.slot else { Issue.record("\(String(describing: tight.slot))"); return }
-        #expect(short.roomGb == 0 && short.fix?.isEnough == false && short.fix?.text == "Dọn watchman lấy lại 1,8 GB, chưa đủ.", "below the floor one thing cleaned up does not open the door")
+        #expect(short.roomGb == 0 && short.fix?.isEnough == false && short.fix?.text.plain == "Dọn watchman lấy lại 1,8 GB, chưa đủ.", "below the floor one thing cleaned up does not open the door")
 
         let fourth = scene(.yoursFourth).queue.waiting
         guard case .short(let big)? = fourth[0].slot else { Issue.record("\(String(describing: fourth[0].slot))"); return }
@@ -95,7 +95,8 @@ import Testing
         #expect(MenuText.gb(0.6, .vi) == "600 MB" && MenuText.gb(1.5, .vi) == "1,5 GB" && MenuText.gb(1.5, .en) == "1.5 GB" && MenuText.gb(0, .vi) == "0 GB" && MenuText.gb(0.024, .vi) == "24 MB")
         #expect(MenuText.gb(.nan, .vi) == "–" && MenuText.gb(-1, .vi) == "0 GB" && MenuText.gb(0.996, .vi) == "1,0 GB")
         #expect(MenuText.clock(492) == "8:12" && MenuText.clock(5) == "0:05" && MenuText.clock(-3) == "0:00" && MenuText.clock(.infinity) == "0:00")
-        #expect(MenuText.percent(18, .vi) == "18 %" && MenuText.percent(3.5, .vi) == "3,5 %" && MenuText.percent(0, .vi) == "0 %" && MenuText.percent(9.96, .en) == "10 %")
+        #expect(MenuText.percent(18, .vi) == "18 %" && MenuText.percent(2, .vi) == "2 %" && MenuText.percent(3.5, .vi) == "4 %" && MenuText.percent(1.4, .en) == "1 %" && MenuText.percent(99.6, .vi) == "100 %")
+        #expect(MenuText.percent(0, .vi) == "0 %" && MenuText.percent(0.6, .vi) == "<1 %" && MenuText.percent(0.04, .vi) == "0 %" && MenuText.percent(-2, .vi) == "0 %" && MenuText.percent(.nan, .vi) == "–")
         #expect(MenuMeters.swapLevel(0) == .ok && MenuMeters.swapLevel(2 << 30) == .mid && MenuMeters.swapLevel(5 << 30) == .critical)
     }
 

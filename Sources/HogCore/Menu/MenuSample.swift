@@ -36,7 +36,8 @@ private struct SampleScene {
     static let totalGb = 16.0, floorGb = 3.2, cores = 8
 
     func t(_ vi: String, _ en: String) -> String { lang == .vi ? vi : en }
-    static func bytes(_ gb: Double) -> Int64 { Int64(gb * 1_073_741_824) }
+    /// Below 1 GB the design counts in round megabytes ("700 MB"), and so do these.
+    static func bytes(_ gb: Double) -> Int64 { gb < 1 ? Int64((gb * 1000).rounded()) * 1_048_576 : Int64(gb * 1_073_741_824) }
 
     // MARK: the scenes
 
@@ -195,7 +196,7 @@ private struct SampleScene {
                                                    "is the process that builds macOS's search index. It is reading new files in the worktrees, so it uses the CPU for a long time.")),
                    whyNot: MenuPoint(MenuText.cannotLead(lang), t("kill thì macOS bật lại và index từ đầu.", "when it is killed macOS starts it again, and it indexes from the beginning.")),
                    tip: MenuPoint(MenuText.tipLead(lang), t("thêm thư mục làm việc vào System Settings › Spotlight › Search Privacy. Làm một lần.", "add your working folder in System Settings › Spotlight › Search Privacy. Once is enough.")),
-                   settingsURL: "x-apple.systempreferences:com.apple.Spotlight-Settings.extension")
+                   settingsURL: "x-apple.systempreferences:com.apple.Spotlight-Settings.extension", processes: ["mds_stores", "mds"])
     }
 
     // MARK: the queue
@@ -245,14 +246,8 @@ private struct SampleScene {
                 guard j.yours, position == 1 else { m.slot = .button(first); return m }
                 guard short > 0 else { m.slot = .starting; return m }
                 var card = MenuQueue.Short(shortGb: short, roomGb: room.roomGb, askedGb: j.ram, text: MenuText.shortCard(room, asked: j.ram, lang))
-                func after(_ c: MenuCleanup) -> Double {
-                    MenuRoom(availableGb: room.availableGb + Double(c.bytes ?? 0) / 1_073_741_824, keptGb: room.keptGb, claimedGb: room.claimedGb, floorGb: room.floorGb).roomGb
-                }
-                let biggest = cleanups.filter { ($0.bytes ?? 0) >= 100_000_000 }.max { ($0.bytes ?? 0) < ($1.bytes ?? 0) }
-                if let fit = cleanups.first(where: { after($0) >= j.ram }) ?? biggest, let bytes = fit.bytes {
-                    let isEnough = after(fit) >= j.ram
-                    card.fix = MenuQueue.Fix(cleanupId: fit.id, text: MenuText.fix(name: fit.name, bytes: bytes, isEnough: isEnough, lang), isEnough: isEnough)
-                } else if let holder = running.max(by: { ($0.used ?? 0) < ($1.used ?? 0) }), let used = holder.used {
+                card.fix = MenuAdvice.fix(room, asked: j.ram, cleanups: cleanups, lang)
+                if card.fix == nil, let holder = running.max(by: { ($0.used ?? 0) < ($1.used ?? 0) }), let used = holder.used {
                     card.holder = MenuText.holder(title: title(holder), usedGb: used, lang)
                 }
                 m.slot = .short(card)
@@ -290,25 +285,8 @@ private struct SampleScene {
             swap: .init(level: swapLevel == .critical && scene != .tight ? .mid : swapLevel, word: MenuText.swapWord(swapLevel, lang), fill: min(1, swapGb / 6), points: MenuText.swapPoints(bytes: swapBytes, lang)))
 
         let reclaimable = cleanups.reduce(Int64(0)) { $0 + ($1.bytes ?? 0) }
-        return MenuModel(status: status(queue, cpu: cpu, reclaimable: reclaimable), meters: meters, usage: usage, queue: queue, cleanups: cleanups, notices: notices,
+        let status = MenuStatus.make(availableGb: all.availableGb, floorGb: Self.floorGb, pressure: pressure, cpuBusyPct: cpu, usage: usage, queue: queue, cleanups: cleanups, notices: notices, lang: lang)
+        return MenuModel(status: status, meters: meters, usage: usage, queue: queue, cleanups: cleanups, notices: notices,
                          reclaimableBytes: cleanups.isEmpty ? nil : reclaimable, processCount: processes, selfBytes: 22 << 20, takenAt: now)
-    }
-
-    func status(_ queue: MenuQueue, cpu: Double, reclaimable: Int64) -> MenuStatus {
-        switch scene {
-        case .idle: return MenuText.idle(lang)
-        case .busy: return MenuStatus(tone: .working, title: MenuText.fullCapacity(lang), detail: MenuText.queueWaitsForRAM(lang))
-        case .cleanup: return MenuStatus(tone: .ok, title: MenuText.fine(lang), detail: MenuText.sentence([MenuText.canBeFreed(reclaimable, lang), MenuText.usesCPU("Spotlight", lang)]))
-        case .tight: return MenuStatus(tone: .critical, title: MenuText.outOfRAM(lang), detail: MenuText.sentence([MenuText.pausedByHog(paused.count, lang), MenuText.canBeFreed(reclaimable, lang)]))
-        case .yoursFirst, .yoursFourth:
-            let title = cpu >= 85 ? MenuText.fullCapacity(lang) : MenuText.jobsRunning(lang)
-            guard let first = queue.waiting.first, first.owner == .you, case .short(let card)? = first.slot else {
-                return MenuStatus(tone: .working, title: title, detail: MenuText.yoursWaiting(queue.yours?.waiting ?? 0, running: queue.yours?.running ?? 0, lang))
-            }
-            if let fix = card.fix, fix.isEnough, let name = cleanups.first(where: { $0.id == fix.cleanupId })?.name {
-                return MenuStatus(tone: .act, title: MenuText.yourJobWaits(lang), detail: MenuText.shortAndFix(shortGb: card.shortGb, name: name, lang))
-            }
-            return MenuStatus(tone: .working, title: title, detail: MenuText.yourJobShort(card.shortGb, lang))
-        }
     }
 }

@@ -14,12 +14,14 @@ public struct QueueButton: Sendable, Equatable, Codable {
 
     /// The buttons that work right now. `keeperDown`: the always-on part is gone, and with it whoever would carry out a request for
     /// a command it looks after; only waking one that is paused works without it.
+    /// A button is there only when pressing it changes something. One that is first in line and needs nothing but the memory that is really there (`Command.onlyRoom`: the person's
+    /// own, while sessions that work alone stand behind) gets in as soon as that is there, pressed or not; one that the queue's share or the CPU keeps out does get in sooner.
     public static func all(for c: QueueOverview.Command, keeperDown: Bool = false) -> [QueueButton] {
         let orphaned = c.rescued && keeperDown
         return switch c.state {
         case .running: orphaned ? [] : [.init(ask: .cancel, losesWork: true)]
         case .paused: (orphaned ? [] : [.init(ask: .cancel, losesWork: true)]) + [.init(ask: .resume, losesWork: false)]
-        case .waiting: [.init(ask: .cancel, losesWork: false)] + (c.isWanted ? [] : [.init(ask: .first, losesWork: false)])
+        case .waiting(let position): [.init(ask: .cancel, losesWork: false)] + (c.isWanted || position == 1 && c.onlyRoom ? [] : [.init(ask: .first, losesWork: false)])
         }
     }
 }
