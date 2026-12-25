@@ -152,6 +152,16 @@ struct PlaceBadge: View {
     }
 }
 
+/// Instead of a place in the line, for a job that stands in none: it waits until nobody is at the machine.
+struct ApartBadge: View {
+    var body: some View {
+        Image(systemName: "moon.fill").font(.system(size: 9, weight: .bold)).foregroundStyle(.secondary)
+            .frame(width: 20, height: 20)
+            .background { Circle().strokeBorder(.tertiary, lineWidth: 1.2) }
+            .accessibilityHidden(true)
+    }
+}
+
 /// Running or paused, as a filled circle with a sign in it: the shape says it, not the colour alone.
 struct StateBadge: View {
     let isPaused: Bool
@@ -159,6 +169,8 @@ struct StateBadge: View {
         Image(systemName: isPaused ? "pause.fill" : "play.fill").font(.system(size: 9, weight: .bold)).foregroundStyle(.white)
             .frame(width: 20, height: 20)
             .background(isPaused ? Theme.pausedFill : Theme.accentFill, in: Circle())
+            // The head above these lines says it in words; read out, the sign would be a play button.
+            .accessibilityHidden(true)
     }
 }
 

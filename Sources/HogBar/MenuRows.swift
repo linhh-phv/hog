@@ -96,10 +96,21 @@ struct LineIcon: View {
     let symbol: String
     var appPath: String? = nil
 
+    /// Icons by path, `nil` for an app that is not there: the menu is drawn every second, and asking the disk for each line of it every time is not needed.
+    private static var icons: [String: NSImage?] = [:]
+    /// The menu opens: an app may have been installed or updated since.
+    static func forget() { icons = [:] }
+    private static func icon(_ path: String) -> NSImage? {
+        if let known = icons[path] { return known }
+        let full = (path as NSString).expandingTildeInPath, found = FileManager.default.fileExists(atPath: full) ? NSWorkspace.shared.icon(forFile: full) : nil
+        icons[path] = .some(found)
+        return found
+    }
+
     var body: some View {
         Group {
-            if let path = appPath.map({ ($0 as NSString).expandingTildeInPath }), FileManager.default.fileExists(atPath: path) {
-                Image(nsImage: NSWorkspace.shared.icon(forFile: path)).resizable()
+            if let icon = appPath.flatMap(Self.icon) {
+                Image(nsImage: icon).resizable()
             } else {
                 Image(systemName: symbol).font(.system(size: 14)).foregroundStyle(.secondary)
             }
@@ -202,6 +213,8 @@ struct YoursLine: View {
 enum WaitSlot: Equatable {
     case button(title: String, help: String)
     case short(word: String, amount: String)
+    /// It waits for something that is no amount: "Chờ CPU". Two lines where one is too short for it.
+    case held(String)
     case starting(String)
     case asked(String)
     case none
@@ -209,7 +222,8 @@ enum WaitSlot: Equatable {
 
 /// A command of the queue. Running: name · memory · time. Paused or waiting: two lines of text, and its slot.
 struct JobLine: View {
-    enum Lead: Equatable { case running, paused, place(Int) }
+    /// `apart`: it waits, and stands in no line (until nobody is at the machine).
+    enum Lead: Equatable { case running, paused, place(Int), apart }
     @Environment(\.calm) private var calm
     let lead: Lead
     let title: String
@@ -233,6 +247,7 @@ struct JobLine: View {
                     case .running: StateBadge(isPaused: false)
                     case .paused: StateBadge(isPaused: true)
                     case .place(let n): PlaceBadge(place: n, isYours: isYours)
+                    case .apart: ApartBadge()
                     }
                     VStack(alignment: .leading, spacing: 1) {
                         HStack(spacing: 5) {
@@ -246,8 +261,13 @@ struct JobLine: View {
                         }
                     }
                     Spacer(minLength: 2)
-                    if let memory { NumberCell(text: memory, width: Theme.colUsed) }
-                    if let time { NumberCell(text: time, width: Theme.colTime, isStrong: false) }
+                    if case .asked(let words) = slot, lead == .running {
+                        // Where its numbers were, and as wide: the name next to them stays as it is.
+                        WorkingWords(words: words).frame(width: Theme.colUsed + Theme.s2 + Theme.colTime, alignment: .trailing)
+                    } else {
+                        if let memory { NumberCell(text: memory, width: Theme.colUsed) }
+                        if let time { NumberCell(text: time, width: Theme.colTime, isStrong: false) }
+                    }
                 }
                 .frame(maxHeight: .infinity).contentShape(Rectangle())
             }
@@ -266,12 +286,24 @@ struct JobLine: View {
         case .short(let word, let amount):
             VStack(alignment: .trailing, spacing: 0) { Text(word); Text(amount).monospacedDigit() }
                 .font(.subheadline.weight(.semibold)).foregroundStyle(calm ? AnyShapeStyle(.primary) : AnyShapeStyle(Theme.warn)).lineLimit(1)
-        case .starting(let word), .asked(let word):
-            HStack(spacing: 5) {
-                ProgressView().controlSize(.mini)
-                Text(word).font(.subheadline.weight(.semibold)).foregroundStyle(slot == .starting(word) ? AnyShapeStyle(Theme.ok) : AnyShapeStyle(.secondary)).lineLimit(1)
-            }
+        case .held(let words):
+            Text(words).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).multilineTextAlignment(.trailing).lineLimit(2)
+        case .starting(let word): WorkingWords(words: word, isGood: true)
+        case .asked(let word): WorkingWords(words: word)
         case .none: EmptyView()
+        }
+    }
+}
+
+/// Something is on its way.
+struct WorkingWords: View {
+    let words: String
+    var isGood = false
+
+    var body: some View {
+        HStack(spacing: 5) {
+            ProgressView().controlSize(.mini)
+            Text(words).font(.subheadline.weight(.semibold)).foregroundStyle(isGood ? AnyShapeStyle(Theme.ok) : AnyShapeStyle(.secondary)).lineLimit(1).minimumScaleFactor(0.85)
         }
     }
 }
@@ -287,12 +319,11 @@ extension EnvironmentValues {
 
 /// Under a command that waits for memory only: how far it is, and the one thing that would get it in.
 struct ShortCard: View {
-    struct Fix: Equatable { let text: String; var button: String? = nil; var isEnough = false }
+    struct Fix: Equatable { let text: String; var cleanupId: String? = nil; var isEnough = false }
     @Environment(\.calm) private var calm
     let share: Double
     let text: String
     var fix: Fix? = nil
-    var press: () -> Void = {}
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -302,7 +333,7 @@ struct ShortCard: View {
                 HStack(spacing: Theme.s2) {
                     Rich(fix.text).monospacedDigit()
                     Spacer(minLength: 4)
-                    if let title = fix.button { LineButton(title: title, isProminent: fix.isEnough, press: press) }
+                    if let id = fix.cleanupId { CleanButton(id: id, isProminent: fix.isEnough, isInQueue: true) }
                 }
                 .frame(minHeight: 24)
             }
@@ -314,17 +345,37 @@ struct ShortCard: View {
 
 // MARK: Nên dọn
 
+/// "Dọn", wherever it stands: it rests while what it goes by is old or something just moved, and turns while its own work is done. For what only a person can close it says how.
+struct CleanButton: View {
+    @EnvironmentObject var model: HogModel
+    @EnvironmentObject var board: QueueBoard
+    let id: String
+    var isManual = false
+    var isProminent = true
+    /// It stands under a job: it rests with that part of the menu as well.
+    var isInQueue = false
+
+    var body: some View {
+        let isWorking = model.cleaning == id
+        LineButton(title: MenuText.label(isManual ? .howToClose : .clean, model.lang), isProminent: isProminent && !isManual) { model.clean(id) }
+            .disabled(model.cleaning != nil || model.cleanHeld || isInQueue && board.isHeld)
+            .opacity(isWorking ? 0 : 1)
+            .overlay { if isWorking { ProgressView().controlSize(.mini) } }
+    }
+}
+
 /// Something that can be cleaned away: what it is · why · what comes back · the button that does it.
 struct CleanLine: View {
     let name: String
     let tag: UsageLine.Flag?
     let detail: String
     let amount: String
-    let button: String
-    var isBusy = false
+    /// It is being cleaned away right now.
+    var working: String? = nil
+    let id: String
+    var isManual = false
     let isOpen: Bool
     let open: () -> Void
-    let clean: () -> Void
 
     var body: some View {
         HStack(spacing: 6) {
@@ -333,13 +384,15 @@ struct CleanLine: View {
                     LineIcon(symbol: "circle.dashed")
                     TwoTexts(title: name, tag: tag, detail: detail)
                     Spacer(minLength: 2)
-                    NumberCell(text: amount, width: 50)
+                    NumberCell(text: amount, width: 50).opacity(working == nil ? 1 : 0)
                 }
                 .frame(maxHeight: .infinity).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            LineButton(title: button, isProminent: true, press: clean).disabled(isBusy)
+            // Under the words it keeps its place, so nothing else on the line moves.
+            CleanButton(id: id, isManual: isManual).opacity(working == nil ? 1 : 0)
         }
+        .overlay(alignment: .trailing) { if let working { WorkingWords(words: working) } }
         .line(Theme.rowTwo)
     }
 }
@@ -393,7 +446,8 @@ struct AskCard: View {
     let title: String
     let points: [String]
     let cancel: String
-    let confirm: String
+    /// `nil`: there is nothing to agree to, only something to read.
+    let confirm: String?
     var isBusy = false
     let onCancel: () -> Void
     let onConfirm: () -> Void
@@ -414,7 +468,7 @@ struct AskCard: View {
                 Spacer()
                 if isBusy { ProgressView().controlSize(.small) }
                 Button(cancel, action: onCancel).keyboardShortcut(.cancelAction).glassButton().buttonBorderShape(.capsule)
-                Button(confirm, action: onConfirm).glassButton(prominent: true, tint: Theme.stopFill).buttonBorderShape(.capsule).disabled(isBusy)
+                if let confirm { Button(confirm, action: onConfirm).glassButton(prominent: true, tint: Theme.stopFill).buttonBorderShape(.capsule).disabled(isBusy) }
             }
             .controlSize(.large).padding(.top, 6)
         }

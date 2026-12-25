@@ -18,9 +18,11 @@ struct MenuView: View {
             // Over the page, not in it: what was just pressed stays where it was.
             .overlay(alignment: .bottom) {
                 if let toast = model.toast {
-                    ToastBar(toast: toast).padding(.horizontal, Theme.s3).padding(.bottom, model.page == .main ? 48 : Theme.s3).transition(.opacity)
+                    // It lies over lines with buttons, so it only says something: a press goes to what is under it.
+                    ToastBar(toast: toast).padding(.horizontal, Theme.s3).padding(.bottom, model.page == .main ? 48 : Theme.s3).allowsHitTesting(false).transition(.opacity)
                 }
             }
+            .animation(.easeOut(duration: 0.2), value: model.toast)
             // Outside that container: a sheet's glass must not blend with the modules under it (user 2026-10-27: the page
             // showed through the "Dọn" confirmation and its text overlapped).
             sheets
@@ -40,7 +42,7 @@ struct MenuView: View {
                 MenuBody(m: m).layoutValue(key: CappedColumn.Gives.self, value: true)
                 VStack(spacing: 0) {
                     Divider()
-                    MenuFoot(takenAt: m.takenAt)
+                    MenuFoot(takenAt: m.isPending ? nil : m.takenAt)
                 }
             } else {
                 Loading()
@@ -65,8 +67,8 @@ struct MenuView: View {
         case .clean(let id)?:
             if let c = model.menu?.cleanups.first(where: { $0.id == id }) {
                 Sheet {
-                    AskCard(title: c.sheet?.title ?? model.t("Dừng \(c.name)?", "Stop \(c.name)?"), points: (c.sheet?.points ?? [c.loses]).map(\.rich), cancel: cancel,
-                            confirm: c.sheet?.confirm ?? model.t("Dừng", "Stop"), onCancel: { model.question = nil }, onConfirm: { model.runClean(id) })
+                    AskCard(title: c.sheet?.title ?? model.t("Dừng \(c.name)?", "Stop \(c.name)?"), points: (c.sheet?.points ?? [c.loses]).map(\.rich),
+                            cancel: c.manual ? MenuText.label(.close, model.lang) : cancel, confirm: c.manual ? nil : c.sheet?.confirm ?? model.t("Dừng", "Stop"), onCancel: { model.question = nil }, onConfirm: { model.runClean(id) })
                 }
             }
         case .turnOff?:
@@ -282,7 +284,7 @@ struct EntryPage: View {
                 // A line of several processes (×N) is not one thing to stop: stop them from their own app or project.
                 if e.pids.count == 1 || e.itemId != nil {
                     Button(e.cleanup?.manual == true ? model.t("Cách đóng", "How to close") : model.t("Dừng…", "Stop…")) {
-                        model.prepareStop(model.target(e))
+                        model.prepareStop(e)
                     }
                     .glassButton()
                 }
@@ -300,7 +302,7 @@ struct AllPage: View {
 
     var body: some View {
         let m = model.menu, usage = m?.usage
-        PageHead(title: (m?.processCount.map { "\($0) " } ?? "") + "process")
+        PageHead(title: m?.processCount.map { MenuText.all(processes: $0, model.lang) } ?? MenuText.label(.running, model.lang))
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass").font(.callout).foregroundStyle(.secondary)
             TextField(model.t("Tìm theo tên process, app, project", "Search processes, apps, projects"), text: $model.search).textFieldStyle(.plain)

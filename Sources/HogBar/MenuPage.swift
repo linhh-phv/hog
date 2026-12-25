@@ -60,11 +60,11 @@ struct MenuHead: View {
             StatusLine(tone: .init(m.status.tone), title: m.status.title, detail: m.status.detail).track("status")
             Shares(weights: [1.25, 1, 1]) {
                 MeterTile(label: model.t("RAM khả dụng", "RAM available"), word: me.ram.word, level: .init(me.ram.level),
-                          value: me.availableGb.map { Format.number($0, 1, lang) } ?? "–", unit: "/ \(Format.number(me.totalGb, 0, lang)) GB",
+                          value: me.availableGb.map { Format.number($0, 1, lang) } ?? "–", unit: me.totalGb > 0 ? MenuText.ofTotal(me.totalGb, lang) : nil,
                           fraction: me.ram.fill, isOpen: model.openMeter == "ram") { toggle("ram") }
                 MeterTile(label: "CPU", word: me.cpu.word, level: .init(me.cpu.level), value: me.cpuBusyPct.map { "\(QueueText.whole($0)) %" } ?? "–",
                           fraction: me.cpu.fill, isOpen: model.openMeter == "cpu") { toggle("cpu") }
-                MeterTile(label: "Swap", word: me.swap.word, level: .init(me.swap.level), value: me.swapBytes.map { Format.bytes($0, lang) } ?? "–",
+                MeterTile(label: "Swap", word: me.swap.word, level: .init(me.swap.level), value: MenuText.swap(me.swapBytes, lang),
                           fraction: me.swap.fill, isOpen: model.openMeter == "swap") { toggle("swap") }
             }
             .padding(.top, 10).track("meters")
@@ -85,9 +85,7 @@ struct MenuHead: View {
         .padding(.horizontal, 14).padding(.top, 14).padding(.bottom, 8)
     }
 
-    private var opened: [MenuPoint]? {
-        switch model.openMeter { case "ram": m.meters.ram.points; case "cpu": m.meters.cpu.points; case "swap": m.meters.swap.points; default: nil }
-    }
+    private var opened: [MenuPoint]? { model.openMeter.map { m.meters.points($0) } }
 
     private func toggle(_ id: String) { withAnimation(.easeOut(duration: 0.15)) { model.openMeter = model.openMeter == id ? nil : id } }
 }
@@ -116,7 +114,7 @@ extension MenuModel {
     /// The three places the jump bar goes to, with what is in each.
     func jumps(_ lang: Lang) -> [JumpBar.Item] {
         [.init(id: "run", title: lang == .vi ? "Đang chạy" : "Running"),
-         .init(id: "queue", title: "Queue", count: queue.waiting.count, isHot: queue.hasYoursWaiting),
+         .init(id: "queue", title: "Queue", count: queue.inLine.count, isHot: queue.hasYoursWaiting),
          .init(id: "clean", title: lang == .vi ? "Nên dọn" : "Clean up", count: cleanups.count)]
     }
 }
@@ -153,9 +151,10 @@ struct UsageModule: View {
             if let usage = m.usage {
                 let all = model.usageRows(usage), top = Array(all.prefix(Self.shown)), rest = all.dropFirst(Self.shown)
                 ForEach(top) { row in UsageBlock(row: row, total: m.meters.totalGb, isCritical: m.status.tone == .critical) }
-                if let s = usage.system { soft(s) }
-                if let u = usage.unassigned { soft(u) }
-                MoreLine(title: model.t("Tất cả \(m.processCount.map(String.init) ?? "") process", "All \(m.processCount.map(String.init) ?? "") processes"),
+                // Both always there: one that comes and goes with a scan would push everything under it.
+                if let s = usage.system { soft(s) } else { SoftLine(symbol: "display", name: MenuText.systemName(lang), ram: "–", cpu: "–") }
+                if let u = usage.unassigned { soft(u) } else { unassigned }
+                MoreLine(title: m.processCount.map { MenuText.more(processes: $0, lang) } ?? MenuText.label(.everything, lang),
                          rest: rest.isEmpty ? "" : model.t("\(rest.count) nhóm khác", rest.count == 1 ? "1 more group" : "\(rest.count) more groups") + " · "
                             + Format.bytes(rest.reduce(0) { $0 + ($1.bytes ?? 0) }, lang) + " · " + MenuText.percent(rest.reduce(0) { $0 + ($1.cpuPct ?? 0) }, lang)) {
                     model.page = .all
@@ -166,12 +165,15 @@ struct UsageModule: View {
                 ForEach(0..<Self.shown, id: \.self) { _ in UsageLine(symbol: "app", name: "Visual Studio Code", ram: "0,0 GB", ramShare: 0.2, cpu: "0 %", isOpen: false) {} }
                     .redacted(reason: .placeholder).disabled(true)
                 SoftLine(symbol: "display", name: MenuText.systemName(lang), ram: "–", cpu: "–")
+                unassigned
                 MoreLine(title: model.t("Đang xem máy…", "Looking at the machine…"), rest: "") {}.disabled(true)
             }
         }
         .padding(.horizontal, Theme.s2).padding(.top, Theme.s2).padding(.bottom, 2)
         .module()
     }
+
+    private var unassigned: some View { SoftLine(symbol: "circle.dashed", name: MenuText.unassignedName(model.lang), ram: "–", cpu: "–", help: MenuText.unassignedHint(model.lang)) }
 
     private func soft(_ row: MenuUsage.Row) -> some View {
         SoftLine(symbol: row.symbol, name: row.name, ram: row.bytes.map { Format.bytes($0, model.lang) } ?? "–", cpu: row.cpuPct.map { MenuText.percent($0, model.lang) } ?? "–",
@@ -211,10 +213,10 @@ struct UsageBlock: View {
                         }
                     }
                     if let advice = row.advice { Rich(advice.rich) }
-                    if let id = row.cleanupId, model.menu?.cleanups.contains(where: { $0.id == id }) == true {
+                    if let id = row.cleanupId, let c = model.menu?.cleanups.first(where: { $0.id == id }) {
                         HStack {
                             Spacer()
-                            LineButton(title: model.t("Dọn", "Clean"), isProminent: true) { model.clean(id) }.disabled(model.cleaning != nil)
+                            CleanButton(id: id, isManual: c.manual)
                         }
                     }
                 }
@@ -238,6 +240,7 @@ struct QueueModule: View {
         let lang = model.lang
         VStack(alignment: .leading, spacing: 0) {
             ModuleHead(title: "Queue") { Text(q.summary) }
+            if let trouble = q.trouble { Banner(lead: trouble.lead ?? "", rest: trouble.text) }
             if let yours = q.yours {
                 YoursLine(title: model.t("Session của bạn", "Your session"), state: yours.text,
                           help: model.t("hog nhận ra session bạn đang gõ. Job của session này đi trước job của các session tự chạy.",
@@ -278,18 +281,14 @@ struct JobBlock: View {
             JobLine(lead: lead, title: job.title, isYours: yours, subtitle: subtitle, note: job.state == .running ? nil : job.overLimit,
                     memory: job.state == .running ? (job.usedGb.map { MenuText.gb($0, lang) } ?? "–") : nil,
                     time: job.state == .running ? MenuText.clock(board.at.timeIntervalSince(job.since)) : nil,
-                    slot: slot, isLocked: board.locked.contains(job.id), isOpen: open,
+                    slot: slot, isLocked: board.rests(job.id), isOpen: open,
                     open: { withAnimation(.easeOut(duration: 0.15)) { board.opened = open ? nil : job.id } },
                     press: { if case .button(let b)? = job.slot { model.press(b, job.id) } })
                 .track("job:\(job.id)")
             switch job.slot {
             case .short(let s)?:
                 ShortCard(share: s.askedGb > 0 ? s.roomGb / s.askedGb : 0, text: s.text.marked,
-                          fix: s.fix.map { .init(text: $0.text.marked, button: model.t("Dọn", "Clean"), isEnough: $0.isEnough) } ?? s.holder.map { .init(text: $0.rich) },
-                          press: { if let id = s.fix?.cleanupId { model.clean(id) } })
-            case .held(let words)?:
-                Text(words).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                    .padding(.leading, Theme.indent + 6).padding(.trailing, 6).padding(.bottom, 8)
+                          fix: s.fix.map { .init(text: $0.text.marked, cleanupId: $0.cleanupId, isEnough: $0.isEnough) } ?? s.holder.map { .init(text: $0.rich) })
             default: EmptyView()
             }
             if open { detail }
@@ -299,7 +298,7 @@ struct JobBlock: View {
     }
 
     private var lead: JobLine.Lead {
-        switch job.state { case .running: .running; case .paused: .paused; case .waiting(let n): .place(n) }
+        switch job.state { case .running: .running; case .paused: .paused; case .waiting(let n): job.untilAway ? .apart : .place(n) }
     }
 
     private var subtitle: String? {
@@ -308,40 +307,30 @@ struct JobBlock: View {
         case .paused: return model.t("hog cho nghỉ · chờ RAM", "paused by hog · waiting for RAM")
         case .waiting:
             let needs = model.t("cần ", "needs ") + MenuText.gb(job.askedGb, model.lang)
+            if job.untilAway { return needs + " · " + MenuText.label(.untilAway, model.lang) }
             if job.overLimit != nil { return needs }
             return needs + " · " + model.t("chờ ", "waiting ") + MenuText.clock(board.at.timeIntervalSince(job.since)) + (job.note.map { " · " + $0 } ?? "")
         }
     }
 
-    private var position: Int? { if case .waiting(let n) = job.state { n } else { nil } }
+    /// Its place in the line. One that waits until nobody is there has none: its button puts it first, wherever it is listed.
+    private var position: Int? { if case .waiting(let n) = job.state, !job.untilAway { n } else { nil } }
 
     private var slot: WaitSlot {
-        if let asked = board.asked[job.id] { return .asked(working(asked.what)) }
+        if let asked = board.asked[job.id] { return .asked(MenuText.working(asked.what, isWaiting: isWaiting, model.lang)) }
         switch job.slot {
         case .starting?: return .starting(model.t("Đang vào", "Starting"))
         case .short(let s)?:
             let amount = MenuText.gb(s.shortGb, model.lang)
             return model.lang == .vi ? .short(word: "Thiếu", amount: amount) : .short(word: amount, amount: "short")
         case .button(let b)?:
-            let help = switch (b.ask, job.owner, position) {
-            case (.resume, _, _): model.t("Chạy tiếp ngay dù máy còn thiếu RAM", "Goes on now, although memory is still short")
-            case (_, .you?, _): model.t("Đưa lên đầu queue; tự chạy khi còn nhận được đủ RAM", "To the front of the queue; starts when there is room")
-            case (_, _, 1?): model.t("Bỏ hạn mức, điều kiện CPU và phần đặt trước; chạy ngay khi đủ RAM", "Skips the limit, the CPU and the reservations; starts as soon as memory allows")
-            default: model.t("Đưa lên đầu queue, bỏ hạn mức, CPU và phần đặt trước", "To the front of the queue, without limit, CPU and reservations")
-            }
-            return .button(title: MenuText.button(b.ask, position: position, losesWork: b.losesWork, model.lang), help: help)
-        case .held?, nil: return .none
+            return .button(title: MenuText.button(b.ask, position: position, losesWork: b.losesWork, model.lang), help: MenuText.hint(b.ask, owner: job.owner, position: position, model.lang))
+        case .held(let words)?: return .held(words)
+        case nil: return .none
         }
     }
 
-    private func working(_ what: QueueControl.Ask) -> String {
-        switch (what, job.state) {
-        case (.cancel, .waiting): model.t("Đang bỏ…", "Removing…")
-        case (.cancel, _): model.t("Đang dừng…", "Stopping…")
-        case (.first, _), (.ahead, _): model.t("Đang lên…", "Moving up…")
-        case (.resume, _): model.t("Chạy tiếp…", "Resuming…")
-        }
-    }
+    private var isWaiting: Bool { if case .waiting = job.state { true } else { false } }
 
     private var detail: some View {
         DetailBox {
@@ -358,7 +347,7 @@ struct JobBlock: View {
                     }
                     Spacer()
                 }
-                .disabled(board.locked.contains(job.id) || board.asked[job.id] != nil)
+                .disabled(board.rests(job.id) || board.asked[job.id] != nil)
                 .padding(.top, 2)
             }
         }
@@ -375,7 +364,8 @@ struct CleanModule: View {
         let lang = model.lang
         VStack(alignment: .leading, spacing: 0) {
             ModuleHead(title: model.t("Nên dọn", "Clean up")) {
-                if let bytes = m.reclaimableBytes, !m.cleanups.isEmpty { Text(MenuText.frees(bytes, lang)) }
+                // Its buttons rest until the scan is back; here is why.
+                if model.scanning, !m.cleanups.isEmpty { Text(MenuText.label(.looking, lang)) } else if let bytes = m.reclaimableBytes, !m.cleanups.isEmpty { Text(MenuText.frees(bytes, lang)) }
             }
             if m.isPending {
                 EmptyLine(text: model.t("Đang xem máy…", "Looking at the machine…"))
@@ -385,12 +375,12 @@ struct CleanModule: View {
             ForEach(m.cleanups) { c in
                 let open = model.openClean == c.id
                 CleanLine(name: c.name, tag: .init(text: c.tagText, kind: c.tag == .idle ? .plain : .warn), detail: c.detail, amount: c.bytes.map { Format.bytes($0, lang) } ?? "–",
-                          button: model.t("Dọn", "Clean"), isBusy: model.cleaning != nil, isOpen: open, open: { toggle(c.id) }, clean: { model.clean(c.id) })
+                          working: model.cleaning == c.id ? MenuText.label(.cleaning, lang) : nil, id: c.id, isManual: c.manual, isOpen: open, open: { toggle(c.id) })
                     .track("clean:" + c.id)
                 if open {
                     DetailBox {
                         Rich(c.what.rich)
-                        Rich(c.loses.rich)
+                        if !(c.loses.lead ?? "").isEmpty || !c.loses.text.isEmpty { Rich(c.loses.rich) }
                         if !c.pids.isEmpty { Text("PID " + c.pids.map(String.init).joined(separator: ", ")).foregroundStyle(.tertiary).monospacedDigit() }
                     }
                 }

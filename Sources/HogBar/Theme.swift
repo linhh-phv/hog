@@ -91,7 +91,7 @@ enum Theme {
             var made = NSColor.controlAccentColor
             // The accent colour has two values of its own, one for each look: read under the look that is being drawn.
             appearance.performAsCurrentDrawingAppearance {
-                let a = NSColor.controlAccentColor.usingColorSpace(.sRGB) ?? .gray
+                let a = NSColor.controlAccentColor.usingColorSpace(.sRGB) ?? NSColor(srgbRed: 0.5, green: 0.5, blue: 0.5, alpha: 1)
                 let c = make((Double(a.redComponent), Double(a.greenComponent), Double(a.blueComponent)), appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
                 made = NSColor(srgbRed: c.r, green: c.g, blue: c.b, alpha: 1)
             }
