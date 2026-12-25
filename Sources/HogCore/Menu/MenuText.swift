@@ -35,6 +35,13 @@ public enum MenuText {
     /// A sentence the menu did not write itself (a ticket's, the queue's own words) with its amounts written as the menu writes them: "8,0 GB" is "8 GB".
     static func asWritten(_ text: String) -> String { text.replacing(/(\d)[.,]0 GB\b/) { "\($0.1) GB" } }
 
+    /// The sentence with its numbers as wide as they get. A sentence that breaks into lines is given the height of this one: its numbers change every second, and whether "900 MB" has
+    /// become "1,2 GB" must not push what stands under it. (Digits are all equally wide in the menu.)
+    public static func widest(_ text: String) -> String {
+        func wider(_ word: Substring, _ least: String) -> String { word.count > least.count ? String(word) : least }
+        return text.replacing(/(\d+(?:[.,]\d+)?) (GB|MB|KB)\b/) { wider($0.1, "88,8") + " GB" }
+            .replacing(/(<?\d+(?:[.,]\d+)?) (%|°C)/) { wider($0.1, "888") + " \($0.2)" }
+            .replacing(/\b(\d+:\d\d|\d+h\d\d)\b/) { wider($0.1, "88:88") }
     }
 
     /// "8:12", for how long a job has run or waited. From 100 minutes on "1h40": its place on the line holds five characters.
@@ -280,7 +287,7 @@ public enum MenuText {
     public static func shortCard(_ room: MenuRoom, asked: Double, _ lang: Lang) -> [MenuRun] {
         let vi = lang == .vi
         return [MenuRun(vi ? "Có " : "Has "), MenuRun(gb(room.roomGb, lang), bold: true), MenuRun(vi ? " / cần " : " / needs "), MenuRun(gb(asked, lang), bold: true),
-                MenuRun(vi ? " · đủ là tự chạy." : " · starts as soon as there is enough.")]
+                MenuRun(vi ? " · đủ là tự chạy." : " · starts once it fits.")]
     }
 
     /// "Dọn **watchman** (1,8 GB) là đủ."

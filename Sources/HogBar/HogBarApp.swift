@@ -5,7 +5,8 @@ import SwiftUI
 /// Menu bar app. Besides that it draws itself into files, for comparing with the approved drawing and for the pictures in docs/design:
 /// `HogBar --render <dir> [--scenes <dir>] [--shots <file>] [--lang vi|en] [--tall <points>] [--dump]` writes a PNG of every scene (a `MenuModel` kept as JSON;
 /// without `--scenes` the samples of HogCore), light and dark; `--shots` names more pictures, one a line: `name scene light|dark [what is open…]`.
-/// `HogBar --steady <scene> <scene>` lays out two scenes that differ in their numbers only and says how far any line moved: it has to be nothing.
+/// `HogBar --steady <scene> <scene> [what is open…] [--lang vi|en]` lays out two scenes that differ in their numbers only and says how far any line moved: it has to be nothing. It
+/// also says how long the menu takes to be laid out again, which it is every second while it is open.
 @main
 struct HogBarApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
@@ -153,7 +154,9 @@ enum Renderer {
             print("cannot read the scenes")
             return 2
         }
-        let model = model(first, lang: .vi)
+        let model = model(first, lang: value("--lang").flatMap(Lang.init(rawValue:)) ?? .vi)
+        let words = CommandLine.arguments
+        if let i = words.firstIndex(of: "--steady") { for what in words.dropFirst(i + 3).prefix(while: { !$0.hasPrefix("--") }) { open(what, in: model) } }
         let host = NSHostingView(rootView: MenuView().environmentObject(model).environmentObject(model.board))
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize), styleMask: .borderless, backing: .buffered, defer: false)
         window.contentView = host
@@ -176,6 +179,17 @@ enum Renderer {
         let common = before.keys.filter { after[$0] != nil }.count
         print("steady: \(common) lines in both scenes, moved by at most \(String(format: "%.2f", worst)) pt")
         moved.forEach { print($0) }
+        var took: [Double] = []
+        for n in 0..<40 {
+            let began = ContinuousClock.now
+            model.show(n % 2 == 0 ? first : second)
+            _ = host.fittingSize
+            host.layoutSubtreeIfNeeded()
+            let t = began.duration(to: .now)
+            took.append(Double(t.components.seconds) * 1000 + Double(t.components.attoseconds) / 1e15)
+        }
+        took.sort()
+        print("laid out again in \(String(format: "%.1f", took[took.count / 2])) ms (median of \(took.count), slowest \(String(format: "%.1f", took.last ?? 0)) ms)")
         return common > 0 && moved.isEmpty ? 0 : 1
     }
 

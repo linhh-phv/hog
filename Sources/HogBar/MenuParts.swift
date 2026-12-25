@@ -245,13 +245,18 @@ struct Banner: View {
 
     var body: some View {
         let quiet = calm && level == .warn
-        Text("\(Text(lead).fontWeight(.semibold).foregroundStyle(quiet ? AnyShapeStyle(.primary) : AnyShapeStyle(Theme.color(level)))) \(rest)")
-            .font(.callout).monospacedDigit().fixedSize(horizontal: false, vertical: true)
+        // As `Rich`: as high as with its numbers at their widest.
+        words(MenuText.widest(lead), MenuText.widest(rest), quiet).hidden().overlay(alignment: .topLeading) { words(lead, rest, quiet) }
+            .font(.callout).monospacedDigit()
             .padding(.horizontal, 8).padding(.vertical, 6)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(quiet ? AnyShapeStyle(.primary.opacity(0.1)) : AnyShapeStyle((level == .crit ? Color.red : Color.orange).opacity(0.16)),
                         in: RoundedRectangle(cornerRadius: Theme.rRow, style: .continuous))
             .padding(.vertical, 2)
+    }
+
+    private func words(_ lead: String, _ rest: String, _ quiet: Bool) -> some View {
+        Text("\(Text(lead).fontWeight(.semibold).foregroundStyle(quiet ? AnyShapeStyle(.primary) : AnyShapeStyle(Theme.color(level)))) \(rest)").fixedSize(horizontal: false, vertical: true)
     }
 }
 

@@ -158,6 +158,7 @@ Chưa nằm trong bảng: kính thật đổi màu theo hình nền phía sau, n
 Số đổi mỗi giây; bố cục thì không.
 
 - **Chiều cao dòng cố định** (`rowOne` / `rowTwo` / `rowSoft`). Chữ dài cắt `…`, không xuống dòng. Dòng phụ của câu trạng thái luôn chiếm một dòng.
+- **Câu có số thì cao bằng chính nó lúc các số rộng nhất** (`Rich`, `Banner`, đo theo `MenuText.widest`): "900 MB" thành "12,3 GB" không làm câu rớt thêm một dòng.
 - **Số nằm trong khung rộng cố định**, căn phải, `monospacedDigit`. Thanh đổi độ dài bằng hoạt hình 0,2 s, không đổi kích thước dòng.
 - **Thứ tự "Đang chạy" đứng yên khi menu đang mở** (`UsageOrder`): xếp theo số đang có lúc mở menu, xếp lại **đúng một lần** khi lượt quét của lần mở đó về (Quét lại cũng
   vậy), và khi bấm đầu cột. Số trong dòng vẫn chạy.
@@ -172,7 +173,8 @@ Số đổi mỗi giây; bố cục thì không.
 - **Dòng đang mở nhớ theo id** (`openUsage`, `openClean`, `QueueBoard.opened`): lượt quét mới không đóng nó.
 - **Lượt quét chưa về** (`MenuModel.usage == nil`): khối Đang chạy vẽ sẵn đủ số dòng dạng khung chờ; Queue không chờ lượt quét.
 - **Toast và hộp hỏi vẽ đè**, không đẩy nội dung. Trang con cao bằng trang chính (`HogModel.mainHeight`).
-- **Kiểm tự động:** `HogBar --steady <cảnh A> <cảnh B>` dựng hai cảnh cùng dòng, khác mọi con số, đo khung từng dòng (`View.track`): lệch phải bằng 0.
+- **Kiểm tự động:** `HogBar --steady <cảnh A> <cảnh B> [thứ đang mở…] [--lang vi|en]` dựng hai cảnh cùng dòng, khác mọi con số, đo khung từng dòng (`View.track`): lệch phải bằng 0.
+
 
 ## Luật dùng
 

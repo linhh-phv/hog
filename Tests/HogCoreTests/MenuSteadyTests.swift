@@ -137,4 +137,17 @@ import Testing
         var none = SteadyReason()
         #expect(none.add(nil, at: now) == nil && none.add(full, at: at(1)) == nil)
     }
+
+    // MARK: sentences that keep their height
+
+    /// A sentence gets the height it has with its numbers at their widest, so two that differ in their numbers only are given the same.
+    @Test func aSentenceIsAsWideWithOneNumberAsWithAnother() {
+        for (a, b) in [("Có 900 MB / cần 1,5 GB", "Có 12,3 GB / cần 8 GB"), ("còn rảnh <1 %, chờ", "còn rảnh 100 %, chờ"), ("Nhiệt 95 °C", "Nhiệt 101 °C"), ("**0:07** đã chạy", "**1h40** đã chạy"), ("**0 GB** left", "**7.9 GB** left")] {
+            #expect(MenuText.widest(a) == MenuText.widest(b), "\(a)")
+            #expect(MenuText.widest(a).count >= max(a.count, b.count) && MenuText.widest(b).count >= b.count)
+        }
+        #expect(MenuText.widest("cần 1234,5 GB").contains("1234,5 GB"), "never narrower than the number itself")
+        #expect(MenuText.widest("Đứng sau 3 job, port 8081, jest --shard=1/3") == "Đứng sau 3 job, port 8081, jest --shard=1/3", "what is no measurement stays")
+    }
+
 }

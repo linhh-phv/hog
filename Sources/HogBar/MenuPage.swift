@@ -339,8 +339,8 @@ struct JobBlock: View {
                               .init(key: model.t("Lệnh", "Command"), value: job.command, isCode: true),
                               job.folder.map { .init(key: model.t("Thư mục", "Folder"), value: $0) },
                               job.rootPid.map { .init(key: "PID", value: "\($0)" + (job.owner.map { " · " + MenuText.owner($0, model.lang) } ?? "")) }].compactMap { $0 })
-            ForEach(Array(job.explain.enumerated()), id: \.offset) { _, p in Rich(p.rich).monospacedDigit() }
-            if !job.notes.isEmpty { Text(job.notes.joined(separator: " ")).fixedSize(horizontal: false, vertical: true) }
+            ForEach(Array(job.explain.enumerated()), id: \.offset) { _, p in Rich(p.rich) }
+            if !job.notes.isEmpty { Rich(job.notes.joined(separator: " ")) }
             if !job.buttons.isEmpty {
                 HStack(spacing: Theme.s2) {
                     ForEach(job.buttons, id: \.ask) { b in

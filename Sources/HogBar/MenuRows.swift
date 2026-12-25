@@ -5,13 +5,16 @@ import SwiftUI
 // The lines of the three modules (docs/design/design-system.md). Like `MenuParts` they are given words and numbers; what those are is
 // decided in HogCore. A line never changes its height or the place of its numbers with what it shows.
 
-/// Words with `**a part set off**`, as the texts of HogCore mark it.
+/// Words with `**a part set off**`, as the texts of HogCore mark it. As high as they are with their numbers at their widest: a sentence with "900 MB" in it does not get a line more
+/// when that becomes "1,2 GB".
 struct Rich: View {
     let text: String
     init(_ text: String) { self.text = text }
 
     var body: some View {
-        Text(Self.parse(text)).fixedSize(horizontal: false, vertical: true)
+        Text(Self.parse(MenuText.widest(text))).fixedSize(horizontal: false, vertical: true).hidden()
+            .overlay(alignment: .topLeading) { Text(Self.parse(text)).fixedSize(horizontal: false, vertical: true) }
+            .monospacedDigit()
     }
 
     static func parse(_ text: String) -> AttributedString {
@@ -328,10 +331,10 @@ struct ShortCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             MiniBar(fraction: share, level: .warn, height: 6)
-            Rich(text).monospacedDigit()
+            Rich(text)
             if let fix {
                 HStack(spacing: Theme.s2) {
-                    Rich(fix.text).monospacedDigit()
+                    Rich(fix.text)
                     Spacer(minLength: 4)
                     if let id = fix.cleanupId { CleanButton(id: id, isProminent: fix.isEnough, isInQueue: true) }
                 }
