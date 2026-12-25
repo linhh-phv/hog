@@ -22,8 +22,8 @@ import Testing
             try? FileManager.default.removeItem(atPath: dir)
         }
 
-        func setMachine(_ free: Double) throws {
-            try Data(#"{"freePct":\#(free),"brakeMs":100,"graceMs":60000,"worthGb":0}"#.utf8).write(to: URL(fileURLWithPath: machine), options: .atomic)
+        func setMachine(_ free: Double, totalGb: Double = 16) throws {
+            try Data(#"{"freePct":\#(free),"totalGb":\#(totalGb),"brakeMs":100,"graceMs":60000,"worthGb":0}"#.utf8).write(to: URL(fileURLWithPath: machine), options: .atomic)
         }
 
         func start(_ path: String, _ args: [String]) throws -> Int32 {
@@ -281,6 +281,19 @@ import Testing
         let limits = QueuePolicy().idle
         #expect(Admission.decide(me, among: box.store.all() + [me], machine: MachineState(totalGb: 16, freePct: 80, pressure: 1), policy: QueuePolicy(), mode: .idle, limits: limits) == nil)
         for p in box.started { kill(p.processIdentifier, SIGTERM) }
+    }
+
+    /// It came round the gate and holds more than the machine has. Its session sees it end and hears nothing, so the books say that.
+    @Test func whatHoldsMoreThanTheMachineHasIsStoppedHereToo() throws {
+        let box = try Box()
+        _ = try box.start("/bin/sh", ["-c", #": /tmp/me/shell-snapshots/snapshot-zsh.sh; /usr/bin/perl -e 'my $x = "a" x (120*1024*1024); sleep 30'; :"#])
+        var k = box.keeper(sessions: [getpid()], bigGb: 0.1)
+        #expect(eventually(20) { _ = k.look(); return k.watching == 1 })
+        try box.setMachine(80, totalGb: 0.1)
+        #expect(eventually { _ = k.look(); return k.watching == 0 && !box.started[0].isRunning })
+        k.letGo()
+        let end = try #require(QueueNews.read(Data(box.log.utf8), since: .distantPast).last)
+        #expect(end.kind == .stopped && end.cause == .size && end.isStray && QueueNews.message([end], .vi)?.body.contains("Claude chưa biết lý do") == true, "\(box.log)")
     }
 
     @Test func aCommandUnderHogRunIsNotTakenTwice() throws {

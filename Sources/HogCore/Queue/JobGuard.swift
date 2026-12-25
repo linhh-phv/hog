@@ -8,12 +8,14 @@ public enum StopReason: Sendable, Equatable {
     case machineLow(freePct: Double?)
     /// It ran away with the memory before (`JobGuard.runsAway`), and there is not enough left to let it go on.
     case ranAway(used: Double, perSecond: Double, freePct: Double?)
+    /// One of its processes holds more than the machine has (`JobGuard.hugeSince`).
+    case tooBig(name: String, gb: Double, total: Double)
     case pausedTooLong(minutes: Double)
 
     /// Memory is about to run out: the biggest process is killed at once instead of being asked.
     public var urgent: Bool {
         switch self {
-        case .overAsked, .machineLow, .ranAway: true
+        case .overAsked, .machineLow, .ranAway, .tooBig: true
         case .cancelled, .pausedTooLong: false
         }
     }
@@ -27,6 +29,7 @@ public enum StopReason: Sendable, Equatable {
         case .overAsked: "share"
         case .machineLow: "memory"
         case .ranAway: "burst"
+        case .tooBig: "size"
         case .pausedTooLong: "paused"
         }
     }
@@ -47,6 +50,9 @@ public enum StopReason: Sendable, Equatable {
             let left = free.map { "\(QueueText.whole($0)) %" } ?? "?"
             return vi ? "phình tới \(gb(perSecond)) mỗi giây, đang dùng \(gb(used)), mà máy chỉ còn trống \(left) RAM nên không cho chạy tiếp được. Bớt luồng / chia nhỏ dữ liệu; thật sự cần thì gọi lại với `--ram` đúng đỉnh, lúc máy trống hơn."
                 : "it grew by \(gb(perSecond)) a second and uses \(gb(used)); with \(left) of the memory free it could not be let go on. Use fewer workers or smaller batches, or run it again with the `--ram` it really needs, when more is free."
+        case .tooBig(let name, let big, let total):
+            return vi ? "\(name) giữ \(gb(big)), nhiều hơn toàn bộ RAM của máy (\(gb(total))): phần thừa phải nén lại hoặc nằm trên ổ, hầu như không chạy xong được mà cả máy ì theo. Thường là nạp nhầm cả thư mục hay lặp không dừng: tìm chỗ nạp nhiều mà sửa, gọi lại y như cũ thì lại bị dừng."
+                : "\(name) holds \(gb(big)), more than all the memory of this machine (\(gb(total))): what is too much is squeezed or on the disk, that hardly ever gets done, and the whole machine crawls. Mostly something loads a whole folder by mistake, or never ends: find what takes so much and fix that. Called again as it is, it is stopped again."
         case .pausedTooLong(let m):
             return vi ? "tạm dừng đã \(QueueText.whole(m)) phút mà máy chưa đủ RAM để chạy tiếp. Không phải lỗi của lệnh: gọi lại sau." : "paused for \(QueueText.whole(m)) minutes without enough memory to go on. Nothing is wrong with the command: run it again later."
         }
@@ -230,6 +236,10 @@ public struct JobGuard: Sendable {
     private var inTimeMs = Double.infinity
     /// Since when the free level cannot be measured.
     private var blindSince: Double?
+    /// Since when one of its processes has held more than the machine has. macOS squeezes what nobody looks at and writes it away, so the level still tells of plenty: 42 GB on a machine of 16, with more
+    /// than a quarter of it free all the time. That hardly ever gets done, everything else crawls, and the disk fills up. Not all of them together: what several read together counts for each
+    /// of them (children of one that holds 120 MB count 122 each once they have looked at it), so eight workers on one set of data seem to hold eight of it.
+    private var hugeSince: Double?
     /// Since when the machine has been short, below the floor, and there or on its way there: each without a break.
     private var shortSince: Double?, urgentSince: Double?, rushSince: Double?
     private var roomSince: Double?
@@ -285,6 +295,13 @@ public struct JobGuard: Sendable {
         let isAbove = i.usedGb > ownGb
         isOver = isAbove && (promisedGb != nil || leapGb > 0 || i.usedGb > guessedGb * 2)
         blindSince = i.machine.freePct == nil ? blindSince ?? i.ms : nil
+        // Not one that works outside: cut off half-way it leaves something half done over there, so that goes by what the machine has left, as ever.
+        if i.isFresh {
+            hugeSince = i.machine.totalGb > 0 && i.biggestGb > i.machine.totalGb ? hugeSince ?? i.ms : nil
+            if let hugeSince, i.ms - hugeSince >= blinkMs, !i.worksOutside, !i.switchedOff {
+                return .stop(.tooBig(name: i.biggest, gb: i.biggestGb, total: i.machine.totalGb))
+            }
+        }
         // Without a level to go by nothing else would hold it. Not when it would be cut off half-way on the other side.
         if let promisedGb, isAbove, let blindSince, i.ms - blindSince >= brakeMs, !i.worksOutside, !i.switchedOff {
             return .stop(.overAsked(used: i.usedGb, asked: promisedGb, biggest: i.biggest, biggestGb: i.biggestGb))
@@ -346,7 +363,7 @@ public struct JobGuard: Sendable {
         (goneMs, leavingMs, pausedOtherMs, resumedMs, aboveMs) = (goneMs + ms, leavingMs + ms, pausedOtherMs + ms, resumedMs + ms, aboveMs + ms)
         func moved(_ since: Double?) -> Double? { since.map { $0 + ms } }
         (pausedMs, roomSince, shortSince, urgentSince, rushSince, blindSince) = (moved(pausedMs), moved(roomSince), moved(shortSince), moved(urgentSince), moved(rushSince), moved(blindSince))
-        hopelessSince = moved(hopelessSince)
+        (hopelessSince, hugeSince) = (moved(hopelessSince), moved(hugeSince))
     }
 
     private mutating func need(_ i: Input) -> Need {

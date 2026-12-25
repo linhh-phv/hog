@@ -7,7 +7,7 @@ public enum QueueNews {
         public enum Kind: String, Sendable, Equatable { case paused, stopped, blocked, asked }
         /// Why it was stopped; `nil` = the log does not say.
         public enum Cause: String, Sendable, Equatable {
-            case share, memory, burst
+            case share, memory, burst, size
             case pausedTooLong = "paused"
         }
         public var kind: Kind
@@ -20,6 +20,8 @@ public enum QueueNews {
         public var cause: Cause?
         /// What the person is said to have said.
         public var said: String?
+        /// Nobody could tell the session (`QueueLog.Entry.stray`).
+        public var isStray = false
 
         /// The command; a PID alone may belong to another one by now.
         var command: String { "\(id) \(name)" }
@@ -34,7 +36,9 @@ public enum QueueNews {
         }
 
         func sentence(_ lang: Lang) -> String {
-            let vi = lang == .vi, told = vi ? " Claude đã được báo." : " Claude has been told."
+            let vi = lang == .vi
+            let told = isStray ? vi ? " Claude chưa biết lý do: lệnh này không qua hàng của hog." : " Claude does not know why: it had not come through hog's queue."
+                : vi ? " Claude đã được báo." : " Claude has been told."
             switch (kind, cause) {
             case (.asked, _):
                 return vi ? "Máy có thể ì vài phút. Phiên chạy nó ghi rằng bạn đã bảo: “\(said ?? "")”. Không phải vậy thì huỷ nó trong menu."
@@ -50,6 +54,8 @@ public enum QueueNews {
                 return (vi ? "Job này dùng quá phần RAM đã xin nên hog dừng hẳn." : "It used more memory than it had asked for, so hog stopped it for good.") + told
             case (.stopped, .burst?):
                 return (vi ? "Job này phình quá nhanh so với chỗ còn lại của máy nên hog dừng hẳn." : "It grew too fast for what the machine had left, so hog stopped it for good.") + told
+            case (.stopped, .size?):
+                return (vi ? "Job này giữ nhiều RAM hơn cả máy có nên hog dừng hẳn. Thường là lỗi của chính lệnh đó." : "It held more memory than the machine has, so hog stopped it for good. Mostly that is a fault of the command itself.") + told
             case (.stopped, .pausedTooLong?):
                 return (vi ? "Job này đã nghỉ hơn 15 phút mà máy vẫn thiếu RAM nên hog dừng hẳn." : "It was paused for more than 15 minutes and memory was still short, so hog stopped it for good.") + told
             case (.stopped, nil):
@@ -73,7 +79,7 @@ public enum QueueNews {
         return log.split(separator: 0x0A).compactMap { line in
             guard let e = try? decoder.decode(QueueLog.Entry.self, from: Data(line)), e.at > since, let kind = kind(e) else { return nil }
             return Item(kind: kind, at: e.at, id: e.id, name: CommandWords.short(e.name), place: e.place, family: e.kind, cause: kind == .stopped ? e.why.flatMap(Item.Cause.init) : nil,
-                        said: kind == .asked ? e.note.map { String($0.dropFirst(Leave.askedNote.count).prefix(120)) } : nil)
+                        said: kind == .asked ? e.note.map { String($0.dropFirst(Leave.askedNote.count).prefix(120)) } : nil, isStray: e.stray == true)
         }
     }
 

@@ -466,6 +466,15 @@ import Testing
         #expect(job.err.contains("cannot run /no/such/program"))
     }
 
+    /// The level says there is plenty, and yet it holds more than the machine has. Here the machine is said to have a quarter of a gigabyte.
+    @Test func moreThanTheMachineHasIsStoppedThoughMuchIsFree() throws {
+        let box = try Sandbox(freePct: 80, #","totalGb":0.25"#)
+        let job = try box.start(["run", "--ram", "0.1", "--", "/usr/bin/perl", "-e", #"$| = 1; my $x = "a" x (400*1024*1024); print "got it"; sleep 30; print "survived""#])
+        #expect(job.code() == QueueCode.stopped && !job.out.contains("survived"), "\(job.out) \(job.err)")
+        #expect(job.err.contains("perl holds") && job.err.contains("more than all the memory of this machine") && !job.err.contains("--ram"), "\(job.err)")
+        #expect(read(box.log).contains(#""why":"size""#) && !read(box.log).contains(#""stray""#))
+    }
+
     /// The case no watcher is fast enough for: one huge block. The kernel refuses it.
     @Test func theCapRefusesOneHugeBlock() throws {
         let box = try Sandbox()

@@ -81,7 +81,9 @@ callers share, and every `hog run` applies the same rules.
 
 While it runs, hog watches the whole process tree. When the machine runs short, one command after the other is **paused**, goes on when
 there is room, and is stopped only if that was not enough. `--ram` is what is kept for a command, not a limit: one that needs more
-goes on, but gives way first. Something that is about to take all the memory within a second is held at once, whoever's turn it is.
+goes on, but gives way first. Only when a single process holds more than all the memory of the machine is the command stopped for that:
+macOS squeezes and swaps, so the free level may still look fine, but it hardly ever gets done like that. Something that is about to take
+all the memory within a second is held at once, whoever's turn it is.
 `--cap <GB>` adds a limit the kernel enforces, for tools that may ask for one huge block.
 
 Something that works a screen or measures time (Maestro, `xcodebuild test`, Playwright, `hyperfine`…) goes wrong when the CPU is taken: a tap comes too late

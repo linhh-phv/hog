@@ -7,6 +7,8 @@ public struct MachineProbe: Sendable {
     /// Fake numbers for tests (`HOG_QUEUE_TEST`: JSON, or the path of a JSON file that is read again every time, so a test can
     /// change the machine while a command runs). No test depends on how busy the real machine is.
     public struct Fake: Codable, Sendable, Equatable {
+        /// What the machine has. A test cannot fill a real one.
+        public var totalGb: Double?
         public var freePct: Double?
         public var unusedGb: Double?
         public var pressure: Int?
@@ -40,7 +42,7 @@ public struct MachineProbe: Sendable {
     public func memory() -> MachineState {
         if fakeSource != nil {
             let f = fake
-            return MachineState(totalGb: 16, freePct: f?.freePct ?? 80, unusedGb: f?.unusedGb, pressure: f?.pressure ?? 1)
+            return MachineState(totalGb: f?.totalGb ?? 16, freePct: f?.freePct ?? 80, unusedGb: f?.unusedGb, pressure: f?.pressure ?? 1)
         }
         let level = SystemReader.sysctlInt32("kern.memorystatus_level").flatMap { (0...100).contains($0) ? Double($0) : nil }
         let unused = SystemReader.sysctlInt32("vm.page_free_count").map { Double($0) * Double(getpagesize()) / Self.gib }

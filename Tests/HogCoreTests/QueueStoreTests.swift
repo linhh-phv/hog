@@ -285,6 +285,48 @@ import Testing
         .init(ms: ms, usedGb: used, cpuS: cpu ?? ms / 1000, biggest: "node", biggestGb: used, machine: MachineState(totalGb: 16, freePct: free, pressure: pressure), limits: limits, cancelAsked: cancel)
     }
 
+    /// A bundler that read a build folder of 42 GB into memory, on a machine of 16. macOS squeezed it and wrote it away, so the level never fell below 28 %: held for its speed it was let go on after
+    /// three or four seconds each time.
+    @Test func moreThanTheMachineHasIsStoppedHoweverMuchIsFree() {
+        for (asked, perSecond) in [(4.0, 0.9), (4, 6), (12, 0.2), (nil, 0.9)] as [(Double?, Double)] {
+            var g = JobGuard(me: 1, askedGb: asked ?? 3, soft: asked == nil, startedMs: 0), used = 2.0, ms = 0.0, isPaused = false, stopped: StopReason?
+            while ms < 200_000, stopped == nil {
+                ms += 250
+                if !isPaused { used += perSecond / 4 }
+                switch g.step(input(ms, used: used, free: max(28, 60 - used)), tickets: { [self.job(1, since: 0, frozen: isPaused)] }) {
+                case .pause: isPaused = true
+                case .resume: isPaused = false
+                case .stop(let reason): stopped = reason
+                default: break
+                }
+            }
+            #expect(stopped == .tooBig(name: "node", gb: used, total: 16) && used > 16 && used < 16 + max(1.5, perSecond * 1.5), "asked \(asked ?? 0), \(perSecond) GB a second: \(String(describing: stopped)) at \(used)")
+        }
+        let reason = StopReason.tooBig(name: "node", gb: 17.9, total: 16)
+        #expect(reason.urgent && reason.code == QueueCode.stopped && reason.key == "size")
+        #expect(reason.text(.vi).hasPrefix("node giữ 17,9 GB, nhiều hơn toàn bộ RAM của máy (16,0 GB)") && !reason.text(.vi).contains("--ram"), "more room would not help: \(reason.text(.vi))")
+        #expect(reason.text(.en).hasPrefix("node holds 17.9 GB, more than all the memory of this machine (16.0 GB)") && !reason.text(.en).contains("--ram"))
+    }
+
+    @Test func moreThanTheMachineHasForAMomentOrElsewhereIsNoReason() {
+        func stops(_ seconds: Double = 20, _ look: (Double) -> JobGuard.Input) -> Bool {
+            var g = JobGuard(me: 1, askedGb: 4, startedMs: 0)
+            return stride(from: 250.0, through: seconds * 1000, by: 250).contains { ms in if case .stop = g.step(look(ms), tickets: { [self.job(1, since: 0)] }) { true } else { false } }
+        }
+        #expect(stops { self.input($0, used: 17) })
+        #expect(!stops { self.input($0, used: 15.9) }, "a machine that is squeezed, but it may get done")
+        #expect(!stops { var i = self.input($0, used: 28); i.biggestGb = 4; return i }, "seven workers that read the same 3.5 GB: what they share counts for each of them")
+        #expect(!stops { self.input($0, used: $0.truncatingRemainder(dividingBy: 2000) < 1000 ? 17 : 3) }, "one odd number decides nothing, nor half a second of them")
+        #expect(!stops { var i = self.input($0, used: 17); i.isFresh = $0 < 500; return i }, "macOS has not answered since")
+        #expect(!stops { var i = self.input($0, used: 17); i.worksOutside = true; return i }, "cut off half-way over there: that goes by what the machine has left")
+        #expect(!stops { var i = self.input($0, used: 17); i.switchedOff = true; return i }, "whoever switched the queue off wants nobody stopped while there is room")
+        #expect(!stops { var i = self.input($0, used: 3); i.machine.totalGb = 0; return i }, "not measured is no reason")
+        // The clock was set back in between: that is no second either.
+        var g = JobGuard(me: 1, askedGb: 4, startedMs: 0), late = JobGuard(me: 1, askedGb: 4, startedMs: 0)
+        for ms in [500_000.0, 1000, 1500] { if case .stop = g.step(input(ms, used: 17), tickets: { [] }) { Issue.record("after \(ms)") } }
+        #expect([500_000.0, 1000, 1500, 2100].map { late.step(input($0, used: 17), tickets: { [] }) }.last == .stop(.tooBig(name: "node", gb: 17, total: 16)))
+    }
+
     /// The caller was wrong by a little and the machine has room: it goes on. Those who wait are told that more is taken, and it is the first to give way.
     @Test func moreThanItAskedForIsFineWhileThereIsRoom() {
         var g = JobGuard(me: 1, askedGb: 2, startedMs: 0)
