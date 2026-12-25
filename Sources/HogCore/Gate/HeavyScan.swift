@@ -299,7 +299,7 @@ extension ShellWalk {
             defer { sh.depth -= 1 }
             return script(args.first, &sh, isLibrary: true)
         }
-        if HeavyScan.shells.contains(prog) { return shell(prog, rest, stdin, sh) }
+        if HeavyScan.shells.contains(prog) { return apart { shell(prog, rest, stdin, sh) } }
         if Self.scriptEndings.contains(where: { head.hasSuffix($0) }) {
             var inner = sh.inside(args: rest, name: head)
             return script(head, &inner)
@@ -336,9 +336,6 @@ extension ShellWalk {
 
     /// `bash x.sh a b`, `bash -c '…'`, `bash <<E`.
     private func shell(_ prog: String, _ args: [ShellArg], _ stdin: ShellStream, _ sh: Shell) {
-        // It is a shell of its own, and so is the turn that it asks for.
-        let turn = (hasTurn, isSettled)
-        defer { goBack(to: turn) }
         // On macOS `sh` is bash.
         var k = 0, isLine = false, readsInput = false, takesWords = prog == "bash" || prog == "sh"
         while k < args.count, args[k].text.hasPrefix("-") || args[k].text.hasPrefix("+") {
@@ -452,7 +449,7 @@ extension ShellWalk {
         var inner = sh.inside(args: [], name: nil)
         (inner.cwd, inner.counted) = (package.folder, inner.counted || family != nil)
         naming("package.json") {
-            for before in [package.scripts["pre" + name], ([line] + extra.map(ShellText.quote)).joined(separator: " "), package.scripts["post" + name]].compactMap({ $0 }) { text(before, &inner) }
+            for before in [package.scripts["pre" + name], ([line] + extra.map(ShellText.quote)).joined(separator: " "), package.scripts["post" + name]].compactMap({ $0 }) { apart { text(before, &inner) } }
         }
         return true
     }
@@ -563,13 +560,12 @@ extension ShellWalk {
         guard let path, !path.contains("$") else { return }
         let file = ShellText.resolve(sh.cwd, path, home: scan.home), outer = sh.queued
         guard let line = read(file, sh) else { return }
-        // The turn that a script asks for is its own.
-        let turn = (hasTurn, isSettled)
-        defer { if !isLibrary { goBack(to: turn) } }
         let own = queueing[file] ?? Self.queuesItself.test(line)
         queueing[file] = own
         sh.queued = outer || own
-        naming(ShellText.base(path), isInstaller: isInstaller(file, line)) { text(line, &sh, path: file, isLibrary: isLibrary) }
+        naming(ShellText.base(path), isInstaller: isInstaller(file, line)) {
+            if isLibrary { text(line, &sh, path: file, isLibrary: true) } else { apart { text(line, &sh, path: file) } }
+        }
         sh.queued = outer
     }
 }

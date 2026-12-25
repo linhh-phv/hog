@@ -95,6 +95,27 @@ import Testing
         #expect(!KillRules.check("bash -norc -c 'pkill -f node'").isEmpty && KillRules.check("bash -norc none.sh -c 'pkill -f node'").isEmpty)
     }
 
+    /// A shell in the line sees the functions of the line, and leaves none of its own.
+    @Test func whatAShellDefinesStaysInThere() {
+        let run = "run() { \"$@\"; }; ", t = "t() { yarn jest \"$@\"; }; ", lib = ["/w/s.sh": "#!/bin/bash\nrun() { echo; }\nrun\n"]
+        for c in [run + "bash -c 'run() { echo; }'; run yarn jest", run + "( run() { echo; } ); run yarn jest", run + "x=$(run() { echo; }; run a); run yarn jest", run + "cat <(run() { echo; }); run yarn jest", run + "cat <<E\n$(run() { echo; })\nE\nrun yarn jest", run + "bash s.sh; run yarn jest", run + "./s.sh; run yarn jest",
+                  t + "hog run -- t a; t a", t + "hog run --ram 3 -- bash -c 't a'; t a", "X=jest; t() { yarn $X; }; (X=foo; t); t", "bash -c 't() { yarn jest; }'", "( t() { yarn jest; } )", "x=$(t() { yarn jest; })", t + "bash -c 't a'", t + "echo $(t a)"] {
+            #expect(!hits(c, cwd: "/w", files: lib).isEmpty, "\(c)")
+        }
+        for c in ["bash -c 'run() { \"$@\"; }; run ls'; run yarn jest", "(run() { \"$@\"; }; run ls); run yarn jest", "echo $(run() { \"$@\"; }; run ls); run yarn jest", "hog run -- bash -c 'run() { \"$@\"; }'; run yarn jest", t + "hog run -- t a"] { #expect(hits(c).isEmpty, "\(c)") }
+        // The turn that is asked for in `$(…)` is this shell's: `$$` is.
+        #expect(hits("x=$(hog enter --for $$ --ram 1); yarn jest").isEmpty && !hits("hog run -- 'hog enter --for $$ --ram 1; ls'; yarn jest").isEmpty)
+    }
+
+    /// Libraries ask their functions in `$(…)`, and those ask others: what one has answered is not worked out again.
+    @Test func functionsThatAskEachOtherTakeNoTime() {
+        for call in ["a=$(f#); b=$(f#)", "(f#); (f#)", "f#; f#"] {
+            let line = "f0() { ls; }; " + (0..<40).map { n in "f\(n + 1)() { \(call.replacingOccurrences(of: "#", with: "\(n)")); }; " }.joined() + "f40; yarn jest", start = Date()
+            #expect(!hits(line).isEmpty)
+            #expect(Date().timeIntervalSince(start) < 1.5, "\(call): \(Date().timeIntervalSince(start)) s, a debug build")
+        }
+    }
+
     @Test func readsWhatAPackageScriptDoes() {
         let files = ["/w/package.json": #"{"scripts":{"ci":"tsc && jest","dev":"next dev","loop":"npm run loop","preship":"yarn jest","ship":"echo ok"}}"#, "/w/packages/ui/package.json": #"{"scripts":{"all":"jest"}}"#,
                      "/w/packages/ui/src/a.ts": ""]
@@ -278,14 +299,16 @@ import Testing
         "osascript -e 'tell app \"System Events\" to shut down'", "killall HogBar", "pkill hog", "launchctl bootout gui/501/io.example.hog.daemon", "bash -c 'pkill -f node'", "hog run -- pkill -f node", "./box heavy -- killall Code",
         "hog run --ram 1 -- bash <<'E'\npkill -f node\nE", "./box heavy --ram 1 -- /bin/bash -s <<'E'\ncd /w\npkill -f node\nE", "hog run -- python3 - <<'E'\nos.system('pkill -f node')\nE",
         "bash -euo pipefail <<'E'\npkill -f node\nE", "hog run -- bash -euo pipefail <<'E'\npkill -f node\nE", "f() { pkill -f node; }\nhog run -- bash <<'E'\nf() { echo; }\nE\nf",
-        "f() { pkill -f node; }\nhog run -- bash <<'E'\nf() { echo; }\nf\nE\nf",
+        "f() { pkill -f node; }\nhog run -- bash <<'E'\nf() { echo; }\nf\nE\nf", "f() { pkill -f node; }; bash -c 'f() { echo; }; f'; f", "f() { pkill -f node; }; (f() { echo; }; f); f",
+        // Another one of the same name was called, not this one: only the trap calls it.
+        "f() { pkill -f node; }\ntrap \"$STOP\" EXIT\nbash <<'E'\nf() { echo; }\nf\nE", "f() { pkill -f node; }\ntrap \"$STOP\" EXIT\nhog run -- bash <<'E'\nf() { echo; }\nf\nE", "f() { pkill -f node; }; trap \"$STOP\" EXIT; bash -c 'f() { echo; }; f'",
     ]) func refused(_ c: String) { #expect(!KillRules.check(c).isEmpty, "\(c)") }
 
     @Test(arguments: [
         "pkill -u \"$(id -u)\" -f 'tmp/work/x.sh' 2>/dev/null", "pkill -P $pid", "kill \"$pid\"", "pgrep -fl 'pattern' -u 501", "for p in $(pgrep -f 'tmp/work/do.sh'); do kill $p; done",
         "grep -rn \"pkill -f node\" docs", "git commit -m \"docs: never pkill -f node -9\"", "cat <<'EOF'\npkill -f node\nEOF",
         "kill 123", "kill -9 123 456", "kill -1 123", "kill -0 123", "kill -l", "xcrun simctl shutdown X", "osascript -e 'display notification \"x\"'", "launchctl list", "./box heavy --cancel 123", "hog queue cancel 123",
-        "echo shutdown", "git log --grep reboot",
+        "echo shutdown", "git log --grep reboot", "(stop() { \"$@\"; }; stop ls); stop pkill -f node", "bash -c 'stop() { \"$@\"; }; stop ls'; stop pkill -f node",
     ]) func allowed(_ c: String) { #expect(KillRules.check(c).isEmpty, "\(c): \(KillRules.check(c))") }
 
     /// What an independent look at the gate got past it, as it was typed there.

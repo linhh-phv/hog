@@ -95,7 +95,8 @@ final class ShellWalk {
         }
     }
 
-    struct Function { var body: [ShellNode]; var shell: Shell; var called = false }
+    /// `id`: another one of the same name is another function.
+    struct Function { var id: Int; var body: [ShellNode]; var shell: Shell }
 
     let scan: HeavyScan
     private(set) var hits: [HeavyHit] = []
@@ -130,7 +131,9 @@ final class ShellWalk {
     private var answers: [String: ShellStream] = [:]
     /// Goes up with every variable set outside a function: the same call may do something else now.
     private var settings = 0
-    private var defined: [String] = []
+    /// How many functions were defined so far, and those that somebody called.
+    private var definitions = 0, called: Set<Int> = []
+    private var defined: [(name: String, id: Int)] = []
     /// The line has asked for its turn (`hog enter`); `isSettled`: and when it may run has been said there.
     var hasTurn = false, isSettled = false
     private var killsWhatIsRead = false
@@ -185,10 +188,39 @@ final class ShellWalk {
         return `is`
     }
 
-    /// A turn that was asked for in there does not count out here. What a function answered in there says nothing either: called again out here, it asks for the turn of this shell.
-    func goBack(to turn: (Bool, Bool)) {
-        guard turn != (hasTurn, isSettled) else { return }
-        ((hasTurn, isSettled), answers) = (turn, [:])
+    /// `bash -c '…'`, `( … )`, `$(…)`: sees what there is out here, and leaves nothing: no function it defined, and no answer of one, which was for in there. `isShell`: it is a program of its own, and so is the turn
+    /// that it asks for; the others are parts of this shell, `$$` too.
+    @discardableResult
+    func apart<T>(isShell: Bool = true, _ body: () -> T) -> T {
+        let known = (functions, answers), turn = (hasTurn, isSettled), before = (settings, definitions), mark = defined.count
+        let out = body()
+        guess(from: mark)
+        defined.removeLast(max(0, defined.count - mark))
+        // When nothing was set or defined in there, what the functions answered is as true out here. A library that asks its functions in `$(…)` would take for ever otherwise.
+        if isShell || before != (settings, definitions) || turn != (hasTurn, isSettled) { ((functions, answers), settings) = (known, before.0) }
+        if isShell { (hasTurn, isSettled) = turn }
+        return out
+    }
+
+    /// `( … )`, `$(…)`, `<(…)`. A function of its own: these stand in each other, and a stack has an end.
+    private func aside(_ nodes: [ShellNode], _ sh: Shell, _ input: ShellStream) -> ShellStream {
+        var inner = sh.inside()
+        return apart(isShell: false) { run(nodes, &inner, input) }
+    }
+
+    /// A function nobody called may still be called in a way hog does not see.
+    private func guess(from mark: Int) {
+        guard defined.count > mark else { return }
+        let known = answers, turn = (hasTurn, isSettled)
+        for (name, id) in defined[mark...] {
+            guard let f = functions[name], f.id == id, called.insert(id).inserted else { continue }
+            var inner = f.shell
+            (inner.args, inner.isGuess) = (nil, true)
+            _ = run(f.body, &inner, .unknown)
+            // Nor has the line a turn because of it.
+            if turn != (hasTurn, isSettled) { ((hasTurn, isSettled), answers) = (turn, [:]) }
+        }
+        answers = known
     }
 
     /// A file on disk.
@@ -240,17 +272,7 @@ final class ShellWalk {
         sh.library = outer || isLibrary
         let out = run(nodes(path, line), &sh, input)
         sh.library = outer
-        // A function nobody called may still be called in a way hog does not see.
-        for name in defined[mark...] where !isLibrary {
-            guard let f = functions[name], !f.called else { continue }
-            functions[name]?.called = true
-            var inner = f.shell
-            (inner.args, inner.isGuess) = (nil, true)
-            // Nor has the line a turn because of it.
-            let turn = (hasTurn, isSettled)
-            _ = run(f.body, &inner, .unknown)
-            goBack(to: turn)
-        }
+        if !isLibrary { guess(from: mark) }
         return out
     }
 
@@ -268,16 +290,16 @@ final class ShellWalk {
             switch node {
             case .group(let g):
                 if case .function(let name) = g.kind {
-                    functions[name] = Function(body: g.body, shell: sh)
+                    definitions += 1
+                    functions[name] = Function(id: definitions, body: g.body, shell: sh)
                     answers = [:]
-                    defined.append(name)
+                    defined.append((name, definitions))
                     last = .nothing
                     continue
                 }
                 let (stdin, target) = redirects(g.redirects, &sh, fed)
                 if g.kind == .subshell {
-                    var inner = sh.inside()
-                    last = run(g.body, &inner, stdin)
+                    last = aside(g.body, sh, stdin)
                 } else { last = run(g.body, &sh, stdin) }
                 last = write(last, to: target, sh)
             case .command(let c) where c.words.isEmpty:
@@ -302,10 +324,7 @@ final class ShellWalk {
         var stdin = fed, target: Target?
         for r in all {
             if case .here(let here) = r.kind {
-                for nodes in here.runs {
-                    var inner = sh.inside()
-                    _ = run(nodes, &inner, .nothing)
-                }
+                for nodes in here.runs { _ = aside(nodes, sh, .nothing) }
                 if r.standard { stdin = ShellStream(text: here.text) }
                 continue
             }
@@ -436,8 +455,7 @@ final class ShellWalk {
                     if w.parts.count == 1, words.count == 1, let s = cur?.text, ShellArg.lone.test(s) { cur?.maybeNothing = true }
                 }
             case .run(let nodes, let quoted):
-                var inner = sh.inside()
-                let s = run(nodes, &inner, .unknown)
+                let s = aside(nodes, sh, .unknown)
                 if var text = s.text, hasRoom(for: text) {
                     while text.last?.isNewline == true { text.removeLast() }
                     if quoted || !split { glue(text, s.pids) } else { glue(words: pieces(text), s.pids) }
@@ -446,8 +464,7 @@ final class ShellWalk {
                     cur?.maybeNothing = !quoted && w.parts.count == 1
                 }
             case .file(let nodes):
-                var inner = sh.inside()
-                let s = run(nodes, &inner, .unknown), path = "/dev/fd/\(100 + pipes)"
+                let s = aside(nodes, sh, .unknown), path = "/dev/fd/\(100 + pipes)"
                 pipes += 1
                 files[path] = s.text
                 glue(path, s.pids)
@@ -508,23 +525,7 @@ final class ShellWalk {
             guard let value, Leave.says(value) else { return }
             if flag == "--asked" { (leave, isHeard) = (.asked(value), true) } else if flag == "--no-build" { (leave, isHeard) = (leave?.isAsked == true ? leave : .noBuild(value), true) }
         }) {
-            if let leave, !isHeard { unheard = leave }
-            if HeavyScan.entersQueue(words) { (hasTurn, isSettled) = (true, isSettled || isLater || leave != nil) } else if isLater, leave?.isAsked != true, later == nil, !sh.isGuess { later = String(inner.prefix(60)) }
-            // The switch is for the person at the machine, in hog's menu. With a folder of its own it is a queue somebody tries out.
-            if inner.isEmpty, words.contains("queue"), words.contains("off"), env["HOG_QUEUE_DIR"] == nil, sh.vars["HOG_QUEUE_DIR"] == nil { add([.hogItself("hog queue off")]) }
-            var quiet = sh.inside()
-            (quiet.queued, quiet.leave, quiet.depth) = (true, leave, sh.depth + 1)
-            text(inner, &quiet)
-            // `hog run -- bash <<'E'`: what it is fed is run too. Only for what that stops: `hog run` has its turn, and does not see itself what it is fed.
-            if stdin.text != nil {
-                let found = (hits, disturbing, later), turn = (hasTurn, isSettled), said = (asked, mumbled, unheard, contradictsItself), known = (functions, killsWhatIsRead)
-                text(inner, &quiet, stdin)
-                let called = functions.filter(\.value.called).keys
-                ((hits, disturbing, later), (hasTurn, isSettled), (asked, mumbled, unheard, contradictsItself), (functions, killsWhatIsRead)) = (found, turn, said, known)
-                // Its functions are not those of this line, and what these answered in there was for there. But one that was called is not one that nobody calls.
-                for name in called { functions[name]?.called = true }
-                answers = [:]
-            }
+            queue(inner, words, env, stdin, leave, isHeard: isHeard, isLater: isLater, sh)
             return .unknown
         }
         // A function named like a tool mostly calls that tool, in a way hog may not see: both count.
@@ -548,6 +549,23 @@ final class ShellWalk {
             add(HeavyHit(family: "js-in-memory", what: prog, note: .bigHeap), sh)
         }
         return own ?? output(prog, args, stdin, sh)
+    }
+
+    /// `hog run …`, `hog enter`, `hog queue`: what is in there has its turn. Apart from `call`, which stands in itself many times over: the stack has an end.
+    private func queue(_ inner: String, _ words: [String], _ env: [String: String], _ stdin: ShellStream, _ leave: Leave?, isHeard: Bool, isLater: Bool, _ sh: Shell) {
+        if let leave, !isHeard { unheard = leave }
+        if HeavyScan.entersQueue(words) { (hasTurn, isSettled) = (true, isSettled || isLater || leave != nil) } else if isLater, leave?.isAsked != true, later == nil, !sh.isGuess { later = String(inner.prefix(60)) }
+        // The switch is for the person at the machine, in hog's menu. With a folder of its own it is a queue somebody tries out.
+        if inner.isEmpty, words.contains("queue"), words.contains("off"), env["HOG_QUEUE_DIR"] == nil, sh.vars["HOG_QUEUE_DIR"] == nil { add([.hogItself("hog queue off")]) }
+        var quiet = sh.inside()
+        (quiet.queued, quiet.leave, quiet.depth) = (true, leave, sh.depth + 1)
+        apart { text(inner, &quiet) }
+        // `hog run -- bash <<'E'`: what it is fed is run too. Only for what that stops: `hog run` has its turn, and does not see itself what it is fed.
+        if stdin.text != nil {
+            let found = (hits, disturbing, later), said = (asked, mumbled, unheard, contradictsItself), reads = killsWhatIsRead
+            apart { text(inner, &quiet, stdin) }
+            ((hits, disturbing, later), (asked, mumbled, unheard, contradictsItself), killsWhatIsRead) = (found, said, reads)
+        }
     }
 
     /// Commands given to a program as its arguments: `find … -exec x {} \;`, `perl -e 'alarm shift; exec @ARGV' 600 x`: macOS has no
@@ -577,8 +595,9 @@ final class ShellWalk {
     }
 
     private func function(_ name: String, _ args: [ShellArg], _ stdin: ShellStream, _ sh: inout Shell) -> ShellStream {
-        functions[name]?.called = true
-        guard sh.calls < Self.maxCalls, let f = functions[name] else { return .unknown }
+        guard let f = functions[name] else { return .unknown }
+        called.insert(f.id)
+        guard sh.calls < Self.maxCalls else { return .unknown }
         let key = ([name, sh.cwd, stdin.pids.isEmpty ? "" : "|", "\(settings) \(sh.choice)"] + args.map(\.text)).joined(separator: "\0")
         if let known = answers[key] { return known }
         answers[key] = .unknown

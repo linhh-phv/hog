@@ -447,7 +447,7 @@ của nhân, chỉ giữ stderr), tiến trình đó giữ phiếu từ lúc ch�
 **Đọc câu lệnh.** Một bộ đọc duy nhất (`ShellReader`) cho cả hai câu hỏi *nặng không* và *dừng quá rộng không*: nháy, `\`, chú thích, heredoc với mọi kiểu dấu kết thúc, `$(…)` / backtick / `<(…)` ở đúng
 chỗ shell chạy chúng (trong nháy đơn là chữ, trong nháy kép và heredoc không nháy là lệnh), `&` dính liền chữ, nhóm, hàm, `case`. Đọc một lượt, chi phí theo độ dài: câu 300 KB mất 2–20 ms. `ShellWalk` đi theo câu
 lệnh như shell đi: `cd`, biến, mảng, đối số, vòng `for` (thử từng giá trị), hàm, `eval`, `bash -c`, `find -exec`, `xargs`, lệnh bọc ngoài (`nice`, `timeout`, `sudo -u`, `poetry run`…), script được gọi (có đuôi `.sh`, hoặc
-dòng đầu là `#!…sh`), script do chính câu lệnh đó sắp ghi ra, và `scripts` trong `package.json` gần nhất (`npm run ci`, `yarn ci`, `node --run ci`). Không chạy gì, chỉ đọc file nhỏ, và có chặn trên (số lệnh, số byte, số tầng).
+dòng đầu là `#!…sh`), script do chính câu lệnh đó sắp ghi ra, và `scripts` trong `package.json` gần nhất (`npm run ci`, `yarn ci`, `node --run ci`). Shell con (`bash -c`, `( … )`, `$(…)`, `hog run -- …`, heredoc đưa cho shell) thấy hàm của shell ngoài, còn hàm khai trong đó thì ở lại trong đó. Không chạy gì, chỉ đọc file nhỏ, và có chặn trên (số lệnh, số byte, số tầng).
 
 **Nhận ra lệnh nặng.** Nghiêng về bắt nhầm: nhầm thì tốn một lượt chờ, sót thì có thể mất máy. Chữ chỉ *nhắc tên* lệnh (`git commit -m 'sửa `yarn test`'`) thì không tính: commit mà phải chờ lượt thì lúc chạy có thể gom nhầm thứ khác.
 `NODE_OPTIONS=--max-old-space-size=8192` tính như `node` tự xin heap lớn. Lệnh chạy trong container đang có sẵn (`docker exec app yarn build`) thì vào hàng chứ không bị từ chối; RAM của nó nằm trong máy ảo nên hog không học gì từ nó.
