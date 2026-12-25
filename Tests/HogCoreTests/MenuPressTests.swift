@@ -109,7 +109,7 @@ import Testing
         let c = cleanup(["adb", "python3"])
         var both = CleanTally()
         both.add(plan("adb"), .done("a")); both.add(plan("python3"), .done("b"))
-        #expect(both.words(c, .vi)?.text == "Đã dọn adb + python3 · lấy lại 24 MB." && both.words(c, .vi)?.failed == false && both.next == nil && both.done == 2)
+        #expect(both.words(c, .vi)?.text == "Đã dọn adb + python3 · lấy lại 23 MB." && both.words(c, .vi)?.failed == false && both.next == nil && both.done == 2)
         var one = CleanTally()
         one.add(plan("adb"), .done("a")); one.add(plan("python3"), .needsNewPlan(plan("kill python3", action: .sigkill)))
         #expect(one.words(c, .vi)?.text == "Đã dọn 1 / 2 process." && one.next?.action == .sigkill, "forcing it is a question of its own")
@@ -131,7 +131,10 @@ import Testing
     // MARK: words
 
     @Test func whatIsWrittenWhereThereIsLittleRoom() {
-        #expect(MenuText.swap(nil, .vi) == "–" && MenuText.swap(0, .vi) == "0 GB" && MenuText.swap(49 << 20, .vi) == "0 GB" && MenuText.swap(700 << 20, .vi) == "700 MB" && MenuText.swap(3 << 30, .en) == "3.0 GB")
+        #expect(MenuText.swap(nil, .vi) == "–" && MenuText.swap(0, .vi) == "0 GB" && MenuText.swap(49 << 20, .vi) == "0 GB" && MenuText.swap(700 << 20, .vi) == "684 MB" && MenuText.swap(3 << 30, .en) == "3 GB")
         #expect(MenuText.clock(5999) == "99:59" && MenuText.clock(6000) == "1h40" && MenuText.clock(7500) == "2h05" && MenuText.clock(1e9) == "99h59", "five characters fit")
+    }
+    @Test func whatOthersWroteIsWrittenTheSameWay() {
+        #expect(MenuText.asWritten("cần 9,0 GB, còn 10.0 GB, chừa 4,8 GB") == "cần 9 GB, còn 10 GB, chừa 4,8 GB" && MenuText.asWritten("v2.0 build") == "v2.0 build")
     }
 }

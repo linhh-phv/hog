@@ -29,12 +29,12 @@ public struct MenuRoom: Sendable, Equatable, Codable {
 public enum MenuText {
     static func t(_ lang: Lang, _ vi: String, _ en: String) -> String { lang == .vi ? vi : en }
 
-    /// An amount of the queue: "600 MB", "1,5 GB". Never traps: a measurement may be NaN.
-    public static func gb(_ v: Double, _ lang: Lang) -> String {
-        guard v.isFinite else { return "–" }
-        let mb = (min(max(v, 0), 1e6) * 1000).rounded()
-        if mb < 1 { return "0 GB" }
-        return mb < 995 ? "\(Int(mb)) MB" : Format.number(v, 1, lang) + " GB"
+    /// An amount of the queue, as every other size is written (`Format.gb`).
+    public static func gb(_ v: Double, _ lang: Lang) -> String { Format.gb(v, lang) }
+
+    /// A sentence the menu did not write itself (a ticket's, the queue's own words) with its amounts written as the menu writes them: "8,0 GB" is "8 GB".
+    static func asWritten(_ text: String) -> String { text.replacing(/(\d)[.,]0 GB\b/) { "\($0.1) GB" } }
+
     }
 
     /// "8:12", for how long a job has run or waited. From 100 minutes on "1h40": its place on the line holds five characters.
@@ -378,7 +378,7 @@ public enum MenuText {
     public static func closeYourself(name: String, effect: [String], _ lang: Lang) -> MenuSheet {
         MenuSheet(title: t(lang, "Tự đóng \(name)", "Close \(name) yourself"), points: effect.map { MenuPoint(nil, $0) }, confirm: "")
     }
-    public static func cores(_ used: Double, of cores: Int, _ lang: Lang) -> String { Format.number(used, 1, lang) + " / \(cores) " + (lang == .vi || cores == 1 ? "core" : "cores") }
+    public static func cores(_ used: Double, of cores: Int, _ lang: Lang) -> String { Format.tenths(used, lang) + " / \(cores) " + (lang == .vi || cores == 1 ? "core" : "cores") }
 
     // MARK: what the menu says after something was done
 

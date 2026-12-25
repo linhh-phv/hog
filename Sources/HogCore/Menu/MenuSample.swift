@@ -36,8 +36,7 @@ private struct SampleScene {
     static let totalGb = 16.0, floorGb = 3.2, cores = 8
 
     func t(_ vi: String, _ en: String) -> String { lang == .vi ? vi : en }
-    /// Below 1 GB the design counts in round megabytes ("700 MB"), and so do these.
-    static func bytes(_ gb: Double) -> Int64 { gb < 1 ? Int64((gb * 1000).rounded()) * 1_048_576 : Int64(gb * 1_073_741_824) }
+    static func bytes(_ gb: Double) -> Int64 { Int64((gb * 1_073_741_824).rounded()) }
 
     // MARK: the scenes
 

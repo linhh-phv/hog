@@ -26,7 +26,8 @@ Mở menu ra là trả lời được, theo thứ tự từ trên xuống:
    phần mở ra hoặc tooltip, không chen vào con số.
 4. **Một thước đo RAM.** Ô RAM ghi số queue dùng để quyết ("RAM khả dụng 6,2 / 16 GB"); mọi chỗ khác dùng cùng từ "khả dụng" và cùng số đó.
    "Memory Used" của Activity Monitor chỉ có trong phần giải thích.
-5. **Số cộng ra đúng.** Cột CPU cộng lại bằng ô CPU; "thiếu X" = cần − còn nhận được, tính bằng đúng số đang hiện. Phép tính do HogCore làm
+5. **Số cộng ra đúng, và chỉ có một cách viết.** Mọi dung lượng qua một hàm (`Format.gb`): "600 MB", "1,5 GB", tròn thì "8 GB" chứ không "8,0 GB". Dưới 1 GB là phần nghìn của GB, nên 900 MB và thiếu
+   600 MB cộng lại đúng 1,5 GB; vì vậy lệch với Activity Monitor (1 GB = 1024 MB) khoảng 2 % ở các số dưới 1 GB. Cột CPU cộng lại bằng ô CPU; "thiếu X" = cần − còn nhận được, tính bằng đúng số đang hiện. Phép tính do HogCore làm
    (`MenuModel`, `MenuRoom`), giao diện chỉ vẽ.
 6. **Cam và tam giác cảnh báo chỉ khi có việc nên làm.** Máy chạy hết công suất vì chủ máy muốn vậy thì vẽ trung tính (`MenuStatus.Tone.working`
    ⇒ `calm`): biểu tượng đồng hồ, chữ thường, thanh và nhãn màu xám. Cam khi có thứ nên dọn giúp được việc đang chờ; đỏ khi RAM dưới mức an toàn.

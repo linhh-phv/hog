@@ -44,8 +44,8 @@ import Testing
         }
         let busy = scene(.busy)
         #expect(busy.meters.claimedGb == 3.0 && busy.queue.roomGb == 0)
-        #expect(busy.queue.commonReason == MenuPoint("Chưa còn chỗ", "· khả dụng 6,2 GB − chừa cho máy 4,8 GB − job đang chạy đặt trước 3,0 GB."))
-        #expect(busy.meters.ram.points[1] == MenuPoint("hog quyết theo số này:", "trừ 4,8 GB chừa cho máy, 3,0 GB job đang chạy đặt trước, còn nhận được 0 GB."))
+        #expect(busy.queue.commonReason == MenuPoint("Chưa còn chỗ", "· khả dụng 6,2 GB − chừa cho máy 4,8 GB − job đang chạy đặt trước 3 GB."))
+        #expect(busy.meters.ram.points[1] == MenuPoint("hog quyết theo số này:", "trừ 4,8 GB chừa cho máy, 3 GB job đang chạy đặt trước, còn nhận được 0 GB."))
         #expect(scene(.tight).queue.commonReason == MenuPoint("RAM khả dụng 2,9 GB, dưới mức an toàn 3,2 GB", "· hog cho 1 job nghỉ, chưa nhận thêm job."))
         #expect(scene(.yoursFourth).queue.roomGb == 1.2, "only the person's own running job counts against the person's job: 6,9 − 4,8 − 0,9")
     }
@@ -55,8 +55,8 @@ import Testing
         guard case .short(let card)? = first.slot else { Issue.record("\(String(describing: first.slot))"); return }
         #expect(first.owner == .you && card.shortGb == 0.6 && card.roomGb == 0.9 && card.text.plain == "Có 900 MB / cần 1,5 GB · đủ là tự chạy." && card.text.filter(\.bold).map(\.text) == ["900 MB", "1,5 GB"])
         #expect(card.fix?.cleanupId == "watchman" && card.fix?.isEnough == true && card.fix?.text.plain == "Dọn watchman (1,8 GB) là đủ." && card.fix?.text.filter(\.bold) == [MenuRun("watchman", bold: true)])
-        #expect(first.explain.map(\.text) == ["khả dụng 4,9 GB − chừa 4,0 GB cho macOS và app = còn nhận được 900 MB", "· thiếu 600 MB."])
-        #expect(first.notes == ["Chừa 4,0 GB thay vì 4,8 GB vì job số 1 đã chờ hơn 1 phút.", "Job của bạn chỉ trừ phần job của chính bạn đã đặt trước."])
+        #expect(first.explain.map(\.text) == ["khả dụng 4,9 GB − chừa 4 GB cho macOS và app = còn nhận được 900 MB", "· thiếu 600 MB."])
+        #expect(first.notes == ["Chừa 4 GB thay vì 4,8 GB vì job số 1 đã chờ hơn 1 phút.", "Job của bạn chỉ trừ phần job của chính bạn đã đặt trước."])
 
         let tight = try #require(scene(.tight).queue.waiting.first)
         guard case .short(let short)? = tight.slot else { Issue.record("\(String(describing: tight.slot))"); return }
@@ -71,7 +71,7 @@ import Testing
     @Test func aJobOfASessionThatWorksAloneGetsAButtonAndNoCard() {
         let busy = scene(.busy).queue
         #expect(busy.waiting.allSatisfy { $0.slot == .button(QueueButton(ask: .first, losesWork: false)) && $0.owner == .unattended } && !busy.hasYoursWaiting)
-        #expect(busy.waiting[3].overLimit == "vượt hạn mức 8,0 GB" && busy.waiting[3].explain.first?.text == "đang chạy 6,8 GB + job này 5,0 GB = 11,8 GB > 8,0 GB")
+        #expect(busy.waiting[3].overLimit == "vượt hạn mức 8 GB" && busy.waiting[3].explain.first?.text == "đang chạy 6,8 GB + job này 5 GB = 11,8 GB > 8 GB")
         #expect(busy.summary == "3 chạy · 7 chờ" && busy.yours?.text == "chưa có job nào" && busy.runningHeldGb.map(MenuRoom.shown) == 3.8)
         #expect(busy.running[2].notes == ["Job này cần máy yên nên hog cho job khác vào chậm hơn."] && busy.running[0].stop?.points.first == MenuPoint("Mất:", "2:14 đã chạy. Phải chạy lại từ đầu."))
         let tight = scene(.tight).queue
@@ -93,7 +93,7 @@ import Testing
 
     @Test func numbersReadTheSameEverywhere() {
         #expect(MenuText.gb(0.6, .vi) == "600 MB" && MenuText.gb(1.5, .vi) == "1,5 GB" && MenuText.gb(1.5, .en) == "1.5 GB" && MenuText.gb(0, .vi) == "0 GB" && MenuText.gb(0.024, .vi) == "24 MB")
-        #expect(MenuText.gb(.nan, .vi) == "–" && MenuText.gb(-1, .vi) == "0 GB" && MenuText.gb(0.996, .vi) == "1,0 GB")
+        #expect(MenuText.gb(.nan, .vi) == "–" && MenuText.gb(-1, .vi) == "0 GB" && MenuText.gb(0.996, .vi) == "1 GB")
         #expect(MenuText.clock(492) == "8:12" && MenuText.clock(5) == "0:05" && MenuText.clock(-3) == "0:00" && MenuText.clock(.infinity) == "0:00")
         #expect(MenuText.percent(18, .vi) == "18 %" && MenuText.percent(2, .vi) == "2 %" && MenuText.percent(3.5, .vi) == "4 %" && MenuText.percent(1.4, .en) == "1 %" && MenuText.percent(99.6, .vi) == "100 %")
         #expect(MenuText.percent(0, .vi) == "0 %" && MenuText.percent(0.6, .vi) == "<1 %" && MenuText.percent(0.04, .vi) == "0 %" && MenuText.percent(-2, .vi) == "0 %" && MenuText.percent(.nan, .vi) == "–")

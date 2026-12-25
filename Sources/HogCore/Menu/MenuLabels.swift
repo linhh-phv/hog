@@ -81,7 +81,7 @@ extension MenuText {
     public static func waits(askedGb: Double, for seconds: TimeInterval, note: String?, _ lang: Lang) -> String {
         ([t(lang, "cần \(gb(askedGb, lang))", "needs \(gb(askedGb, lang))"), t(lang, "chờ \(clock(seconds))", "waiting \(clock(seconds))")] + (note.map { [$0] } ?? [])).joined(separator: " · ")
     }
-    /// "cần 5,0 GB · vượt hạn mức 8,0 GB": instead of the time, for a job that is over the limit.
+    /// "cần 5 GB · vượt hạn mức 8 GB": instead of the time, for a job that is over the limit.
     public static func waits(askedGb: Double, overLimit: String, _ lang: Lang) -> String { t(lang, "cần \(gb(askedGb, lang))", "needs \(gb(askedGb, lang))") + " · " + overLimit }
 
     /// Next to "Đang chạy · giữ chỗ" and "Đang nghỉ": "giữ 3,8 GB".

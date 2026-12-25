@@ -160,7 +160,7 @@ public struct QueueOverview: Sendable, Equatable {
         }
         if alone { return vi ? "Có job xin chạy một mình" : "One asked to run alone" }
         guard let roomGb else { return vi ? "Chưa đo được còn bao nhiêu chỗ" : "Free room not measured" }
-        return vi ? "Còn chỗ cho \(QueueText.gb(roomGb, lang)) nữa" : "Room for \(QueueText.gb(roomGb, lang)) more"
+        return vi ? "Còn chỗ cho \(Format.gb(roomGb, lang)) nữa" : "Room for \(Format.gb(roomGb, lang)) more"
     }
 
     /// "còn 42 phút": until hog coordinates again; `nil` while it does.

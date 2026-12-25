@@ -130,7 +130,7 @@ extension MenuQueue {
         case .waiting where c.untilAway:
             // Memory is not what it waits for: its ticket says what, and a person can still put it first.
             m.untilAway = true
-            m.notes = [c.why ?? c.reason?.text(lang)].compactMap { $0.map { $0.capitalizedFirst + "." } }
+            m.notes = [c.why ?? c.reason?.text(lang)].compactMap { $0.map { MenuText.asWritten($0.capitalizedFirst) + "." } }
             m.slot = buttons.first { $0.ask == .first }.map(Slot.button) ?? c.reason.map { .held(MenuText.waitsFor($0, lang)) }
         case .waiting(let position):
             let first = buttons.first { $0.ask == .first }, waitsForRoom = c.reason?.kind == "room"
@@ -148,7 +148,7 @@ extension MenuQueue {
             }
             // What else keeps it waiting, in the queue's own words: its ticket has them, with why it stands where it does.
             if let reason = c.reason, !waitsForRoom, reason.kind != "budget" {
-                m.notes.append((c.why ?? reason.text(lang)).capitalizedFirst + ".")
+                m.notes.append(MenuText.asWritten((c.why ?? reason.text(lang)).capitalizedFirst) + ".")
             } else if position > 1 {
                 m.notes.append(MenuText.behind(position - 1, lang))
             }
