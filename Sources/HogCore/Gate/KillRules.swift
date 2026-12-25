@@ -98,7 +98,8 @@ public enum KillRules {
         case "docker", "podman":
             let verb = ["container", "volume", "system"].contains(first) ? second : first
             if verb == "prune" { return !isNarrowed(t) }
-            let takesAll = prog == "podman" && t.contains { $0 == "--all" || letters($0).contains("a") }
+            // To `rm` an `f` takes nothing, `-fa`; to the others it is a filter.
+            let takesAll = prog == "podman" && t.contains { $0 == "--all" || letters($0, upTo: verb == "rm" ? "st" : "fst").contains("a") }
             return first == "system" && verb == "reset" || (given || takesAll) && ["stop", "kill", "rm", "remove", "restart", "pause"].contains(verb)
         case "orbctl", "orb": return first == "reset" || first == "stop" && second.isEmpty
         case "supabase":
@@ -122,11 +123,11 @@ public enum KillRules {
         return out
     }
 
-    /// The flags in `-aqf`, one letter for each; behind an `f` or an `n` stands what that one takes, `-qfname=x`.
-    private static func letters(_ a: String) -> Substring {
+    /// The flags in `-aqf`, one letter for each; behind an `f` or an `n`, or whichever take something, stands what they take: `-qfname=x`.
+    private static func letters(_ a: String, upTo valued: String = "fn") -> Substring {
         guard a.hasPrefix("-"), !a.hasPrefix("--") else { return "" }
         let all = a.dropFirst()
-        return all.firstIndex { $0 == "f" || $0 == "n" }.map { all[...$0] } ?? all
+        return all.firstIndex(where: valued.contains).map { all[...$0] } ?? all
     }
 
     /// Empty = the flag is not there, or has none.

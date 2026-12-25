@@ -4,15 +4,20 @@ import Foundation
 enum ShellNode: Sendable {
     case command(ShellCommand)
     case group(ShellGroup)
+    /// Where the branches of a `case` begin and end. Its commands stand in the same row as all others.
+    case fork(ShellFork)
 
     /// Its input is the output of the one before it.
     var piped: Bool {
         switch self {
         case .command(let c): c.piped
         case .group(let g): g.piped
+        case .fork: false
         }
     }
 }
+
+enum ShellFork: Sendable { case begin, branch, end }
 
 struct ShellCommand: Sendable {
     /// `then`, `do`, `done`… in front of it. After `done` or `fi` there are only redirects.
@@ -149,7 +154,7 @@ struct ShellReader {
 
     /// Commands up to `closer` (`)`, `}`; 0 = the end).
     private mutating func list(until closer: UInt8) -> [ShellNode] {
-        var out: [ShellNode] = [], cmd = ShellCommand(), piped = false, cases = 0, label = false, function: String?
+        var out: [ShellNode] = [], cmd = ShellCommand(), piped = false, cases = 0, label = false, goesOn = false, function: String?
         /// The group just read, to which redirects still belong.
         var group: ShellGroup?
 
@@ -173,7 +178,11 @@ struct ShellReader {
             guard i < c.count else { flush(); return out }
             if label, c[i] != 0x0A, c[i] != UInt8(ascii: "#") {
                 label = false
-                if !readLabel() { cases = max(0, cases - 1) }
+                if readLabel() { if !goesOn { out.append(.fork(.branch)) } } else {
+                    cases = max(0, cases - 1)
+                    out.append(.fork(.end))
+                    cmd.lead.append("esac")
+                }
                 continue
             }
             switch c[i] {
@@ -186,7 +195,8 @@ struct ShellReader {
                 i += 1
                 if cases > 0, [UInt8(ascii: ";"), UInt8(ascii: "&"), UInt8(ascii: "|")].contains(at(i)) {
                     while [UInt8(ascii: ";"), UInt8(ascii: "&"), UInt8(ascii: "|")].contains(at(i)) { i += 1 }
-                    label = true
+                    // `;&`, `;;&` and zsh's `;|` go on with the next branch: for the walk they are one.
+                    (label, goesOn) = (true, c[i - 1] != UInt8(ascii: ";"))
                 }
             case UInt8(ascii: "&") where at(i + 1) == UInt8(ascii: ">"):
                 i += 1
@@ -249,7 +259,7 @@ struct ShellReader {
                     }
                     if s == "}", closer == UInt8(ascii: "}") { flush(); return out }
                     if Self.closers.contains(s) {
-                        if s == "esac" { cases = max(0, cases - 1) }
+                        if s == "esac", cases > 0 { cases -= 1; out.append(.fork(.end)) }
                         cmd.lead.append(s)
                         continue
                     }
@@ -269,7 +279,8 @@ struct ShellReader {
                     (function, cmd) = (name, ShellCommand())
                 } else if cmd.words.count == 3, cmd.words[0].plain == "case", w.plain == "in" {
                     flush()
-                    (cases, label) = (cases + 1, true)
+                    out.append(.fork(.begin))
+                    (cases, label, goesOn) = (cases + 1, true, false)
                 }
             }
         }
