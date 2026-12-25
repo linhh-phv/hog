@@ -10,8 +10,8 @@
     "en": "How many network connections the program has open, including ones to this machine."
   },
   "how_to_read": {
-    "vi": "0 = lúc này không ai đang nói chuyện với nó.\nĐo tại một thời điểm, không phải cả ngày.",
-    "en": "0 = nothing is talking to it right now.\nMeasured at one moment, not over the day."
+    "vi": "0 = lúc này không ai nói chuyện với nó qua mạng.\nĐo tại một thời điểm, không phải cả ngày.",
+    "en": "0 = nothing is talking to it over the network right now.\nMeasured at one moment, not over the day."
   },
   "act": {
     "vi": "0 kết nối chưa có nghĩa là không ai cần: tab vừa đóng hay điện thoại đang ngủ cũng là 0.",

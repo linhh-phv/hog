@@ -6,11 +6,11 @@
   },
   "family": "terminal-multiplexer",
   "summary": {
-    "vi": "Giữ các phiên terminal của `tmux` chạy nền — thường là bạn cố ý để vậy.",
+    "vi": "Giữ các session terminal của `tmux` chạy nền — thường là bạn cố ý để vậy.",
     "en": "Keeps `tmux` terminal sessions running in the background — usually on purpose."
   },
   "stop_effect": {
-    "vi": "Tắt là mất mọi phiên `tmux` và lệnh đang chạy trong đó.",
+    "vi": "Tắt là mất mọi session `tmux` và lệnh đang chạy trong đó.",
     "en": "Stopping it ends every `tmux` session and everything running in it."
   },
   "respawns": "never",

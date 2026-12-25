@@ -311,16 +311,16 @@ Test bắt buộc: mọi số hiển thị đều có mục trong bảng (mục 
   "activity_monitor": null,
   "name": { "vi": "Phần còn nằm trong RAM", "en": "Share still in RAM" },
   "plain": {
-    "vi": "Trong số RAM một chương trình đang giữ, bao nhiêu phần thật sự còn nằm trong RAM. Phần còn lại đã bị macOS nén hoặc đẩy ra ổ đĩa vì lâu không ai đụng tới.",
-    "en": "Of the memory a program holds, how much is actually still in RAM. The rest has been compressed or swapped out by macOS because nobody touched it for a while."
+    "vi": "Trong số RAM một chương trình đang giữ, bao nhiêu phần thật sự còn nằm trong RAM. Phần còn lại đã bị macOS nén hoặc đẩy ra ổ đĩa để nhường chỗ.",
+    "en": "Of the memory a program holds, how much is actually still in RAM. The rest has been compressed or swapped out by macOS to make room."
   },
   "how_to_read": {
-    "vi": "Gần 100%: chương trình đang được dùng. Dưới 10%: lâu rồi không ai đụng tới — dấu hiệu mạnh rằng tắt đi cũng không ai để ý.",
-    "en": "Near 100%: in use. Below 10%: untouched for a long time — a strong sign nobody would notice if it stopped."
+    "vi": "Gần 100 %: gần như chưa bị chuyển đi phần nào. Thấp: máy thiếu RAM, hoặc nó đang nghỉ. Thứ đang dùng cũng có thể xuống dưới 10 %.",
+    "en": "Near 100 %: next to nothing was moved away. Low: the machine is short of RAM, or the program is resting. One in use may be below 10 % as well."
   },
   "act": {
-    "vi": "Thấp + chiếm nhiều + mồ côi → ứng viên tắt. Thấp mà thuộc app bạn đang mở thì chỉ là app đó đang nghỉ.",
-    "en": "Low + large + orphaned → candidate to stop. Low but part of an app you have open just means that app is idle."
+    "vi": "Chỉ con số này thì chưa nói được có ai dùng không: xem thêm kết nối và CPU. Thấp mà thuộc app bạn đang mở thì chỉ là app đó đang nghỉ.",
+    "en": "By itself it does not say whether somebody uses it: look at the connections and the CPU, too. Low but part of an app you have open just means that app is idle."
   },
   "provenance": { "source": "measured", "verified": true }
 }
@@ -448,7 +448,7 @@ Thứ tự hiển thị: `may-stop` / `ask` > `watch` > `info`. **Mọi** quy t�
 | `orphan-tool` (2026-12-25) | advice, `watch` | mồ côi, không job, 0 kết nối, tuổi ≥ 1 giờ, CPU lúc này < 5 % (không đo được thì trung bình < 10 %), không ghi file trong 1 giờ qua, trên **mọi thứ khác có trong danh mục** (dev server, Metro, `tsc --watch`, `pnpm dev`…), cả cây ≥ 50 MB. Điện thoại đang ngủ hay tab vừa đóng trông giống hệt "không ai dùng", mà hog chỉ nhìn một lần: chỉ hiện, không có nút dọn. Daemon cố ý tách (`catalog.detached`) thì không hiện, trừ cơ sở dữ liệu có cả cây ≥ 500 MB |
 | `orphan-unknown` (2026-12-25) | advice, `watch` | cùng các dấu hiệu đó trên thứ **không** có trong danh mục, cả cây ≥ 50 MB. hog không biết nó là gì thì không nói được là bỏ quên: chỉ hiện, không có nút dọn |
 | `orphan-busy` (2026-12-25) | advice, `watch` | mồ côi, không job, 0 kết nối, tuổi ≥ 1 giờ, CPU của cả cây trung bình ≥ 10 % một nhân **và** lúc này ≥ 5 %: thứ mồ côi mà vẫn chiếm máy. Có thể là việc của ai đó, nên cũng chỉ hiện. Không áp cho họ `language-server` và `editor`. Trung bình là số duy nhất biết về quá khứ, nên câu nói "trung bình", không nói "đều" hay "suốt" (từng có một dòng vừa ghi "vẫn dùng đều… hog không gợi ý dọn" vừa có nút "Dọn", trên thứ đã nằm im nhiều giờ) |
-| `dormant-large` | advice, `watch` | `footprint_bytes` ≥ 500 MB, `resident_ratio` < 0,1, tuổi ≥ 1 giờ, `cpu.now_pct` < 5 và 0 kết nối — "chiếm nhiều mà gần như không ai đụng tới" (bằng chứng độc lập, cộng thêm vào `confidence` của các đề xuất khác) |
+| `dormant-large` | advice, `watch` | `footprint_bytes` ≥ 500 MB, `resident_ratio` < 0,1, tuổi ≥ 1 giờ, `cpu.now_pct` < 5 và 0 kết nối — "chiếm nhiều mà phần lớn đã bị macOS nén hay chuyển ra ổ đĩa". Câu nói chỉ nói đúng thế: đo 2026-12-25, một extension host đang phục vụ bốn phiên Claude cũng chỉ còn 8,3 % trong RAM (bằng chứng độc lập, cộng thêm vào `confidence` của các đề xuất khác) |
 | `claude-session-abandoned` | advice, `may-stop` | `claude-session`, `session.busy` = false, `session.idle_s` ≥ 7200, RAM ≥ 100 MB, `session.commands` = 0 (không lệnh nền nào của nó còn chạy) và `queue.job` = false — chiến lược `manual` (đóng tab). Item `claude-session` **không** chịu `protect-busy-owner` (`applies_to` của quy tắc đó là `process`, `container`) mà chịu `protect-busy-session` bên dưới: cửa sổ VS Code chứa phiên luôn `unknown`, nếu xét thì mọi phiên đều bị bảo vệ (qa: 11 phiên trên máy là con của ba extension-host — 6, 4 và 1 phiên) |
 | `protect-busy-session` | protect, `soft` | `claude-session` và (`session.busy` là true **hoặc unknown**, hoặc `session.idle_s` < 600) |
 | `container-crash-loop` | advice, `may-stop` | `restart_count` ≥ 10 **và** `state` = `restarting` **và** `connections` = 0. Vừa chạy lại được vài phút thì không tính: có thể là lần sửa cuối cùng đã đúng |

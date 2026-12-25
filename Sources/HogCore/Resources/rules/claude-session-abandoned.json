@@ -30,7 +30,7 @@
     ]
   },
   "reason": {
-    "vi": "Phiên Claude rảnh {session.idle_s}, vẫn giữ {footprint_bytes}.",
+    "vi": "Claude session rảnh {session.idle_s}, vẫn giữ {footprint_bytes}.",
     "en": "Claude session idle for {session.idle_s}, still holding {footprint_bytes}."
   }
 }

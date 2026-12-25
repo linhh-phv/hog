@@ -50,6 +50,22 @@ import Testing
         #expect(rules.rules.filter { $0.level == .hard }.map(\.id).sorted() == ["protect-foreign", "protect-self"])
     }
 
+    /// Only what was measured: little of it in RAM means that macOS has moved the rest away, not since when; connections are those over the network; and a session is called that in both languages.
+    @Test func theWordsSayNoMoreThanWasMeasured() {
+        for r in rules.rules {
+            for (lang, text) in [(Lang.vi, r.reason.vi ?? ""), (.en, r.reason.en ?? "")] {
+                for word in ["lâu rồi", "không ai đụng", "untouched", "không ai kết nối", "nobody is connected"] where r.appliesTo != [.container] { #expect(!text.localizedCaseInsensitiveContains(word), "\(r.id) \(lang): \(word)") }
+            }
+        }
+        let ratio = explain.glossary["resident-ratio"]
+        for text in [ratio?.plain, ratio?.howToRead, ratio?.act].compactMap({ $0 }).flatMap({ [$0.vi ?? "", $0.en ?? ""] }) {
+            for word in ["đụng tới", "để ý", "untouched", "touched", "unnoticed"] { #expect(!text.contains(word), "\(word): \(text)") }
+        }
+        for text in rules.rules.map({ $0.reason.vi ?? "" }) + catalog.entries.values.flatMap({ [$0.name.vi, $0.summary.vi, $0.stopEffect.vi, $0.loses?.vi, $0.keeps?.vi].map { $0 ?? "" } }) {
+            #expect(!text.localizedCaseInsensitiveContains("phiên"), "\(text)")
+        }
+    }
+
     @Test func reasonPlaceholdersAreRealFacts() throws {
         let placeholder = try Regex(#"\{([a-z_.]+)\}"#)
         for r in rules.rules {

@@ -30,7 +30,7 @@
     ]
   },
   "reason": {
-    "vi": "Giữ {footprint_bytes} nhưng chỉ {resident_ratio} còn nằm trong RAM — lâu rồi không ai đụng tới.",
-    "en": "Holds {footprint_bytes} but only {resident_ratio} is still in RAM — untouched for a long time."
+    "vi": "Giữ {footprint_bytes} nhưng chỉ {resident_ratio} còn nằm trong RAM: macOS đã nén hoặc chuyển phần lớn ra ổ đĩa.",
+    "en": "Holds {footprint_bytes} but only {resident_ratio} is still in RAM: macOS has compressed most of it or moved it to disk."
   }
 }
