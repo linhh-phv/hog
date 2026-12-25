@@ -48,7 +48,7 @@ Mỗi lệnh là một file `<pid>.json` trong một thư mục chung của ngư
 - Phiếu chết theo tiến trình giữ nó; `/tmp` sạch sau khi khởi động lại ⇒ không có khoá mồ côi.
 - Ghi ra file phụ rồi đổi tên ⇒ không ai đọc phải phiếu viết dở. Lúc xét lượt giữ thư mục `lock` vài mili giây; khoá quá 5 giây là của tiến trình đã chết.
 - Khuôn phiếu là **hợp đồng với công cụ khác** cùng xếp hàng trên máy: `id, state, rank, at, ram, alone, name, where, beat, since, used, peak, why`; thời gian là mili giây, dung lượng là GB, trường lạ
-  thì bỏ qua. `front` (không bắt buộc) là lúc bắt đầu đứng đầu hàng mà chưa vào được. `calm` và `asksCalm` (không bắt buộc) là lệnh đang chạy cần máy êm: hog thấy vậy, và người gọi nói vậy (mục 5). `elsewhere` (không bắt buộc) là GB mà máy ảo do lệnh đó mở đang giữ (mục 5). `lineOnly` và `dueAt` (không bắt buộc) là lệnh đang chờ mà hạng chỉ là chỗ đứng trong hàng, và lúc nó tới lượt trong nhóm đứng sau (mục 5). `frozen`, `soft`, `over`, `quiet`, `firm`, `leaving`, `orphans` và `by` là của riêng hog; lệnh đang tạm dừng vẫn ghi `state: running` để bên kia vẫn tính phần
+  thì bỏ qua. `front` (không bắt buộc) là lúc bắt đầu đứng đầu hàng mà chưa vào được. `calm` và `asksCalm` (không bắt buộc) là lệnh đang chạy cần máy êm: hog thấy vậy, và người gọi nói vậy (mục 5). `elsewhere` (không bắt buộc) là GB mà máy ảo do lệnh đó mở đang giữ (mục 5). `lineOnly` và `dueAt` (không bắt buộc) là lệnh đang chờ mà hạng chỉ là chỗ đứng trong hàng, và lúc nó tới lượt trong nhóm đứng sau (mục 5). `project`, `tool` và `unattended` (không bắt buộc) là để người đọc hàng gọi tên lệnh: nó làm cho dự án nào, chạy công cụ gì, và có phải của một phiên tự chạy không (`false` là của người ngồi máy; không ghi là bên ghi phiếu không phân biệt). Ghi một lần lúc tạo phiếu, vì tìm dự án phải nhìn ổ đĩa còn bên vẽ hàng mỗi giây thì không được; `hog run --project <tên>` nói thẳng, không nói thì hog tự tìm (`JobLabel`). `frozen`, `soft`, `over`, `quiet`, `firm`, `leaving`, `orphans` và `by` là của riêng hog; lệnh đang tạm dừng vẫn ghi `state: running` để bên kia vẫn tính phần
   của nó, `soft` là phần xin do hog đoán, `over` là lệnh đang dùng quá phần đã giữ cho nó (mục 6) nên nhường trước những lệnh cùng hạng, `quiet` là lệnh lâu rồi không dùng CPU nên không giữ chỗ nào, `firm` là lệnh đang giữ gì đó ở ngoài máy nên nhường sau cùng, `leaving` là lúc hog bắt đầu dừng hẳn nó (mục 6), `orphans` là những tiến trình của lệnh mà cha đã thoát (không ai nhìn cây mà đoán được chúng của ai), `by: keeper` là lệnh phần nền đang
   canh hộ.
 - `root` là gốc cây của lệnh, `held` là mọi tiến trình đang bị giữ lại lúc tạm dừng (PID + giờ khởi chạy). `held` ghi ra đĩa **trước** khi gửi `SIGSTOP`, chờ đĩa tối đa 30 ms: người canh có chết
@@ -368,7 +368,7 @@ canh của chúng là tiến trình riêng.
 ## 10. Lệnh và mã thoát
 
 ```text
-hog run [--ram GB] [--name chữ] [--where chữ] [--urgent | --yield] [--alone] [--calm] [--wait phút] [--cap GB] -- <lệnh…>
+hog run [--ram GB] [--name chữ] [--where chữ] [--project chữ] [--urgent | --yield] [--alone] [--calm] [--wait phút] [--cap GB] -- <lệnh…>
 hog queue [--json]          hog queue cancel|first|resume <số>          hog queue off [--minutes 60] | on
 hog enter --for $$ [--soft] [--kind chữ] [các cờ của hog run]          hog gate          (mục 11)
 hog keeper status

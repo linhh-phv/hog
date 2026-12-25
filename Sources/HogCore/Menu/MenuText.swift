@@ -292,6 +292,9 @@ public enum MenuText {
     }
     public static func yourJobRuns(_ lang: Lang) -> String { t(lang, "Job của bạn đang chạy.", "Your job is running.") }
 
-    /// A sentence that begins a line.
-    static func sentence(_ parts: [String]) -> String { parts.joined(separator: " · ").capitalizedFirst + "." }
+    /// A sentence that begins a line. hog's own name stays as it is written.
+    static func sentence(_ parts: [String]) -> String {
+        let line = parts.joined(separator: " · ")
+        return (line.hasPrefix("hog ") ? line : line.capitalizedFirst) + "."
+    }
 }

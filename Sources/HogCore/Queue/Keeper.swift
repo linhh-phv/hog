@@ -179,7 +179,7 @@ public struct Keeper {
             let marks = tree.prefix(8).compactMap { ProcessReader.startedWith(commandMark, $0.pid) }, marked = !marks.isEmpty && !marks.contains(false)
             // What is attached to a terminal is the person's, also when a command opened it.
             let isOthers = ProcessTree.belongsToOthers(row.id.pid) || tree.contains { census.atTerminals.contains($0.pid) }
-            if marked, !isOthers { found.append(t) } else { strangers[row.mark] = now + 60_000 }
+            if marked, !isOthers { found.append(labelled(t)) } else { strangers[row.mark] = now + 60_000 }
         }
         return found
     }
@@ -192,6 +192,16 @@ public struct Keeper {
         let isBehind = policy.mode(at: Date()).mode == .busy && policy.isUnattended(folders(root.pid))
         return Ticket(id: root.pid, state: .running, rank: isBehind ? 2 + Courtesy.behind : 2, at: now, ram: used * 1.2, name: tree.first.map { ProcessTree.name($0.pid) } ?? "?",
                       place: ProcessReader.cwd(root.pid).map { ($0 as NSString).lastPathComponent } ?? "", since: Double(root.sec) * 1000, used: used, soft: true, by: TicketStore.heir, root: root)
+    }
+
+    /// What the menu calls it. Only for one that is going to be looked after: it takes a look at the disk.
+    private func labelled(_ ticket: Ticket) -> Ticket {
+        var t = ticket
+        let cwd = ProcessReader.cwd(t.id)
+        let label = JobLabel.make(command: ProcessReader.procArgs2(t.id)?.argv ?? [], name: nil, kind: nil, cwd: cwd ?? "/", place: cwd == nil ? nil : t.place)
+        (t.tool, t.project) = (label.tool, label.project)
+        if !policy.unattended.isEmpty { t.unattended = policy.isUnattended(folders(t.id)) }
+        return t
     }
 
     /// Claude Code starts every shell command with the session's saved environment (`…/shell-snapshots/…`). Its other children — helpers,

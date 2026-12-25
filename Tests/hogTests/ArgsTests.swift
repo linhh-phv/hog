@@ -17,6 +17,13 @@ import HogCore
         #expect(throws: UsageError.self) { try Args(["--bogus"], environment: [:]) }
     }
 
+    @Test func theCallerMaySayWhatACommandIsFor() throws {
+        var lang = Lang.en
+        let r = try QueueCommands.parseRun(["--ram", "2", "--project", "web-app", "--", "swift", "test"], lang: &lang)
+        #expect(r.project == "web-app" && r.command == ["swift", "test"])
+        #expect(try QueueCommands.parseRun(["--", "swift", "test"], lang: &lang).project == nil)
+    }
+
     @Test func positionals() throws {
         let a = try Args(["explain", "resident-ratio"], environment: [:])
         #expect(a.command == "explain" && a.positional == ["resident-ratio"])

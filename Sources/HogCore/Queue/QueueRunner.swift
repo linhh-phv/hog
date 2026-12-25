@@ -20,6 +20,8 @@ public struct RunRequest: Sendable, Equatable {
     public var soft = false
     /// The family of tools, for the log.
     public var kind: String?
+    /// What it works for, when the caller says so; otherwise hog looks (`JobLabel`).
+    public var project: String?
 
     public init(command: [String]) { self.command = command }
 }
@@ -146,6 +148,10 @@ public struct QueueRunner {
         var ticket = Ticket(id: getpid(), rank: rank, at: TicketStore.nowMs(), ram: ram, alone: request.alone, name: name,
                             place: request.place ?? (FileManager.default.currentDirectoryPath as NSString).lastPathComponent, soft: request.soft ? true : nil, by: "hog")
         if request.calm { ticket.asksCalm = true }
+        // For whoever shows the queue: now, because it takes a look at the disk and at the session above.
+        let label = JobLabel.make(command: request.command, name: request.name, kind: request.kind, cwd: FileManager.default.currentDirectoryPath, place: ticket.place)
+        (ticket.tool, ticket.project) = (label.tool, request.project ?? label.project)
+        if !policy.unattended.isEmpty { ticket.unattended = policy.isUnattended(waiting.folders) }
         return ticket
     }
 

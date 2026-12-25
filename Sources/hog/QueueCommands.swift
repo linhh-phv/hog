@@ -65,7 +65,7 @@ enum QueueCommands {
     /// hog's flags come first; `--` or the first word that is not a flag starts the command.
     static func parseRun(_ argv: [String], lang: inout Lang) throws -> RunRequest {
         let r = try parse(argv, lang: &lang).request
-        if r.command.isEmpty { throw UsageError(description: "hog run [--ram GB] [--name text] [--urgent | --yield] [--alone] [--calm] [--wait minutes] [--cap GB] -- command…") }
+        if r.command.isEmpty { throw UsageError(description: "hog run [--ram GB] [--name text] [--project text] [--urgent | --yield] [--alone] [--calm] [--wait minutes] [--cap GB] -- command…") }
         return r
     }
 
@@ -99,6 +99,7 @@ enum QueueCommands {
             case "--where": r.place = try value(flag, inline)
             case "--for": shell = try value(flag, inline)
             case "--kind": r.kind = try value(flag, inline)
+            case "--project": r.project = try value(flag, inline)
             case "--soft": r.soft = true
             case "--urgent": r.rank = 0
             case "--yield": r.rank = 2
@@ -131,6 +132,7 @@ enum QueueCommands {
                     "--where", request.place ?? Gate.place(cwd), "--name", request.name ?? "shell \(pid)"]
         if let ram = request.ramGb { args += ["--ram", "\(ram)"] }
         if let kind = request.kind { args += ["--kind", kind] }
+        if let project = request.project { args += ["--project", project] }
         if request.soft { args.append("--soft") }
         if request.alone { args.append("--alone") }
         if request.calm { args.append("--calm") }
