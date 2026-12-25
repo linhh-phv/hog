@@ -35,8 +35,9 @@ import Testing
         #expect(c.losesNothing && c.sheet == nil && !c.manual && !c.isSmall && c.bytes == 1843 << 20)
         #expect(c.loses == MenuPoint("Dọn: không mất gì.", "Lần sau có công cụ cần, nó tự bật lại và quét lại thư mục một lần. macOS chỉ tự bật lại nó khi nó bị lỗi, không phải khi bạn tắt."))
         #expect(c.what == MenuPoint("Watchman", "Báo cho các công cụ lập trình (Metro, Jest…) biết file nào vừa được sửa. Watchman đã chạy 3 giờ mà không công cụ nào dùng tới nó."))
-        let unsure = try #require(cleanups([watchman], [finding("proc:500:1", ["memory-heavy"], .ask, stop(.watchmanShutdown, .onDemand))]).first)
-        #expect(!unsure.losesNothing && unsure.sheet != nil && unsure.tag != .noClients, "hog has not measured that nobody uses it: it asks")
+        let asked = try #require(cleanups([watchman], [finding("proc:500:1", ["watchman-no-subscribers"], .ask, stop(.watchmanShutdown, .onDemand))]).first)
+        #expect(asked.unsure == "chưa chắc" && !asked.losesNothing && asked.sheet == nil && c.unsure == nil, "the same signs, but it belongs to somebody who may be at work")
+        #expect(cleanups([watchman], [finding("proc:500:1", ["memory-heavy"], .watch, stop(.watchmanShutdown, .onDemand))]).isEmpty, "big is no reason by itself")
         #expect(cleanups([watchman], [finding("proc:500:1", ["watchman-no-subscribers"], .mayStop, stop(.watchmanShutdown, .onDemand))], .en).first?.tagText == "0 clients")
     }
 
@@ -61,6 +62,19 @@ import Testing
         #expect(alone.loses == MenuPoint("Dọn: không mất gì.", "Lần sau bạn dùng lệnh `adb` (hoặc Android Studio cần tới), nó tự bật lại."))
         let big = cleanups([vite, adb, python], [finding("proc:600:1", ["orphan-quiet"]), finding("proc:700:1", ["orphan-quiet"]), finding("proc:701:1", ["orphan-quiet"])])
         #expect(big.map(\.id) == ["proc:600:1", "small-orphans"] && !big[0].isSmall, "one worth its own line stays apart")
+    }
+
+    /// A wrong "Dọn" stops somebody's work, a missing one costs nothing: what hog is not sure of is shown, and that is all.
+    @Test func whatHogIsNotSureOfHasNothingToPress() throws {
+        let server = thing(900, "server", mb: 700, orphan: true, project: "api", port: 8080), found = finding("proc:900:1", ["orphan-unknown"], .watch, reason: "hog chưa biết nó là gì.")
+        let all = cleanups([watchman, server], [finding("proc:500:1", ["watchman-no-subscribers"], .mayStop, stop(.watchmanShutdown, .onDemand)), found]), c = try #require(all.last)
+        #expect(all.map(\.id) == ["proc:500:1", "proc:900:1"] && all.offered.map(\.id) == ["proc:500:1"], "the sure ones first")
+        #expect(c.unsure == "chưa chắc" && c.sheet == nil && !c.losesNothing && !c.isSmall && c.tagText == "orphan" && c.loses == MenuText.unsure(.vi) && c.what.text.contains("hog chưa biết nó là gì."))
+        #expect(!c.stopsAtOnce([]) && MenuText.spoken(c, .vi).contains("chưa chắc") && !MenuText.spoken(c, .vi).contains("lấy lại"))
+        // It is no help to a job that waits for memory either: nobody says that it may be stopped.
+        let room = MenuRoom(availableGb: 4, keptGb: 3.2, claimedGb: 0, floorGb: 2.4)
+        #expect(MenuAdvice.fix(room, asked: 1, cleanups: [c], .vi) == nil && MenuAdvice.fix(room, asked: 1, cleanups: all, .vi)?.cleanupId == "proc:500:1")
+        #expect(cleanups([server], [found], .en).first?.unsure == "not sure")
     }
 
     @Test func whatOnlyAPersonCanCloseSaysHowAndOffersNoButton() throws {

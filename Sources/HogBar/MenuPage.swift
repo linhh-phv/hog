@@ -117,7 +117,7 @@ extension MenuModel {
     func jumps(_ lang: Lang) -> [JumpBar.Item] {
         [.init(id: "run", title: lang == .vi ? "Đang chạy" : "Running"),
          .init(id: "queue", title: "Queue", count: queue.inLine.count, isHot: queue.hasYoursWaiting, spoken: MenuText.spokenJump(queue: queue.inLine.count, lang)),
-         .init(id: "clean", title: lang == .vi ? "Nên dọn" : "Clean up", count: cleanups.count, spoken: MenuText.spokenJump(cleanups: cleanups.count, lang))]
+         .init(id: "clean", title: lang == .vi ? "Nên dọn" : "Clean up", count: cleanups.offered.count, spoken: MenuText.spokenJump(cleanups: cleanups.offered.count, lang))]
     }
 }
 
@@ -378,7 +378,7 @@ struct CleanModule: View {
             ForEach(m.cleanups) { c in
                 let open = model.openClean == c.id
                 CleanLine(name: c.name, tag: .init(text: c.tagText, kind: c.tag == .idle ? .plain : .warn), detail: c.detail, amount: c.bytes.map { Format.bytes($0, lang) } ?? "–",
-                          working: model.cleaning == c.id ? MenuText.label(.cleaning, lang) : nil, id: c.id, isManual: c.manual, isOpen: open, spoken: MenuText.spoken(c, lang), open: { toggle(c.id) })
+                          working: model.cleaning == c.id ? MenuText.label(.cleaning, lang) : nil, id: c.id, isManual: c.manual, unsure: c.unsure, isOpen: open, spoken: MenuText.spoken(c, lang), open: { toggle(c.id) })
                     .track("clean:" + c.id)
                 if open {
                     DetailBox {

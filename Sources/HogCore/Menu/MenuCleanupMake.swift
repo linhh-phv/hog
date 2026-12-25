@@ -71,19 +71,21 @@ extension MenuCleanup {
             let isOrphan = process?.orphan.value == true, rules = Set(finding?.rules ?? [])
             let tag: Tag = !rules.isDisjoint(with: ["watchman-no-subscribers", "container-no-clients"]) ? .noClients : isOrphan ? .orphan(count: 1) : c.whyKind == .heavy ? .heavy : c.whyKind == .broken ? .broken : .idle
             let effect = (entry?.stopping(orphan: process?.orphan.value, lang).effect ?? finding?.stop.effect ?? "").split(separator: "\n").map(String.init)
+            // Only what the rules call "may stop" is offered. Everything else has an owner who may need it, or is something hog does not know: a wrong press costs somebody's work, a missing button nothing.
+            let isUnsure = c.verdict != .mayStop && !c.manual
             // One press only for what the catalog names, and only while hog has measured that nobody uses it.
             let losesNothing = entry?.losesNothing == true && c.verdict == .mayStop && !c.manual
             let port = process?.net.listen.map(\.port).min().map { " port \($0)" } ?? ""
             let name = c.name + (c.project.map { " · " + $0 } ?? "")
             let summary = entry?.summary.text(lang)?.split(separator: "\n").first.map(String.init)
             let what = isOrphan && tag != .noClients ? MenuText.orphan(lang) : MenuPoint(entry?.name.text(lang) ?? c.name, [summary, finding?.reason].compactMap { $0 }.joined(separator: " "))
-            let loses = losesNothing ? MenuPoint(MenuText.losesNothing(lang), effect.dropFirst().joined(separator: " "))
+            let loses = isUnsure ? MenuText.unsure(lang) : losesNothing ? MenuPoint(MenuText.losesNothing(lang), effect.dropFirst().joined(separator: " "))
                 : entry?.loses?.text(lang).map { MenuPoint(MenuText.losesLead(lang), $0) } ?? MenuPoint(nil, effect.first ?? "")
-            let sheet = losesNothing ? nil : c.manual ? MenuText.closeYourself(name: name, effect: effect, lang)
+            let sheet = losesNothing || isUnsure ? nil : c.manual ? MenuText.closeYourself(name: name, effect: effect, lang)
                 : MenuText.stopCleanup(name: name, loses: entry?.loses?.text(lang), keeps: entry?.keeps?.text(lang), effect: effect, lang)
             let m = MenuCleanup(id: c.itemId, name: name, tag: tag, tagText: MenuText.tag(tag, lang), detail: [MenuText.family(entry?.family).map { $0 + port }, c.why].compactMap { $0 }.joined(separator: " · "),
-                                bytes: c.bytes, pids: item?.pids ?? [], what: what, loses: loses, losesNothing: losesNothing, sheet: sheet, manual: c.manual)
-            if case .orphan = tag, !c.manual, let bytes = c.bytes, bytes < smallBytes { small.append((m, c.why)) } else { out.append(m) }
+                                bytes: c.bytes, pids: item?.pids ?? [], what: what, loses: loses, losesNothing: losesNothing, sheet: sheet, manual: c.manual, unsure: isUnsure ? MenuText.label(.unsure, lang) : nil)
+            if case .orphan = tag, !c.manual, !isUnsure, let bytes = c.bytes, bytes < smallBytes { small.append((m, c.why)) } else { out.append(m) }
         }
         guard small.count > 1 else { return out + small.map { var m = $0.cleanup; m.isSmall = true; return m } }
         // Each of them is next to nothing; together they are one line, and one press.

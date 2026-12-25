@@ -14,7 +14,7 @@ extension MenuUsage {
     public static func make(_ s: Snapshot, overview o: Overview, queue q: QueueOverview, sessions: MenuSessions? = nil, cleanups: [MenuCleanup] = [], notices: [MenuNotice] = [], lang: Lang) -> MenuUsage {
         var b = Builder(s, o, lang)
 
-        for c in cleanups where (c.bytes ?? 0) >= MenuAdvice.leastBytes {
+        for c in cleanups.offered where (c.bytes ?? 0) >= MenuAdvice.leastBytes {
             let entry = c.pids.lazy.compactMap { b.entry(of: $0) }.first, taken = b.take(c.pids)
             guard !taken.pids.isEmpty else { continue }
             b.add(MenuUsage.Line(id: c.id, name: c.name, bytes: taken.bytes, cpuPct: taken.cpuPct, pids: taken.pids, entry: entry),

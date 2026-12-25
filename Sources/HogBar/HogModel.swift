@@ -210,8 +210,11 @@ final class HogModel: ObservableObject {
             return menu(open: true)
         }
         showScan(at: Date())
+        // Whether something may be cleaned up is judged by the last scan: while the menu stays open, that one must not get old.
+        if menuOpen, !scanning, let scan, Date().timeIntervalSince(scan.takenAt) > Self.scanIsGoodS { refresh() }
         lookAtQueue()
     }
+    static let scanIsGoodS = 60.0
 
     /// The menu was opened or closed: look at once, then more often or less.
     func menu(open: Bool) {
@@ -536,7 +539,7 @@ final class HogModel: ObservableObject {
 
     /// "Dọn" on a line. What loses nothing is done at once; everything else asks first, and says what is lost.
     func clean(_ id: String) {
-        guard cleaning == nil, !cleanHeld, let c = menu?.cleanups.first(where: { $0.id == id }) else { return }
+        guard cleaning == nil, !cleanHeld, let c = menu?.cleanups.offered.first(where: { $0.id == id }) else { return }
         if c.losesNothing, !c.manual { runClean(id) } else { question = .clean(id) }
     }
 
@@ -544,7 +547,7 @@ final class HogModel: ObservableObject {
     /// with the reason.
     func runClean(_ id: String) {
         question = nil
-        guard cleaning == nil, let c = menu?.cleanups.first(where: { $0.id == id }), !c.manual, let scan else { return }
+        guard cleaning == nil, let c = menu?.cleanups.offered.first(where: { $0.id == id }), !c.manual, let scan else { return }
         let plans = CleanPlans(c, c.itemIds.compactMap { plan($0) })
         guard !plans.ready.isEmpty else {
             if let held = plans.held.first { stopPlan = held } else { toast = Toast(text: MenuText.label(.gone, lang), failed: true) }

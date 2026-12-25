@@ -97,7 +97,7 @@ private struct SampleScene {
                       devServerRow(), discord()]
             (system, unassigned, sessions) = ((2.3, 2), 0, 4)
             running = [Job(pid: 41877, tool: "Jest", project: "photo-app", note: "editor", ram: 1.2, sec: 26, used: 0.7, folder: "worktrees/photo-app/release-1-0-2", command: "jest src/features/editor")]
-            cleanups = [watchman(), devServer()]
+            cleanups = [watchman(), devServer(), somebodysServer()]
             notices = [spotlight()]
         case .tight:
             (pressure, usedGb, availableGb, swapGb, tempC, fanPct, processes, saysWhy) = (.critical, 15.7, 2.9, 5.2, 97, 83, 216, true)
@@ -182,6 +182,12 @@ private struct SampleScene {
                                               MenuPoint(t("Không mất:", "Kept:"), t("code và file đã lưu.", "code and saved files.")),
                                               MenuPoint(nil, t("Cần lại thì chạy yarn dev trong design-kit.", "To get it back, run yarn dev in design-kit."))],
                                      confirm: t("Dừng", "Stop")))
+    }
+    func somebodysServer() -> MenuCleanup {
+        MenuCleanup(id: "unknown-server", name: "node · api", tag: .orphan(count: 1), tagText: MenuText.tag(.orphan(count: 1), lang), detail: t("rảnh 5 giờ", "idle for 5 hours"), bytes: Self.bytes(0.6), pids: [66120],
+                    what: MenuPoint("node", t("Thứ đã mở nó (terminal, editor) đã tắt, và 5 giờ qua không thấy ai dùng nó. hog chưa biết nó là gì, nên không chắc là bỏ quên.",
+                                              "Whatever started it (terminal, editor) has closed, and in 5 hours nothing was seen using it. hog does not know what it is, so it cannot say that it is forgotten.")),
+                    loses: MenuText.unsure(lang), losesNothing: false, unsure: MenuText.label(.unsure, lang))
     }
     func small() -> MenuCleanup {
         MenuCleanup(id: "small-orphans", name: "adb + Python", tag: .orphan(count: 2), tagText: MenuText.tag(.orphan(count: 2), lang), detail: t("rảnh 15 giờ · rất nhẹ", "idle for 15 hours · very light"), bytes: Self.bytes(0.024),
@@ -283,10 +289,10 @@ private struct SampleScene {
                        points: MenuText.cpuPoints(busyPct: cpu, cores: Self.cores, tempC: tempC, fanPct: fanPct, isThrottled: false, lang)),
             swap: .init(level: swapLevel == .critical && scene != .tight ? .mid : swapLevel, word: MenuText.swapWord(swapLevel, lang), fill: min(1, swapGb / 6), points: MenuText.swapPoints(bytes: swapBytes, lang)))
 
-        let reclaimable = cleanups.reduce(Int64(0)) { $0 + ($1.bytes ?? 0) }
+        let reclaimable = cleanups.offered.reduce(Int64(0)) { $0 + ($1.bytes ?? 0) }
         let status = MenuStatus.make(availableGb: all.availableGb, floorGb: Self.floorGb, pressure: pressure, cpuBusyPct: cpu, usage: usage, queue: queue, cleanups: cleanups, notices: notices, lang: lang)
         return MenuModel(status: status, meters: meters, usage: usage, queue: queue, cleanups: cleanups, notices: notices,
-                         reclaimableBytes: cleanups.isEmpty ? nil : reclaimable, processCount: processes, selfBytes: 22 << 20, takenAt: now)
+                         reclaimableBytes: cleanups.offered.isEmpty ? nil : reclaimable, processCount: processes, selfBytes: 22 << 20, takenAt: now)
     }
 }
 

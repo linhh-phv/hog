@@ -12,7 +12,7 @@ public struct MenuModel: Sendable, Equatable, Codable {
     public var cleanups: [MenuCleanup]
     /// What uses a lot and cannot be stopped, with what does help (Spotlight).
     public var notices: [MenuNotice]
-    /// What all of `cleanups` give back together.
+    /// What all of `cleanups` give back together, without those that hog is not sure about.
     public var reclaimableBytes: Int64?
     public var processCount: Int?
     /// hog's own footprint, for the settings page.
@@ -367,15 +367,23 @@ public struct MenuCleanup: Sendable, Equatable, Codable, Identifiable {
     public var manual: Bool
     /// Orphans too small to matter one by one. A setting hides them.
     public var isSmall: Bool
+    /// hog has signs that nobody needs it, and cannot say so for sure: these words stand where the others have their button, and nothing on this page stops it. What it holds is not promised to anybody.
+    public var unsure: String?
 
     public init(id: String, itemIds: [String]? = nil, name: String, tag: Tag, tagText: String, detail: String, bytes: Int64?, pids: [Int32], what: MenuPoint, loses: MenuPoint, losesNothing: Bool,
-                sheet: MenuSheet? = nil, manual: Bool = false, isSmall: Bool = false) {
+                sheet: MenuSheet? = nil, manual: Bool = false, isSmall: Bool = false, unsure: String? = nil) {
+        self.unsure = unsure
         self.id = id; self.itemIds = itemIds ?? [id]; self.name = name; self.tag = tag; self.tagText = tagText; self.detail = detail; self.bytes = bytes; self.pids = pids; self.what = what
         self.loses = loses; self.losesNothing = losesNothing; self.sheet = sheet; self.manual = manual; self.isSmall = isSmall
     }
 
     /// One press is enough: it loses nothing, and every gate lets every part of it pass without a question. Otherwise the question comes first, with the gate's reason.
-    public func stopsAtOnce(_ plans: [StopPlan]) -> Bool { losesNothing && !manual && plans.count == itemIds.count && plans.allSatisfy { $0.blocked == nil && $0.askFirst == nil && $0.action != .manual } }
+    public func stopsAtOnce(_ plans: [StopPlan]) -> Bool { losesNothing && !manual && unsure == nil && plans.count == itemIds.count && plans.allSatisfy { $0.blocked == nil && $0.askFirst == nil && $0.action != .manual } }
+}
+
+extension [MenuCleanup] {
+    /// Those with something to press: hog is sure enough of them, and only they count in what could be freed.
+    public var offered: [MenuCleanup] { filter { $0.unsure == nil } }
 }
 
 public struct MenuNotice: Sendable, Equatable, Codable, Identifiable {

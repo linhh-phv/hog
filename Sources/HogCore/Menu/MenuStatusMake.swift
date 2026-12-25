@@ -45,7 +45,7 @@ extension MenuStatus {
     /// speak of here.
     public static func make(availableGb: Double?, floorGb: Double, pressure: Pressure?, cpuBusyPct: Double?, usage: MenuUsage?, queue: MenuQueue, cleanups: [MenuCleanup], notices: [MenuNotice],
                             lang: Lang) -> MenuStatus {
-        let reclaimable = cleanups.reduce(Int64(0)) { $0 + ($1.bytes ?? 0) }
+        let reclaimable = cleanups.offered.reduce(Int64(0)) { $0 + ($1.bytes ?? 0) }
         let canFree = reclaimable >= MenuAdvice.leastBytes ? MenuText.canBeFreed(reclaimable, lang) : nil
         let paused = queue.paused.count, isBusy = (cpuBusyPct ?? 0) >= fullCPUPct
         if (availableGb.map { $0 < floorGb } ?? false) || pressure == .critical || paused > 0 {

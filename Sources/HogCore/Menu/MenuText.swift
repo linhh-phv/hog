@@ -355,6 +355,11 @@ public enum MenuText {
         }
     }
 
+    /// Under something that hog will not offer to stop: why not, and where a person who knows better can.
+    public static func unsure(_ lang: Lang) -> MenuPoint {
+        lang == .vi ? MenuPoint("Chưa chắc là bỏ quên:", "bạn biết nó là gì và không cần nữa thì dừng nó ở trang \"Tất cả process\".")
+            : MenuPoint("Maybe still needed:", "if you know what it is and do not need it, stop it on the page \"All processes\".")
+    }
     public static func losesNothing(_ lang: Lang) -> String { t(lang, "Dọn: không mất gì.", "Cleaning loses nothing.") }
     public static func losesLead(_ lang: Lang) -> String { t(lang, "Dọn thì mất:", "Cleaning loses:") }
     public static func cannotLead(_ lang: Lang) -> String { t(lang, "Không dọn được:", "Cannot be cleaned:") }

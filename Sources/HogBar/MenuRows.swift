@@ -389,6 +389,8 @@ struct CleanLine: View {
     var working: String? = nil
     let id: String
     var isManual = false
+    /// In the place of the button: hog cannot say that nobody needs it.
+    var unsure: String? = nil
     let isOpen: Bool
     var spoken = ""
     let open: () -> Void
@@ -407,7 +409,11 @@ struct CleanLine: View {
             .buttonStyle(.plain)
             .spoken(spoken, isOpen: isOpen)
             // Under the words it keeps its place, so nothing else on the line moves.
-            CleanButton(id: id, isManual: isManual).opacity(working == nil ? 1 : 0)
+            if let unsure {
+                Text(unsure).font(.callout).foregroundStyle(.secondary).lineLimit(1).accessibilityHidden(true)  // the line says it
+            } else {
+                CleanButton(id: id, isManual: isManual).opacity(working == nil ? 1 : 0)
+            }
         }
         .overlay(alignment: .trailing) { if let working { WorkingWords(words: working) } }
         .line(Theme.rowTwo)

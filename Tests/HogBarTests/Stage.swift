@@ -21,6 +21,7 @@ import Testing
         // Read when the model is made. Every stage sets all of them, one after the other on the main actor.
         for (name, value) in ["HOG_QUEUE_DIR": store.directory, "HOG_QUEUE_LOG": dir + "/log.jsonl", "HOG_KEEPER_FILE": dir + "/keeper.json", "HOG_QUEUE_POLICY": "{}",
                               "HOG_QUEUE_TEST": #"{"freePct":\#(freePct),"cpuIdle":90}"#] { setenv(name, value, 1) }
+        Theme.measures = true  // every line says where it is
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.prohibited)
         model = HogModel(live: false)

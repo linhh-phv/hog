@@ -39,7 +39,7 @@ extension MenuText {
     }
 
     /// "watchman, 0 client, file watcher · rảnh 3 giờ, lấy lại 1,8 GB."
-    public static func spoken(_ c: MenuCleanup, _ lang: Lang) -> String { sentence(of: [c.name, c.tagText, c.detail, c.bytes.map { frees($0, lang) }]) }
+    public static func spoken(_ c: MenuCleanup, _ lang: Lang) -> String { sentence(of: [c.name, c.tagText, c.detail, c.unsure ?? c.bytes.map { frees($0, lang) }]) }
     public static func spoken(_ n: MenuNotice, _ lang: Lang) -> String { sentence(of: [n.name, n.tagText, n.measure, n.detail]) }
 
     /// A button and what it is for: "Chạy trước: Jest · web-app". It begins with the words on the button, so that it can also be pressed by saying them.
