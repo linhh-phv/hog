@@ -59,6 +59,8 @@ public struct StopPlan: Codable, Sendable, Equatable {
     public var rules: [String]
     /// The rules saw signs that nobody uses it, and do not call them enough (`Verdict.watch`, `.ask`).
     public var isUnsure: Bool?
+    /// Questions that were answered with "yes" before this plan was made of another one (SIGKILL after SIGTERM): they are not asked again.
+    public var agreed: [String]?
     public var reason: String?
     public var evidence: [String: FactValue]
     public var unmeasured: [String]

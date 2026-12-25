@@ -1,8 +1,8 @@
 {
   "id": "pylance",
   "name": {
-    "vi": "Máy chủ ngôn ngữ Python (Pylance)",
-    "en": "Python language server (Pylance)"
+    "vi": "Pylance",
+    "en": "Pylance"
   },
   "family": "language-server",
   "summary": {
@@ -19,7 +19,20 @@
   },
   "match": [
     {
-      "args_contains": "vscode-pylance"
+      "exe": "node",
+      "args_contains": "/ms-python.vscode-pylance-"
+    },
+    {
+      "exe": "Code Helper (Plugin)",
+      "args_contains": "/ms-python.vscode-pylance-"
+    },
+    {
+      "exe": "Code - Insiders Helper (Plugin)",
+      "args_contains": "/ms-python.vscode-pylance-"
+    },
+    {
+      "exe": "Cursor Helper (Plugin)",
+      "args_contains": "/ms-python.vscode-pylance-"
     }
   ],
   "provenance": {

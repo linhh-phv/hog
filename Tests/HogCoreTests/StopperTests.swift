@@ -148,11 +148,6 @@ import Testing
         let job: Change = { $0.items[0].protection = Measured(Protection(level: .soft, rules: ["protect-queue-job"])) }
         #expect(try renewed({ _ in }, job) == .failure(.changed), "a question that nobody has answered")
         #expect(try goesOn(renewed(job, job)), "this one was")
-        var force = try plan(snap, scan)
-        (force.action, force.planId) = (.sigkill, StopPlan.makeId(force.identity, .sigkill))
-        var atWork = snap
-        atWork.findings = []
-        #expect(goesOn(stopper.renew(force, snapshot: atWork, scan: scan)), "it was asked to end, and works at that")
         guard case .failure(.blocked(let g)) = try renewed({ _ in }, { $0.items[0].protection = Measured(Protection(level: .hard, rules: ["protect-foreign"])) }) else { Issue.record("not blocked"); return }
         #expect(g.gate == "G6")
         var gone = try plan(snap, scan)
@@ -174,8 +169,14 @@ import Testing
         #expect(k.gates.contains { $0.gate == "G4" && $0.result == .confirm })
         let stored = try stopper.plans.load(k.planId)
         #expect(stored.action == .sigkill)
-        // Only with that new plan, agreed again:
-        #expect(stopper.execute(stored, scan: scan) == .done("Killed test-child (SIGKILL)."))
+        // Only with that new plan, agreed again. The menu and the command line both look once more first: it was asked to end, works at that, and nobody asks again what was answered.
+        var atWork = snap
+        atWork.findings = []
+        guard case .success(let again) = stopper.renew(stored, snapshot: atWork, scan: scan) else { Issue.record("the look before it called it off"); return }
+        var theirs = snap
+        theirs.items[0].protection = Measured(Protection(level: .soft, rules: ["protect-queue-job"]))
+        #expect(stopper.renew(stored, snapshot: theirs, scan: scan) == .failure(.changed), "a question that nobody was asked before")
+        #expect(stopper.execute(again, scan: scan) == .done("Killed test-child (SIGKILL)."))
         child.process.waitUntilExit()
     }
 

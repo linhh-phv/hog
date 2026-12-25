@@ -12,6 +12,8 @@ public struct Analyzer: Sendable {
     public var launchdPrint: @Sendable (String) -> String?
     /// When any of these processes last wrote to a file it has open; injected for the same reason. Asked only about what could be suggested because nobody seems to use it.
     public var lastWrite: @Sendable ([Int32]) -> Date?
+    /// Whether somebody else holds the other end of a pipe or a socket of these processes; `nil` = not known. Injected, and asked, as the one above.
+    public var partner: @Sendable ([Int32]) -> Bool? = { _ in nil }
     /// Files of the queue that were skipped (`~/.config/hog/queue.d` and its kind). Nobody else would say so: the gate and `hog run` have no place for it.
     var queueWarnings: [String] = []
 
@@ -35,6 +37,7 @@ public struct Analyzer: Sendable {
         var it = Analyzer(catalog: .load(.standard("catalog", home: home)), rules: .load(.standard("rules", home: home)),
                           explain: .load(.standard("explain", home: home)), lang: lang, full: full,
                           launchdPrint: { external.launchdPrint(label: $0) }, lastWrite: ProcessReader.lastWrite)
+        it.partner = ProcessReader.hasPartner
         it.queueWarnings = [("queue", HeavyTools.load(.standard("queue", home: home)).warnings), ("outside", KnownPrograms.load(.standard("outside", home: home)).warnings),
                             ("calm", KnownPrograms.load(.standard("calm", home: home)).warnings)].flatMap { kind, all in all.map { "\(kind)/\($0)" } }
         return it
@@ -162,11 +165,15 @@ public struct Analyzer: Sendable {
             }
         }
 
-        // Whoever still writes something down is not forgotten, however little else is seen of it. Read only for what the rules ask it of.
+        // Whoever still writes something down, or has somebody at the other end of a pipe, is not forgotten, however little else is seen of it. Both mean looking at everything it has open: only for what
+        // the rules would suggest otherwise.
         for i in items.indices {
-            guard let pid = items[i].pids.first, RuleEngine.run(rules.rules, kind: items[i].kind, facts: items[i].facts).fired.contains(where: { $0.when.facts.contains("tree.wrote_s") }),
-                  let at = lastWrite(ctx.tree(pid)) else { continue }
-            items[i].facts["tree.wrote_s"] = .int(Int64(max(0, scan.takenAt.timeIntervalSince(at))))
+            guard let pid = items[i].pids.first else { continue }
+            var asIf = items[i].facts
+            asIf["tree.partner"] = .bool(false)
+            let asked = Set(RuleEngine.run(rules.rules, kind: items[i].kind, facts: asIf).fired.flatMap(\.when.facts))
+            if asked.contains("tree.partner") { items[i].facts["tree.partner"] = partner(ctx.tree(pid)).map(FactValue.bool) ?? .null }
+            if asked.contains("tree.wrote_s"), let at = lastWrite(ctx.tree(pid)) { items[i].facts["tree.wrote_s"] = .int(Int64(max(0, scan.takenAt.timeIntervalSince(at)))) }
         }
 
         // Rules → protection + findings
@@ -312,7 +319,8 @@ public struct Analyzer: Sendable {
             f["tree.established"] = .null
             f["net.listen_count"] = .null
         }
-        f["tree.wrote_s"] = .null  // `analyze` asks for it where it matters
+        (f["tree.wrote_s"], f["tree.partner"]) = (.null, .null)  // `analyze` asks for them where they matter
+        f["tree.sessions"] = .int(Int64(tree.filter(ctx.sessionPids.contains).count))
         f["queue.job"] = ctx.jobPids.map { .bool($0.contains(pid)) } ?? .null
         f["self.ancestor"] = .bool(ctx.selfSet.contains(pid))
         // Same VS Code window as hog's caller: "the window containing it" (design 6.2, 8 G1).
@@ -372,7 +380,8 @@ public struct Analyzer: Sendable {
             f["launchd.label"] = .string(label)
             f["launchd.job"] = .bool(true)
             // Not looked up (small, uncatalogued) or unreadable → unknown.
-            f["launchd.restarts_after_stop"] = (restarts[label] ?? nil).map(FactValue.bool) ?? .null
+            // An app that a person has opened has a label as well, and nobody opens it again but that person.
+            f["launchd.restarts_after_stop"] = Self.isOpenedApp(label) ? .bool(false) : (restarts[label] ?? nil).map(FactValue.bool) ?? .null
         } else {
             f["launchd.label"] = .null
             // A failed launchd sensor is unknown, not "not a job" (protect rules fire on unknown).
@@ -386,6 +395,9 @@ public struct Analyzer: Sendable {
         guard let fp = p.footprintBytes, let rs = p.residentBytes, fp > 0 else { return nil }
         return min(1, Double(rs) / Double(fp))
     }
+
+    /// launchd's label for something opened in Finder, from the Dock or with `open`: "application.com.vendor.app.123.456".
+    static func isOpenedApp(_ label: String) -> Bool { label.hasPrefix("application.") }
 
     // MARK: Findings
 
@@ -405,7 +417,9 @@ public struct Analyzer: Sendable {
         var strategy = stopping?.strategy ?? (item.kind == .claudeSession ? .manual : (item.kind == .container ? .dockerContainer : .signal))
         var effect = stopping?.effect ?? (lang == .vi ? "Chưa có trong danh mục: chưa biết tắt thì ảnh hưởng gì."
                                                       : "Not in the catalog yet: the effect of stopping it is unknown.")
-        if item.facts["launchd.label"].map({ !$0.isNull }) == true, item.facts["launchd.restarts_after_stop"] != .bool(false) {
+        if case .string(let label)? = item.facts["launchd.label"], Self.isOpenedApp(label) {
+            strategy = .manual  // it may hold something that is not saved: whoever opened it quits it
+        } else if item.facts["launchd.label"].map({ !$0.isNull }) == true, item.facts["launchd.restarts_after_stop"] != .bool(false) {
             strategy = .manual
             effect += lang == .vi ? "\nNếu chỉ dừng, macOS sẽ tự bật lại nó." : "\nIf it is only stopped, macOS starts it again."
         }

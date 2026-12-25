@@ -61,8 +61,8 @@ public struct CatalogEntry: Codable, Sendable, Equatable {
     public func stopping(orphan: Bool?, _ lang: Lang) -> (strategy: StopStrategy, respawns: Respawns, effect: String?) {
         guard orphan == true, respawns == .byParent else { return (stop.strategy, respawns, stopEffect.text(lang)) }
         return (.signal, .never, lang == .vi
-            ? "Thứ đã mở nó đã tắt, nên tắt nó thì không ai bật lại: trả lại RAM nó đang giữ.\nMở lại dự án thì app tự bật bản mới khi cần."
-            : "Whatever started it has closed, so nothing starts it again: stopping it gives its memory back.\nOpen the project again and the app starts a new one when needed.")
+            ? "Không mất gì: cửa sổ hay app đã mở nó đã đóng, tắt nó chỉ để lấy lại RAM.\nMở lại dự án thì app tự bật bản mới."
+            : "Nothing is lost: the window or app that started it has closed, so stopping it only gives its memory back.\nOpen the project again and the app starts a new one.")
     }
 }
 

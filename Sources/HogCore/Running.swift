@@ -165,7 +165,7 @@ public struct Overview: Sendable, Equatable {
             let name = item.kind == .container ? item.label : item.catalogId.value.flatMap { catalog.entries[$0]?.name.text(lang) } ?? proc?.exe.value ?? item.label
             return Cleanup(itemId: f.itemId, name: shortName(name), project: project, why: why, whyKind: kind,
                            // What an orphan holds is mostly in what it has started.
-                           bytes: f.rules.contains("orphan-tool") || f.rules.contains("orphan-unknown") ? item.facts["tree.footprint_bytes"]?.number.map { Int64($0) } ?? item.footprintBytes.value : item.footprintBytes.value,
+                           bytes: !Self.ofTheWholeTree.isDisjoint(with: f.rules) ? item.facts["tree.footprint_bytes"]?.number.map { Int64($0) } ?? item.footprintBytes.value : item.footprintBytes.value,
                            verdict: f.verdict, manual: f.stop.strategy == .manual, preselected: f.verdict == .mayStop && f.stop.strategy != .manual)
         }
         .sorted { a, b in
@@ -346,6 +346,8 @@ public struct Overview: Sendable, Equatable {
         return f.rules.contains("cpu-heavy") && item.facts["owner.busy"] != .bool(true) && (item.facts["age_s"]?.number ?? 0) >= stuckAfterS && (item.facts["cpu.avg_pct"]?.number ?? 0) >= stuckCPUPct
     }
 
+    /// What these say is about a thing together with what it has started, and so is its size.
+    static let ofTheWholeTree: Set<String> = ["orphan-quiet", "orphan-tool", "orphan-unknown", "orphan-busy"]
     /// These say what it takes, not whether anybody needs it.
     static let noReason: Set<String> = ["cpu-heavy", "memory-heavy"]
     /// Working this hard (% of one core, on average) for this long is more likely something that hangs than something that works.
@@ -362,6 +364,7 @@ public struct Overview: Sendable, Equatable {
         }
         let rules = Set(f.rules)
         if rules.contains("cpu-heavy"), let c = fact("cpu.now_pct") { return ("\(Format.percent(c / cores, lang)) CPU", .heavy) }
+        if rules.contains("orphan-busy"), let c = fact("tree.cpu_avg_pct") { return ("\(Format.percent(c / cores, lang)) CPU", .heavy) }
         if rules.contains("container-crash-loop") { return (t("lỗi lặp lại", "crash loop"), .broken) }
         if rules.contains("container-restart-high") { return (t("hay bị sập", "keeps crashing"), .broken) }
         if rules.contains("container-no-clients") { return (t("không ai dùng", "unused"), .idle) }
@@ -404,7 +407,7 @@ public struct Overview: Sendable, Equatable {
         return sensors + s.warnings.map { t("Dữ liệu: ", "Data: ") + $0 }
     }
 
-    /// Catalog names can be long ("Cửa sổ VS Code (phần vẽ)"): drop the part in brackets.
+    /// Catalog names can be long ("VS Code window (renderer)"): drop the part in brackets.
     static func shortName(_ s: String) -> String {
         guard let i = s.firstIndex(of: "("), i != s.startIndex else { return s }
         return s[..<i].trimmingCharacters(in: .whitespaces)
@@ -413,7 +416,8 @@ public struct Overview: Sendable, Equatable {
 }
 
 extension String {
-    public var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
+    /// A name that is written its own way ("macOS") stays as it is.
+    public var capitalizedFirst: String { prefix { !$0.isWhitespace }.dropFirst().contains(where: \.isUppercase) ? self : prefix(1).uppercased() + dropFirst() }
     /// To go on with a sentence. A short form ("CPU") stays as it is.
     public var uncapitalizedFirst: String { dropFirst().first?.isUppercase == true ? self : prefix(1).lowercased() + dropFirst() }
 }

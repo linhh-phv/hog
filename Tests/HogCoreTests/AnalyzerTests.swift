@@ -13,8 +13,10 @@ import Testing
         try Data(#"{"name":"web-app"}"#.utf8).write(to: URL(fileURLWithPath: home + "/work/web-app/package.json"))
         let bundled = { (k: String) in DataSource(bundledDirectory: DataSource.standard(k).bundledDirectory, localDirectory: nil) }
         let watchmanPrint = try Fixtures.text("launchctl/print-crashed-true.txt")
-        analyzer = Analyzer(catalog: .load(bundled("catalog")), rules: .load(bundled("rules")), explain: .load(bundled("explain")),
-                            lang: .vi, launchdPrint: { $0 == "com.github.facebook.watchman" ? watchmanPrint : nil })
+        var a = Analyzer(catalog: .load(bundled("catalog")), rules: .load(bundled("rules")), explain: .load(bundled("explain")),
+                         lang: .vi, launchdPrint: { $0 == "com.github.facebook.watchman" ? watchmanPrint : nil })
+        a.partner = { _ in false }
+        analyzer = a
     }
 
     deinit { try? FileManager.default.removeItem(atPath: home) }
@@ -37,8 +39,8 @@ import Testing
             p(100, 1, vs + "/MacOS/Code", fp: 300_000_000),
             p(200, 100, plugin, args: [plugin, "--inspect-port=0"], fp: 400_000_000),
             p(210, 100, plugin, args: [plugin, "--inspect-port=0"], fp: 350_000_000),
-            p(201, 200, plugin, args: [plugin, "/x/tsserver.js", "--useNodeIpc"], fp: 568_000_000, rs: 65_000_000),
-            p(211, 210, plugin, args: [plugin, "/x/tsserver.js", "--useNodeIpc"], fp: 500_000_000),
+            p(201, 200, plugin, args: [plugin, "/x/typescript/lib/tsserver.js", "--useNodeIpc"], fp: 568_000_000, rs: 65_000_000),
+            p(211, 210, plugin, args: [plugin, "/x/typescript/lib/tsserver.js", "--useNodeIpc"], fp: 500_000_000),
             // An idle Claude session (3 h) and a busy one; the busy one is running hog.
             p(300, 200, claude, cwd: home + "/work/web-app", fp: 200_000_000),
             p(310, 210, claude, cwd: home + "/work/web-app", fp: 300_000_000),
@@ -155,7 +157,7 @@ import Testing
         a.lang = .en
         var sc = scan()
         let plugin = "/Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper (Plugin).app/Contents/MacOS/Code Helper (Plugin)"
-        let args = [plugin, "/x/tsserver.js", "--useNodeIpc"]
+        let args = [plugin, "/x/typescript/lib/tsserver.js", "--useNodeIpc"]
         // An old quiet one (orphan-quiet) and one orphaned minutes ago (no suggestion yet), both in web-app.
         sc.processes[800] = p(800, 1, plugin, args: args, cwd: home + "/work/web-app", fp: 700_000_000, ageH: 5)
         sc.processes[810] = p(810, 1, plugin, args: args, cwd: home + "/work/web-app", fp: 600_000_000, ageH: 0.1)
@@ -166,7 +168,7 @@ import Testing
         let f = try #require(finding(s, "proc:800:"))
         #expect(f.verdict == .mayStop && f.rules.contains("orphan-quiet"))
         #expect(f.stop.strategy == .signal && f.stop.respawns.value == .never)
-        #expect(f.stop.effect.contains("nothing starts it again") && !f.stop.effect.contains("VS Code starts it again")
+        #expect(f.stop.effect.contains("the window or app that started it has closed") && !f.stop.effect.contains("VS Code starts it again")
                 && !f.stop.effect.contains("Restart TS Server"), "\(f.stop.effect)")
         for line in Format.points(f.stop.effect) { #expect(line.count <= 150) }
         let live = try #require(finding(s, "proc:201:"))
@@ -180,13 +182,13 @@ import Testing
         let o = Overview.make(s, catalog: a.catalog)
         let cleanup = try #require(o.cleanups.first { $0.itemId == f.itemId })
         #expect(cleanup.preselected && !cleanup.manual)
-        let entries = o.groups.flatMap(\.entries).filter { $0.name == "TypeScript language server" }
+        let entries = o.groups.flatMap(\.entries).filter { $0.name == "TypeScript server" }
         let old = try #require(entries.first { $0.pids == [800] })
         #expect(old.safety == .canStop)
         let young = try #require(entries.first { $0.pids.contains(810) })
         #expect(young.pids == [810] && young.orphaned && young.detail.isEmpty, "its own line, not merged with tsservers VS Code still runs")
         #expect(young.safety == nil, "no suggestion yet, but never \"pointless to stop\"")
-        #expect(young.stopEffect?.contains("nothing starts it again") == true)
+        #expect(young.stopEffect?.contains("the window or app that started it has closed") == true)
         let liveEntry = try #require(entries.first { $0.pids.contains(201) })
         // Window 2 also holds the session running hog (protect-self): "keep" outranks "pointless to stop" on the merged line.
         #expect(liveEntry.pids.sorted() == [201, 211] && liveEntry.safety == .keep && !liveEntry.orphaned)
@@ -207,7 +209,7 @@ import Testing
         var bare = s
         bare.findings = []
         let young810 = try plan(810, bare)
-        #expect(young810.action == .sigterm && young810.effect.contains("nothing starts it again"), "\(young810.effect)")
+        #expect(young810.action == .sigterm && young810.effect.contains("the window or app that started it has closed"), "\(young810.effect)")
         let live201 = try plan(201, bare)
         #expect(live201.action == .manual && live201.effect.contains("VS Code starts it again"), "\(live201.effect)")
         let unknown = try plan(500, bare)

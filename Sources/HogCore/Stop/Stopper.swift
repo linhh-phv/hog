@@ -145,7 +145,7 @@ public struct Stopper: Sendable {
         }
 
         // launchd would restart it → instructions only (design 8).
-        if item?.facts["launchd.label"].map({ !$0.isNull }) == true, item?.facts["launchd.restarts_after_stop"] != .bool(false),
+        if item?.facts["launchd.label"].map({ !$0.isNull }) == true, item?.facts["launchd.restarts_after_stop"] != .bool(false) || Self.isOpenedApp(item),
            action == .sigterm || action == .watchmanShutdown {
             action = .manual
         }
@@ -217,10 +217,16 @@ public struct Stopper: Sendable {
         item?.catalogId.value.flatMap { catalog.entries[$0] }?.stopping(orphan: item?.facts["orphan"] == .bool(true), lang)
     }
 
+    static func isOpenedApp(_ item: Item?) -> Bool { if case .string(let l)? = item?.facts["launchd.label"] { Analyzer.isOpenedApp(l) } else { false } }
+
     func manualSteps(identity: StopIdentity, item: Item?) -> [String] {
         if item?.kind == .claudeSession {
             return [t("Đóng tab/phiên Claude đó trong VS Code (hoặc gõ /exit trong terminal). Lịch sử vẫn mở lại được.",
                       "Close that Claude tab in VS Code (or type /exit in the terminal). The history can be resumed.")]
+        }
+        if Self.isOpenedApp(item) {
+            return [t("Thoát nó như mọi app: mở nó ra rồi bấm ⌘Q. hog không tự tắt app bạn đang mở, vì việc chưa lưu có thể mất.",
+                      "Quit it like any app: bring it up and press ⌘Q. hog does not stop an app you have open, because work that is not saved may be lost.")]
         }
         if let label = item?.facts["launchd.label"], case .string(let l) = label {
             return [t("launchd sẽ bật lại nó nếu chỉ dừng. Gỡ job (thay đổi cấu hình máy, hog không tự làm): `launchctl bootout gui/\(getuid())/\(l)`.",
@@ -254,11 +260,11 @@ public struct Stopper: Sendable {
         let item: Item? = stored.itemId.flatMap { id in snapshot.items.first { $0.id == id } }
             ?? stored.identity.pid.flatMap { pid in snapshot.items.first { $0.pids.first == pid } ?? itemFor?(pid) }
         var fresh = plan(stored.identity, item: item, snapshot: snapshot, scan: scan, action: stored.action, now: now)
-        if stored.action == .sigkill { fresh.gates += stored.gates.filter { $0.gate == "G4" } }
+        if stored.action == .sigkill { (fresh.gates, fresh.agreed) = (fresh.gates + stored.gates.filter { $0.gate == "G4" }, stored.agreed) }
         guard fresh.planId == stored.planId, Self.stillHolds(stored, fresh) else { return .failure(.changed) }
         if let b = fresh.blocked { return .failure(.blocked(b)) }
         func asking(_ p: StopPlan) -> Set<String> { Set(p.gates.filter { $0.result == .confirm }.map(\.gate)) }
-        guard asking(fresh).isSubset(of: asking(stored)) else { return .failure(.changed) }
+        guard asking(fresh).subtracting(stored.agreed ?? []).isSubset(of: asking(stored)) else { return .failure(.changed) }
         // G3 at plan level: the stored identity must still be the live process.
         if stored.identity.kind == .process, !isAlive(stored.identity) { return .failure(.changed) }
         return .success(fresh)
@@ -343,6 +349,7 @@ public struct Stopper: Sendable {
         var k = plan
         k.action = .sigkill
         k.planId = StopPlan.makeId(plan.identity, .sigkill)
+        k.agreed = plan.gates.filter { $0.result == .confirm }.map(\.gate)
         k.createdAt = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
         k.expiresAt = k.createdAt.addingTimeInterval(StopPlan.lifetime)
         k.steps = [t("Gửi SIGKILL tới PID \(pid) (có thể mất dữ liệu chưa lưu).", "Send SIGKILL to PID \(pid) (unsaved data may be lost).")]

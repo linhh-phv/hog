@@ -14,6 +14,13 @@ import Testing
         #expect(catalog.entries.values.filter { $0.detachedByDesign == true }.map(\.id).sorted() == ["adb-server", "gradle-daemon", "mongod", "mysqld", "postgres", "redis-server", "screen", "tmux-server"])
     }
 
+    /// These are the ones hog offers to stop: a word in somebody's command line must never be enough to be taken for one.
+    @Test func whatMayBeOfferedIsKnownByItsProgram() {
+        for e in catalog.entries.values where ["language-server", "editor"].contains(e.family) {
+            #expect(e.match.allSatisfy { $0.exe != nil || $0.vscodeRole != nil }, "\(e.id)")
+        }
+    }
+
     @Test func servicesEverySessionUsesBelongToNoCommand() {
         #expect(catalog.isShared(MatchSubject(exeName: "watchman")) && catalog.isShared(MatchSubject(exeName: "tmux")) && catalog.isShared(MatchSubject(exeName: "adb", args: "adb -L tcp:5037 fork-server server --reply-fd 4")))
         #expect(!catalog.isShared(MatchSubject(exeName: "java", args: "java -Xmx4g org.gradle.launcher.daemon.bootstrap.GradleDaemon 8.10")), "it does the work of the build that called it")
@@ -23,7 +30,7 @@ import Testing
     @Test func rulesLoadWithoutWarnings() {
         #expect(rules.warnings.isEmpty, "\(rules.warnings)")
         let ids = Set(rules.rules.map(\.id))
-        for id in ["protect-self", "protect-foreign", "protect-busy-owner", "protect-busy-session", "orphan-quiet", "orphan-unknown", "protect-queue-job",
+        for id in ["protect-self", "protect-foreign", "protect-busy-owner", "protect-busy-session", "orphan-quiet", "orphan-tool", "orphan-unknown", "orphan-busy", "protect-queue-job",
                    "dormant-large", "claude-session-abandoned", "container-crash-loop", "container-restart-high",
                    "container-no-clients", "watchman-no-subscribers", "launchd-restarts", "duplicate-language-server",
                    "memory-heavy"] {
@@ -63,7 +70,7 @@ import Testing
     @Test func realVSCodeHelpersAreRecognized() {
         // Argument shapes measured on a real machine (2026-10-26), with fake paths.
         #expect(catalog.match(MatchSubject(exeName: "Code Helper (Plugin)", args: "Code Helper (Plugin) --max-old-space-size=3072 /x/typescript/lib/tsserver.js --useNodeIpc")) == "tsserver")
-        #expect(catalog.match(MatchSubject(exeName: "Code Helper (Plugin)", args: "Code Helper (Plugin) /x/typingsInstaller.js --typesMapLocation /x/typesMap.json")) == "typings-installer")
+        #expect(catalog.match(MatchSubject(exeName: "Code Helper (Plugin)", args: "Code Helper (Plugin) /x/typescript/lib/typingsInstaller.js --typesMapLocation /x/typesMap.json")) == "typings-installer")
         // From a pasted `hog.share/1` (2026-10-27): a Jest worker started by a test run of a Claude session.
         #expect(catalog.match(MatchSubject(exeName: "node", args: "node /x/web-app/node_modules/jest-worker/build/workers/processChild.js")) == "jest-worker")
         #expect(catalog.match(MatchSubject(exeName: "node", args: "node /x/web-app/server.js")) == nil, "not every node program")

@@ -1,7 +1,7 @@
 {
   "id": "typings-installer",
   "name": {
-    "vi": "Bộ tải type cho TypeScript",
+    "vi": "TypeScript typings installer",
     "en": "TypeScript typings installer"
   },
   "family": "language-server",
@@ -19,7 +19,20 @@
   },
   "match": [
     {
-      "args_contains": "typingsInstaller.js"
+      "exe": "node",
+      "args_contains": "/typescript/lib/typingsInstaller.js --"
+    },
+    {
+      "exe": "Code Helper (Plugin)",
+      "args_contains": "/typescript/lib/typingsInstaller.js --"
+    },
+    {
+      "exe": "Code - Insiders Helper (Plugin)",
+      "args_contains": "/typescript/lib/typingsInstaller.js --"
+    },
+    {
+      "exe": "Cursor Helper (Plugin)",
+      "args_contains": "/typescript/lib/typingsInstaller.js --"
     }
   ],
   "provenance": {

@@ -218,7 +218,7 @@ import Testing
         ], items: items, findings: findings), catalog: catalog)
         let entries = Dictionary(o.groups.flatMap(\.entries).map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a })
         #expect(entries["Watchman"]?.safety == .canStop, "pre-checked suggestion")
-        #expect(entries["TypeScript language server"]?.safety == .restarts, "its parent starts it again: stronger than in use")
+        #expect(entries["TypeScript server"]?.safety == .restarts, "its parent starts it again: stronger than in use")
         #expect(entries["node"]?.safety == .inUse)
         #expect(entries["Finder"]?.safety == .keep)
         #expect(entries["Shell"]?.safety == .inUse && entries["Shell"]?.pids.count == 2, "one protected shell labels the line")
@@ -241,7 +241,7 @@ import Testing
         #expect(orphan(.signal)?.safety == .canStop)
         #expect(Format.safety(.canStop, .vi) == "có thể tắt" && Format.safety(.restarts, .vi) == "tắt vô ích")
         // Every page says what stopping costs, with or without a suggestion: the catalog's effect, none when hog does not know.
-        #expect(entries["TypeScript language server"]?.stopEffect?.contains("starts it again") == true, "no finding, still explained")
+        #expect(entries["TypeScript server"]?.stopEffect?.contains("starts it again") == true, "no finding, still explained")
         #expect(entries["node"].map { $0.stopEffect == nil } == true)
         for s in [Overview.Safety.keep, .restarts, .inUse, .canStop] {
             for lang in Lang.allCases { #expect(!Format.safetyMeaning(s, lang).isEmpty && Format.safetyMeaning(s, lang).count <= 150) }

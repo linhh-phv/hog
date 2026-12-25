@@ -31,20 +31,32 @@
         "gte": 3600
       },
       {
-        "fact": "tree.cpu_avg_pct",
-        "lt": 1.0
-      },
-      {
         "any": [
           {
             "fact": "tree.cpu_now_pct",
-            "exists": false
+            "lt": 5
           },
           {
-            "fact": "tree.cpu_now_pct",
-            "lt": 5
+            "all": [
+              {
+                "fact": "tree.cpu_now_pct",
+                "exists": false
+              },
+              {
+                "fact": "tree.cpu_avg_pct",
+                "lt": 1.0
+              }
+            ]
           }
         ]
+      },
+      {
+        "fact": "tree.sessions",
+        "eq": 0
+      },
+      {
+        "fact": "tree.partner",
+        "eq": false
       },
       {
         "any": [

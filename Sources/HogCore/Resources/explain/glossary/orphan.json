@@ -6,7 +6,7 @@
     "en": "Orphaned"
   },
   "plain": {
-    "vi": "Chương trình mà thứ đã mở nó (terminal, editor) đã tắt, nhưng nó vẫn chạy.\nHay gặp: server chạy thử mà bạn hay một phiên Claude để chạy nền.",
+    "vi": "Chương trình mà thứ đã mở nó (terminal, editor) đã tắt, nhưng nó vẫn chạy.\nHay gặp: server chạy thử mà bạn hay một Claude session để chạy nền.",
     "en": "A program whose starter (terminal, editor) has closed, but it keeps running.\nTypical case: a test server that you or a Claude session left running in the background."
   },
   "how_to_read": {
@@ -14,8 +14,8 @@
     "en": "Not counted: macOS background services, widgets, and things you keep running on purpose (tmux, screen…)."
   },
   "act": {
-    "vi": "Mồ côi chưa có nghĩa là bỏ quên: hog chỉ mời dọn thứ chắc chắn không ai dùng tiếp được.",
-    "en": "Orphaned does not mean forgotten: hog only offers to stop what nobody can use any more."
+    "vi": "Mồ côi chưa có nghĩa là bỏ quên: hog chỉ gợi ý dọn thứ chắc chắn không ai dùng tiếp được.",
+    "en": "Orphaned does not mean forgotten: hog only suggests stopping what nobody can use any more."
   },
   "provenance": {
     "added": "2026-10-26",

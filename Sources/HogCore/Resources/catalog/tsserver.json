@@ -1,8 +1,8 @@
 {
   "id": "tsserver",
   "name": {
-    "vi": "Máy chủ ngôn ngữ TypeScript",
-    "en": "TypeScript language server"
+    "vi": "TypeScript server",
+    "en": "TypeScript server"
   },
   "family": "language-server",
   "summary": {
@@ -19,7 +19,20 @@
   },
   "match": [
     {
-      "args_contains": "tsserver.js"
+      "exe": "node",
+      "args_contains": "/typescript/lib/tsserver.js --"
+    },
+    {
+      "exe": "Code Helper (Plugin)",
+      "args_contains": "/typescript/lib/tsserver.js --"
+    },
+    {
+      "exe": "Code - Insiders Helper (Plugin)",
+      "args_contains": "/typescript/lib/tsserver.js --"
+    },
+    {
+      "exe": "Cursor Helper (Plugin)",
+      "args_contains": "/typescript/lib/tsserver.js --"
     }
   ],
   "provenance": {

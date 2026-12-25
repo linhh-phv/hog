@@ -17,8 +17,8 @@ import HogCore
 
     @Test func orphanSaysNothingStartsItAgain() {
         let en = explain(orphan: .bool(true), lang: .en)
-        #expect(en.contains("nothing starts it again") && !en.contains("VS Code starts it again") && !en.contains("Restart TS Server"), "\(en)")
-        #expect(explain(orphan: .bool(true), lang: .vi).contains("không ai bật lại"))
+        #expect(en.contains("the window or app that started it has closed") && !en.contains("VS Code starts it again") && !en.contains("Restart TS Server"), "\(en)")
+        #expect(explain(orphan: .bool(true), lang: .vi).contains("cửa sổ hay app đã mở nó đã đóng"))
         // Still under VS Code, or not measured: the catalog's own advice.
         for fact in [FactValue.bool(false), .null] {
             let text = explain(orphan: fact, lang: .en)

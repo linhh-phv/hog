@@ -30,8 +30,9 @@ import Testing
     }
 
     /// `offered`: "Nên dọn" has a line for it. `sure`: with a button. `wroteAgo`: seconds since the last write, of the processes that have a file open for that.
-    func look(_ s: Scan, _ pid: Int32, wroteAgo: [Int32: Double] = [:]) throws -> (finding: Finding?, item: Item, offered: Bool, sure: Bool, bytes: Int64?) {
+    func look(_ s: Scan, _ pid: Int32, wroteAgo: [Int32: Double] = [:], partner: Bool? = false) throws -> (finding: Finding?, item: Item, offered: Bool, sure: Bool, bytes: Int64?) {
         var analyzer = analyzer
+        analyzer.partner = { _ in partner }
         analyzer.lastWrite = { [now] pids in pids.compactMap { wroteAgo[$0] }.min().map { now.addingTimeInterval(-$0) } }
         let shot = analyzer.analyze(s), item = try #require(shot.items.first { $0.pids == [pid] })
         let line = Overview.make(shot, catalog: analyzer.catalog).cleanups.first { $0.itemId == item.id }
@@ -39,7 +40,7 @@ import Testing
     }
 
     /// The language server of a VS Code window that is closed: it talks to that window and to nobody else.
-    static let helper = (exe: "/Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper (Plugin).app/Contents/MacOS/Code Helper (Plugin)", args: "/x/tsserver.js --useNodeIpc")
+    static let helper = (exe: "/Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper (Plugin).app/Contents/MacOS/Code Helper (Plugin)", args: "/x/typescript/lib/tsserver.js --useNodeIpc")
     static let node = "/opt/homebrew/bin/node"
 
     /// As a PostgreSQL does that a test suite uses all the time: one process for each visitor, gone when the visitor is, and nothing left in the server's own numbers.
@@ -63,6 +64,87 @@ import Testing
         #expect(writes.finding == nil && !writes.offered && writes.item.facts["tree.wrote_s"] == .int(6), "its journal is six seconds old")
         let wrote = try look(scan([p(500, 1, server, args: known, cpuSec: 2), p(501, 500, server)]), 500, wroteAgo: [501: 7300])
         #expect(wrote.finding?.verdict == .mayStop && wrote.finding?.evidence["tree.wrote_s"] == .int(7300), "two hours: that is evidence, too")
+    }
+
+    /// A loop that waits for a language server, a log of one that is read, a program in a folder with such a name, a session that was asked about it: all of them were taken for the server itself, and a
+    /// press on "Dọn" ended them.
+    @Test(arguments: [
+        ("/bin/bash", "-c while pgrep -f /x/typescript/lib/tsserver.js --useNodeIpc; do sleep 5; done"), ("/usr/bin/tail", "-F /x/exthost/ms-python.vscode-pylance-1/pylance.log"),
+        ("/opt/homebrew/bin/node", "/w/tsserver.js-proxy/server.js --port 1"), ("/x/native-binary/claude", "-p why does /x/typescript/lib/tsserver.js --useNodeIpc hang"),
+        ("/opt/homebrew/bin/node", "/w/node_modules/typescript/lib/typingsInstaller.js.map"),
+    ]) func whoeverOnlyMentionsALanguageServerIsNone(exe: String, args: String) throws {
+        let l = try look(scan([p(500, 1, exe, args: args, mb: 200)], cpuNow: [500: 0]), 500)
+        #expect(!l.sure && l.finding?.rules.contains("orphan-quiet") != true, "\(l.finding?.rules ?? [])")
+    }
+
+    /// Started through a script that has ended it has no parent, and answers an editor all the same.
+    @Test func aLanguageServerThatStillAnswersIsNotOffered() throws {
+        let (server, known) = Self.helper, one = [p(500, 1, server, args: known, mb: 900)]
+        #expect(try look(scan(one, cpuNow: [500: 0]), 500, partner: false).sure)
+        for partner in [true, nil] { #expect(try !look(scan(one, cpuNow: [500: 0]), 500, partner: partner).offered, "somebody at the other end, or nobody could look") }
+        #expect(analyzer.partner([500]) == nil, "nobody has looked: that is not the same as nobody there")
+        // And what still has a session in it is not left behind, whatever has become of its window.
+        let claude = "/Users/me/.vscode/extensions/anthropic.claude-code/resources/native-binary/claude"
+        var s = scan([p(500, 1, server, args: "--inspect-port=0", mb: 900), p(501, 500, claude, mb: 300)], cpuNow: [500: 0, 501: 0])
+        s.sessions = [501: ClaudeSession(pid: 501, sessionId: "s", cwd: "/Users/me/code/web-app", busy: true, statusUpdatedAt: now, startedAt: nil, procStart: now.addingTimeInterval(-5 * 3600))]
+        #expect(try !look(s, 500).sure)
+    }
+
+    @Test func seesWhoIsAtTheOtherEnd() throws {
+        func holder(_ end: Int32) throws -> Process {
+            let p = Process()
+            (p.executableURL, p.arguments, p.standardInput, p.standardOutput, p.standardError) = (URL(fileURLWithPath: "/bin/sleep"), ["30"], FileHandle(fileDescriptor: end), FileHandle.nullDevice, FileHandle.nullDevice)
+            try p.run()
+            return p
+        }
+        for makes in [{ pipe($0) }, { socketpair(AF_UNIX, SOCK_STREAM, 0, $0) }] as [(UnsafeMutablePointer<Int32>) -> Int32] {
+            var ends: [Int32] = [0, 0]
+            #expect(makes(&ends) == 0)
+            // Nobody else that this process starts meanwhile may get hold of them.
+            for e in ends { _ = fcntl(e, F_SETFD, FD_CLOEXEC) }
+            let p = try holder(ends[0])
+            defer { p.terminate() }
+            close(ends[0])
+            #expect(ProcessReader.hasPartner([p.processIdentifier]) == true && ProcessReader.hasPartner([p.processIdentifier, getpid()]) != nil)
+            close(ends[1])
+            // A program that some other test is starting right now has a copy of it until it runs.
+            let until = Date().addingTimeInterval(5)
+            while ProcessReader.hasPartner([p.processIdentifier]) == true, Date() < until { usleep(20_000) }
+            #expect(ProcessReader.hasPartner([p.processIdentifier]) == false, "this end has gone")
+        }
+        #expect(ProcessReader.hasPartner([99_999_990]) == nil && ProcessReader.hasPartner([]) == nil, "nothing to look at")
+    }
+
+    /// What it did hours ago does not matter: a language server that has worked for six minutes and lost its window is left behind like any other. And what keeps the machine at work without anybody who
+    /// asked for it is worth a line, though not a button.
+    @Test func whatCountsIsWhatItDoesNow() throws {
+        let (server, known) = Self.helper
+        let worked = try look(scan([p(500, 1, server, args: known, mb: 900, ageH: 8, cpuSec: 360)], cpuNow: [500: 0]), 500)
+        #expect(worked.finding?.rules == ["orphan-quiet"] && worked.sure && worked.bytes == 900 << 20)
+        let next = try look(scan([p(500, 1, Self.node, args: "/w/node_modules/.bin/vite", mb: 950, ageH: 10, cpuSec: 600)], cpuNow: [500: 0]), 500)
+        #expect(next.finding?.rules == ["orphan-tool"] && !next.sure)
+        for (share, why) in [(0.2, "2.5 % CPU"), (0.79, "9.9 % CPU")] {
+            let s = scan([p(500, 1, "/Users/me/code/web-app/bin/job", mb: 40, ageH: 20, cpuSec: 20 * 3600 * share)], cpuNow: [500: share * 100])
+            let l = try look(s, 500), line = Overview.make(analyzer.analyze(s), catalog: analyzer.catalog).cleanups.first
+            #expect(l.finding?.rules == ["orphan-busy"] && l.offered && !l.sure && line?.why == why && line?.whyKind == .heavy, "\(line?.why ?? "-")")
+            #expect(l.finding?.reason.contains("20 hours") == true && l.finding?.reason.contains(String(why.dropLast(4))) == true, "\(l.finding?.reason ?? "-")")
+        }
+        #expect(try look(scan([p(500, 1, "/Users/me/code/web-app/bin/job", mb: 40, ageH: 20, cpuSec: 20 * 3600)], connectionsOf: [500], cpuNow: [500: 100]), 500).finding?.rules.contains("orphan-busy") != true, "somebody is connected")
+    }
+
+    /// An app has a label of launchd's, too. It may hold work that is not saved, and nobody but the person opens it again.
+    @Test func anAppThatIsOpenIsNotToBeCleanedUp() throws {
+        let slack = "/Applications/Slack.app/Contents/MacOS/Slack"
+        var s = scan([p(700, 1, slack, mb: 900, residentMb: 9)], connectionsOf: [700], cpuNow: [700: 0.1])
+        s.launchd = [700: "application.com.vendor.slack.1.2"]
+        #expect(try !look(s, 700).offered, "it is connected: little of it in RAM says nothing")
+        s = scan([p(700, 1, slack, mb: 900, residentMb: 9)], cpuNow: [700: 0.1])
+        s.launchd = [700: "application.com.vendor.slack.1.2"]
+        let l = try look(s, 700)
+        #expect(l.offered && !l.sure && l.finding?.stop.strategy == .manual && l.finding?.stop.effect.contains("macOS starts it again") == false, "\(l.finding?.stop.effect ?? "-")")
+        let shot = analyzer.analyze(s), stopper = Stopper(catalog: analyzer.catalog, lang: .en), (identity, item) = try stopper.resolve("700", in: shot, scan: s)
+        let plan = stopper.plan(identity, item: item, snapshot: shot, scan: s)
+        #expect(plan.action == .manual && plan.steps.first?.contains("⌘Q") == true)
     }
 
     /// The three of one evening: a test suite's database, a loop that a session started on purpose and that sleeps between two looks, and a test that ran in the queue.

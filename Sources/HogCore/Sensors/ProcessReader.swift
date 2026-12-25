@@ -195,6 +195,30 @@ public enum ProcessReader {
         }
     }
 
+    /// Whether the other end of a pipe or of a local socket of these processes is open somewhere outside of them: a language server whose parent has gone may still answer an editor. An end that nobody
+    /// holds any more is not there. What talks to macOS itself does not count.
+    public static func hasPartner(_ pids: [Int32]) -> Bool? {
+        var own: Set<UInt64> = [], others: Set<UInt64> = [], seen = false
+        for pid in pids {
+            for p in pipes(pid) { own.insert(p.own); others.insert(p.other) }
+            for s in localSockets(pid) { own.insert(s.own); if !s.path.hasPrefix("/var/run/"), !s.path.hasPrefix("/private/var/run/") { others.insert(s.other) } }
+            seen = seen || proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0) > 0
+        }
+        return seen ? !others.subtracting(own).subtracting([0]).isEmpty : nil
+    }
+
+    /// The local (unix) sockets a process has open: its own end, the one it is connected to, and what that one is called.
+    static func localSockets(_ pid: Int32) -> [(own: UInt64, other: UInt64, path: String)] {
+        descriptors(pid, PROX_FDTYPE_SOCKET).compactMap { fd in
+            var info = socket_fdinfo()
+            let size = Int32(MemoryLayout<socket_fdinfo>.size)
+            guard proc_pidfdinfo(pid, fd.proc_fd, PROC_PIDFDSOCKETINFO, &info, size) == size, info.psi.soi_family == AF_UNIX else { return nil }
+            var un = info.psi.soi_proto.pri_un
+            let path = withUnsafePointer(to: &un.unsi_caddr.ua_sun.sun_path) { $0.withMemoryRebound(to: CChar.self, capacity: 104) { String(cString: $0) } }
+            return (info.psi.soi_so, un.unsi_conn_so, path)
+        }
+    }
+
     static func cwd(_ pid: Int32) -> String? {
         var info = proc_vnodepathinfo()
         let size = Int32(MemoryLayout<proc_vnodepathinfo>.size)

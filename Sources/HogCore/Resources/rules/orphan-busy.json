@@ -1,0 +1,40 @@
+{
+  "id": "orphan-busy",
+  "applies_to": [
+    "process"
+  ],
+  "class": "advice",
+  "verdict": "watch",
+  "when": {
+    "all": [
+      {
+        "fact": "orphan",
+        "eq": true
+      },
+      {
+        "fact": "catalog.detached",
+        "eq": false
+      },
+      {
+        "fact": "queue.job",
+        "eq": false
+      },
+      {
+        "fact": "tree.established",
+        "eq": 0
+      },
+      {
+        "fact": "age_s",
+        "gte": 3600
+      },
+      {
+        "fact": "tree.cpu_avg_pct",
+        "gte": 10
+      }
+    ]
+  },
+  "reason": {
+    "vi": "Thứ đã mở nó (terminal, editor) đã tắt mà nó vẫn dùng đều {tree.cpu_avg_machine} CPU của máy, suốt {age_s}.\nCó thể đó là việc của bạn hay của một session, nên hog không gợi ý dọn.",
+    "en": "Whatever started it (terminal, editor) has closed, and it has used {tree.cpu_avg_machine} of the machine's CPU all the time, for {age_s}.\nIt may be your work or a session's, so hog does not suggest stopping it."
+  }
+}

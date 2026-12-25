@@ -22,6 +22,10 @@
       {
         "fact": "cpu.now_pct",
         "lt": 5
+      },
+      {
+        "fact": "tree.established",
+        "eq": 0
       }
     ]
   },
