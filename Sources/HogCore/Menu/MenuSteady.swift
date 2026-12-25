@@ -151,3 +151,34 @@ public struct SteadyReason: Sendable, Equatable {
         return flag.value ? last : nil
     }
 }
+
+/// Which scan the menu goes by. macOS may hold on to one question about a process for minutes while it swaps, and nothing gets that thread back. After a while another scan may begin;
+/// what the late one brings then is dropped. Every scan that hangs keeps its thread, so there are never more than a few.
+public struct ScanTurns: Sendable, Equatable {
+    /// A scan takes two seconds, on a choked machine ten.
+    public static let patienceS = 30.0
+    public static let most = 3
+    /// Those that are not back, by number, with when they began.
+    private var out: [Int: Date] = [:]
+    private var newest = 0
+
+    public init() {}
+
+    /// The scan that counts is not back, and there was time for it.
+    public func isLate(at now: Date) -> Bool { out[newest].map { abs(now.timeIntervalSince($0)) >= Self.patienceS } ?? false }
+    public func canBegin(at now: Date) -> Bool { out.count < Self.most && (out[newest] == nil || isLate(at: now)) }
+
+    /// The number of a new scan, or `nil` when none may begin now.
+    public mutating func begin(at now: Date) -> Int? {
+        guard canBegin(at: now) else { return nil }
+        newest += 1
+        out[newest] = now
+        return newest
+    }
+
+    /// It is back. Does it count?
+    public mutating func end(_ scan: Int) -> Bool {
+        out[scan] = nil
+        return scan == newest
+    }
+}

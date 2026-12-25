@@ -364,7 +364,7 @@ struct CleanModule: View {
         VStack(alignment: .leading, spacing: 0) {
             ModuleHead(title: model.t("Nên dọn", "Clean up")) {
                 // Its buttons rest until the scan is back; here is why.
-                if model.scanning, !m.cleanups.isEmpty { Text(MenuText.label(.looking, lang)) } else if let bytes = m.reclaimableBytes, !m.cleanups.isEmpty { Text(MenuText.frees(bytes, lang)) }
+                if model.scanning, !m.cleanups.isEmpty { Text(MenuText.label(model.scanLate ? .scanStuck : .looking, lang)) } else if let bytes = m.reclaimableBytes, !m.cleanups.isEmpty { Text(MenuText.frees(bytes, lang)) }
             }
             if m.isPending {
                 EmptyLine(text: model.t("Đang xem máy…", "Looking at the machine…"))

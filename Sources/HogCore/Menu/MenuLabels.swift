@@ -10,7 +10,7 @@ public enum MenuLabel: String, Sendable, CaseIterable {
     case looking, aboutTwoSeconds, nothingToClean, noMatch, search, clearSearch, byRAM, byCPU
     case ramColumnHint, cpuColumnHint, yourSessionHint, resumeHint
     case queueSetting, queueSettingHint, smallOrphans, smallOrphansHint, language, followSystem, openAtLogin, catRuns, catColour, notMeasured, privacy
-    case gone, untilAway, howToClose, close, cleaning
+    case gone, untilAway, howToClose, close, cleaning, scanStuck, meterHint
 }
 
 extension MenuText {
@@ -72,6 +72,8 @@ extension MenuText {
         case .howToClose: ("Cách đóng", "How to close")
         case .close: ("Đóng", "Close")
         case .cleaning: ("Đang dọn…", "Cleaning…")
+        case .scanStuck: ("macOS chưa trả lời", "macOS has not answered")
+        case .meterHint: ("Bấm để xem số này nghĩa là gì", "Press to see what this number means")
         case .gone: ("Không còn thấy thứ này: có thể nó đã thoát.", "Not there any more: it may have exited.")
         }
         return lang == .vi ? vi : en

@@ -359,7 +359,7 @@ struct MenuFoot: View {
             Text(model.t("Cập nhật ", "Updated ") + (takenAt?.formatted(date: .omitted, time: .standard) ?? "–")).monospacedDigit().lineLimit(1)
             Spacer()
             Button { model.rescan() } label: { Image(systemName: "arrow.clockwise") }
-                .help(model.t("Quét lại", "Scan again")).disabled(model.scanning)
+                .help(MenuText.label(.scanAgain, model.lang)).accessibilityLabel(MenuText.label(.scanAgain, model.lang)).disabled(!model.canScan)
             Button { model.page = .settings } label: { Image(systemName: "gearshape") }
                 .help(model.t("Cài đặt", "Settings"))
         }

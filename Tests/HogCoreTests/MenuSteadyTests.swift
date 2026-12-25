@@ -150,4 +150,34 @@ import Testing
         #expect(MenuText.widest("Đứng sau 3 job, port 8081, jest --shard=1/3") == "Đứng sau 3 job, port 8081, jest --shard=1/3", "what is no measurement stays")
     }
 
+    // MARK: a scan that hangs
+
+    @Test func anotherScanMayBeginOnceOneHangs() throws {
+        var turns = ScanTurns()
+        let begun = turns.begin(at: now), first = try #require(begun)
+        #expect(!turns.canBegin(at: at(29)) && !turns.isLate(at: at(29)), "it is on its way")
+        #expect(turns.canBegin(at: at(30)) && turns.isLate(at: at(30)))
+        let next = turns.begin(at: at(30)), second = try #require(next)
+        let third = turns.begin(at: at(31)), oldCounts = turns.end(first)
+        #expect(!turns.isLate(at: at(31)) && third == nil && !oldCounts, "what the first one brings is old by now")
+        #expect(!turns.canBegin(at: at(32)), "and the one that counts is still on its way")
+        let counts = turns.end(second)
+        #expect(counts && turns.canBegin(at: at(33)))
+    }
+
+    @Test func threadsThatHangAreCounted() {
+        var turns = ScanTurns(), begun: [Int] = []
+        for n in 0..<20 { if let id = turns.begin(at: at(Double(n) * 60)) { begun.append(id) } }
+        #expect(begun.count == ScanTurns.most && !turns.canBegin(at: at(9999)), "macOS answers none of them: no more")
+        let counts = turns.end(begun[0])
+        #expect(!counts && turns.canBegin(at: at(9999)), "one thread is back")
+    }
+
+    @Test func scansThatComeBackCountOneAfterTheOther() throws {
+        var turns = ScanTurns()
+        for n in 0..<10 {
+            let id = turns.begin(at: at(Double(n))), counts = turns.end(try #require(id))
+            #expect(counts)
+        }
+    }
 }
