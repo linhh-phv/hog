@@ -303,6 +303,12 @@ import Testing
         "docker stop $(docker ps -q)", "docker rm -f $(docker ps -aq)", "docker ps -q | xargs docker stop", "docker system prune -a --volumes -f", "docker volume prune -f", "docker container prune -f", "docker system prune -af --filter until=24h", "docker container prune -f --filter 'label!=keep'", "orbctl stop", "orbctl reset",
         "supabase stop --all", "supabase stop --no-backup", "xcrun simctl shutdown all", "xcrun simctl erase all", "xcrun simctl delete all", "xcrun simctl erase booted", "adb kill-server", "adb disconnect", "tmux kill-server",
         "launchctl bootout gui/501", "launchctl reboot userspace",
+        // A label that a tool puts on all it starts, a state, an age, a pattern that fits every name: whose they are is not said.
+        "docker volume prune -af --filter label=com.docker.compose.project", "docker container prune -f --filter=label=", "docker system prune -f --filter 'label=*'", "docker rm -f $(docker ps -aq --filter status=running)", "docker stop $(docker ps -qfstatus=running)",
+        "docker stop $(docker ps -q -f name=.)", "docker stop $(docker ps -q --filter name=supabase_)", "docker volume rm $(docker volume ls -q)", "docker volume rm $(docker volume ls -qf dangling=true)",
+        // Flags in front of the verb.
+        "docker --context x system prune -af", "docker -H unix:///x volume prune -af", "adb -s X kill-server", "supabase --workdir w stop --all", "supabase --debug stop --all", "supabase stop --all=true", "supabase stop --no-backup --project-id=", "yarn supabase stop --all",
+        "podman system reset -f", "podman stop -a", "podman rm -af",
     ]) func refusedForTakingAllOfThem(_ c: String) { #expect(!KillRules.check(c).isEmpty, "\(c)") }
 
     @Test(arguments: [
@@ -318,7 +324,8 @@ import Testing
         "pkill -P $$ node", "pkill -P $$ -f node", "pkill -F /tmp/server.pid node", "pgrep -P $$ node | xargs kill", "killall Dock", "killall SystemUIServer", #"pkill -f "node /Users/me/proj/server.js""#, #"pkill -f "vite --port 5173""#,
         #"pkill -f "/Users/me/proj/node_modules/.bin/jest""#, #"pkill -u $(id -u) -f "my-unique-server""#, "pkill -USR1 -f my-server.js", "pkill -f 'node .*my-unique-proj'", "killall -9 my-server", "pkill my-server", #"cd /w/my-app && pkill -f "$PWD""#,
         "docker stop db", "docker stop $(docker ps -q --filter name=my-app)", "docker compose down -v", "docker compose restart", "docker ps -a --format '{{.Names}}' | grep my-app | xargs docker rm", "docker image prune -f", "orbctl stop my-machine",
-        "docker container prune -f --filter label=web-app", "docker system prune -f --filter=label=web-app", "supabase stop --project-id web-app --no-backup", "supabase stop", "xcrun simctl shutdown ABC-1", "xcrun simctl erase ABC-1", "adb -s X shell pkill -f com.example.app", "adb disconnect 10.0.0.2:5555", "tmux kill-session -t mine", "launchctl bootout gui/501/com.example.myagent",
+        "docker container prune -f --filter label=web-app", "docker system prune -f --filter=label=web-app", "docker volume prune -af --filter label=com.docker.compose.project=web-app", "docker rm -f $(docker ps -aqf name=web-app)", "docker rm -f $(docker ps -qfid=abc)",
+        "docker stop $(docker ps -lq)", "docker rm $(docker ps -qn 2)", "docker --context x stop db", "podman rm -f web-app", "supabase --workdir w/mine stop --no-backup", "supabase stop --no-backup --project-id \"$P\"", "adb -s X shell ls", "yarn supabase stop", "supabase stop --project-id web-app --no-backup", "supabase stop", "xcrun simctl shutdown ABC-1", "xcrun simctl erase ABC-1", "adb -s X shell pkill -f com.example.app", "adb disconnect 10.0.0.2:5555", "tmux kill-session -t mine", "launchctl bootout gui/501/com.example.myagent",
         #"python3 -c "print('never pkill -f node')""#, "python3 - <<'E'\ntext = text.replace('pkill -f node', 'kill \"$pid\"')\nE", #"node -e "console.log('kill -9 -1')""#, "python3 -c 'import os, signal; os.kill(123, signal.SIGTERM)'",
         "xcrun simctl spawn booted pkill -f MyApp", "kubectl exec pod -- pkill node", "ssh devbox 'pkill -f node'", "npm run reboot", "yarn shutdown",
     ]) func onesOwnMayBeStopped(_ c: String) { #expect(KillRules.check(c).isEmpty, "\(c): \(KillRules.check(c))") }
@@ -342,10 +349,18 @@ import Testing
     }
 
     /// The session waits for the answer, whatever the pattern is.
-    @Test(arguments: ["([a-zA-Z]+)*$", "(.*/)*(.*/)*(.*/)*zzz", "(.*)*x", String(repeating: "[a", count: 50_000), String(repeating: "a|", count: 50_000)]) func aPatternThatTakesForEverIsNotTriedForEver(_ pattern: String) {
+    @Test(arguments: ["([a-zA-Z]+)*$", "(.*/)*(.*/)*(.*/)*zzz", "(.*)*x", "((a?){0,1000}){0,1000}!!", String(repeating: "[a", count: 50_000), String(repeating: "a|", count: 50_000)]) func aPatternThatTakesForEverIsNotTriedForEver(_ pattern: String) {
         let start = Date()
         #expect(!KillRules.check("pkill -f '\(pattern)'").isEmpty)
         #expect(Date().timeIntervalSince(start) < 1.5, "\(pattern.prefix(30)): \(Date().timeIntervalSince(start))")
+    }
+
+    /// They share the time, but an ordinary one is always tried out, whatever came before it.
+    @Test func aHardPatternCostsTheOthersNothing() {
+        let hard = (0..<24).map { "pkill -f '([a-zA-Z/. ]+)*!\($0)'" }.joined(separator: "; "), start = Date()
+        let found = KillRules.check(hard + "; pkill -f web-app/server.js; pkill -f 'node .*my-unique-proj'")
+        #expect(found.count == 24 && !found.contains { "\($0)".contains("web-app") || "\($0)".contains("unique") }, "\(found)")
+        #expect(Date().timeIntervalSince(start) < 3)
     }
 
     /// `pgrep` only lists. It counts when what it found gets to `kill`.

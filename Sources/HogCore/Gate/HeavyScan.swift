@@ -65,15 +65,16 @@ public enum Leave: Sendable, Equatable {
 
     static func from(_ environment: [String: String]) -> Leave? { environment.sorted { $0.key < $1.key }.lazy.compactMap { Leave(variable: $0.key, $0.value) }.first }
 
-    /// More than a word: `yes` says nothing. And not the gap in hog's own example (`"<what they said>"`).
-    public static func says(_ s: String) -> Bool {
-        let words = s.split(whereSeparator: \.isWhitespace)
-        return words.count > 1 && !(words[0].hasPrefix("<") && words[words.count - 1].hasSuffix(">"))
-    }
+    /// More than a word: `yes` says nothing. Nor do the gap in hog's own example (`"<what they said>"`) and a variable that hog does not know.
+    public static func says(_ s: String) -> Bool { unsaid.replace(s) { _ in " " }.split(whereSeparator: \.isWhitespace).count > 1 }
+    private static let unsaid = Rx(#"<[^<>\n]{1,200}>|\$\{?\w+\}?"#)
     /// The variable is one of those, and says nothing: whoever set it wants to hear that, not the same refusal once more.
     static func mumbles(_ name: String, _ value: String) -> Bool { variables[name] != nil && !says(value) }
 
     public var isAsked: Bool { if case .asked = self { true } else { false } }
+
+    /// Of all that was said: that they asked goes before anything else, because they hear of it; else what was said first.
+    public static func first(_ said: [Leave]) -> Leave? { said.first(where: \.isAsked) ?? said.first }
 
     static let askedNote = "asked: "
     var words: String { switch self { case .asked(let s), .noBuild(let s): s } }
@@ -139,11 +140,7 @@ public struct HeavyScan: Sendable {
             return all.contains { $0.family == "ios-simulator" } && simulatorIsOn() ? all.filter { $0.family != "ios-simulator" } : all
         }
 
-        /// That they asked goes before anything else that was said: they hear of it.
-        var leave: Leave? {
-            let said = (hits + disturbing).filter(\.disturbs).compactMap(\.leave)
-            return asked ?? said.first(where: \.isAsked) ?? said.first
-        }
+        var leave: Leave? { asked ?? .first((hits + disturbing).filter(\.disturbs).compactMap(\.leave)) }
     }
 
     func look(at command: String, cwd: String) -> Findings {
@@ -337,6 +334,9 @@ extension ShellWalk {
 
     /// `bash x.sh a b`, `bash -c '…'`, `bash <<E`.
     private func shell(_ args: [ShellArg], _ stdin: ShellStream, _ sh: Shell) {
+        // It is a shell of its own, and so is the turn that it asks for.
+        let turn = (hasTurn, isSettled)
+        defer { goBack(to: turn) }
         var k = 0
         while k < args.count, args[k].text.hasPrefix("-") || args[k].text.hasPrefix("+") {
             let flag = args[k].text
@@ -548,7 +548,7 @@ extension ShellWalk {
         guard let line = read(file, sh) else { return }
         // The turn that a script asks for is its own.
         let turn = (hasTurn, isSettled)
-        defer { if !isLibrary { (hasTurn, isSettled) = turn } }
+        defer { if !isLibrary { goBack(to: turn) } }
         let own = queueing[file] ?? Self.queuesItself.test(line)
         queueing[file] = own
         sh.queued = outer || own

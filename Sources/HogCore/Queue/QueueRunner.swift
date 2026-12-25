@@ -178,7 +178,7 @@ public struct QueueRunner {
 
     /// Why it may run now, although whoever sits at the machine would feel it.
     func leave(_ request: RunRequest) -> Leave? {
-        let said = request.leave ?? Leave.from(environment)
+        let said = Leave.first([request.leave, .from(environment)].compactMap { $0 })
         if case .noBuild? = said, request.isNamed { return nil }
         return said
     }

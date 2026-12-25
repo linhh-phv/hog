@@ -45,13 +45,17 @@ enum Everybody {
 
     enum Whose { case others, hog }
 
-    /// Until when the patterns of the line at hand may be tried out.
-    @TaskLocal private static var end = UInt64.max
+    /// What the patterns of the line at hand may still take. Counted is what this thread really works on them: on a busy machine nothing takes longer by that.
+    private final class Budget: @unchecked Sendable {
+        var leftMs: Double
+        init(_ ms: Double) { leftMs = ms }
+    }
+    @TaskLocal private static var budget: Budget?
 
     /// Everything that `body` tries out has to be done in this time together: a line may stop things a hundred times.
     static func within<T>(ms: Double, _ body: () -> T) -> T {
-        guard end == .max else { return body() }
-        return $end.withValue(DispatchTime.now().uptimeNanoseconds + UInt64(ms * 1e6)) { body() }
+        guard budget == nil else { return body() }
+        return $budget.withValue(Budget(ms)) { body() }
     }
 
     /// Whose programs the pattern finds, `nil` = nobody's of these. `whole`: it has to fit all of the name or line (`-x`). What is no pattern at all is looked for as it stands. One that would take for ever
@@ -59,7 +63,9 @@ enum Everybody {
     static func finds(_ pattern: String, inLines: Bool, whole: Bool = false, ignoresCase: Bool = false, withinMs: Double = 200) -> Whose? {
         let options: NSRegularExpression.Options = ignoresCase ? .caseInsensitive : []
         let rx = Rx(whole ? "^(?:\(pattern))$" : pattern, options), literal = rx.re == nil ? Rx(NSRegularExpression.escapedPattern(for: pattern), options) : rx
-        let end = min(DispatchTime.now().uptimeNanoseconds + UInt64(withinMs * 1e6), end)
+        // An ordinary pattern needs a fifth of a millisecond, at worst one on a slow core, and gets that whatever those before it took.
+        let start = Rx.workedNs(), end = start + UInt64(min(withinMs, max(budget?.leftMs ?? withinMs, 12)) * 1e6)
+        defer { budget?.leftMs -= Double(Rx.workedNs() - start) / 1e6 }
         var found: [Program] = []
         for p in programs {
             guard let isFound = literal.test(inLines ? p.line : p.name, before: end) else { return .others }

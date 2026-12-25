@@ -241,6 +241,9 @@ import Testing
         #expect(asked.map(\.kind) == [.asked] && m.body.contains("“build it now, please”") && m.title.hasSuffix(" · web-app"), "\(m)")
         #expect(read([line("10:00:02", "leave", name: "simctl boot", note: "asked: show it to me", why: "leave")]).map(\.said) == ["show it to me"], "a simulator has no ticket")
         #expect(read([line("10:00:02", "start", note: "asked: build it now, please"), line("10:00:03", "start", note: "no build: only lists the films", why: "leave")]).isEmpty, "nobody was there, or nothing is built")
+        // As another runner writes it that shares the queue, for the time when hog itself is broken and only the menu is left.
+        let other = #"{"at":"2026-12-24T10:00:04Z","event":"leave","id":7,"name":"make app","note":"asked: build it now","place":"hub","ram":0,"why":"leave"}"#
+        #expect(read([other]).map(\.said) == ["build it now"])
     }
 
     @Test func manyAreCounted() throws {
