@@ -86,10 +86,10 @@ public struct FreshLook: Sendable {
     public var snapshot: Snapshot
     private let analyzer: Analyzer
 
-    /// The windows of VS Code stay those of the scan before: asking for them takes longer than all the rest, and they say whose a thing is, not whether it is in use.
+    /// Half a second of it is measuring who is at work.
     public static func take(after old: Scan, _ analyzer: Analyzer) -> FreshLook {
         var scanner = Scanner(cpuInterval: 0.5)
-        scanner.windows = old.vscode
+        scanner.after = old
         return FreshLook(scanner.scan(), analyzer)
     }
 
@@ -125,7 +125,7 @@ public struct CleanTally: Sendable, Equatable {
         case .done: done += 1
         case .needsNewPlan(let k): next = next ?? k
         case .manual: next = next ?? plan
-        case .blocked(let g): failure = failure ?? "\(g.gate): \(g.reason)"
+        case .blocked(let g): failure = failure ?? g.reason
         case .failed(let m): failure = failure ?? m
         }
     }

@@ -186,6 +186,11 @@ import Testing
         let window = try #require(scan.cpuSampledAt).timeIntervalSince(scan.takenAt)
         #expect(window >= 0.75, "the 0.6 s sensor ran before the 0.2 s CPU window, not alongside it (\(window) s)")
         #expect(scan.hogCpuPct != nil && scan.cpu != nil && !scan.cpuNowPct.isEmpty)
+        var again = Scanner(external: ext, cpuInterval: 0.1)
+        again.after = scan
+        let second = again.scan()
+        #expect(!second.cpuNowPct.isEmpty && second.windows?.count == scan.windows?.count, "a second look: who is at work, and the windows as they were")
+        #expect(second.othersCpuPct == nil && !second.sensors.contains { $0.name == "ps" } && scan.sensors.contains { $0.name == "ps" }, "and nothing that takes long and does not matter for it")
         let fast = Scanner(external: ext, fast: true).scan()
         #expect(fast.hogCpuPct == nil && fast.cpu == nil && fast.cpuSampledAt == nil && fast.cpuNowPct.isEmpty)
     }

@@ -116,14 +116,14 @@ import Testing
         one.add(plan("adb"), .done("a")); one.add(plan("python3"), .needsNewPlan(plan("kill python3", action: .sigkill)))
         #expect(one.words(c, .vi)?.text == "Đã dọn 1 / 2 process." && one.next?.action == .sigkill, "forcing it is a question of its own")
         var failed = CleanTally()
-        failed.add(plan("adb"), .done("a")); failed.add(plan("python3"), .blocked(GateCheck(gate: "G3", result: .block, reason: "it changed.")))
-        #expect(failed.words(c, .en)?.text == "Cleaned 1 of 2 processes. G3: it changed." && failed.words(c, .en)?.failed == true)
+        failed.add(plan("adb"), .done("a")); failed.add(plan("python3"), .blocked(GateCheck(gate: "G3", result: .block, reason: "It changed.")))
+        #expect(failed.words(c, .en)?.text == "Cleaned 1 of 2 processes. It changed." && failed.words(c, .en)?.failed == true)
         var kept = CleanTally(), alone = CleanTally()
         kept.add(plan("adb"), .success(.done("a"))); kept.add(plan("python3"), .failure(.changed)); alone.add(plan("adb"), .failure(.changed))
         #expect(kept.hasChanged && kept.done == 1 && kept.words(c, .vi)?.failed == true && kept.words(c, .vi)?.text == "Đã dọn 1 / 2 process. Có process vừa thay đổi, có thể đang được dùng lại, nên hog không dừng.")
         #expect(alone.words(cleanup(["adb"]), .en)?.text == "adb has just changed and may be in use again, so hog did not stop it.")
-        alone.add(plan("adb"), .failure(.blocked(GateCheck(gate: "G6", result: .block, reason: "it is protected."))))
-        #expect(alone.words(cleanup(["adb"]), .en)?.text == "G6: it is protected." && !both.hasChanged)
+        alone.add(plan("adb"), .failure(.blocked(GateCheck(gate: "G6", result: .block, reason: "It is protected."))))
+        #expect(alone.words(cleanup(["adb"]), .en)?.text == "It is protected." && !both.hasChanged, "no letters and numbers that only hog's own papers explain")
         var held = CleanTally()
         held.hold([plan("node", ("G2", .confirm))])
         #expect(held.words(c, .vi) == nil && held.next?.label == "node", "its sheet says the rest")
@@ -134,11 +134,11 @@ import Testing
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("hog-look-\(UUID().uuidString)"), bundled = { (k: String) in DataSource(bundledDirectory: DataSource.standard(k).bundledDirectory, localDirectory: nil) }
         defer { try? FileManager.default.removeItem(at: dir) }
         var analyzer = Analyzer(catalog: .load(bundled("catalog")), rules: .load(bundled("rules")), explain: .load(bundled("explain")), lang: .en)
-        analyzer.lastWrite = { _ in nil }
+        (analyzer.lastWrite, analyzer.partner) = ({ _ in nil }, { _ in false })
         let child = try Child("/bin/sleep", ["30"]), stopper = Stopper(catalog: analyzer.catalog, plans: PlanStore(directory: dir), log: ActionLog(file: dir.appendingPathComponent("a.jsonl")), lang: .en, dockerSocket: { nil })
         func look(_ connections: Int) -> FreshLook {
             var p = ProcessReader.read(child.pid), hog = RawProcess(pid: 20), root = RawProcess(pid: 1)
-            (p.ppid, p.exePath, p.args, p.cwd, p.footprintBytes) = (1, "/opt/homebrew/bin/node", ["node", "/x/node_modules/typescript/lib/tsserver.js"], "/Users/me/code/web-app", 300 << 20)
+            (p.ppid, p.exePath, p.args, p.cwd, p.footprintBytes) = (1, "/opt/homebrew/bin/node", ["node", "/x/node_modules/typescript/lib/tsserver.js", "--useNodeIpc"], "/Users/me/code/web-app", 300 << 20)
             (hog.ppid, hog.exePath, hog.uid) = (1, "/usr/local/bin/hog", getuid())
             (root.ppid, root.exePath, root.uid) = (0, "/sbin/launchd", 0)
             return FreshLook(Scan(takenAt: Date().addingTimeInterval(7200), home: "/Users/me", selfPid: 20, selfUid: getuid(), system: RawSystem(memTotalBytes: 17_179_869_184, ncpu: 8, pageSize: 16384),
@@ -163,7 +163,7 @@ import Testing
 
     @Test func whatIsWrittenWhereThereIsLittleRoom() {
         #expect(MenuText.swap(nil, .vi) == "–" && MenuText.swap(0, .vi) == "0 GB" && MenuText.swap(49 << 20, .vi) == "0 GB" && MenuText.swap(700 << 20, .vi) == "700 MB" && MenuText.swap(3 << 30, .en) == "3 GB")
-        #expect(MenuText.clock(5999) == "99:59" && MenuText.clock(6000) == "1h40" && MenuText.clock(7500) == "2h05" && MenuText.clock(1e9) == "99h59", "five characters fit")
+        #expect(MenuText.clock(3599) == "59:59" && MenuText.clock(3600) == "1h00" && MenuText.clock(6000) == "1h40" && MenuText.clock(7500) == "2h05" && MenuText.clock(1e9) == "99h59", "five characters fit")
     }
 
     // MARK: out of the line, and in already
