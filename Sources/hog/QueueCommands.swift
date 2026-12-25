@@ -252,16 +252,17 @@ enum QueueCommands {
             let who = "\(id) (\(t.place): \(t.name))"
             let done = switch what {
             case .cancel: vi ? "Đã xin dừng \(who) — nó tự dọn trong vài giây." : "Asked \(who) to stop; it cleans up by itself in a few seconds."
-            case .first: vi ? "\(who) đứng đầu hàng, vào ngay khi máy đủ chỗ." : "\(who) is next, as soon as there is room."
+            case .first: vi ? "\(who) đứng đầu hàng, chạy ngay khi có đủ RAM trống." : "\(who) is next, as soon as enough memory is free."
             case .resume: vi ? "\(who) chạy tiếp." : "\(who) goes on."
             }
             print(done)
             return 0
         }
         let machine = MachineProbe(env).full()
-        let mode = QueuePolicy.load(environment: env).policy.mode(at: Date())
+        let policy = QueuePolicy.load(environment: env).policy, mode = policy.mode(at: Date())
         let running = Admission.running(tickets), waiting = Admission.waiting(tickets)
-        let room = Admission.spareGb(tickets, machine: machine, limits: mode.limits)
+        // For whoever asks: a session that works on its own stands behind the others here too.
+        let room = Admission.spareGb(tickets, for: Courtesy.rank(1, policy, at: Date(), env), machine: machine, limits: mode.limits)
         if json {
             let report = Report(totalGb: machine.totalGb, freePct: machine.freePct, pressure: machine.pressure, mode: mode.mode, limits: mode.limits, roomGb: room, offUntil: control.offUntil()?.timeIntervalSince1970, running: running, waiting: waiting)
             let encoder = JSONEncoder()
@@ -283,7 +284,7 @@ enum QueueCommands {
                 : t.over == true ? (vi ? "  [dùng nhiều hơn dự tính, nhường trước]" : "  [uses more than planned, gives way first]")
                 : t.quiet == true ? (vi ? "  [đứng yên, không giữ chỗ]" : "  [doing nothing, nothing is kept for it]")
                 : t.needsCalm ? (vi ? "  [cần máy êm: lệnh khác chỉ vào khi CPU còn rảnh nhiều]" : "  [needs a calm machine: others get in only while much of the CPU is idle]") : ""
-            print("  \(t.id)  \(t.place)  \(QueueText.span(ms: now - (t.since ?? t.at), lang))  \(gb(t.used ?? 0)) / \(gb(t.ram))\(state)  \(t.name)")
+            print("  \(t.id)  \(t.place)  \(QueueText.span(ms: now - (t.since ?? t.at), lang))  \(gb((t.used ?? 0) + (t.elsewhere ?? 0))) / \(gb(t.ram))\(state)  \(t.name)")
         }
         print(vi ? "Đang chờ: \(waiting.count)" : "Waiting: \(waiting.count)")
         for (i, t) in waiting.enumerated() {

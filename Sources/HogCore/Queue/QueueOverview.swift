@@ -26,6 +26,8 @@ public struct QueueOverview: Sendable, Equatable {
         public var since: Date
         /// Why it waits, as the tool that wrote the ticket says it.
         public var why: String?
+        /// A person has said that it is to run now, and there is not enough memory for it yet.
+        public var isWanted = false
     }
 
     public var running: [Command] = []
@@ -83,8 +85,8 @@ public struct QueueOverview: Sendable, Equatable {
     static func command(_ t: Ticket, _ state: Command.State, _ lang: Lang) -> Command {
         let (name, kind) = CommandWords.read(t.name, lang)
         let waits = if case .waiting = state { true } else { false }
-        return Command(id: t.id, kind: kind, name: name, isDescribed: !t.isStray && CommandWords.isDescription(t.name), place: t.place, state: state, askedGb: t.ram, usedGb: t.used, isOver: t.over == true, rescued: t.isStray, isOutside: t.firm == true,
-                       since: Date(timeIntervalSince1970: (waits ? t.at : t.since ?? t.at) / 1000), why: waits ? t.why : nil)
+        return Command(id: t.id, kind: kind, name: name, isDescribed: !t.isStray && CommandWords.isDescription(t.name), place: t.place, state: state, askedGb: t.ram, usedGb: t.used.map { $0 + (t.elsewhere ?? 0) }, isOver: t.over == true, rescued: t.isStray, isOutside: t.firm == true,
+                       since: Date(timeIntervalSince1970: (waits ? t.at : t.since ?? t.at) / 1000), why: waits ? t.why : nil, isWanted: waits && t.rank < 0)
     }
 
     /// One line above the list: is there room, why not, and is hog coordinating at all. The machine may be fine and still have no

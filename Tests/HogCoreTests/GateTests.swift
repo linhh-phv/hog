@@ -76,6 +76,19 @@ import Testing
         #expect(already.background && already.context != nil)
     }
 
+    /// While somebody is at the machine a session that works on its own stands behind everybody, also behind one that lets others go first, and hears so.
+    @Test func whoStandsBehindTheOthersHearsWhere() throws {
+        let box = try Box()
+        box.store.save(Ticket(id: getppid(), rank: 2, at: 1, ram: 1, name: "theirs"))
+        for (folder, place) in [("/work/box/a", "number 2 in line"), ("/work/app", "number 1 in line")] {
+            var gate = box.gate(freePct: 20)
+            gate.policy.busyHours = .init(days: Array(0...6), ranges: [["00:00", "24:00"]])
+            (gate.policy.unattended, gate.folders) = (["/work/box"], { [folder] })
+            guard case .enter(let e) = gate.answer(GateCall(command: "yarn test", cwd: "/")) else { Issue.record("not queued"); return }
+            #expect(e.context?.contains(place) == true, "\(folder): \(e.context ?? "")")
+        }
+    }
+
     /// What a sub-agent leaves in the background may be gone when it ends.
     @Test func aSubAgentWaitsWhereItIs() throws {
         let box = try Box(), e = try box.entry("yarn test", freePct: 20, agent: "a1", input: ["command": "yarn test", "timeout": 60_000])

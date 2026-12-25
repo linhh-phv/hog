@@ -58,6 +58,8 @@ public struct Keeper {
     public var commandMark: String?
     /// Claude Code sets it for every command it runs.
     public static let claudeMark = "CLAUDECODE=1"
+    /// Where the sessions were opened that a command is for (`Courtesy.folders`).
+    var folders: (Int32) -> [String] = { Courtesy.folders(of: $0, ["CLAUDECODE": "1"]) }
     var wards: [Int32: Ward] = [:]
     private let table = Patient<[ProcessTree.Row]>([]) { ProcessTree.table() }
     private var knownShells: [ProcessMark: Bool] = [:]
@@ -185,7 +187,8 @@ public struct Keeper {
         let used = tree.reduce(0) { $0 + $1.gb }
         guard used >= bigGb, !tree.contains(where: { spoken.contains($0.pid) }) else { return nil }
         // Rank 2: it did not wait its turn, so it gives way first. It has been running since it was started, not since it was found.
-        return Ticket(id: root.pid, state: .running, rank: 2, at: now, ram: used * 1.2, name: tree.first.map { ProcessTree.name($0.pid) } ?? "?",
+        let isBehind = policy.mode(at: Date()).mode == .busy && policy.isUnattended(folders(root.pid))
+        return Ticket(id: root.pid, state: .running, rank: isBehind ? 2 + Courtesy.behind : 2, at: now, ram: used * 1.2, name: tree.first.map { ProcessTree.name($0.pid) } ?? "?",
                       place: ProcessReader.cwd(root.pid).map { ($0 as NSString).lastPathComponent } ?? "", since: Double(root.sec) * 1000, used: used, soft: true, by: TicketStore.heir, root: root)
     }
 

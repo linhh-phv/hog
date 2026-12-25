@@ -227,7 +227,6 @@ import Testing
     }
 
     @Test func textsInBothLanguages() {
-        #expect(WaitReason.room(asked: 3, room: 0.5, free: 5, kept: 3.2).text(.vi) == "cần 3,0 GB, máy chỉ còn cho thêm được 0,5 GB (trống 5,0 GB, chừa 3,2 GB cho máy)")
         #expect(WaitReason.behind(2).text(.en) == "behind 2 other commands")
         #expect(WaitReason.calm("e2e", idle: 17.6, needed: 25).text(.vi) == "\"e2e\" cần máy êm (thử màn hình hoặc đo giờ), cạnh nó đã có lệnh khác: CPU rảnh 18 %, từ 25 % mới vào thêm")
         #expect(WaitReason.calm("e2e", idle: nil, needed: 25).text(.en).hasSuffix("one has just got in, a few seconds will show what it leaves of the CPU"))

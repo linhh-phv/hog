@@ -7,7 +7,7 @@ public struct QueueControl: Sendable {
     public enum Ask: String, Sendable, CaseIterable {
         /// Stop it, or take it out of the line.
         case cancel
-        /// Next in line, before everything else that waits.
+        /// Now: before everything else that waits, and as soon as the memory for it is really there (`Admission.needsOnlyRoom`).
         case first
         /// Go on now, although the machine is still short of memory.
         case resume

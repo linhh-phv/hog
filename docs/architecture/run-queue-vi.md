@@ -37,9 +37,9 @@ Phần trăm RAM của máy; đọc từ `~/.config/hog/config.json` › `queue`
 | `cpuIdlePct` | 10 | như số chung | CPU rảnh ít hơn thì lệnh mới chờ (lệnh gấp thì không) |
 
 **macOS báo "căng" (mức 2) thì chừa thêm 10 %**, chứ không chặn ai: đo 252 mẫu trên máy 16 GB thì nó báo từ khoảng 47 % trống trở xuống (dưới 43 % hầu như luôn báo, trên 50 % không bao giờ), và báo suốt thời gian một máy ảo đang mở. Trước đây đó là lý do
-chặn mọi lệnh, nên có lúc cả hàng đứng tám phút với 45 % RAM trống. Lệnh đã đứng đầu hơn một phút (mục 5) cũng chừa thêm như vậy. Không đo được mức trống thì lời báo đó là thứ duy nhất để dựa vào, nên vẫn chặn.
+chặn mọi lệnh, nên có lúc cả hàng đứng tám phút với 45 % RAM trống. Lệnh đã đứng đầu hơn một phút (mục 5) cũng chừa thêm như vậy; lệnh chỉ cần RAM trống thật thì không. Không đo được mức trống thì lời báo đó là thứ duy nhất để dựa vào, nên vẫn chặn.
 
-Chung: `defaultRamGb` 3 · `cpuIdlePct` 25 (cũng là mức khi có lệnh cần máy êm, mục 5) · `minDiskGb` 8 · `stuckMinutes` 10. **Phanh không bao giờ dưới 15** dù file ghi gì: đã có máy 16 GB sập khi mức này là 12.
+Chung: `defaultRamGb` 3 · `cpuIdlePct` 25 (cũng là mức khi có lệnh cần máy êm, mục 5) · `minDiskGb` 8 · `stuckMinutes` 10 · `unattended` là danh sách thư mục của những phiên tự làm việc, giờ có người thì đứng sau (mục 5), mặc định trống. **Phanh không bao giờ dưới 15** dù file ghi gì: đã có máy 16 GB sập khi mức này là 12.
 
 ## 4. Sổ phiếu: không có máy chủ để mà sập
 
@@ -48,14 +48,14 @@ Mỗi lệnh là một file `<pid>.json` trong một thư mục chung của ngư
 - Phiếu chết theo tiến trình giữ nó; `/tmp` sạch sau khi khởi động lại ⇒ không có khoá mồ côi.
 - Ghi ra file phụ rồi đổi tên ⇒ không ai đọc phải phiếu viết dở. Lúc xét lượt giữ thư mục `lock` vài mili giây; khoá quá 5 giây là của tiến trình đã chết.
 - Khuôn phiếu là **hợp đồng với công cụ khác** cùng xếp hàng trên máy: `id, state, rank, at, ram, alone, name, where, beat, since, used, peak, why`; thời gian là mili giây, dung lượng là GB, trường lạ
-  thì bỏ qua. `front` (không bắt buộc) là lúc bắt đầu đứng đầu hàng mà chưa vào được. `calm` và `asksCalm` (không bắt buộc) là lệnh đang chạy cần máy êm: hog thấy vậy, và người gọi nói vậy (mục 5). `frozen`, `soft`, `over`, `quiet`, `firm`, `leaving`, `orphans` và `by` là của riêng hog; lệnh đang tạm dừng vẫn ghi `state: running` để bên kia vẫn tính phần
+  thì bỏ qua. `front` (không bắt buộc) là lúc bắt đầu đứng đầu hàng mà chưa vào được. `calm` và `asksCalm` (không bắt buộc) là lệnh đang chạy cần máy êm: hog thấy vậy, và người gọi nói vậy (mục 5). `elsewhere` (không bắt buộc) là GB mà máy ảo do lệnh đó mở đang giữ (mục 5). `frozen`, `soft`, `over`, `quiet`, `firm`, `leaving`, `orphans` và `by` là của riêng hog; lệnh đang tạm dừng vẫn ghi `state: running` để bên kia vẫn tính phần
   của nó, `soft` là phần xin do hog đoán, `over` là lệnh đang dùng quá phần đã giữ cho nó (mục 6) nên nhường trước những lệnh cùng hạng, `quiet` là lệnh lâu rồi không dùng CPU nên không giữ chỗ nào, `firm` là lệnh đang giữ gì đó ở ngoài máy nên nhường sau cùng, `leaving` là lúc hog bắt đầu dừng hẳn nó (mục 6), `orphans` là những tiến trình của lệnh mà cha đã thoát (không ai nhìn cây mà đoán được chúng của ai), `by: keeper` là lệnh phần nền đang
   canh hộ.
 - `root` là gốc cây của lệnh, `held` là mọi tiến trình đang bị giữ lại lúc tạm dừng (PID + giờ khởi chạy). `held` ghi ra đĩa **trước** khi gửi `SIGSTOP`, chờ đĩa tối đa 30 ms: người canh có chết
   thì ai nhận lại phiếu cũng biết phải cho cái gì chạy tiếp. `beside` là chương trình không thuộc lệnh mà phải đứng một chút lúc dừng hẳn: cũng được đánh thức như vậy, nhưng không bao giờ bị nhận nhầm là lệnh. `root` phải là tiến trình còn sống: gốc xong mà việc nó mở còn chạy thì người canh đổi `root` sang một tiến trình còn sống trong cây.
 - Phiếu mà `beat` cũ quá 20 giây (bình thường ghi lại mỗi 1–2 giây) là của một tiến trình đang bị dừng hay treo, vd bấm Ctrl-Z trong terminal: nó giữ chỗ trong sổ, phần RAM vẫn được tính, nhưng không giữ chân ai. Đang
   chờ thì lệnh sau vào trước; đang tạm dừng thì lệnh khác vẫn chạy tiếp, lệnh mới vẫn vào; tới lượt nhường thì bỏ qua nó. Tỉnh lại thì về đúng chỗ cũ.
-- `<pid>.cancel` là lời xin dừng: tiến trình giữ phiếu tự thấy, tự dọn cây của mình. `<pid>.first` xin lên đầu hàng, `<pid>.resume` xin chạy tiếp ngay.
+- `<pid>.cancel` là lời xin dừng: tiến trình giữ phiếu tự thấy, tự dọn cây của mình. `<pid>.first` xin lên đầu hàng và chạy ngay khi có đủ RAM trống thật, `<pid>.resume` xin chạy tiếp ngay. `behind` là đồng hồ chung của những lệnh đứng sau (mục 5).
 - `off` là công tắc tạm ngưng điều phối, tự hết hạn: lệnh mới chạy thẳng, cửa ở mục 11 im lặng, không ai bị dừng. Lệnh đang chờ thì ra **lần lượt**, cách nhau 5 giây: cả hàng ùa ra trong một giây đúng là
   kiểu sập cộng dồn ở mục 1. Còn lại đúng một cái phanh: máy sắp cạn hẳn RAM (dưới 2/3 mức phanh) thì vẫn tạm dừng, vì người tắt điều phối không hề muốn máy sập.
 - Lời xin (`.cancel`, `.first`, `.resume`) chỉ ghi khi phiếu còn đó, và lệnh mới xoá lời xin cũ mang đúng số của mình trước khi vào hàng: số tiến trình được dùng lại, lệnh sau không được chịu lời xin dành cho lệnh
@@ -97,6 +97,30 @@ hog tự nhận ra bằng chính các tiến trình đang chạy trong cây củ
 đọc trước thì không thấy gì. Thử xong một file rồi hai phút sau mới thôi cần êm, để không ai chen vào giữa hai file. Đứng yên lâu (mục 6) thì cũng thôi. Thứ để mở cả ngày cho người bấm (`cypress open`, `playwright --ui`, `maestro studio`) không nằm trong danh sách.
 `--calm` là người gọi nói trước cho cả lệnh, từ đầu tới cuối (`asksCalm` trong phiếu, còn nguyên khi phần nền canh hộ); khi đó chính nó cũng lùi ít hơn 5 bậc.
 
+**Phiên tự làm việc thì đứng sau người ngồi máy** (`unattended`). Phiên Claude mở trong một thư mục khai ở đó, hay dưới nó, làm việc một mình, không ai ngồi đợi. Trong `busyHours`, lệnh của mọi phiên khác và lệnh người gõ tay được ưu tiên hơn lệnh của nó:
+
+- **Trong hàng:** hạng cộng thêm 3, nên đứng sau mọi lệnh khác; giữa chúng với nhau thì thứ tự như cũ. Hạng nằm trong phiếu, công cụ nào đọc hàng cũng thấy một thứ tự. Không lệnh nào đang chạy bị dừng để lấy chỗ.
+- **Lệnh của người khác chỉ cần RAM trống thật:** mức trống trừ mức chừa. Không tính phần của hàng (`budgetPct`), không chờ CPU, và không tính phần mà lệnh của phiên tự làm việc đã xin nhưng chưa dùng tới. Ca thật: một lệnh xin 1 GB đứng số 1 suốt 37 giây trên máy còn
+  trống 9 GB, vì hai lệnh khác đã xin mà mới dùng 0,1 GB. Chúng có lấy phần đó thật và máy thiếu RAM thì chính chúng nhường trước (mục 6). Phần xin do hog đoán mà chỗ thật ít hơn thì vào luôn với chỗ đang có, từ 1 GB.
+- **Không chen qua.** Luật "ai vừa cũng chen được trong 3 phút đầu" ở dưới không áp cho lệnh của phiên tự làm việc khi người đứng trước là lệnh của phiên khác: chỉ được chen khi lệnh kia không phải đợi thêm.
+- **Không chờ mãi.** Lệnh đầu tiên trong nhóm đứng sau được 10 phút thì về lại hạng của mình, 10 phút sau mới tới lệnh kế: nơi lệnh của phiên khác tới liên tục thì thỉnh thoảng có một lệnh của chúng vào, chứ không cả loạt cùng lúc. Đồng hồ đó là của chung cả nhóm (file `behind`
+  trong thư mục hàng, hai mốc mili giây: đầu nhóm trống lượt từ lúc nào, và lần cuối có người đứng đó; quá 5 phút không ai đứng thì tính lại). Đồng hồ riêng từng lệnh thì agent phụ không bao giờ tới lượt: nó chờ 9,5 phút, bỏ cuộc, rồi xin lại từ đầu.
+- **Lúc chạy thì vẫn là hạng đứng sau**, và ở `nice` lùi thêm 5 bậc: thiếu CPU thì lệnh của phiên khác được chia trước, thiếu RAM thì chúng nhường trước.
+
+Lệnh thuộc phiên nào: đi ngược từ tiến trình hỏi lượt lên tới `claude`, đọc thư mục làm việc của nó. Thư mục đó là chỗ phiên được mở, lệnh có `cd` đi đâu cũng vậy. `claude` không còn ở trên nữa (`nohup … &`) thì theo biến `CLAUDE_PID`, rồi tới thư mục của chính lệnh nếu
+nó có `CLAUDECODE`. Người gõ tay thì không thuộc phiên nào.
+
+Đo trước khi viết: phát lại các lệnh thật của một buổi sáng, một nửa lệnh của phiên tự làm việc do agent phụ gọi, máy tám nhân. Thời gian chờ trung bình của lệnh thuộc phiên khác:
+
+| Tải của phiên tự làm việc | Trước đây | Đứng sau, không chen qua | Thêm "chỉ cần RAM trống thật" |
+| --- | --- | --- | --- |
+| như thật | 13 giây | 11 | 7 |
+| gấp ba | 392 giây | 50 | 22 |
+
+Cả hàng vẫn xong cùng lúc (84 phút). Đã thử và bỏ: "ai chờ quá 10 phút cũng về hạng của mình" thì lúc đông cả loạt cùng về một lúc và lệnh của phiên khác lại chờ năm phút; chừa hẳn 10 % RAM cho lệnh của phiên khác thì chờ bớt được 6 giây mà cả hàng xong muộn 7 phút.
+
+**Người bấm "Chạy trước", hay "Chạy ngay" với lệnh đang đứng số 1,** thì lệnh đó lên đầu hàng và cũng chỉ cần RAM trống thật như trên, giờ nào cũng vậy.
+
 **Dùng máy cho hết sức mà không quá sức:**
 
 - **Giữ chỗ theo mức dùng thật.** Phút đầu giữ đủ phần đã xin; sau đó chỉ giữ đỉnh đo được × 1,3. Lệnh thường xin thừa rất nhiều (đo thấy: xin 4 GB, mười phút chỉ dùng 0,7 GB, sáu lệnh khác đứng chờ trong
@@ -108,6 +132,9 @@ hog tự nhận ra bằng chính các tiến trình đang chạy trong cây củ
   phút như vậy, và hai mươi lệnh nhỏ đứng sau nó trong khi máy còn trống 62 %. Chỉ tính là bị lấy mất chỗ khi bỏ các lệnh gấp đó ra thì nó vào được. Còn lại thì giữ hẳn: nhả theo giờ, hay nhả vì một lệnh gấp nhỏ tình cờ chạy ngang, thì nơi mà lệnh dài nối nhau tới, mỗi lần nhả lại
   có một lệnh lọt vào, và lệnh lớn không bao giờ tới lượt. Mô phỏng các ca này ở `QueueThroughputTests`.
 - **Lệnh được người đưa lên đầu thì không ai chen**, trừ khi chờ cũng vô ích (bên dưới). Phần xin do hog đoán thì khi đó vào ngay với chỗ đang có (từ 1 GB): người bấm muốn nó chạy bây giờ, và cả hàng đang đợi sau nó.
+- **Máy ảo iOS không nằm trong cây của lệnh nào.** macOS tự mở nó dưới một `launchd_sim` riêng, nên lệnh thử màn hình trông như gần không dùng gì trong phần đã xin, còn RAM thật của máy ảo thì đã trừ vào mức trống: phần xin bị giữ thêm một lần nữa. Lệnh cần máy êm thì hog đọc mỗi 3 giây xem máy ảo
+  mở sau khi lệnh bắt đầu đang giữ bao nhiêu (`elsewhere` trong phiếu) và bớt đi khỏi phần để dành. Không tính vào mức dùng của lệnh: dừng lệnh thì phần đó không về.
+- **Câu lý do chờ cộng trừ ra đúng số người đọc thấy:** "cần 1,0 GB, còn thiếu 1,1 GB: máy trống 9,0 GB, chừa 4,8 GB cho máy và 4,3 GB cho các lệnh đang chạy".
 - **Đáng lẽ vào được mà vẫn đứng thì không ai đợi sau nó.** Lệnh đứng trước mà vào được ngay thì giữ chỗ của nó một, hai giây. Quá 15 giây vẫn đứng đó thì nó đang theo luật khác (hog bản cũ chưa thoát, công cụ khác, cấu hình đọc từ trước), và lệnh sau vượt qua. Lệnh
   đang chờ cũng đọc lại cấu hình mỗi nửa phút.
 - **Thiếu một chút thì không bắt cả hàng đợi.** Đứng đầu hàng quá một phút mà vẫn thiếu thì lệnh đó được lấn nửa khoảng giữa mức chừa và phanh (lúc máy rảnh: chừa 17,5 % thay vì 20 %). Ca thật: một lệnh

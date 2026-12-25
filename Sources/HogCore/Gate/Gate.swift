@@ -76,6 +76,8 @@ public struct Gate: Sendable {
     public var hogPath: String
     /// The session goes on after its answer, so it can be told later that a command in the background is done.
     public var sessionGoesOn = true
+    /// Where the session that asks was opened (`Courtesy.folders`).
+    var folders: @Sendable () -> [String] = { Courtesy.folders(of: getpid(), ProcessInfo.processInfo.environment) }
 
     /// A sub-agent waits in the foreground: as long as the tool allows, and a little less for hog, so the answer comes from hog.
     static let agentTimeoutMs = 600_000
@@ -139,15 +141,18 @@ public struct Gate: Sendable {
                            "hog: a heavy command (\(heavy[0].text(lang))) needs a turn, and hog cannot add that to a Monitor command by itself. Call again with the heavy part wrapped in: \(hogPath) run --ram \(Self.number(ram)) -- <command>"))
         }
 
-        let tickets = store.all(), me = ticket(ram: ram, name: named, place: place, now: now)
+        let tickets = store.all(), isBehind = mode.mode == .busy && !policy.unattended.isEmpty && policy.isUnattended(folders())
+        let me = ticket(ram: ram, name: named, place: place, rank: isBehind ? 1 + Courtesy.behind : 1, now: now)
         func decide() -> WaitReason? { Admission.decide(me, among: tickets, machine: machine, policy: policy, mode: mode.mode, limits: mode.limits) }
         var wait = decide()
         // Only when nothing else keeps it waiting, and something runs already: then a busy CPU does, and the session should know that now.
-        if wait == nil, machine.cpuIdlePct == nil, let ms = Admission.cpuLookMs(tickets, now: now.timeIntervalSince1970 * 1000) {
+        if wait == nil, machine.cpuIdlePct == nil, Admission.needsCPU(me.rank, mode.limits), let ms = Admission.cpuLookMs(tickets, now: now.timeIntervalSince1970 * 1000) {
             var window = CPUWindow()
             machine.cpuIdlePct = probe.cpuIdlePct(&window, overMs: min(ms, Self.cpuLookMs))
             wait = decide()
         }
+        // It goes in with what there is (`QueueRunner.takeWhatThereIs`), so nobody has to be told that it waits.
+        if case .room? = wait, Admission.needsOnlyRoom(me.rank, mode.limits), let spare = Admission.spareGb(tickets, for: me.rank, machine: machine, limits: mode.limits), spare >= QueueRunner.leastGb { wait = nil }
         var minutes = Self.sessionWaitMinutes
         var entry = GateAnswer.Entry(command: "")
         if let wait {
@@ -181,8 +186,8 @@ public struct Gate: Sendable {
 
     static func number(_ v: Double) -> String { v == v.rounded() ? String(QueueText.whole(v)) : String(format: "%.1f", v) }
 
-    func ticket(ram: Double, name: String, place: String, now: Date) -> Ticket {
-        Ticket(id: getpid(), at: (now.timeIntervalSince1970 * 1000).rounded(), ram: ram, name: name, place: place, by: "hog")
+    func ticket(ram: Double, name: String, place: String, rank: Int = 1, now: Date) -> Ticket {
+        Ticket(id: getpid(), rank: rank, at: (now.timeIntervalSince1970 * 1000).rounded(), ram: ram, name: name, place: place, by: "hog")
     }
 
     static func keepsWatch(_ pid: Int32) -> Bool {

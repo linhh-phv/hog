@@ -99,7 +99,7 @@ import Testing
         try box.setMachine(80)
         var second = box.keeper()  // the first one is gone without a word
         _ = second.look(at: 2000)
-        #expect(eventually { !isStopped(pid) } && box.store.all().first?.isFrozen == false, "or it would stand still for ever, and the whole queue with it")
+        #expect(eventually { !isStopped(pid) && box.store.all().first?.isFrozen == false }, "or it would stand still for ever, and the whole queue with it")
         try box.setMachine(10)
         for ms in [2100.0, 2250, 2400] { _ = second.look(at: ms) }
         #expect(eventually { isStopped(pid) }, "a new shortage: paused like any other")
@@ -238,6 +238,12 @@ import Testing
         #expect(t.id == big && t.isStray && t.rank == 2 && t.name.hasPrefix("perl"), "not \(small) (small), not \(server) (part of the session itself)")
         for _ in 0..<3 { _ = k.look() }
         #expect(k.watching == 1 && box.store.all().count == 1, "once")
+        // The same in a session that works on its own, while somebody is at the machine.
+        let other = try Box()
+        var own = other.keeper(sessions: [getpid()], bigGb: 0.1)
+        own.policy.busyHours = .init(days: Array(0...6), ranges: [["00:00", "24:00"]])
+        (own.policy.unattended, own.folders) = (["/work/box"], { [big: ["/work/box/a"]][$0] ?? [] })
+        #expect(eventually(20) { _ = own.look(); return own.watching == 1 } && other.store.all().map(\.rank) == [2 + Courtesy.behind])
         // It counts as memory in use, not as the queue's own.
         let me = Ticket(id: 7, at: 1, ram: 3, alone: true, name: "timed")
         let limits = QueuePolicy().idle

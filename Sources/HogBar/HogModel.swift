@@ -205,16 +205,16 @@ final class HogModel: ObservableObject {
         if keeperDown != down { keeperDown = down }
         let shows = !queue.isEmpty || !queue.accepting || queue.offUntil != nil || keeperDown || (menuOpen && showsQueue)
         if showsQueue != shows { showsQueue = shows }
-        let all = QueueList.order(queue), commands = Dictionary(all.map { ($0.id, $0.state) }, uniquingKeysWith: { a, _ in a })
+        let all = QueueList.order(queue), commands = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         locks.add(all, at: now)
         showLocks(at: now)
         var unheard = false
         let still = board.asked.filter { id, ask in
-            guard let state = commands[id] else { return false }
+            guard let c = commands[id] else { return false }
             let waits = switch ask.what {
             case .cancel: true
-            case .first: if case .waiting(let n) = state { n > 1 } else { false }
-            case .resume: state == .paused
+            case .first: if case .waiting = c.state { !c.isWanted } else { false }
+            case .resume: c.state == .paused
             }
             guard waits, now.timeIntervalSince(ask.at) >= 15 else { return waits }
             unheard = true

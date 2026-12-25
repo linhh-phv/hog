@@ -19,7 +19,7 @@ public struct QueueButton: Sendable, Equatable {
         return switch c.state {
         case .running: orphaned ? [] : [.init(ask: .cancel, losesWork: true)]
         case .paused: (orphaned ? [] : [.init(ask: .cancel, losesWork: true)]) + [.init(ask: .resume, losesWork: false)]
-        case .waiting(let position): [.init(ask: .cancel, losesWork: false)] + (position > 1 ? [.init(ask: .first, losesWork: false)] : [])
+        case .waiting: [.init(ask: .cancel, losesWork: false)] + (c.isWanted ? [] : [.init(ask: .first, losesWork: false)])
         }
     }
 }

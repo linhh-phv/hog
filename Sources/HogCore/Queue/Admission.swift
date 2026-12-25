@@ -8,7 +8,7 @@ public struct Ticket: Codable, Sendable, Equatable, Identifiable {
     /// PID of the `hog run` that owns this ticket: when it is gone, so is the ticket.
     public var id: Int32
     public var state: State
-    /// 0 urgent · 1 normal · 2 lets others go first.
+    /// 0 urgent · 1 normal · 2 lets others go first · below 0 a person wants it now · 3 to 5 the same as 0 to 2, but behind all others (`Courtesy`).
     public var rank: Int
     public var at: Double
     public var ram: Double
@@ -21,6 +21,8 @@ public struct Ticket: Codable, Sendable, Equatable, Identifiable {
     public var front: Double?
     public var used: Double?
     public var peak: Double?
+    /// What programs hold that it has set going, but that are not its own: a simulator's (`Simulators`). Stopping it gives none of that back, so it is no part of `used`.
+    public var elsewhere: Double?
     public var why: String?
     /// Paused because the machine ran short. The state stays `running`, so a reader that does not know the field still counts it.
     public var frozen: Bool?
@@ -50,7 +52,7 @@ public struct Ticket: Codable, Sendable, Equatable, Identifiable {
     public var leaving: Double?
 
     enum CodingKeys: String, CodingKey {
-        case id, state, rank, at, ram, alone, name, place = "where", beat, since, front, used, peak, why, frozen, soft, over, quiet, firm, calm, asksCalm, by, root, held, beside, orphans, leaving
+        case id, state, rank, at, ram, alone, name, place = "where", beat, since, front, used, peak, elsewhere, why, frozen, soft, over, quiet, firm, calm, asksCalm, by, root, held, beside, orphans, leaving
     }
 
     public init(id: Int32, state: State = .waiting, rank: Int = 1, at: Double, ram: Double, alone: Bool = false, name: String,
@@ -60,6 +62,8 @@ public struct Ticket: Codable, Sendable, Equatable, Identifiable {
         self.place = place; self.beat = beat; self.since = since; self.used = used; self.peak = peak; self.why = why
         self.frozen = frozen; self.soft = soft; self.by = by; self.root = root; self.held = held
     }
+
+    static func isUrgent(_ rank: Int) -> Bool { rank <= 0 || rank == Courtesy.behind }
 
     public var isFrozen: Bool { frozen == true }
     /// Its memory is coming back, so nobody else has to go yet. A watcher that hangs half-way does not hold up the others for long.
@@ -126,7 +130,8 @@ public enum WaitReason: Sendable, Equatable {
     case budget(held: Double, asked: Double, budget: Double, busy: Bool)
     case disk(free: Double, needed: Double)
     case pressure
-    case room(asked: Double, room: Double, free: Double, kept: Double)
+    /// `claimed`: what others that run have asked for and not taken yet.
+    case room(asked: Double, free: Double, kept: Double, claimed: Double)
     case cpu(idle: Double)
     /// `idle`: `nil` = another one has only just got in, and nobody knows yet what it leaves of the CPU.
     case calm(String, idle: Double?, needed: Double)
@@ -162,9 +167,12 @@ public enum WaitReason: Sendable, Equatable {
         case .disk(let free, let needed):
             return vi ? "ổ chỉ còn \(gb(free)) trống (cần ≥ \(gb(needed)): RAM đầy thì tràn ra ổ)" : "only \(gb(free)) of disk free (needs \(gb(needed)): memory overflows to the disk)"
         case .pressure: return vi ? "macOS đang báo căng bộ nhớ" : "macOS reports memory pressure"
-        case .room(let asked, let room, let free, let kept):
-            return vi ? "cần \(gb(asked)), máy chỉ còn cho thêm được \(gb(room)) (trống \(gb(free)), chừa \(gb(kept)) cho máy)"
-                : "needs \(gb(asked)); the machine can give \(gb(room)) more (\(gb(free)) free, \(gb(kept)) kept back)"
+        case .room(let asked, let free, let kept, let claimed):
+            // Whoever reads it adds the numbers up: so what is missing is counted with the numbers as they are shown.
+            func shown(_ v: Double) -> Double { Double(String(format: "%.1f", v)) ?? v }
+            let short = gb(max(0.1, shown(asked) + shown(kept) + shown(claimed) - shown(free))), hasClaims = shown(claimed) > 0
+            return vi ? "cần \(gb(asked)), còn thiếu \(short): máy trống \(gb(free)), chừa \(gb(kept)) cho máy" + (hasClaims ? " và \(gb(claimed)) cho các lệnh đang chạy" : "")
+                : "needs \(gb(asked)), \(short) short: \(gb(free)) free, \(gb(kept)) kept back" + (hasClaims ? " and \(gb(claimed)) set aside for what runs" : "")
         case .cpu(let idle): return vi ? "CPU chỉ còn rảnh \(QueueText.whole(idle)) % — chờ việc đang chạy nhả bớt" : "only \(QueueText.whole(idle)) % of the CPU is idle"
         case .calm(let name, let idle, let needed):
             let left = idle.map { vi ? "CPU rảnh \(QueueText.whole($0)) %, từ \(QueueText.whole(needed)) % mới vào thêm" : "\(QueueText.whole($0)) % of the CPU is idle, \(QueueText.whole(needed)) % needed for one more" }
@@ -185,7 +193,7 @@ public enum Admission {
 
     /// The one that running commands drain for: the first that is awake and gets in once they have ended.
     static func first(_ tickets: [Ticket], machine: MachineState, limits: QueueLimits, now: Double) -> Ticket? {
-        waiting(tickets).first { !$0.isAsleep(now: now) && drainingHelps($0, among: tickets, machine: machine, limits: Self.limits(Self.limits(limits, for: $0, now: now), warnedBy: machine), now: now) }
+        waiting(tickets).first { !$0.isAsleep(now: now) && drainingHelps($0, among: tickets, machine: machine, limits: Self.limits(Self.limits(limits, for: $0, now: now), warnedBy: machine, for: $0.rank), now: now) }
     }
 
     /// Running commands (paused ones too), oldest first.
@@ -193,28 +201,45 @@ public enum Admission {
         tickets.filter { $0.state == .running }.sorted { ($0.since ?? 0) < ($1.since ?? 0) }
     }
 
+    /// Only the memory that is really there counts for these: what a person wants now (`Ticket.rank` below 0), at any hour; and while somebody is at the machine what everybody else runs next to
+    /// sessions that work on their own (`Courtesy`). Not the queue's share, not the CPU, and not what those that stand behind have asked for and not taken yet. If they do take it, and memory runs
+    /// short, it is they that give way (`givingWay`).
+    static func needsOnlyRoom(_ rank: Int, _ limits: QueueLimits) -> Bool { rank < 0 || limits.othersFirst && rank < Courtesy.behind }
+
+    /// Whose claims count against one of this rank, of those that run.
+    static func rivals(_ running: [Ticket], of rank: Int, _ limits: QueueLimits) -> [Ticket] {
+        guard needsOnlyRoom(rank, limits) else { return running }
+        return running.filter { needsOnlyRoom($0.rank, limits) && (rank >= 0 || $0.rank < 0) }
+    }
+
+    /// Does it wait for the CPU? An urgent one never does.
+    static func needsCPU(_ rank: Int, _ limits: QueueLimits) -> Bool { !Ticket.isUrgent(rank) && !needsOnlyRoom(rank, limits) }
+
+    /// What running commands have asked for and not taken yet.
+    static func claimedGb(_ tickets: [Ticket], now: Double) -> Double { running(tickets).reduce(0) { $0 + max(0, $1.reservedGb(now: now) - ($1.used ?? 0) - ($1.elsewhere ?? 0)) } }
+
     /// Memory that could still be given out: free now, minus what is kept back, minus what running commands reserved but have not
     /// used yet. Programs outside the queue count by themselves — they lower what is free.
     public static func roomGb(_ tickets: [Ticket], totalGb: Double, freePct: Double, limits: QueueLimits, now: Double = TicketStore.nowMs()) -> Double {
-        let pending = running(tickets).reduce(0) { $0 + max(0, $1.reservedGb(now: now) - ($1.used ?? 0)) }
-        return (freePct - limits.keepFreePct) / 100 * totalGb - pending
+        (freePct - limits.keepFreePct) / 100 * totalGb - claimedGb(tickets, now: now)
     }
 
     /// macOS warns as soon as it has to squeeze what programs hold: here always with less than 43 % free, never with more than 50, and as long as a simulator is open. That is hours before memory runs out,
-    /// if it ever does. So a warning lets nobody in only where the free level is not known; where it is, so much more is kept back.
+    /// if it ever does. So a warning lets nobody in only where the free level is not known; where it is, so much more is kept back. Not from what a person waits for (`needsOnlyRoom`).
     static let warnedPct = 10.0
-    static func limits(_ limits: QueueLimits, warnedBy machine: MachineState) -> QueueLimits {
-        guard machine.freePct != nil, (machine.pressure ?? 1) > 1 else { return limits }
+    static func limits(_ limits: QueueLimits, warnedBy machine: MachineState, for rank: Int) -> QueueLimits {
+        guard machine.freePct != nil, (machine.pressure ?? 1) > 1, !needsOnlyRoom(rank, limits) else { return limits }
         var careful = limits
         careful.keepFreePct += warnedPct
         return careful
     }
 
-    /// What one more command could take now: the measured room, and what is left of the queue's share. `nil` = not measured.
-    public static func spareGb(_ tickets: [Ticket], machine: MachineState, limits: QueueLimits, now: Double = TicketStore.nowMs()) -> Double? {
+    /// What one more command of this rank could take now: the measured room, and what is left of the queue's share. `nil` = not measured.
+    public static func spareGb(_ tickets: [Ticket], for rank: Int = 1, machine: MachineState, limits: QueueLimits, now: Double = TicketStore.nowMs()) -> Double? {
         guard let free = machine.freePct else { return nil }
-        let limits = Self.limits(limits, warnedBy: machine)
-        let room = roomGb(tickets, totalGb: machine.totalGb, freePct: free, limits: limits, now: now)
+        let limits = Self.limits(limits, warnedBy: machine, for: rank)
+        let room = roomGb(rivals(running(tickets), of: rank, limits), totalGb: machine.totalGb, freePct: free, limits: limits, now: now)
+        if needsOnlyRoom(rank, limits) { return max(0, room) }
         let counted = running(tickets).filter { !$0.isResident(now: now) }
         let share = counted.isEmpty ? .infinity : limits.budgetPct / 100 * machine.totalGb - counted.reduce(0) { $0 + $1.reservedGb(now: now) }
         return max(0, min(room, share))
@@ -254,11 +279,11 @@ public enum Admission {
         let others = running(tickets).filter { $0.id != me?.id && $0.id != t.id }, stay = others.filter { !ends($0) }
         let counted = stay.filter { !$0.isResident(now: now) } + (me.map { [$0] } ?? [])
         if !counted.isEmpty {
-            if t.alone || counted.contains(where: \.alone) { return false }
-            if counted.reduce(t.ram, { $0 + $1.reservedGb(now: now) }) > limits.budgetPct / 100 * machine.totalGb { return false }
+            if t.alone || rivals(counted, of: t.rank, limits).contains(where: \.alone) { return false }
+            if !needsOnlyRoom(t.rank, limits), counted.reduce(t.ram, { $0 + $1.reservedGb(now: now) }) > limits.budgetPct / 100 * machine.totalGb { return false }
         }
         let back = others.filter(ends).reduce(0) { $0 + ($1.used ?? 0) }
-        return roomGb(stay, totalGb: machine.totalGb, freePct: free, limits: limits, now: now) + back >= t.ram + (me?.ram ?? 0)
+        return roomGb(rivals(stay, of: t.rank, limits), totalGb: machine.totalGb, freePct: free, limits: limits, now: now) + back >= t.ram + (me?.ram ?? 0)
     }
 
     /// First in line for a minute and still a little short: from then on half of what is kept back above the brake is there for it. Otherwise one that is short by a hair
@@ -290,7 +315,7 @@ public enum Admission {
                      now: Double) -> (reason: WaitReason?, ready: [Int32]) {
         let ahead = waiting(tickets).filter { $0.id != me.id && before($0, me) && !$0.isAsleep(now: now) }
         /// A more urgent one that came later is not overtaken by one that has had the first place for longer.
-        func patient(_ t: Ticket) -> QueueLimits { Self.limits(ahead.contains { $0.rank < t.rank } ? limits : Self.limits(limits, for: t, now: now), warnedBy: machine) }
+        func patient(_ t: Ticket) -> QueueLimits { Self.limits(ahead.contains { $0.rank < t.rank } ? limits : Self.limits(limits, for: t, now: now), warnedBy: machine, for: t.rank) }
         func fits(_ t: Ticket) -> WaitReason? { Self.fits(t, among: tickets.filter { $0.id != t.id }, machine: machine, policy: policy, mode: mode, limits: patient(t), now: now) }
         let ready = ahead.filter { fits($0) == nil }.map(\.id)
         // These keep their place: one that can start right now, one a person put first, and one that has been first for long enough, when what runs is going to make room for it.
@@ -301,7 +326,9 @@ public enum Admission {
             // More urgent ones that came later, and it is they that are in its way.
             let later = running(tickets).filter { $0.rank < t.rank && ($0.since ?? 0) >= front }.map(\.id)
             let isOvertaken = !later.isEmpty && fitsLater(t, among: tickets, machine: machine, limits: own, now: now) { later.contains($0.id) }
-            guard t.rank < 0 || holdsTheLine(afterMs: now - front, isOvertaken: isOvertaken) && !leavesRoom(me, for: t, since: front, among: tickets, machine: machine, limits: own, now: now) else { return false }
+            // Whoever stands behind the others does not slip past them for three minutes either: each time it would take a part of what they wait for.
+            let isGuest = me.rank >= Courtesy.behind && t.rank < Courtesy.behind
+            guard t.rank < 0 || (isGuest || holdsTheLine(afterMs: now - front, isOvertaken: isOvertaken)) && !leavesRoom(me, for: t, since: front, among: tickets, machine: machine, limits: own, now: now) else { return false }
             return drainingHelps(t, among: tickets, machine: machine, limits: own, now: now)
         }
         return (kept ? .behind(ahead.count) : fits(me), ready)
@@ -311,21 +338,21 @@ public enum Admission {
     /// Is there room for it next to what runs, whatever its place in the line?
     static func fits(_ me: Ticket, among others: [Ticket], machine: MachineState, policy: QueuePolicy, mode: QueuePolicy.Mode, limits: QueueLimits, now: Double) -> WaitReason? {
         let everything = running(others), running = everything.filter { !$0.isResident(now: now) }
-        if let solo = running.first(where: \.alone) { return .soloRunning(solo.name) }
+        let rivals = rivals(everything, of: me.rank, limits), onlyRoom = needsOnlyRoom(me.rank, limits)
+        if let solo = rivals.first(where: { $0.alone && !$0.isResident(now: now) }) { return .soloRunning(solo.name) }
         if me.alone, !running.isEmpty { return .wantsSolo(running.count) }
-        if let paused = everything.first(where: { $0.isFrozen && !$0.isAsleep(now: now) }) { return .pausedFirst(paused.name) }
+        if let paused = rivals.first(where: { $0.isFrozen && !$0.isAsleep(now: now) }) { return .pausedFirst(paused.name) }
 
         let held = running.reduce(0) { $0 + $1.reservedGb(now: now) }
         let budget = limits.budgetPct / 100 * machine.totalGb
-        if !running.isEmpty, held + me.ram > budget { return .budget(held: held, asked: me.ram, budget: budget, busy: mode == .busy) }
+        if !onlyRoom, !running.isEmpty, held + me.ram > budget { return .budget(held: held, asked: me.ram, budget: budget, busy: mode == .busy) }
         if let disk = machine.diskFreeGb, disk < policy.minDiskGb { return .disk(free: disk, needed: policy.minDiskGb) }
         if let p = machine.pressure, p >= 4 || p > 1 && machine.freePct == nil { return .pressure }
         guard let free = machine.freePct else { return running.isEmpty ? nil : .unmeasured }
-        let room = roomGb(others, totalGb: machine.totalGb, freePct: free, limits: limits, now: now)
-        if room < me.ram {
-            return .room(asked: me.ram, room: max(0, room), free: free / 100 * machine.totalGb, kept: limits.keepFreePct / 100 * machine.totalGb)
+        if roomGb(rivals, totalGb: machine.totalGb, freePct: free, limits: limits, now: now) < me.ram {
+            return .room(asked: me.ram, free: free / 100 * machine.totalGb, kept: limits.keepFreePct / 100 * machine.totalGb, claimed: claimedGb(rivals, now: now))
         }
-        guard me.rank > 0 else { return nil }
+        guard needsCPU(me.rank, limits) else { return nil }
         let calm = calmWithCompany(everything, now: now)
         // Whoever has only just got in has not begun to work yet: without that, four would get in one after the other before the CPU shows the first.
         if let calm, now - calm.latest < calmSettleMs { return .calm(calm.name, idle: nil, needed: policy.cpuIdlePct) }

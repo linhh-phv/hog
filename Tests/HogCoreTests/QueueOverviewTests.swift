@@ -148,7 +148,10 @@ import Testing
     @Test func whatEndsACommandIsNeverWhereWhatHelpsItWas() {
         #expect(asks(command(.running), .leading) == [.cancel] && asks(command(.running), .trailing) == [])
         #expect(asks(command(.paused), .leading) == [.cancel] && asks(command(.paused), .trailing) == [.resume])
-        #expect(asks(command(.waiting(position: 1)), .leading) == [.cancel] && asks(command(.waiting(position: 1)), .trailing) == [], "it is first already")
+        #expect(asks(command(.waiting(position: 1)), .leading) == [.cancel] && asks(command(.waiting(position: 1)), .trailing) == [.first], "nobody is in front of it, but there may be room that it does not get by itself")
+        var wanted = command(.waiting(position: 1))
+        wanted.isWanted = true
+        #expect(asks(wanted, .leading) == [.cancel] && asks(wanted, .trailing) == [], "said already")
         #expect(asks(command(.waiting(position: 2)), .leading) == [.cancel] && asks(command(.waiting(position: 2)), .trailing) == [.first])
     }
 

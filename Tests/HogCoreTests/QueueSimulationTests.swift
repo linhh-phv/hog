@@ -44,9 +44,11 @@ import Testing
     static let step = 50.0, totalGb = 16.0
     let limits = QueueLimits(budgetPct: 60, keepFreePct: 20, brakePct: 15)
 
-    /// `dips`: the level drops by a few points for a moment, again and again, and nothing is behind it.
-    func run(_ seed: UInt64, dips: Bool = false) -> Outcome {
-        var random = Random(state: seed), out = Outcome()
+    /// `dips`: the level drops by a few points for a moment, again and again, and nothing is behind it. `courtesy`: somebody is at the machine, and half of the commands are those of sessions that work on
+    /// their own (`Courtesy`). The other half gets in on the memory that is there, whatever those have asked for and are still going to take.
+    func run(_ seed: UInt64, dips: Bool = false, courtesy: Bool = false) -> Outcome {
+        var random = Random(state: seed), out = Outcome(), limits = limits
+        limits.othersFirst = courtesy
         // Apps of the person: they hold a part, and may take more while the commands run.
         let apps = Double.random(in: 5...10, using: &random), appsGrow = Double.random(in: 0...1.5, using: &random), appsAt = Double.random(in: 5000...60_000, using: &random)
         var commands = (1...Int32.random(in: 2...6, using: &random)).map { id in
@@ -55,7 +57,8 @@ import Testing
             let isStray = Double.random(in: 0...1, using: &random) < 0.15, explodes = Double.random(in: 0...1, using: &random) < 0.04
             let target = explodes ? 14 : Double.random(in: 0.1...4, using: &random), perSecond = explodes ? Double.random(in: 3...13, using: &random) : Double.random(in: 0.05...2.5, using: &random)
             let promised = isStray || Double.random(in: 0...1, using: &random) < 0.4 ? nil : explodes ? 2 : max(0.2, target * Double.random(in: 0.5...1.6, using: &random))
-            return Command(ticket: Ticket(id: id, rank: isStray ? 2 : 1, at: wants, ram: promised ?? 3, name: "c\(id)", soft: promised == nil ? true : nil, by: isStray ? TicketStore.heir : "hog"),
+            let isOwn = courtesy && Bool.random(using: &random)
+            return Command(ticket: Ticket(id: id, rank: (isStray ? 2 : 1) + (isOwn ? Courtesy.behind : 0), at: wants, ram: promised ?? 3, name: "c\(id)", soft: promised == nil ? true : nil, by: isStray ? TicketStore.heir : "hog"),
                            guardian: JobGuard(me: id, askedGb: promised ?? 3, soft: promised == nil, fromNothing: true, startedMs: wants), worksOutside: outside, isStray: isStray, wants: wants,
                            target: target, perSecond: perSecond, lasts: Double.random(in: 10_000...90_000, using: &random),
                            endsWithin: Double.random(in: 0...1, using: &random) < 0.8 ? 400 : 4000, promised: promised,
@@ -80,7 +83,8 @@ import Testing
             // Who waits looks every two seconds, and after a while takes what there is (`QueueRunner.takeWhatThereIs`).
             for n in commands.indices where commands[n].begins == .infinity && commands[n].wants <= ms && ms < 1_500_000 && (commands[n].isStray || Int(ms) % 2000 == Int(commands[n].ticket.id) * 100) {
                 let tickets = commands.filter { $0.isAlive && $0.wants <= ms }.map(\.ticket), others = tickets.filter { $0.id != commands[n].ticket.id }
-                if commands[n].promised == nil, ms - commands[n].wants > 60_000, let spare = Admission.spareGb(others, machine: machine, limits: limits, now: ms), spare >= 1 {
+                let rank = commands[n].ticket.rank
+                if commands[n].promised == nil, ms - commands[n].wants > 60_000 || Admission.needsOnlyRoom(rank, limits), let spare = Admission.spareGb(others, for: rank, machine: machine, limits: limits, now: ms), spare >= 1 {
                     commands[n].ticket.ram = max(1, min(3, spare * 0.8))
                 }
                 if commands[n].isStray || Admission.decide(commands[n].ticket, among: tickets, machine: machine, policy: QueuePolicy(), mode: .idle, limits: limits, now: ms) == nil {
@@ -147,9 +151,9 @@ import Testing
         return out
     }
 
-    @Test(arguments: [false, true]) func whateverHappensTheMachineStaysUpAndNothingIsForgotten(dips: Bool) {
+    @Test(arguments: [(false, false), (true, false), (false, true)]) func whateverHappensTheMachineStaysUpAndNothingIsForgotten(dips: Bool, courtesy: Bool) {
         var all: [(seed: UInt64, out: Outcome)] = []
-        for seed in 1...200 as ClosedRange<UInt64> { all.append((seed, run(seed, dips: dips))) }
+        for seed in 1...200 as ClosedRange<UInt64> { all.append((seed, run(seed, dips: dips, courtesy: courtesy))) }
         func seeds(_ bad: (Outcome) -> Bool) -> [UInt64] { all.filter { bad($0.out) }.map(\.seed) }
         #expect(seeds { !$0.left.isEmpty }.isEmpty, "every command ends or is stopped; nothing stays paused: \(all.filter { !$0.out.left.isEmpty }.map { "\($0.seed) \($0.out.left)" }.prefix(5))")
         #expect(seeds { $0.stoppedOutsideTooEarly > 0 }.isEmpty, "what works outside goes last: \(seeds { $0.stoppedOutsideTooEarly > 0 })")
@@ -164,6 +168,6 @@ import Testing
         #expect(seeds { $0.below3 > 3000 }.isEmpty, "\(seeds { $0.below3 > 3000 })")
         let touched = all.filter { $0.out.paused > 0 }.count, stopped = all.reduce(0) { $0 + $1.out.stopped }
         #expect(touched > 50 && stopped > 20, "the scenarios are hard enough to mean something: \(touched) machines short of memory, \(stopped) commands stopped")
-        print("simulated\(dips ? " with dips" : ""): \(touched) of \(all.count) machines ran short, \(all.reduce(0) { $0 + $1.out.paused }) pauses, \(stopped) stopped, \(all.reduce(0) { $0 + $1.out.stoppedOutside }) of them working outside, \(all.reduce(0) { $0 + $1.out.ranAway }) that ran away, \(all.reduce(0) { $0 + $1.out.overAndFine }) took more than they said and ended by themselves, lowest \(all.map(\.out.lowest).min() ?? 0) %, below 3 % for \(all.map(\.out.below3).max() ?? 0) ms at most")
+        print("simulated\(dips ? " with dips" : courtesy ? " with others first" : ""): \(touched) of \(all.count) machines ran short, \(all.reduce(0) { $0 + $1.out.paused }) pauses, \(stopped) stopped, \(all.reduce(0) { $0 + $1.out.stoppedOutside }) of them working outside, \(all.reduce(0) { $0 + $1.out.ranAway }) that ran away, \(all.reduce(0) { $0 + $1.out.overAndFine }) took more than they said and ended by themselves, lowest \(all.map(\.out.lowest).min() ?? 0) %, below 3 % for \(all.map(\.out.below3).max() ?? 0) ms at most")
     }
 }

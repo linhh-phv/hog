@@ -93,7 +93,7 @@ không làm cả trang nhảy dưới con trỏ. Mỗi dòng: trạng thái · l
 | --- | --- | --- |
 | Tạm dừng (đứng đầu) | `pause.circle.fill` cam | trái: Dừng hẳn… · phải: **Chạy tiếp** |
 | Đang chạy | `play.circle.fill` xanh | trái: Dừng… |
-| Đang chờ | số thứ tự | trái: Huỷ · phải: **Chạy trước** (không có ở dòng đầu hàng) |
+| Đang chờ | số thứ tự | trái: Huỷ · phải: **Chạy trước**; dòng đầu hàng là **Chạy ngay**; đã bấm thì nút mất, câu dưới nói còn thiếu bao nhiêu RAM |
 
 - Danh sách tự đổi mỗi giây, kể cả đúng lúc người dùng bấm, nên chỗ của nút là luật chứ không phải bố cục (`QueueButton`, `QueueLocks` ở HogCore): nút phá huỷ luôn ở bên trái, bên phải chỉ có
   Chạy tiếp / Chạy trước; trạng thái hoặc thứ tự của dòng vừa đổi thì mọi nút của dòng khoá 1 giây.

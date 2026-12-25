@@ -220,8 +220,8 @@ struct QueueRow: View {
             model.t("hog cho lệnh này nghỉ để máy không cạn RAM. Đủ chỗ thì nó tự chạy tiếp, không mất gì.",
                     "hog paused it so that the machine does not run out of memory. It goes on by itself when there is room; nothing is lost.")
         case .waiting(let n):
-            c.why.map { $0.capitalizedFirst + "." }
-                ?? (n == 1 ? model.t("Đứng đầu hàng, vào ngay khi máy đủ chỗ.", "Next in line, as soon as there is room.") : model.t("Đứng thứ \(n) trong hàng.", "Number \(n) in line."))
+            (c.isWanted ? model.t("Chạy ngay khi có đủ RAM trống. ", "Runs as soon as enough memory is free. ") : "") + (c.why.map { $0.capitalizedFirst + "." }
+                ?? (n == 1 ? model.t("Đứng đầu hàng, vào ngay khi máy đủ chỗ.", "Next in line, as soon as there is room.") : model.t("Đứng thứ \(n) trong hàng.", "Number \(n) in line.")))
         }
     }
 
@@ -236,6 +236,8 @@ struct QueueRow: View {
         case (.cancel, .paused): model.t("Dừng hẳn…", "Stop for good…")
         case (.cancel, .running): model.t("Dừng…", "Stop…")
         case (.resume, _): model.t("Chạy tiếp", "Go on")
+        // In front of it nobody stands: what is left to skip is the queue's share.
+        case (.first, .waiting(position: 1)): model.t("Chạy ngay", "Run now")
         case (.first, _): model.t("Chạy trước", "Run first")
         }
     }
@@ -244,6 +246,7 @@ struct QueueRow: View {
         switch (what, c.state) {
         case (.cancel, .waiting): model.t("Đang huỷ…", "Cancelling…")
         case (.cancel, _): model.t("Đang dừng…", "Stopping…")
+        case (.first, .waiting(position: 1)): model.t("Đang cho chạy…", "Starting…")
         case (.first, _): model.t("Đang đưa lên đầu…", "Moving to the front…")
         case (.resume, _): model.t("Đang cho chạy tiếp…", "Going on…")
         }

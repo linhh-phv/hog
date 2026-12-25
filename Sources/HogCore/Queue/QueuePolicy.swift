@@ -10,6 +10,10 @@ public struct QueueLimits: Codable, Sendable, Equatable {
     public var brakePct: Double
     /// With less idle CPU than this one more command waits; `nil` = as `QueuePolicy.cpuIdlePct` says.
     public var cpuIdlePct: Double?
+    /// Not a setting: somebody is at the machine, and some sessions work on their own. Everybody else's commands need no more than the memory they take (`Admission.needsOnlyRoom`).
+    public var othersFirst = false
+
+    enum CodingKeys: String, CodingKey { case budgetPct, keepFreePct, brakePct, cpuIdlePct }
 
     /// Below this the machine is about to go down: 10 % with the brake at 15. One machine panicked at 12, after minutes of getting there.
     public var floorPct: Double { brakePct * 2 / 3 }
@@ -50,13 +54,15 @@ public struct QueuePolicy: Codable, Sendable, Equatable {
     public var minDiskGb = 8.0
     /// A command that uses no CPU for this long goes on, but nothing more is set aside for it than what it holds.
     public var stuckMinutes = 10.0
+    /// Folders whose Claude sessions work on their own: nobody sits there waiting for them. In `busyHours` everybody else's commands go before theirs (`Courtesy`).
+    public var unattended: [String] = []
 
     /// The brake never sits lower than this, whatever a file says: a 16 GB machine has panicked while `freePct` read 12.
     public static let lowestBrakePct = 15.0
 
     public init() {}
 
-    enum CodingKeys: String, CodingKey { case busyHours, busy, idle, defaultRamGb, cpuIdlePct, minDiskGb, stuckMinutes }
+    enum CodingKeys: String, CodingKey { case busyHours, busy, idle, defaultRamGb, cpuIdlePct, minDiskGb, stuckMinutes, unattended }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -71,14 +77,15 @@ public struct QueuePolicy: Codable, Sendable, Equatable {
         if general == nil, idle.cpuIdlePct == nil { idle.cpuIdlePct = d.idle.cpuIdlePct }
         minDiskGb = try c.decodeIfPresent(Double.self, forKey: .minDiskGb) ?? d.minDiskGb
         stuckMinutes = try c.decodeIfPresent(Double.self, forKey: .stuckMinutes) ?? d.stuckMinutes
+        unattended = try c.decodeIfPresent([String].self, forKey: .unattended) ?? d.unattended
     }
 
     public enum Mode: String, Codable, Sendable { case busy, idle }
 
     /// How far a command steps back behind what the person is doing. An urgent one, and one that needs the machine to be calm, less than the others; one that starts while
-    /// another needs that, further. Once is all there is: macOS lets nobody but root take it back.
+    /// another needs that, further, and so does one that stands behind the others (`Courtesy`). Once is all there is: macOS lets nobody but root take it back.
     static func niceness(_ mode: Mode, rank: Int, calm: Bool = false, besideCalm: Bool = false) -> Int32 {
-        (mode == .busy ? 15 : 10) - (rank <= 0 || calm ? 5 : 0) + (besideCalm && !calm ? 5 : 0)
+        min(20, (mode == .busy ? 15 : 10) - (Ticket.isUrgent(rank) || calm ? 5 : 0) + (besideCalm && !calm ? 5 : 0) + (rank >= Courtesy.behind ? 5 : 0))
     }
 
     /// The mode and its limits at a moment, with the brake raised to `lowestBrakePct` when a file asks for less.
@@ -89,6 +96,7 @@ public struct QueuePolicy: Codable, Sendable, Equatable {
             && busyHours.ranges.contains { $0.count == 2 && hhmm >= $0[0] && hhmm < $0[1] }
         var limits = isBusy ? busy : idle
         limits.brakePct = max(limits.brakePct, Self.lowestBrakePct)
+        limits.othersFirst = isBusy && !unattended.isEmpty
         return (isBusy ? .busy : .idle, limits)
     }
 
