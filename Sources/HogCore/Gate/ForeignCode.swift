@@ -124,7 +124,7 @@ struct ForeignCode {
     private static let python: Set<String> = ["system", "popen", "run", "call", "Popen", "check_output", "check_call", "getoutput", "getstatusoutput", "create_subprocess_shell", "create_subprocess_exec", "spawn", "spawnl", "spawnlp", "spawnv", "spawnvp",
                                               "posix_spawn", "posix_spawnp", "execl", "execlp", "execv", "execve", "execvp", "execvpe", "sh", "shell", "bash"]
     private static let js: Set<String> = ["exec", "execSync", "execFile", "execFileSync", "spawn", "spawnSync", "run", "Command", "execa", "execaSync", "execaCommand", "execaCommandSync", "doShellScript", "$", "sh", "shell", "bash"]
-    private static let perl: Set<String> = ["system", "exec", "qx"]
+    private static let perl: Set<String> = ["system", "exec", "qx", "open"]
     private static let ruby: Set<String> = ["system", "exec", "spawn", "popen", "popen2", "popen2e", "popen3", "capture2", "capture2e", "capture3"]
     /// `do shell script "…"`, `do script "…"`.
     private static let apple: Set<String> = ["script"]
@@ -221,7 +221,7 @@ struct ForeignCode {
         let before = k > 0 ? read[k - 1] : nil
         var constants = constants
         switch language {
-        case .python where before == .word("def"), .js where before == .word("function"): return
+        case .python where before == .word("def"), .js where before == .word("function"), .perl where before == .word("sub"): return
         // A pattern that is tried on a text.
         case .js where name == "exec" && before == .mark(Mark.dot) && k > 1 && read[k - 2] == .pattern: return
         // `child_process.exec(c)` starts something, `pattern.exec(s)` does not, and which of them it is only the name in front can say.
@@ -238,8 +238,14 @@ struct ForeignCode {
         case .apple where before != nil && before != .word("shell") && before != .word("do"): return
         default: break
         }
-        guard let given = read.given(from: k + 1, language, isLoose: language == .apple, constants) else { return }
-        for one in filled(given, constants, &room) { if let line = line(one) { found.lines.append(line) } }
+        guard let given = read.given(from: k + 1, language, isLoose: language == .apple || name == "open", constants) else { return }
+        for one in filled(given, constants, &room) { if let line = name == "open" ? pipe(one) : line(one) { found.lines.append(line) } }
+    }
+
+    /// Perl: `open(P, "ps aux |")`, `open(P, "| sort")`.
+    private func pipe(_ given: [[Token]]) -> String? {
+        guard given.count == 2, !given[0].isEmpty, let what = text(of: given[1][...])?.trimmingCharacters(in: .whitespacesAndNewlines), what.count > 2 else { return nil }
+        return (what.hasPrefix("|") ? String(what.dropFirst()) : what.hasSuffix("|") ? String(what.dropLast()) : nil)?.trimmingCharacters(in: .whitespaces)
     }
 
     /// A text or a list of texts that a name stands for.
@@ -288,13 +294,18 @@ struct ForeignCode {
 
     /// The line a call comes to: the one it is given, or the program and its arguments one by one.
     private func line(_ given: [[Token]]) -> String? {
-        var words: [String] = [], listed: [String] = []
+        var words: [String] = [], listed: [String] = [], program: String?
         for argument in given {
             var a = argument[...]
             if let name = keyword(a) {
                 // Where it runs, with which environment: no part of the line.
                 guard words.isEmpty, ["args", "cmd", "command"].contains(name) else { continue }
                 a = a.dropFirst(2)
+            }
+            if language == .perl, words.isEmpty, a.first == .mark(Mark.brace), let end = a.firstIndex(of: .mark(Mark.closing[2])) {
+                // `exec {"pkill"} "x", "-f"`: that is the program, whatever it is told that its name is.
+                program = text(of: a[(a.startIndex + 1)..<end])
+                a = a[(end + 1)...]
             }
             if a.first == .mark(Mark.brace) {
                 // In Ruby that is the environment.
@@ -308,11 +319,12 @@ struct ForeignCode {
                 words.append(text(of: a) ?? Self.unknown)
             }
         }
+        if let program { words = [program] + words.dropFirst() }
         words = Array(words.drop { $0 == Self.unknown })
         guard let first = words.first else { return nil }
         // `execvp("x", ["x", "-f"])`: the name once more.
         if words.count > 1, words[1] == first { words.remove(at: 1) }
-        return first.contains(where: \.isWhitespace) ? ([first] + listed).joined(separator: " ") : words.map { $0 == Self.unknown ? $0 : ShellText.quote($0) }.joined(separator: " ")
+        return program == nil && first.contains(where: \.isWhitespace) ? ([first] + listed).joined(separator: " ") : words.map { $0 == Self.unknown ? $0 : ShellText.quote($0) }.joined(separator: " ")
     }
 
     /// `cwd="/"`, `chdir: "/"`.
@@ -486,6 +498,7 @@ struct ForeignCode {
                 guard isLikePerl else { return nil }
                 switch self[start] {
                 case .text?, .mark(Mark.bracket)?, .mark(Mark.star)?: break
+                case .mark(Mark.brace)? where language == .perl: break
                 // `system $c`, `system cmd`
                 case .word(let w)? where language == .ruby && constants[w] != nil: break
                 case .mark(let c)? where Mark.sigils.contains(c):
