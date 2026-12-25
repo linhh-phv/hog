@@ -10,11 +10,22 @@ enum Theme {
     static let s1: CGFloat = 4, s2: CGFloat = 8, s3: CGFloat = 12, s4: CGFloat = 16
     static let rModule: CGFloat = 18
     static let rSheet: CGFloat = 24
-    static let width: CGFloat = 340
+    static let width: CGFloat = 360
+    static let rTile: CGFloat = 12, rRow: CGFloat = 9
+
+    // Every line has one of these heights and every number one of these widths, whatever stands in it: numbers change every second,
+    // and nothing may move because of that (docs/design/design-system.md, "Không giật").
+    static let rowOne: CGFloat = 32, rowTwo: CGFloat = 44, rowSoft: CGFloat = 24
+    static let colRam: CGFloat = 62, colCpu: CGFloat = 46, colTime: CGFloat = 46, slot: CGFloat = 88
+    /// Where the text of a line starts: its details stand under the text, not under the icon.
+    static let indent: CGFloat = 28
 
     /// Off-screen renders (`HogBar --render`) cannot draw glass: the window server composites it. They draw a flat fill
     /// instead, so the layout still shows.
     @MainActor static var offscreen = false
+    /// `HogBar --steady` asks where every line stands (`View.track`), to see that none of them moves when only numbers change. Off, nothing is measured.
+    @MainActor static var measures = false
+    @MainActor static var frames: [String: CGRect] = [:]
 
     /// A module's shape: concentric with the menu's corners where it meets them, never under `rModule`.
     static var moduleShape: ConcentricRectangle { ConcentricRectangle(corners: .concentric(minimum: .fixed(rModule)), isUniform: true) }
@@ -26,6 +37,21 @@ enum Theme {
 
     static func pressure(_ p: Pressure?) -> Color {
         switch p { case .normal?: .green; case .warn?: .orange; case .critical?: .red; case nil: .secondary }
+    }
+
+    /// How a number is doing. `mid` is neither good nor bad: a machine that works at full capacity because its owner wants it to is not a warning.
+    enum Level: Equatable { case ok, mid, warn, crit }
+
+    private static func ink(light: UInt32, dark: UInt32) -> Color {
+        func rgb(_ v: UInt32) -> NSColor { NSColor(srgbRed: CGFloat(v >> 16 & 255) / 255, green: CGFloat(v >> 8 & 255) / 255, blue: CGFloat(v & 255) / 255, alpha: 1) }
+        return Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? rgb(dark) : rgb(light) })
+    }
+    // Darker than the system's green, orange and red in the light look: these are colours of text, and that has to be readable on glass.
+    static let ok = ink(light: 0x1A7A36, dark: 0x5FD27C), warn = ink(light: 0xA85400, dark: 0xFFB340), crit = ink(light: 0xC4281C, dark: 0xFF7B70)
+
+    /// `calm`: nothing on the page asks for anything to be done, so what would be orange is plain.
+    static func color(_ l: Level, calm: Bool = false) -> Color {
+        switch l { case .ok: ok; case .mid: .secondary; case .warn: calm ? .secondary : warn; case .crit: crit }
     }
 
     static func thermal(_ t: ThermalState?) -> Color {

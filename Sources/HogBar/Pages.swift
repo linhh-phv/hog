@@ -9,39 +9,80 @@ struct MenuView: View {
         ZStack(alignment: .top) {
             // One container: the modules of a page are glass of the same material, and blend as they move.
             GlassEffectContainer(spacing: Theme.s2) {
-                CappedColumn(tallest: model.tallest) {
-                    if let toast = model.toast { ToastBar(toast: toast) }
-                    Group {
-                        switch model.page {
-                        case .main: Scrolls { MainPage() }
-                        case .entry(let g, let e): Scrolls { EntryPage(groupId: g, entryId: e) }
-                        case .settings: Scrolls { SettingsPage() }
-                        // These keep their own title or search field in place and scroll only the list.
-                        case .all: AllPage()
-                        case .system: SystemPage()
-                        case .queue: QueuePage()
-                        }
-                    }
-                    if model.page == .main {
-                        VStack(spacing: 0) {
-                            Divider()
-                            Footer()
-                        }
-                    }
+                CappedColumn(tallest: model.tallest) { page }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { if model.page == .main { model.mainHeight = $0 } }
+                    // The other pages are as high as the main one: going there and back does not resize the menu.
+                    .frame(minHeight: model.page == .main ? nil : min(model.mainHeight, model.tallest), alignment: .top)
+            }
+            .environment(\.calm, model.menu?.status.tone == .working)
+            // Over the page, not in it: what was just pressed stays where it was.
+            .overlay(alignment: .bottom) {
+                if let toast = model.toast {
+                    ToastBar(toast: toast).padding(.horizontal, Theme.s3).padding(.bottom, model.page == .main ? 48 : Theme.s3).transition(.opacity)
                 }
             }
             // Outside that container: a sheet's glass must not blend with the modules under it (user 2026-10-27: the page
             // showed through the "Dọn" confirmation and its text overlapped).
-            if let plan = model.stopPlan { Sheet { StopSheet(plan: plan) } }
-            if let plans = model.batch { Sheet { BatchSheet(plans: plans) } }
-            switch model.question {
-            case .stop(let c)?: Sheet { QueueStopSheet(c: c) }
-            case .turnOff?: Sheet { QueueOffSheet() }
-            case nil: EmptyView()
-            }
+            sheets
         }
         .frame(width: Theme.width)
+        .coordinateSpace(.named("menu"))
+        .onPreferenceChange(LineFrames.self) { frames in Task { @MainActor in Theme.frames = frames } }
     }
+
+    @ViewBuilder private var page: some View {
+        switch model.page {
+        case .main:
+            if let m = model.menu {
+                MenuHead(m: m)
+                JumpBar(items: m.jumps(model.lang), current: model.section ?? "run") { id in withAnimation(.easeOut(duration: 0.2)) { model.section = id } }
+                    .padding(.horizontal, 14).padding(.bottom, Theme.s2)
+                MenuBody(m: m).layoutValue(key: CappedColumn.Gives.self, value: true)
+                VStack(spacing: 0) {
+                    Divider()
+                    MenuFoot(takenAt: m.takenAt)
+                }
+            } else {
+                Loading()
+            }
+        case .entry(let g, let e): Scrolls { EntryPage(groupId: g, entryId: e) }
+        case .all: AllPage()
+        case .settings: Scrolls { SettingsPage() }
+        }
+    }
+
+    @ViewBuilder private var sheets: some View {
+        let cancel = model.t("Thôi", "Cancel")
+        if let plan = model.stopPlan { Sheet { StopSheet(plan: plan) } }
+        switch model.question {
+        case .stopJob(let id)?:
+            if let job = model.menu?.queue.job(id) {
+                Sheet {
+                    AskCard(title: job.stop?.title ?? model.t("Dừng \(job.title)?", "Stop \(job.title)?"), points: (job.stop?.points ?? []).map(\.rich), cancel: cancel,
+                            confirm: job.stop?.confirm ?? model.t("Dừng", "Stop"), isBusy: model.board.locked.contains(id), onCancel: { model.question = nil }, onConfirm: { model.confirmStopJob(id) })
+                }
+            }
+        case .clean(let id)?:
+            if let c = model.menu?.cleanups.first(where: { $0.id == id }) {
+                Sheet {
+                    AskCard(title: c.sheet?.title ?? model.t("Dừng \(c.name)?", "Stop \(c.name)?"), points: (c.sheet?.points ?? [c.loses]).map(\.rich), cancel: cancel,
+                            confirm: c.sheet?.confirm ?? model.t("Dừng", "Stop"), onCancel: { model.question = nil }, onConfirm: { model.runClean(id) })
+                }
+            }
+        case .turnOff?:
+            Sheet {
+                AskCard(title: model.t("Tắt queue?", "Switch the queue off?"),
+                        points: [model.board.queue.offWarning(model.lang) ?? model.t("Giờ không còn job nào đang chờ.", "No job waits any more."),
+                                 model.t("Sau 1 giờ hog tự bật lại.", "After an hour hog switches it on again.")],
+                        cancel: cancel, confirm: model.t("Tắt", "Switch off"), onCancel: { model.question = nil }, onConfirm: { model.setCoordinating(false) })
+            }
+        case nil: EmptyView()
+        }
+    }
+}
+
+extension MenuQueue {
+    func job(_ id: Int32) -> Job? { (paused + running + waiting).first { $0.id == id } }
 }
 
 /// A confirmation over the menu: dimmed backdrop + a card. The card is opaque (window background) with glass only at its
@@ -67,15 +108,26 @@ struct Sheet<Content: View>: View {
     }
 }
 
-/// What came of the last press, at the top of whatever page is open.
+/// What came of the last press, over the foot of whatever page is open.
 struct ToastBar: View {
     let toast: HogModel.Toast
     var body: some View {
-        Label(toast.text, systemImage: toast.failed ? "exclamationmark.triangle.fill" : "checkmark.circle.fill").font(.callout).foregroundStyle(.primary)
-            .symbolRenderingMode(.multicolor)
+        Label(toast.text, systemImage: toast.failed ? "exclamationmark.triangle.fill" : "checkmark").font(.callout).foregroundStyle(.primary)
+            .labelStyle(ToastLabel(tint: toast.failed ? Theme.warn : Theme.ok))
             .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: .infinity, alignment: .leading).padding(Theme.s2).module()
-            .padding([.horizontal, .top], Theme.s3)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Theme.s3).padding(.vertical, 9)
+            .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+            .shadow(color: .black.opacity(0.28), radius: 11, y: 6)
+    }
+}
+
+private struct ToastLabel: LabelStyle {
+    let tint: Color
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: Theme.s2) {
+            configuration.icon.fontWeight(.bold).foregroundStyle(tint)
+            configuration.title.monospacedDigit()
+        }
     }
 }
 
@@ -112,116 +164,15 @@ struct CappedColumn: Layout {
     }
 }
 
-// MARK: Main
-
-struct MainPage: View {
-    @EnvironmentObject var model: HogModel
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if let o = model.overview {
-                content(o)
-            } else {
-                Loading()
-                // The scan may hang on a choked machine; the queue is read without it, and stopping something is what helps then.
-                if model.showsQueue { QueueModule().padding([.horizontal, .bottom], Theme.s3) }
-            }
-        }
-    }
-
-    @ViewBuilder func content(_ o: Overview) -> some View {
-        VStack(alignment: .leading, spacing: Theme.s3) {
-            StatusHeader(o: o)
-            HStack(spacing: 6) {
-                MetricChip(label: model.t("CPU đang bận", "CPU busy"), glossaryId: "cpu-machine") {
-                    Text(o.cpuUsed.map { Format.percent($0, model.lang) } ?? "–")
-                        .foregroundStyle((o.cpuUsed ?? 0) >= 80 ? Color.red : Color.primary)
-                }
-                MetricChip(label: model.t("Tràn ra ổ đĩa", "Swapped to disk"), glossaryId: "swap-used") {
-                    Text(o.swapUsed.map { Format.bytes($0, model.lang) } ?? "–")
-                }
-                // Degrees (SMC) when hog knows this chip, coloured by macOS's state; the label says how hard the fans work
-                // (or that macOS may slow down). Without degrees: macOS's word, as before.
-                let word = o.thermal.map { Format.thermal($0, model.lang) }
-                let degrees = o.heat.cpuAvgC.value.map { Format.celsius($0, model.lang) }
-                let tag = degrees != nil ? Format.heatTag(o.heat, thermal: o.thermal, model.lang) : nil
-                MetricChip(label: model.t("Nhiệt", "Heat") + (tag.map { " · " + $0 } ?? ""),
-                           glossaryId: degrees != nil ? "temperature" : "thermal-state",
-                           extra: Format.heatDetail(o.heat, thermal: o.thermal, model.lang).joined(separator: "\n")) {
-                    Text(degrees ?? word?.capitalizedFirst ?? "–").foregroundStyle(Theme.thermal(o.thermal))
-                }
-            }
-            if model.showsQueue { QueueModule() }
-            if !o.cleanups.isEmpty { cleanups(o) }
-        }
-        .padding(Theme.s3)
-        running(o)
-    }
-
-    @ViewBuilder func cleanups(_ o: Overview) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text(model.t("Nên dọn", "Clean up")).font(.headline)
-                Spacer()
-                Text(Format.bytes(o.reclaimable, model.lang)).font(.callout).monospacedDigit().foregroundStyle(.secondary)
-            }
-            ForEach(o.cleanups) { CleanupRow(c: $0) }
-            let n = o.cleanups.filter { model.selected.contains($0.itemId) && !$0.manual }.count
-            // Only things a person closes (Claude sessions…): no batch button to show.
-            if o.cleanups.contains(where: { !$0.manual }) { HStack {
-                Text(model.t("Đã chọn \(n)", "\(n) selected")).font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                // Opens the confirmation; the red "Dọn" that stops things is in there.
-                Button(n == 0 ? model.t("Dọn", "Clean up") : model.t("Dọn \(n) thứ", n == 1 ? "Clean up 1" : "Clean up \(n)")) { model.prepareBatch() }
-                    .glassButton(prominent: true).controlSize(.small).disabled(n == 0)
-            }
-            .padding(.top, 2) }
-        }
-        .padding(Theme.s3)
-        .module()
-    }
-
-    @ViewBuilder func running(_ o: Overview) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text(model.t("Đang chạy", "Running")).font(.headline)
-                Spacer()
-                Text("RAM · CPU").font(.caption).foregroundStyle(.secondary)
-            }
-            .padding(.bottom, 2)
-            ForEach(o.groups.filter { $0.kind != .system && $0.kind != .other }.prefix(Overview.mainGroups)) { g in
-                GroupRow(g: g)
-                if model.expanded.contains(g.id) {
-                    ForEach(g.entries) { EntryRow(g: g, e: $0) }
-                }
-            }
-            Button { model.page = .all } label: {
-                HStack {
-                    Text(model.t("Tất cả \(o.processCount) tiến trình", "All \(o.processCount) processes"))
-                    Spacer()
-                    Image(systemName: "chevron.right").font(.caption)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain).foregroundStyle(.tint).font(.callout).padding(.vertical, 6).hoverRow()
-        }
-        .padding(.horizontal, Theme.s3).padding(.top, Theme.s2)
-        .module()
-        .padding(.horizontal, Theme.s3).padding(.bottom, Theme.s2)
-    }
-}
-
+/// Before the first look at the queue is back: a moment, as high as a page so that the menu does not open small and grow.
 struct Loading: View {
     @EnvironmentObject var model: HogModel
     var body: some View {
-        HStack(spacing: Theme.s3) {
-            ProgressView().controlSize(.regular)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(model.t("Đang xem máy…", "Looking at the machine…")).font(.title3.weight(.semibold))
-                Text(model.t("Khoảng 2 giây", "About 2 seconds")).font(.callout).foregroundStyle(.secondary)
-            }
+        VStack(alignment: .leading, spacing: 0) {
+            StatusLine(tone: .working, title: model.t("Đang xem máy…", "Looking at the machine…"), detail: model.t("Khoảng 2 giây", "About 2 seconds"))
+            Spacer(minLength: 0)
         }
-        .padding(Theme.s4)
+        .padding(14).frame(height: 420, alignment: .top)
     }
 }
 
@@ -236,9 +187,10 @@ struct EntryPage: View {
     @State private var command: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Theme.s3) {
-            BackButton()
-            if let g = model.group(groupId), let e = model.entry(groupId, entryId) {
+        VStack(alignment: .leading, spacing: 0) {
+          PageHead(title: "")
+          VStack(alignment: .leading, spacing: Theme.s3) {
+            if let (g, e) = model.usageLine(groupId, entryId) {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 4) {
                         Text(e.name).font(.title3.weight(.semibold))
@@ -250,7 +202,7 @@ struct EntryPage: View {
                 Grid(alignment: .leading, horizontalSpacing: Theme.s3, verticalSpacing: 4) {
                     row("RAM", e.bytes.map { Format.bytes($0, model.lang) } ?? "–")
                     row("CPU", e.cpu.map { Format.percent($0, model.lang) + model.t(" của cả máy", " of the machine") } ?? "–")
-                    if e.pids.count > 1 { row(model.t("Tiến trình", "Processes"), "\(e.pids.count)") }
+                    if e.pids.count > 1 { row("Process", "\(e.pids.count)") }
                     if let age = age(e) { row(model.t("Đã chạy", "Running for"), Format.duration(age, model.lang)) }
                     if !e.detail.isEmpty { row(model.t("Mạng", "Network"), e.detail) }
                     if let command {
@@ -289,12 +241,13 @@ struct EntryPage: View {
                     .font(.callout).foregroundStyle(.secondary)
             }
             Spacer(minLength: 0)
+          }
+          .padding(.horizontal, 14).padding(.bottom, Theme.s3)
         }
-        .padding(Theme.s3)
-        .task(id: entryId) { command = model.entry(groupId, entryId).flatMap(model.command) }
+        .task(id: entryId) { command = model.usageLine(groupId, entryId).flatMap { model.command($0.entry) } }
     }
 
-    func subtitle(_ g: Overview.Group, _ e: Overview.Entry) -> String {
+    func subtitle(_ g: MenuUsage.Row, _ e: Overview.Entry) -> String {
         let part = g.kind == .project ? model.t("Thuộc dự án \(g.name)", "Part of project \(g.name)") : g.name
         guard e.unknown else { return part }
         return part + model.t(" · hog chưa biết thứ này là gì", " · hog does not know what this is yet")
@@ -341,82 +294,51 @@ struct EntryPage: View {
 
 // MARK: All processes
 
+/// Everything that runs, with the same lines as the main page and a field to find one. A line inside an opened one goes to the page of that process.
 struct AllPage: View {
     @EnvironmentObject var model: HogModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Theme.s2) {
-            BackButton()
-            HStack(spacing: 6) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField(model.t("Tìm tiến trình…", "Search processes…"), text: $model.search).textFieldStyle(.plain)
+        let m = model.menu, usage = m?.usage
+        PageHead(title: (m?.processCount.map { "\($0) " } ?? "") + "process")
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").font(.callout).foregroundStyle(.secondary)
+            TextField(model.t("Tìm theo tên process, app, project", "Search processes, apps, projects"), text: $model.search).textFieldStyle(.plain)
+            if !model.search.isEmpty {
+                Button { model.search = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary) }.buttonStyle(.plain)
+                    .accessibilityLabel(model.t("Xoá", "Clear"))
             }
-            .padding(.horizontal, Theme.s3).padding(.vertical, 7).searchField()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(groups) { g in
-                        HStack {
-                            GroupIcon(g: g)
-                            Text(g.name).font(.subheadline.weight(.semibold))
-                            Text("\(g.processCount)").font(.caption).foregroundStyle(.tertiary)
-                            Spacer()
-                            Text(g.kind == .system ? (g.cpu.map { Format.percent($0, model.lang) + " CPU" } ?? "") : Format.bytes(g.bytes, model.lang))
-                                .font(.caption).monospacedDigit().foregroundStyle(.secondary)
-                        }
-                        .padding(.top, Theme.s2).padding(.bottom, 2)
-                        if g.kind == .system {
-                            Button(model.t("hog không đọc được từng cái · Đo chi tiết", "hog cannot read each one · Measure")) { model.measureSystem() }
-                                .buttonStyle(.link).font(.caption).padding(.leading, 26)
-                        }
-                        ForEach(entries(g)) { EntryRow(g: g, e: $0) }
-                        Divider().padding(.top, 4)
+        }
+        .padding(.horizontal, 10).frame(height: 30).searchField()
+        .padding(.horizontal, 14).padding(.bottom, Theme.s2)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                ModuleHead(title: model.sort == .cpu ? model.t("Theo CPU", "By CPU") : model.t("Theo RAM", "By RAM")) {
+                    ColumnHeads(isByCPU: model.sort == .cpu, ramHelp: "", cpuHelp: "") { model.sort(by: $0 ? .cpu : .ram) }
+                }
+                let rows = usage.map(rows) ?? []
+                ForEach(rows) { UsageBlock(row: $0, total: m?.meters.totalGb ?? 1, opensLines: true) }
+                if rows.isEmpty { EmptyLine(text: usage == nil ? model.t("Đang xem máy…", "Looking at the machine…") : model.t("Không có process nào khớp.", "No matching process.")) }
+                if let usage, query.isEmpty {
+                    if let s = usage.system { UsageBlock(row: s, total: m?.meters.totalGb ?? 1, opensLines: true) }
+                    if let u = usage.unassigned {
+                        SoftLine(symbol: u.symbol, name: u.name, ram: "–", cpu: u.cpuPct.map { MenuText.percent($0, model.lang) } ?? "–", help: u.hint ?? "")
                     }
                 }
             }
-            .frame(maxHeight: 460)
+            .padding(.horizontal, 2).padding(.top, Theme.s2).padding(.bottom, 4)
+            .module()
+            .padding(.horizontal, 10).padding(.bottom, Theme.s3)
         }
-        .padding(Theme.s3)
+        .scrollBounceBehavior(.basedOnSize)
+        .layoutValue(key: CappedColumn.Gives.self, value: true)
     }
 
     var query: String { model.search.trimmingCharacters(in: .whitespaces).lowercased() }
 
-    var groups: [Overview.Group] {
-        (model.overview?.groups ?? []).filter { g in query.isEmpty || g.name.lowercased().contains(query) || !entries(g).isEmpty }
-    }
-
-    func entries(_ g: Overview.Group) -> [Overview.Entry] {
-        guard !query.isEmpty, !g.name.lowercased().contains(query) else { return g.entries }
-        // With the group's name: "chrome helper" finds "Helper (Renderer)" under Google Chrome, as Activity Monitor names it.
-        return g.entries.filter { "\(g.name) \($0.name) \($0.detail)".lowercased().contains(query) }
-    }
-}
-
-// MARK: System detail
-
-struct SystemPage: View {
-    @EnvironmentObject var model: HogModel
-    var body: some View {
-        VStack(alignment: .leading, spacing: Theme.s2) {
-            BackButton()
-            Text(model.t("macOS và hệ thống", "macOS and system")).font(.title3.weight(.semibold))
-            Text(model.t("Tiến trình hog không đọc được trực tiếp; đo bằng top.", "Processes hog cannot read directly; measured with top."))
-                .font(.callout).foregroundStyle(.secondary)
-            if model.systemMeasuring {
-                HStack { ProgressView().controlSize(.small); Text(model.t("Đang đo (~2 giây)…", "Measuring (~2 s)…")) }.font(.callout)
-            } else if let rows = model.systemRows {
-                ScrollView {
-                    VStack(spacing: 4) {
-                        ForEach(rows.prefix(25), id: \.pid) { r in
-                            HStack { Text(r.command).lineLimit(1); Spacer(); Text(r.memBytes.map { Format.bytes($0, model.lang) } ?? "?").monospacedDigit() }
-                                .font(.callout)
-                        }
-                    }
-                }
-                .frame(maxHeight: 360)
-            }
-            Text(model.t("hog không dừng tiến trình hệ thống.", "hog never stops system processes.")).font(.caption).foregroundStyle(.secondary)
-        }
-        .padding(Theme.s3)
+    /// With the group's name: "chrome helper" finds "Helper (Renderer)" under Google Chrome, as Activity Monitor names it.
+    func rows(_ usage: MenuUsage) -> [MenuUsage.Row] {
+        model.usageRows(usage).filter { r in query.isEmpty || r.name.lowercased().contains(query) || r.lines.contains { "\(r.name) \($0.name)".lowercased().contains(query) } }
     }
 }
 
@@ -424,42 +346,61 @@ struct SystemPage: View {
 
 struct SettingsPage: View {
     @EnvironmentObject var model: HogModel
-    var body: some View {
-        VStack(alignment: .leading, spacing: Theme.s3) {
-            BackButton()
-            Text(model.t("Cài đặt", "Settings")).font(.title3.weight(.semibold))
-            Form {
-                Picker(model.t("Ngôn ngữ", "Language"), selection: $model.langSetting) {
-                    Text(model.t("Theo máy", "System")).tag(HogModel.LangSetting.system.rawValue)
-                    Text("Tiếng Việt").tag(HogModel.LangSetting.vi.rawValue)
-                    Text("English").tag(HogModel.LangSetting.en.rawValue)
-                }
-                Toggle(model.t("Mở cùng máy", "Open at login"), isOn: Binding(get: { model.launchAtLogin }, set: { model.setLaunchAtLogin($0) }))
-                Toggle(model.t("Mèo chạy theo tải máy", "The cat runs with the load"), isOn: $model.catRuns)
-                Toggle(model.t("Mèo đổi màu khi máy đầy hoặc nóng", "Colour the cat when full or hot"), isOn: $model.coloredIcon)
-                Toggle(model.t("Tạm ngưng điều phối 1 giờ", "Stop coordinating for 1 hour"),
-                       isOn: Binding(get: { model.offUntil != nil || model.question == .turnOff }, set: { model.askCoordinating(!$0) }))
-            }
-            Text(model.t("Khi tạm ngưng, lệnh của Claude chạy ngay không xếp hàng, hog chỉ can thiệp khi máy sắp cạn hẳn RAM. hog tự điều phối lại sau 1 giờ.",
-                         "While it is off, Claude's commands run at once without a queue, and hog only steps in when memory is about to run out. hog starts again by itself after an hour."))
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Text(model.t("hog không gửi dữ liệu đi đâu. Nhật ký dừng: ~/.local/state/hog/actions.jsonl",
-                         "hog sends nothing anywhere. Stop log: ~/.local/state/hog/actions.jsonl"))
-                .font(.caption).foregroundStyle(.secondary)
-            if let notes = notes, !notes.isEmpty {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(model.t("Chưa đo được", "Not measured")).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                    ForEach(notes, id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary) }
-                }
-            }
-            Divider()
-            Button(model.t("Thoát hog", "Quit hog")) { NSApp.terminate(nil) }.glassButton()
-        }
-        .padding(Theme.s3)
-    }
 
-    /// Sensors that could not measure, in words (from HogCore; not on the main page).
-    var notes: [String]? { model.overview?.notes }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            PageHead(title: model.t("Cài đặt", "Settings"))
+            VStack(alignment: .leading, spacing: Theme.s2) {
+                VStack(spacing: 0) {
+                    SettingRow(title: "Queue", detail: model.t("hog xếp lượt cho job nặng của các Claude session. Tắt thì job chạy thẳng, không ai giữ RAM cho máy.",
+                                                              "hog schedules heavy jobs of Claude sessions. Off: jobs run at once and nothing keeps RAM for the machine.")
+                               + (model.board.queue.offLeft(at: model.board.at, model.lang).map { " " + model.t("Đang tắt, ", "Off, ") + $0 + "." } ?? "")) {
+                        Toggle("Queue", isOn: Binding(get: { model.offUntil == nil && model.question != .turnOff }, set: { model.askCoordinating($0) })).toggleStyle(.switch)
+                    }
+                    SettingRow(title: model.t("Hiện orphan process nhỏ", "Show small orphan processes"),
+                               detail: model.t("Cả những thứ dưới 50 MB. Tắt thì mục Nên dọn chỉ còn thứ đáng dọn.", "Including those under 50 MB. Off: Clean up only lists what is worth it.")) {
+                        Toggle("", isOn: $model.showsSmall).toggleStyle(.switch)
+                    }
+                }
+                .padding(.horizontal, 2).module()
+                VStack(spacing: 0) {
+                    SettingRow(title: model.t("Ngôn ngữ", "Language")) {
+                        Picker("", selection: $model.langSetting) {
+                            Text(model.t("Theo máy", "System")).tag(HogModel.LangSetting.system.rawValue)
+                            Text("Tiếng Việt").tag(HogModel.LangSetting.vi.rawValue)
+                            Text("English").tag(HogModel.LangSetting.en.rawValue)
+                        }
+                        .pickerStyle(.menu).fixedSize()
+                    }
+                    SettingRow(title: model.t("Mở cùng máy", "Open at login")) {
+                        Toggle("", isOn: Binding(get: { model.launchAtLogin }, set: { model.setLaunchAtLogin($0) })).toggleStyle(.switch)
+                    }
+                    SettingRow(title: model.t("Mèo chạy theo tải máy", "The cat runs with the load")) { Toggle("", isOn: $model.catRuns).toggleStyle(.switch) }
+                    SettingRow(title: model.t("Mèo đổi màu khi máy đầy hoặc nóng", "Colour the cat when full or hot")) { Toggle("", isOn: $model.coloredIcon).toggleStyle(.switch) }
+                }
+                .padding(.horizontal, 2).module()
+                HStack(alignment: .center, spacing: 10) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("hog " + Hog.version).fontWeight(.medium)
+                        Text((model.menu?.selfBytes.map { model.t("Tự dùng \(Format.bytes($0, model.lang)) RAM", "Uses \(Format.bytes($0, model.lang)) of RAM") + " · " } ?? "") + "PID \(getpid())")
+                            .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
+                    }
+                    Spacer()
+                    LineButton(title: model.t("Thoát", "Quit")) { NSApp.terminate(nil) }
+                }
+                .padding(.horizontal, Theme.s2).padding(.vertical, Theme.s2).module()
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(model.t("hog không gửi dữ liệu đi đâu. Nhật ký dừng: ~/.local/state/hog/actions.jsonl", "hog sends nothing anywhere. Stop log: ~/.local/state/hog/actions.jsonl"))
+                    if let notes = model.overview?.notes, !notes.isEmpty {
+                        Text(model.t("Chưa đo được: ", "Not measured: ") + notes.joined(separator: " · ")).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 6)
+            }
+            .padding(.horizontal, 10).padding(.bottom, Theme.s3)
+            Spacer(minLength: 0)
+        }
+    }
 }
 
 // MARK: Stop sheets
@@ -493,48 +434,6 @@ struct StopSheet: View {
                            : (unsure ? model.t("Vẫn dừng", "Stop anyway") : model.t("Dừng", "Stop"))) { model.confirmStop() }
                         .glassButton(prominent: true).tint(.red).disabled(model.stopRunning)
                 }
-            }
-            .padding(.top, 4)
-        }
-    }
-}
-
-/// "Dọn N thứ": every checked thing with its gates; blocked ones are listed but not run.
-struct BatchSheet: View {
-    @EnvironmentObject var model: HogModel
-    let plans: [StopPlan]
-
-    var body: some View {
-        let runnable = model.batchRunnable
-        let frees = runnable.compactMap { p in model.overview?.cleanups.first { $0.itemId == p.itemId }?.bytes }.reduce(0, +)
-        VStack(alignment: .leading, spacing: Theme.s2) {
-            Text(model.t("Dọn \(runnable.count) thứ?", runnable.count == 1 ? "Clean up 1 thing?" : "Clean up \(runnable.count) things?")
-                 + (frees > 0 ? model.t(" · lấy lại \(Format.bytes(frees, model.lang))", " · frees \(Format.bytes(frees, model.lang))") : ""))
-                .font(.headline)
-            ForEach(plans, id: \.planId) { p in
-                VStack(alignment: .leading, spacing: 1) {
-                    HStack {
-                        Text(p.label).lineLimit(1)
-                        Spacer()
-                        if p.blocked != nil {
-                            Label(model.t("bị chặn", "blocked"), systemImage: "xmark.circle.fill").foregroundStyle(.red)
-                        } else if p.askFirst != nil {
-                            Label(model.t("hỏi trước", "ask first"), systemImage: "questionmark.circle.fill").foregroundStyle(.orange)
-                        } else {
-                            Label(model.t("an toàn", "safe"), systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-                        }
-                    }
-                    .font(.callout)
-                    // Why it is blocked or why to ask (owner, unmeasured facts) before what stopping costs.
-                    Text(p.blocked.map(\.reason) ?? p.askFirst?.reason ?? p.effect).font(.caption).foregroundStyle(.secondary).lineLimit(3)
-                }
-            }
-            HStack(spacing: Theme.s2) {
-                Spacer()
-                if model.stopRunning { ProgressView().controlSize(.small) }
-                Button(model.t("Huỷ", "Cancel")) { model.batch = nil }.keyboardShortcut(.cancelAction).glassButton()
-                Button(model.t("Dọn", "Clean up")) { model.confirmBatch() }
-                    .glassButton(prominent: true).tint(.red).disabled(runnable.isEmpty || model.stopRunning)
             }
             .padding(.top, 4)
         }

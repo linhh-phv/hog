@@ -2,12 +2,14 @@ import AppKit
 import HogCore
 import SwiftUI
 
-/// Menu bar app. `HogBar --render <dir> [--sample] [--lang vi|en]` writes PNGs of every page (light, and dark for the
-/// main page) for comparing with the approved mock (docs/design/compact/screens.html) and exits.
+/// Menu bar app. Besides that it draws itself into files, for comparing with the approved drawing and for the pictures in docs/design:
+/// `HogBar --render <dir> [--scenes <dir>] [--shots <file>] [--lang vi|en] [--tall <points>]` writes a PNG of every scene (a `MenuModel` kept as JSON;
+/// without `--scenes` the samples of HogCore), light and dark; `--shots` names more pictures, one a line: `name scene light|dark [what is open…]`.
+/// `HogBar --steady <scene> <scene>` lays out two scenes that differ in their numbers only and says how far any line moved: it has to be nothing.
 @main
 struct HogBarApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
-    @StateObject private var model = HogModel(live: !CommandLine.arguments.contains("--render"))
+    @StateObject private var model = HogModel(live: !CommandLine.arguments.contains { $0 == "--render" || $0 == "--steady" })
 
     var body: some Scene {
         MenuBarExtra {
@@ -46,118 +48,114 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let args = CommandLine.arguments
         if let i = args.firstIndex(of: "--render"), i + 1 < args.count {
             Task { @MainActor in
-                await Renderer.render(to: URL(fileURLWithPath: args[i + 1]), sample: args.contains("--sample"))
+                await Renderer.render(to: URL(fileURLWithPath: args[i + 1]))
                 exit(0)
             }
+        } else if let i = args.firstIndex(of: "--steady"), i + 2 < args.count {
+            Task { @MainActor in exit(await Renderer.steady(URL(fileURLWithPath: args[i + 1]), URL(fileURLWithPath: args[i + 2]))) }
         }
     }
 }
 
 @MainActor
 enum Renderer {
-    static func render(to dir: URL, sample: Bool) async {
+    static func value(_ flag: String) -> String? {
+        let args = CommandLine.arguments
+        return args.firstIndex(of: flag).flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil }
+    }
+
+    /// The scenes to draw, by name: the files of a folder, or what HogCore keeps as samples (made-up names, fit for a public repo).
+    static func scenes(lang: Lang) -> [(name: String, scene: MenuModel)] {
+        guard let dir = value("--scenes").map({ URL(fileURLWithPath: $0) }) else { return MenuModel.samples(lang).map { ($0.name, $0.model) } }
+        let files = ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "json" }
+        return files.sorted { $0.lastPathComponent < $1.lastPathComponent }.compactMap { url in
+            guard let data = try? Data(contentsOf: url), let scene = try? MenuModel.load(data) else { print("cannot read \(url.lastPathComponent)"); return nil }
+            return (url.deletingPathExtension().lastPathComponent, scene)
+        }
+    }
+
+    static func model(_ scene: MenuModel, lang: Lang) -> HogModel {
+        let model = HogModel(live: false)
+        model.overrideLang = lang
+        model.scanning = false
+        if let tall = value("--tall").flatMap(Double.init) { model.tallest = tall }
+        model.show(scene)
+        return model
+    }
+
+    static func render(to dir: URL) async {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         Theme.offscreen = true
-        let model = HogModel(live: false)
-        if let i = CommandLine.arguments.firstIndex(of: "--lang"), i + 1 < CommandLine.arguments.count {
-            model.overrideLang = Lang(rawValue: CommandLine.arguments[i + 1])
-        }
-        let snapshot: Snapshot
-        if sample {
-            snapshot = Self.sampleSnapshot(lang: model.lang)
-        } else {
-            let analyzer = Analyzer.standard(lang: model.lang, full: true)
-            snapshot = await Task.detached { analyzer.analyze(Scanner().scan()) }.value
-        }
-        model.load(snapshot)
-        model.scanning = false
+        let lang = value("--lang").flatMap(Lang.init(rawValue:)) ?? .vi, scenes = scenes(lang: lang)
         writeCat(dir)
-        if sample {
-            let first = HogModel(live: false)  // before the first scan is done
-            first.overrideLang = model.overrideLang
-            first.scanning = true
-            first.take(Self.sampleQueue(lang: model.lang, few: true), at: Self.sampleNow)
-            first.board.at = Self.sampleNow
-            write(first, dir, "menu-queue-first-light")
-            model.take(Self.sampleQueue(lang: model.lang, few: true), at: Self.sampleNow)
-            model.board.at = Self.sampleNow
+        for (name, scene) in scenes {
+            let model = model(scene, lang: lang)
+            write(model, dir, "\(name)-light")
+            write(model, dir, "\(name)-dark", dark: true)
         }
-
-        write(model, dir, "menu-main-light")
-        write(model, dir, "menu-main-dark", dark: true)
-        if let g = model.overview?.groups.first(where: { $0.kind == .project }) {
-            model.expanded = [g.id]
-            write(model, dir, "menu-project-light")
-            model.expanded = []
-            if let e = g.entries.first(where: \.unknown) ?? g.entries.first {
-                model.page = .entry(group: g.id, entry: e.id)
-                write(model, dir, "menu-entry-light")
-            }
-        }
-        if let c = model.overview?.cleanups.first(where: { $0.whyKind == .heavy }) {
-            model.open(c)
-            write(model, dir, "menu-cleanup-entry-light")
-        }
-        // Something hog knows (catalog): explained, no "Chép thông tin".
-        if let c = model.overview?.cleanups.first(where: { $0.whyKind == .idle }) {
-            model.open(c)
-            write(model, dir, "menu-cleanup-known-light")
-        }
-        model.page = .all
-        write(model, dir, "menu-all-light")
-        model.page = .settings
-        write(model, dir, "menu-settings-light")
-        model.page = .main
-        if sample {
-            // The queue in every state, on a machine short of memory: one paused, two running, a line; each kind of line opened.
-            model.load(Self.sampleSnapshot(lang: model.lang, tight: true))
-            model.take(Self.sampleQueue(lang: model.lang), at: Self.sampleNow)
-            for (name, id) in [("menu-queue-running-light", 7201), ("menu-queue-paused-light", 7203), ("menu-queue-waiting-light", 7212), ("menu-queue-first-in-line-light", 7211)] as [(String, Int32)] {
-                model.board.opened = id
-                write(model, dir, name)
-            }
-            write(model, dir, "menu-queue-waiting-dark", dark: true)
-            if let c = model.queue.running.first {
-                model.question = .stop(c)
-                write(model, dir, "menu-queue-stop-light")
-            }
-            model.tallest = 640  // a low screen: the middle scrolls, the foot stays
-            model.question = nil
-            write(model, dir, "menu-queue-low-screen-light")
-            model.tallest = .infinity
-            model.page = .settings
-            model.question = .turnOff
-            write(model, dir, "menu-queue-off-ask-light")
-            model.question = nil
-            model.page = .queue
-            write(model, dir, "menu-queue-all-light")
-            model.page = .main
-            model.toast = .init(text: model.t("Không gửi được yêu cầu tới lệnh này. Thử lại.", "Could not send the request to this command. Try again."), failed: true)
-            write(model, dir, "menu-queue-failed-light")
-            model.toast = nil
-            // The always-on part is gone, and with it whoever looked after one of the commands.
-            var alone = Self.sampleQueue(lang: model.lang, few: true)
-            alone.keeperDown = true
-            alone.queue.running[0].rescued = true
-            for s in [-11.0, 0] { model.take(alone, at: Self.sampleNow.addingTimeInterval(s)) }
-            model.board.opened = alone.queue.running[0].id
-            write(model, dir, "menu-queue-keeper-off-light")
-            model.board.opened = nil
-            model.load(snapshot)
-            var off = Self.sampleQueue(lang: model.lang, few: true)
-            off.queue.offUntil = Self.sampleNow.addingTimeInterval(42 * 60)
-            model.take(off, at: Self.sampleNow)
-            write(model, dir, "menu-queue-off-light")
-            model.take(QueueWatch.Look(queue: QueueOverview(), load: 0.2, pressure: .normal), at: Self.sampleNow)
-            model.batch = Self.samplePlans(model)
-            write(model, dir, "menu-clean-light")
-            model.batch = nil
-            model.load(Self.sampleSnapshot(lang: model.lang, hot: true))
-            write(model, dir, "menu-hot-light")
-            model.load(Self.sampleSnapshot(lang: model.lang, calm: true))
-            write(model, dir, "menu-calm-light")
+        // More pictures of a scene with something opened: `name scene light|dark open…`, where what is open is `meter:ram`, `usage:<id>`, `job:<id>`, `clean:<id>`,
+        // `ask:job:<id>`, `ask:clean:<id>`, `ask:off`, `page:all`, `page:settings`, `sort:cpu`, `toast:<words>`.
+        let shots = value("--shots").flatMap { try? String(contentsOfFile: $0, encoding: .utf8) } ?? ""
+        for line in shots.split(separator: "\n") where !line.hasPrefix("#") {
+            let words = line.split(separator: " ").map(String.init)
+            guard words.count >= 3, let scene = scenes.first(where: { $0.name == words[1] })?.scene else { continue }
+            let model = model(scene, lang: lang)
+            for what in words.dropFirst(3) { open(what, in: model) }
+            write(model, dir, words[0], dark: words[2] == "dark")
         }
         print("rendered to \(dir.path)")
+    }
+
+    static func open(_ what: String, in model: HogModel) {
+        let parts = what.split(separator: ":", maxSplits: 1).map(String.init), rest = parts.count > 1 ? parts[1] : ""
+        switch parts[0] {
+        case "meter": model.openMeter = rest
+        case "usage": model.openUsage = rest
+        case "job": model.board.opened = Int32(rest)
+        case "clean": model.openClean = rest
+        case "sort": model.sort(by: rest == "cpu" ? .cpu : .ram)
+        case "toast": model.toast = .init(text: rest.replacingOccurrences(of: "_", with: " "))
+        case "page": model.page = rest == "all" ? .all : rest == "settings" ? .settings : .main
+        case "ask":
+            if rest == "off" { model.question = .turnOff }
+            else if rest.hasPrefix("job:"), let id = Int32(rest.dropFirst(4)) { model.question = .stopJob(id) }
+            else if rest.hasPrefix("clean:") { model.question = .clean(String(rest.dropFirst(6))) }
+        default: print("unknown: \(what)")
+        }
+    }
+
+    /// Two scenes with the same lines and other numbers, laid out one after the other in the same menu: no line may stand anywhere else afterwards, nor be another size.
+    static func steady(_ a: URL, _ b: URL) async -> Int32 {
+        Theme.offscreen = true
+        Theme.measures = true
+        guard let first = (try? Data(contentsOf: a)).flatMap({ try? MenuModel.load($0) }), let second = (try? Data(contentsOf: b)).flatMap({ try? MenuModel.load($0) }) else {
+            print("cannot read the scenes")
+            return 2
+        }
+        let model = model(first, lang: .vi)
+        let host = NSHostingView(rootView: MenuView().environmentObject(model).environmentObject(model.board))
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize), styleMask: .borderless, backing: .buffered, defer: false)
+        window.contentView = host
+        func frames() async -> [String: CGRect] {
+            host.frame = NSRect(origin: .zero, size: host.fittingSize)
+            host.layoutSubtreeIfNeeded()
+            try? await Task.sleep(for: .milliseconds(200))  // the frames come with the next turn of the run loop
+            return Theme.frames
+        }
+        let before = await frames()
+        model.show(second)
+        let after = await frames()
+        var worst: CGFloat = 0, moved: [String] = []
+        for (name, was) in before.sorted(by: { $0.key < $1.key }) {
+            guard let now = after[name] else { continue }
+            let d = max(abs(now.minX - was.minX), abs(now.minY - was.minY), abs(now.width - was.width), abs(now.height - was.height))
+            worst = max(worst, d)
+            if d > 0.01 { moved.append("  \(name): \(was) → \(now)") }
+        }
+        let common = before.keys.filter { after[$0] != nil }.count
+        print("steady: \(common) lines in both scenes, moved by at most \(String(format: "%.2f", worst)) pt")
+        moved.forEach { print($0) }
+        return common > 0 && moved.isEmpty ? 0 : 1
     }
 
     /// Lays the menu out in a real (off-screen) AppKit window, like the menu bar panel: unlike `ImageRenderer`, this draws
@@ -205,103 +203,5 @@ enum Renderer {
         context.flushGraphics()
         try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("menu-bar-cat.png"))
         NSGraphicsContext.current = nil
-    }
-
-    static let sampleNow = Date(timeIntervalSince1970: 1_793_000_000)
-
-    /// Fake commands (no real names): `few` is an ordinary moment, else a crowded one.
-    static func sampleQueue(lang: Lang, few: Bool = false) -> QueueWatch.Look {
-        let vi = lang == .vi, now = sampleNow.timeIntervalSince1970 * 1000
-        func t(_ id: Int32, _ name: String, _ place: String, ram: Double, used: Double? = nil, ago: Double, frozen: Bool? = nil, why: String? = nil) -> Ticket {
-            Ticket(id: id, state: used == nil ? .waiting : .running, at: now - ago * 1000, ram: ram, name: name, place: place, since: used == nil ? nil : now - ago * 1000,
-                   used: used, why: why, frozen: frozen, by: "hog")
-        }
-        let behind = { (n: Int) in vi ? "đứng sau \(n) việc" : "behind \(n) other command\(n == 1 ? "" : "s")" }
-        let budget = vi ? "việc đang chạy đã giữ 7,0 GB, thêm 3,0 GB là quá 9,6 GB dành cho việc nặng" : "running commands hold 7.0 GB; 3.0 GB more passes the 9.6 GB for heavy work"
-        let some = [t(7201, "node node_modules/jest/bin/jest.js --maxWorkers=2", "web-app", ram: 3.5, used: 1.4, ago: 130), t(7211, "swift test", "api", ram: 3, ago: 40, why: budget)]
-        let many = [t(7203, "npx tsc --noEmit", "web-app", ram: 2, used: 1.8, ago: 300, frozen: true), some[0], t(7202, "yarn lint", "api", ram: 1.5, used: 0.9, ago: 25), some[1]]
-            + (1...4).map { t(7211 + Int32($0), ["Build the shop for a preview", "yarn test", "swift build", "python3 -m pytest"][$0 - 1], ["shop", "web-app", "api", "tools"][$0 - 1], ram: 3, ago: Double(40 - $0 * 8), why: behind($0)) }
-        let machine = MachineState(totalGb: 16, freePct: few ? 62 : 21, pressure: 1, cpuIdlePct: 60, diskFreeGb: 80)
-        return QueueWatch.Look(queue: .make(tickets: few ? some : many, machine: machine, policy: QueuePolicy(), at: sampleNow, lang: lang), load: 0.5, pressure: .normal)
-    }
-
-    /// Fake data shaped like a real run (no real names): two projects, two apps, a few small things.
-    static func sampleSnapshot(lang: Lang, hot: Bool = false, calm: Bool = false, tight: Bool = false) -> Snapshot {
-        func proc(_ pid: Int32, _ exe: String, mb: Int64, cpu: Double, project: String? = nil, owner: String? = nil, item: String? = nil,
-                  catalogId: String? = nil, port: Int? = nil, age: Int64 = 86_400) -> ProcessRecord {
-            ProcessRecord(pid: pid, exe: Measured(exe), ageS: Measured(age), footprintBytes: Measured(mb * 1_000_000),
-                          cpu: ProcessCPU(nowPct: Measured(cpu)), project: Measured(project),
-                          net: ProcessNet(listen: port.map { [ListenSocket(addr: "*", port: $0)] } ?? []),
-                          catalogId: Measured(catalogId), ownerId: Measured(owner), itemId: Measured(item))
-        }
-        let k = hot ? 1.0 : 0.0
-        var processes = [
-            proc(101, "Code Helper (Renderer)", mb: 3_100, cpu: 6 + 20 * k, owner: "vscode:1", catalogId: "vscode-renderer"),
-            proc(102, "Code Helper (Plugin)", mb: 612, cpu: 2, owner: "vscode:1", catalogId: "tsserver"),
-            proc(103, "node", mb: 484, cpu: 1, project: "web-app", owner: "vscode:1", port: 3000),
-            proc(104, "watchman", mb: 323, cpu: 0, owner: nil, item: "proc:104:1", catalogId: "watchman", age: 10_800),
-            proc(105, "claude", mb: 390, cpu: 0, project: "web-app", owner: "claude:105", catalogId: "claude-code-session"),
-            proc(106, "python3.12", mb: 256, cpu: 0, project: "web-app", owner: "vscode:1", port: 8000, age: 172_800),
-            proc(201, "Code Helper (Renderer)", mb: 1_100, cpu: 2, owner: "vscode:2", catalogId: "vscode-renderer"),
-            proc(202, "node", mb: 393, cpu: hot ? 310 : 88, project: "api", owner: "vscode:2", item: "proc:202:1", port: 4000),
-            proc(301, "Google Chrome Helper (Renderer)", mb: 2_900, cpu: 6, owner: "app:chrome"),
-            proc(302, "Google Chrome", mb: 500, cpu: 1, owner: "app:chrome"),
-            proc(401, "Discord Helper (Renderer)", mb: 857, cpu: 1, owner: "app:discord"),
-            proc(501, "zsh", mb: 4, cpu: 0, project: "web-app", owner: "vscode:1", catalogId: "shell"),
-            proc(601, "figma_agent", mb: 98, cpu: 0),
-        ]
-        if calm { processes.removeAll { $0.itemId.value != nil } }
-        let owners = [
-            Owner(id: "app:code", kind: .app, label: "Visual Studio Code"),
-            Owner(id: "vscode:1", kind: .vscodeWindow, label: "web-app", parent: "app:code", project: "web-app"),
-            Owner(id: "vscode:2", kind: .vscodeWindow, label: "api", parent: "app:code", project: "api"),
-            Owner(id: "claude:105", kind: .claudeSession, label: "Claude — web-app", parent: "vscode:1", project: "web-app"),
-            Owner(id: "app:chrome", kind: .app, label: "Google Chrome"),
-            Owner(id: "app:discord", kind: .app, label: "Discord"),
-        ]
-        let watchman = Item(id: "proc:104:1", kind: .process, label: "Watchman", catalogId: "watchman", pids: [104],
-                            footprintBytes: Measured(323_000_000), facts: ["age_s": .int(10_800)])
-        let node = Item(id: "proc:202:1", kind: .process, label: "node", pids: [202], ownerId: "vscode:2",
-                        footprintBytes: Measured(393_000_000), facts: ["cpu.now_pct": .double(hot ? 310 : 88)])
-        func finding(_ id: String, _ v: Verdict, _ rules: [String], _ reason: String, _ strategy: StopStrategy) -> Finding {
-            Finding(itemId: id, verdict: v, confidence: .high, rules: rules, reason: reason, evidence: [:], unmeasured: [],
-                    stop: StopAdvice(strategy: strategy, respawns: .onDemand,
-                                     effect: lang == .vi ? "Không mất dữ liệu.\nCần thì nó tự bật lại." : "No data is lost.\nIt starts again when needed."))
-        }
-        let vi = lang == .vi
-        return Snapshot(
-            lang: lang, takenAt: Date(timeIntervalSince1970: 1_793_000_000),  // fixed: renders are reproducible
-            hog: HogInfo(pid: getpid(), ancestors: [], ancestorsComplete: true, selfFootprintBytes: Measured(23_000_000)),
-            host: HostInfo(arch: "arm64", ncpu: 8, memTotalBytes: 17_179_869_184, uptimeS: nil),
-            memory: MemoryInfo(usedBytes: Measured(hot ? 16_400_000_000 : (calm ? 9_800_000_000 : (tight ? 14_600_000_000 : 12_500_000_000))),
-                               compressorBytes: Measured(3_330_000_000), compressedStoredBytes: Measured(6_900_000_000),
-                               swapUsedBytes: Measured(hot ? 7_800_000_000 : (calm ? 0 : 5_600_000_000)),
-                               pressure: Measured(hot ? .critical : (tight ? .warn : .normal)), unreadableProcessCount: 181, measuredFootprintBytes: 21_000_000_000),
-            cpu: CPUInfo(idlePct: Measured(hot ? 22 : 88), thermal: Measured(hot ? .serious : .nominal),
-                         top: Measured([CPUUser(id: "system", label: "macOS", pct: 34, count: 0)])),
-            heat: HeatInfo(chip: Measured("Apple M1 Pro"), keyTable: Measured("m1"), keysVerified: Measured(true),
-                           cpuAvgC: Measured(hot ? 88.4 : 52.8), cpuMaxC: Measured(hot ? 93.1 : 54.5), cpuSensors: 10,
-                           gpuAvgC: Measured(hot ? 74.0 : 51.6), gpuMaxC: Measured(hot ? 75.2 : 52.9), gpuSensors: 2,
-                           fans: Measured([HeatInfo.Fan(index: 0, rpm: Measured(hot ? 4_210 : 0), minRpm: Measured(1200), maxRpm: Measured(5779)),
-                                           HeatInfo.Fan(index: 1, rpm: Measured(hot ? 4_530 : 0), minRpm: Measured(1200), maxRpm: Measured(6241))])),
-            headline: Headline(level: .ok, text: "", glossaryIds: []),
-            sensors: [], owners: owners, processes: processes, items: calm ? [] : [watchman, node],
-            findings: calm ? [] : [
-                finding(watchman.id, .mayStop, ["watchman-no-subscribers"],
-                        vi ? "Watchman đã chạy 3 giờ mà không công cụ nào dùng tới nó." : "Watchman has been running for 3 hours and no tool is using it.", .watchmanShutdown),
-                finding(node.id, hot ? .mayStop : .watch, ["cpu-heavy"],
-                        vi ? "Đang dùng \(hot ? 39 : 11) % CPU của cả máy — một lý do máy nóng." : "Using \(hot ? 39 : 11) % of the machine's CPU — one reason the machine is hot.", .signal),
-            ])
-    }
-
-    /// Plans for the "Dọn" sheet without a live scan (the sample processes do not exist on this machine).
-    static func samplePlans(_ model: HogModel) -> [StopPlan] {
-        guard let s = model.snapshot else { return [] }
-        let scan = Scan(system: RawSystem(memTotalBytes: 0, ncpu: 1, pageSize: 16384), processes: [:])
-        return s.items.filter { model.selected.contains($0.id) }.map { item in
-            var plan = model.stopper.plan(.process(item.pids.first ?? 0, startSec: nil, startUsec: nil), item: item, snapshot: s, scan: scan)
-            plan.gates = plan.gates.filter { $0.gate != "G6" }
-            return plan
-        }
     }
 }
