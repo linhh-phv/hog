@@ -51,16 +51,16 @@ public enum FactNames {
         "siblings.same_catalog_other_windows", "container.restart_count", "container.restart_policy", "container.state",
         "container.uptime_s", "container.connections", "watchman.subscriptions", "launchd.label",
         "launchd.restarts_after_stop", "session.busy", "session.idle_s", "self.ancestor", "self.window", "own", "exe.name", "exe.system", "exe.macos",
-        "launchd.job",
+        "launchd.job", "tree.established", "tree.cpu_avg_pct", "queue.job",
     ]
 
     /// Placeholders a reason may use besides facts: the CPU facts as a share of the whole machine (the facts are % of one
     /// core), so a sentence says the same number as every screen.
-    public static let derived: Set<String> = ["cpu.now_machine", "cpu.avg_machine"]
+    public static let derived: Set<String> = ["cpu.now_machine", "cpu.avg_machine", "tree.cpu_avg_machine"]
 
     /// Facts that describe what something *is*, not a measurement of use; they do not add to confidence.
     static let structural: Set<String> = ["catalog.id", "catalog.family", "catalog.detached", "owner.kind", "exe.name",
-                                          "exe.system", "exe.macos", "own", "launchd.label", "launchd.job", "self.ancestor", "self.window"]
+                                          "exe.system", "exe.macos", "own", "launchd.label", "launchd.job", "self.ancestor", "self.window", "queue.job"]
 }
 
 public struct RuleSet: Sendable {

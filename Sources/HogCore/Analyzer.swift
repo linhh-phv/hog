@@ -49,16 +49,45 @@ public struct Analyzer: Sendable {
         var selfWindow: Int?
         var catalogOf: [Int32: String]
         var sessionPids: Set<Int32>
+        var children: [Int32: [Int32]]
+        /// Every process that a running job of the queue has going; `nil` = the queue could not be read.
+        var jobPids: Set<Int32>?
+
+        /// A process and everything under it, as the scan saw them.
+        func tree(_ pid: Int32) -> [Int32] { Analyzer.tree([pid], children) }
     }
 
     func context(_ scan: Scan) -> Context {
         let own = Ownership.resolve(scan)
         let selfChain = Ownership.ancestors(of: scan.selfPid, in: scan.processes)
         let selfSet = Set([scan.selfPid] + selfChain.chain.filter { $0 != 1 })
+        let children = Dictionary(grouping: scan.processes.values.filter { ($0.ppid ?? 0) > 1 }, by: { $0.ppid ?? 0 }).mapValues { $0.map(\.pid) }
         return Context(own: own, selfChain: selfChain, selfSet: selfSet,
                        selfWindow: ([scan.selfPid] + selfChain.chain).lazy.compactMap { own[$0]?.window }.first,
                        catalogOf: matchCatalog(scan),
-                       sessionPids: Set(own.values.compactMap(\.session)).filter { own[$0]?.session == $0 })
+                       sessionPids: Set(own.values.compactMap(\.session)).filter { own[$0]?.session == $0 },
+                       children: children, jobPids: Self.jobPids(scan, children))
+    }
+
+    /// Bounded: what a scan saw at two moments could hold a circle.
+    static func tree(_ roots: [Int32], _ children: [Int32: [Int32]]) -> [Int32] {
+        var seen = Set<Int32>(), found = roots.filter { seen.insert($0).inserted }, at = 0
+        while at < found.count, found.count < 8192 {
+            found += (children[found[at]] ?? []).filter { seen.insert($0).inserted }
+            at += 1
+        }
+        return found
+    }
+
+    /// What the running jobs of the queue consist of: whoever watches one, its command with everything under it, and what stayed in the command's process group when the parent in between was gone.
+    static func jobPids(_ scan: Scan, _ children: [Int32: [Int32]]) -> Set<Int32>? {
+        guard let tickets = scan.queue else { return nil }
+        let running = tickets.filter { $0.state == .running }, nowMs = scan.takenAt.timeIntervalSince1970 * 1000
+        // Not by the number alone: a ticket may be older than whoever has that PID now. A command is known by when it began, whoever watches it by still writing the ticket.
+        let roots = running.compactMap(\.root).filter { r in scan.processes[r.pid].map { $0.startSec == r.sec && $0.startUsec == r.usec } ?? false }.map(\.pid)
+        let watched = running.filter { nowMs - $0.beat < TicketStore.staleBeatMs }
+        let groups = Set(roots), left = scan.processes.values.filter { p in p.pgid.map(groups.contains) ?? false }.map(\.pid)
+        return Set(tree(roots + left + watched.map(\.id) + watched.flatMap { $0.orphans ?? [] }, children))
     }
 
     /// An item for any PID — also small processes that are not part of the snapshot's items — with facts and
@@ -252,13 +281,20 @@ public struct Analyzer: Sendable {
         f["resident_ratio"] = residentRatio(p).map(FactValue.double) ?? .null
         f["cpu.now_pct"] = scan.cpuNowPct[pid].map(FactValue.double) ?? .null
         f["cpu.avg_pct"] = Self.averageCPU(p, scan).map(FactValue.double) ?? .null
+        // A server that starts a process for each visitor has neither the connections nor the work itself (a PostgreSQL in the middle of somebody's tests looked abandoned).
+        let tree = ctx.tree(pid)
+        f["tree.cpu_avg_pct"] = Self.averageCPU(of: tree, scan).map(FactValue.double) ?? .null
         if let net = scan.network {
+            let its = Set(tree)
             f["net.established"] = .int(Int64(net.connections.filter { $0.pid == pid }.count))
+            f["tree.established"] = .int(Int64(net.connections.filter { its.contains($0.pid) }.count))
             f["net.listen_count"] = .int(Int64(net.listening[pid]?.count ?? 0))
         } else {
             f["net.established"] = .null
+            f["tree.established"] = .null
             f["net.listen_count"] = .null
         }
+        f["queue.job"] = ctx.jobPids.map { .bool($0.contains(pid)) } ?? .null
         f["self.ancestor"] = .bool(ctx.selfSet.contains(pid))
         // Same VS Code window as hog's caller: "the window containing it" (design 6.2, 8 G1).
         f["self.window"] = .bool(ctx.selfWindow != nil && o?.window == ctx.selfWindow)
@@ -335,7 +371,7 @@ public struct Analyzer: Sendable {
         // Sentences say CPU as a share of the whole machine, like every screen ("11 %", not 88 % of one core); facts and
         // evidence keep % of one core.
         var machine: [String: String] = [:]
-        for k in ["cpu.now_pct", "cpu.avg_pct"] {
+        for k in ["cpu.now_pct", "cpu.avg_pct", "tree.cpu_avg_pct"] {
             if let x = item.facts[k]?.number { machine[k.replacingOccurrences(of: "_pct", with: "_machine")] = Format.percent(x / Double(max(1, ncpu)), lang) }
         }
         let reason = outcome.fired.compactMap { $0.reason.text(lang) }.map { Format.fill($0, facts: item.facts, extra: machine, lang: lang) }
@@ -533,6 +569,14 @@ public struct Analyzer: Sendable {
         guard let ns = p.cpuTimeNs, let start = p.startDate else { return nil }
         let age = (scan.cpuSampledAt ?? scan.takenAt).timeIntervalSince(start)
         return age >= 1 ? Double(ns) / 1e9 / age * 100 : nil
+    }
+
+    /// The same for a process together with everything under it, and with what those have started that is over by now. Since the first of them began.
+    static func averageCPU(of tree: [Int32], _ scan: Scan) -> Double? {
+        guard let top = tree.first.flatMap({ scan.processes[$0] }), top.cpuTimeNs != nil, let start = top.startDate else { return nil }
+        let age = (scan.cpuSampledAt ?? scan.takenAt).timeIntervalSince(start)
+        let ns = tree.compactMap { scan.processes[$0] }.reduce(0.0) { $0 + Double($1.cpuTimeNs ?? 0) + Double($1.childCpuTimeNs ?? 0) }
+        return age >= 1 ? ns / 1e9 / age * 100 : nil
     }
 
     /// A process this busy (% of one core) becomes an item whatever its size.

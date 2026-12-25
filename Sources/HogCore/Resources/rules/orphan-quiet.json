@@ -16,7 +16,11 @@
         "eq": false
       },
       {
-        "fact": "net.established",
+        "fact": "queue.job",
+        "eq": false
+      },
+      {
+        "fact": "tree.established",
         "eq": 0
       },
       {
@@ -24,13 +28,13 @@
         "gte": 3600
       },
       {
-        "fact": "cpu.avg_pct",
+        "fact": "tree.cpu_avg_pct",
         "lt": 1.0
       }
     ]
   },
   "reason": {
-    "vi": "Thứ đã mở nó (terminal, editor) đã tắt mà nó vẫn chạy {age_s}: không ai kết nối, gần như không dùng CPU.",
-    "en": "Whatever started it (terminal, editor) has closed, yet it has run for {age_s}: no connections, almost no CPU."
+    "vi": "Thứ đã mở nó (terminal, editor) đã tắt mà nó vẫn chạy {age_s}: không ai kết nối, gần như không dùng CPU, tính cả các tiến trình con.",
+    "en": "Whatever started it (terminal, editor) has closed, yet it has run for {age_s}: no connections and almost no CPU, its children included."
   }
 }

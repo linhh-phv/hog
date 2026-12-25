@@ -121,7 +121,7 @@ import Testing
         var f: [String: FactValue] = ["own": .bool(true), "exe.macos": .bool(false), "exe.system": .bool(false),
                                       "exe.name": .string("x"), "launchd.label": .null, "launchd.job": .bool(false),
                                       "self.ancestor": .bool(false), "self.window": .bool(false),
-                                      "owner.kind": .string("none"), "owner.busy": .bool(false)]
+                                      "owner.kind": .string("none"), "owner.busy": .bool(false), "queue.job": .bool(false)]
         for (k, v) in facts { f[k] = v }
         return RuleEngine.run(rules, kind: .process, facts: f).protection?.level
     }
@@ -129,6 +129,7 @@ import Testing
     @Test func usersOwnCommandsFromUsrBinAreNotHardProtected() {
         // e.g. a forgotten `ssh -N -L` tunnel or `/bin/sleep` started from a shell
         #expect(level(["exe.system": .bool(true), "exe.name": .string("ssh")]) == nil)
+        #expect(level(["queue.job": .bool(true)]) == .soft && level(["queue.job": .null]) == .soft, "part of a job, or nobody knows: ask first")
     }
 
     @Test func macOSItselfAndLaunchdManagedSystemToolsAreProtected() {

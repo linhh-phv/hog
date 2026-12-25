@@ -6,6 +6,8 @@ import Foundation
 public struct RawProcess: Sendable, Equatable {
     public var pid: Int32
     public var ppid: Int32?
+    /// Its process group: what a command started stays in it when the parent in between is gone.
+    public var pgid: Int32?
     public var uid: UInt32?
     /// Start time, seconds + microseconds since 1970. Part of the process identity (gate G3).
     public var startSec: Int64?
@@ -17,6 +19,8 @@ public struct RawProcess: Sendable, Equatable {
     public var residentBytes: Int64?
     /// Total CPU time (user + system), nanoseconds.
     public var cpuTimeNs: UInt64?
+    /// The same of the processes it has started that are over (with theirs): a server that starts one for each visitor does nearly nothing itself.
+    public var childCpuTimeNs: UInt64?
 
     public init(pid: Int32) { self.pid = pid }
 
@@ -42,7 +46,7 @@ public enum ProcessReader {
     public static func read(_ pid: Int32, includeArgs: Bool = true) -> RawProcess {
         var p = RawProcess(pid: pid)
         if let b = bsdInfo(pid) ?? kinfoProc(pid) {
-            p.ppid = b.ppid; p.uid = b.uid; p.startSec = b.startSec; p.startUsec = b.startUsec
+            p.ppid = b.ppid; p.pgid = b.pgid; p.uid = b.uid; p.startSec = b.startSec; p.startUsec = b.startUsec
         }
         let procArgs = includeArgs ? procArgs2(pid) : nil
         p.exePath = pidPath(pid) ?? procArgs.flatMap { $0.execPath.hasPrefix("/") ? $0.execPath : nil }
@@ -52,6 +56,7 @@ public enum ProcessReader {
             p.footprintBytes = Int64(clamping: r.ri_phys_footprint)
             p.residentBytes = Int64(clamping: r.ri_resident_size)
             p.cpuTimeNs = machToNanos(r.ri_user_time &+ r.ri_system_time)
+            p.childCpuTimeNs = machToNanos(r.ri_child_user_time &+ r.ri_child_system_time)
         }
         return p
     }

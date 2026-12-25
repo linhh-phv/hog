@@ -152,7 +152,7 @@ public struct Overview: Sendable, Equatable {
         let procOfItem = Dictionary(s.processes.compactMap { p in p.itemId.value.map { ($0, p) } }, uniquingKeysWith: { a, _ in a })
         func givesBack(_ f: Finding) -> Bool { f.verdict == .mayStop || f.stop.respawns.value != .byParent }
         let cleanups = s.findings.filter { order.contains($0.verdict) && givesBack($0) }.compactMap { f -> Cleanup? in
-            guard let item = items[f.itemId] else { return nil }
+            guard let item = items[f.itemId], isLeftBehind(f, item) else { return nil }
             let proc = procOfItem[f.itemId]
             let project = proc?.project.value ?? ownerProject(item.ownerId.value)
             let (why, kind) = shortReason(f, item, lang, cores: Double(max(1, s.host.ncpu)))
@@ -325,6 +325,19 @@ public struct Overview: Sendable, Equatable {
     }
 
     /// ≤ 3 words: why this is suggested.
+    /// "Nên dọn" is a list of things that nobody seems to need. Not on it: what a job of the queue is doing right now, what hog would refuse to stop anyway (a program of macOS), and what is only big
+    /// or at work. That much is in "Đang chạy" already, and says nothing about whether somebody uses it; unless nobody is left who could, or it has been at it for a long time.
+    static func isLeftBehind(_ f: Finding, _ item: Item) -> Bool {
+        if item.facts["queue.job"] == .bool(true) { return false }
+        if item.protection.value?.level == .hard, f.stop.strategy != .manual { return false }
+        guard Set(f.rules).isSubset(of: ["cpu-heavy", "memory-heavy"]) else { return true }
+        if item.facts["orphan"] == .bool(true) { return true }
+        return f.rules.contains("cpu-heavy") && item.facts["owner.busy"] != .bool(true) && (item.facts["age_s"]?.number ?? 0) >= stuckAfterS && (item.facts["cpu.avg_pct"]?.number ?? 0) >= stuckCPUPct
+    }
+
+    /// Working this hard (% of one core, on average) for this long is more likely something that hangs than something that works.
+    static let stuckAfterS = 1800.0, stuckCPUPct = 50.0
+
     static func shortReason(_ f: Finding, _ item: Item, _ lang: Lang, cores: Double) -> (String, WhyKind) {
         func t(_ vi: String, _ en: String) -> String { lang == .vi ? vi : en }
         func fact(_ k: String) -> Double? {

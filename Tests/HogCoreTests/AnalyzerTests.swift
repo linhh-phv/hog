@@ -70,7 +70,7 @@ import Testing
         let containers = [DockerClient.Container(id: "abc123def4567890", name: "db", image: "mongo:7", state: "restarting",
                                                  publishedPorts: [27017], restartCount: 4057, restartPolicy: "always", startedAt: now)]
         return Scan(takenAt: now, home: home, selfPid: 312, selfUid: 501, system: system,
-                    processes: Dictionary(uniqueKeysWithValues: procs.map { ($0.pid, $0) }),
+                    processes: Dictionary(uniqueKeysWithValues: procs.map { ($0.pid, $0) }), cpuNowPct: [400: 0.1],
                     launchd: [400: "com.github.facebook.watchman"],
                     network: .init(listening: [500: [ListenSocket(addr: "*", port: 3000)]], connections: []),
                     vscode: .init(windows: windows, roles: [200: "extension-host", 210: "extension-host"]),
