@@ -63,13 +63,14 @@ public struct Analyzer: Sendable {
     }
 
     func context(_ scan: Scan) -> Context {
-        let own = Ownership.resolve(scan)
+        let catalogOf = matchCatalog(scan)
+        let own = Ownership.resolve(scan, helpers: Set(catalogOf.filter { catalog.entries[$0.value]?.isEditorHelper == true }.keys))
         let selfChain = Ownership.ancestors(of: scan.selfPid, in: scan.processes)
         let selfSet = Set([scan.selfPid] + selfChain.chain.filter { $0 != 1 })
         let children = Dictionary(grouping: scan.processes.values.filter { ($0.ppid ?? 0) > 1 }, by: { $0.ppid ?? 0 }).mapValues { $0.map(\.pid) }
         return Context(own: own, selfChain: selfChain, selfSet: selfSet,
                        selfWindow: ([scan.selfPid] + selfChain.chain).lazy.compactMap { own[$0]?.window }.first,
-                       catalogOf: matchCatalog(scan),
+                       catalogOf: catalogOf,
                        sessionPids: Set(own.values.compactMap(\.session)).filter { own[$0]?.session == $0 },
                        children: children, jobPids: Self.jobPids(scan, children))
     }

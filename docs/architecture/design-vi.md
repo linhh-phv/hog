@@ -134,6 +134,7 @@ Một tiến trình có thể có nhiều thuộc tính sở hữu: `app`, `wind
 5. **Dự án**: từ cwd đi lên tìm `.git`, `package.json#name`, `go.mod`, `Package.swift`…, hoặc từ tiêu đề cửa sổ.
 6. **Mồ côi** (`orphan: true`) khi **đủ cả**: cha là PID 1; **không** phải job của launchd (`launchctl list`); file thực thi **không**
    nằm trong `.appex`/`.xpc` (widget, dịch vụ XPC); **không** dưới `/System`; cwd trong thư mục người dùng.
+   Riêng mục họ `language-server` và `editor` của danh mục thì cwd `/` cũng tính: VS Code mở từ Dock làm việc ở `/`, và mọi thứ nó bật cũng vậy (đo 2026-12-25: extension host và cả ba process TypeScript), nên trước đó hog chưa bao giờ thấy đúng thứ mà `orphan-quiet` sinh ra để tìm.
    - Vì sao không giữ định nghĩa của `lps` (cha PID 1 + cwd trong thư mục người dùng): qa đo ngày 26 có 108 tiến trình như vậy,
      toàn widget/extension của macOS — bị coi nhầm là mồ côi.
    - **Đã thử định nghĩa mới** trên máy (hai lần, Claude và qa): bắt đúng python3 và node server mồ côi do test tạo; loại đúng job

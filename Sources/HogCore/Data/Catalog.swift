@@ -58,6 +58,9 @@ public struct CatalogEntry: Codable, Sendable, Equatable {
     static let keys: Set<String> = ["id", "name", "family", "summary", "stop_effect", "respawns", "stop", "match",
                                     "detached_by_design", "loses_nothing", "loses", "keeps", "provenance"]
 
+    /// Started by an editor and of use to nobody else.
+    var isEditorHelper: Bool { family == "language-server" || family == "editor" }
+
     /// How stopping one process of this entry works. A program its parent starts again (`by-parent`) whose parent has exited
     /// (`orphan` measured true) is an ordinary program: nothing starts it again, so hog may signal it, and the catalog's
     /// advice about the parent ("VS Code starts it again", "restart the TS server") no longer applies (user 2026-11-04).

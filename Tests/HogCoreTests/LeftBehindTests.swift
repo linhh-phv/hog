@@ -167,6 +167,21 @@ import Testing
         }
     }
 
+    /// VS Code that was opened from the Dock works in `/`, and so does everything it starts: measured on a real machine, where the one thing that may be offered was never found.
+    @Test func whatVSCodeStartsWorksInTheRoot() throws {
+        let (server, known) = Self.helper
+        func inRoot(_ pid: Int32, _ ppid: Int32, _ exe: String, _ args: String) -> RawProcess { var r = p(pid, ppid, exe, args: args, mb: 900); r.cwd = "/"; return r }
+        let left = try look(scan([inRoot(500, 1, server, known)], cpuNow: [500: 0]), 500)
+        #expect(left.item.facts["orphan"] == .bool(true) && left.finding?.rules == ["orphan-quiet"] && left.sure, "\(left.finding?.rules ?? [])")
+        let open = try look(scan([p(400, 1, "/Applications/Visual Studio Code.app/Contents/MacOS/Code"), inRoot(500, 400, server, known)], cpuNow: [500: 0]), 500)
+        #expect(open.item.facts["orphan"] == .bool(false) && !open.offered, "its window is open")
+        let daemon = try look(scan([inRoot(500, 1, Self.node, "/w/server.js")], cpuNow: [500: 0]), 500)
+        #expect(daemon.item.facts["orphan"] == .bool(false), "anything else that works there is a daemon, and was meant to have no parent")
+        var s = scan([inRoot(500, 1, server, known)], cpuNow: [500: 0])
+        s.launchd = nil
+        #expect(try look(s, 500).item.facts["orphan"] == .null, "nobody could say whether launchd keeps it")
+    }
+
     /// What it did hours ago does not matter: a language server that has worked for six minutes and lost its window is left behind like any other. And what keeps the machine at work without anybody who
     /// asked for it is worth a line, though not a button.
     @Test func whatCountsIsWhatItDoesNow() throws {

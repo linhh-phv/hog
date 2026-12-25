@@ -22,8 +22,8 @@ public struct ProcessOwnership: Sendable, Equatable {
 }
 
 public enum Ownership {
-    /// Resolves ownership for every process in the scan.
-    public static func resolve(_ scan: Scan) -> [Int32: ProcessOwnership] {
+    /// Resolves ownership for every process in the scan. `helpers`: what only an editor starts, by the catalog (`isOrphan`).
+    public static func resolve(_ scan: Scan, helpers: Set<Int32> = []) -> [Int32: ProcessOwnership] {
         let windowOf = windowIndexByPid(scan.windows)
         let sessionPids = matchedSessions(scan)
         var projects = ProjectCache()
@@ -37,7 +37,7 @@ public enum Ownership {
             }
             if let s = o.session, let cwd = scan.sessions?[s]?.cwd { o.project = projects.name(for: cwd, home: scan.home) }
             if o.project == nil, let cwd = p.cwd { o.project = projects.name(for: cwd, home: scan.home) }
-            o.orphan = isOrphan(p, launchd: scan.launchd, home: scan.home)
+            o.orphan = isOrphan(p, launchd: scan.launchd, home: scan.home, isHelper: helpers.contains(pid))
             // An orphan has no owner, even if its binary sits inside an .app (Python.app): QA 2026-10-26.
             if o.orphan == true { o.app = nil }
             result[pid] = o
@@ -63,7 +63,8 @@ public enum Ownership {
     /// Design section 3.4, step 6. All of: parent is launchd; not a launchd job; executable not inside an
     /// `.appex`/`.xpc` bundle and not under `/System`; cwd inside the home directory.
     /// Each missing measurement makes the answer `nil` instead of guessing.
-    public static func isOrphan(_ p: RawProcess, launchd: [Int32: String]?, home: String) -> Bool? {
+    /// `isHelper`: a language server or a part of an editor. An editor that was opened from the Dock works in `/`, and so does all it starts; no daemon is among them, so there `/` says nothing.
+    public static func isOrphan(_ p: RawProcess, launchd: [Int32: String]?, home: String, isHelper: Bool = false) -> Bool? {
         guard let ppid = p.ppid else { return nil }
         guard ppid == 1 else { return false }
         guard let launchd else { return nil }
@@ -72,7 +73,7 @@ public enum Ownership {
         if exe.contains(".appex/") || exe.contains(".xpc/") || exe.hasPrefix("/System/") { return false }
         if isAppMainExecutable(exe, home: home) { return false }
         guard let cwd = p.cwd else { return nil }
-        return cwd.hasPrefix(home + "/")
+        return cwd.hasPrefix(home + "/") || isHelper && cwd == "/"
     }
 
     /// The main binary of an installed app (`/Applications/X.app/Contents/MacOS/X`): a GUI app started from a terminal
