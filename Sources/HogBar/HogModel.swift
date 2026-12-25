@@ -21,8 +21,8 @@ final class QueueBoard: ObservableObject {
 /// App state. All sensing, rules and stopping go through HogCore (the CLI uses the very same code).
 @MainActor
 final class HogModel: ObservableObject {
-    /// Pages of the compact menu (docs/design/compact/screens.html).
-    enum Page: Equatable { case main, entry(group: String, entry: String), all, system, settings, queue }
+    /// The main page answers the four questions; the others are one press away (docs/design/design-system.md).
+    enum Page: Equatable { case main, entry(group: String, entry: String), all, settings }
     enum LangSetting: String, CaseIterable { case system, vi, en }
 
     @Published var snapshot: Snapshot?
@@ -36,20 +36,33 @@ final class HogModel: ObservableObject {
     }
     /// Where "‹ Back" goes from an entry: the full list when it was opened from there.
     var back: Page = .main
-    @Published var expanded: Set<String> = []
-    /// "Nên dọn" check boxes. Pre-selected suggestions start checked; what the person changes stays across rescans.
-    @Published var selected: Set<String> = []
-    private var seenCleanups: Set<String> = []
+    // MARK: what the page shows
+
+    /// Everything on the main page, as HogCore says it. `nil` before the first look at the queue.
+    @Published private(set) var menu: MenuModel?
+    /// A scene from a file is on show (`--render`): nothing measured may replace it.
+    private var isFixed = false
+    /// The column "Đang chạy" is sorted by.
+    @Published private(set) var sort: MenuUsage.Sort = .ram
+    /// The lines of "Đang chạy" in the order they were in when the menu opened. Numbers change every second and the order with them: a list that sorts itself under the
+    /// pointer cannot be read or pressed. So it is sorted when the menu opens, when a column head or "Quét lại" is pressed, and never in between.
+    @Published private(set) var usageOrder: [String] = []
+    /// The opened number, the opened line of "Đang chạy" and of "Nên dọn": one of each. They are remembered by id, so a new scan does not close them.
+    @Published var openMeter: String?
+    @Published var openUsage: String?
+    @Published var openClean: String?
+    /// The module at the top of the scrolled part, and where the jump bar sends it.
+    @Published var section: String? = "run"
+    /// How high the main page is: the other pages are as high, so that going there and back does not resize the menu.
+    var mainHeight: CGFloat = 0
     @Published var search = ""
     @Published var stopPlan: StopPlan?
-    /// "Dọn N thứ": one plan per thing, confirmed together.
-    @Published var batch: [StopPlan]?
     @Published var stopRunning = false
+    /// What is being cleaned away right now: its button rests.
+    @Published private(set) var cleaning: String?
     /// What came of the last thing a person pressed; on every page, until the menu opens again.
     struct Toast: Equatable { var text: String; var failed = false }
     @Published var toast: Toast?
-    @Published var systemRows: [SystemDetail.Row]?
-    @Published var systemMeasuring = false
     /// Entry whose info was just copied (the button shows "Copied").
     @Published var copied: String?
 
@@ -62,6 +75,10 @@ final class HogModel: ObservableObject {
     @Published var catRuns: Bool = UserDefaults.standard.object(forKey: "catRuns") as? Bool ?? true {
         didSet { UserDefaults.standard.set(catRuns, forKey: "catRuns"); drawCat() }
     }
+    /// "Nên dọn" also lists what is hardly worth the press (under 50 MB).
+    @Published var showsSmall: Bool = UserDefaults.standard.object(forKey: "showsSmall") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(showsSmall, forKey: "showsSmall"); rebuildMenu() }
+    }
 
     // MARK: the queue
 
@@ -71,12 +88,9 @@ final class HogModel: ObservableObject {
     /// Coordination is switched off until then.
     @Published private(set) var offUntil: Date?
     /// One more question before something that cannot be taken back.
-    enum Question: Equatable { case stop(QueueOverview.Command), turnOff }
+    enum Question: Equatable { case stopJob(Int32), clean(String), turnOff }
     @Published var question: Question?
     private var locks = QueueLocks()
-    /// "Lệnh của Claude" is on the main page: something runs or waits, nothing more gets in (why the cat is red), or hog does not
-    /// coordinate. Once there it stays until the menu closes, so the page does not jump under the pointer when the last command ends.
-    @Published private(set) var showsQueue = false
     /// The always-on part has been gone for a while: macOS should have started it again within seconds.
     @Published private(set) var keeperDown = false
     private var keeperGone = SteadyFlag(holdS: 10)
@@ -172,7 +186,7 @@ final class HogModel: ObservableObject {
     func menu(open: Bool) {
         guard open != menuOpen else { return }
         menuOpen = open
-        if open { openedAt = Date(); measureScreen() } else { (board.opened, question) = (nil, nil) }
+        if open { openedAt = Date(); measureScreen(); sortUsage() } else { (board.opened, question, openMeter) = (nil, nil, nil) }
         schedule()
         lookAtQueue()
     }
@@ -203,9 +217,8 @@ final class HogModel: ObservableObject {
         if offUntil != seen.queue.offUntil { offUntil = seen.queue.offUntil }
         let down = keeperGone.add(seen.keeperDown, at: now)
         if keeperDown != down { keeperDown = down }
-        let shows = !queue.isEmpty || !queue.accepting || queue.offUntil != nil || keeperDown || (menuOpen && showsQueue)
-        if showsQueue != shows { showsQueue = shows }
-        let all = QueueList.order(queue), commands = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        rebuildMenu()
+        let all = queue.paused + queue.running + queue.waiting, commands = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         locks.add(all, at: now)
         showLocks(at: now)
         var unheard = false
@@ -223,7 +236,7 @@ final class HogModel: ObservableObject {
         if still.count != board.asked.count { board.asked = still }
         if unheard { toast = Toast(text: t("Lệnh chưa làm theo yêu cầu vừa bấm. Chờ vài giây rồi thử lại.", "The command has not done what was asked. Try again in a few seconds."), failed: true) }
         if let id = board.opened, commands[id] == nil { board.opened = nil }
-        if case .stop(let c)? = question, commands[c.id] == nil { question = nil }
+        if case .stopJob(let id)? = question, commands[id] == nil { question = nil }
 
         if let l = seen.load { load.add(l, at: now) }
         full.add(!seen.queue.accepting, at: now)
@@ -246,16 +259,16 @@ final class HogModel: ObservableObject {
         }
     }
 
-    /// A button on a command's line. What loses work asks once more first.
-    func press(_ b: QueueButton, _ c: QueueOverview.Command) {
-        guard !board.locked.contains(c.id) else { return }
-        if b.losesWork { question = .stop(c) } else { ask(b.ask, c.id) }
+    /// A button on a job's line. What loses work asks once more first.
+    func press(_ b: QueueButton, _ id: Int32) {
+        guard !board.locked.contains(id) else { return }
+        if b.losesWork { question = .stopJob(id) } else { ask(b.ask, id) }
     }
 
     /// The person agreed to stop it.
-    func confirmStopCommand(_ c: QueueOverview.Command) {
+    func confirmStopJob(_ id: Int32) {
         question = nil
-        ask(.cancel, c.id)
+        ask(.cancel, id)
     }
 
     /// Writing is off the main thread too: while the machine swaps, one small file may take seconds.
@@ -345,36 +358,60 @@ final class HogModel: ObservableObject {
     /// Shows a snapshot (a scan, or the fixed sample of `--render`).
     func load(_ snapshot: Snapshot) {
         self.snapshot = snapshot
-        let o = Overview.make(snapshot, catalog: catalog)
-        overview = o
-        // New suggestions start as hog proposes; the person's own ticks are kept; gone ones are dropped.
-        let ids = Set(o.cleanups.map(\.itemId))
-        let fresh = o.cleanups.filter { !seenCleanups.contains($0.itemId) && $0.preselected }.map(\.itemId)
-        selected = selected.intersection(ids).union(fresh)
-        seenCleanups = ids
+        overview = Overview.make(snapshot, catalog: catalog)
+        rebuildMenu()
+    }
+
+    /// Shows a scene as it is (`--render`): what HogCore made of a machine at some moment, kept in a file.
+    func show(_ scene: MenuModel) {
+        isFixed = true
+        menu = scene
+        board.at = scene.takenAt
+        if usageOrder.isEmpty { sortUsage() }
+    }
+
+    /// The page from what is known now: the last scan and the last look at the queue.
+    private func rebuildMenu() {
+        guard !isFixed else { return }
+        // TODO(core): `MenuModel.make(overview:queue:…)` once HogCore has it; until then only scenes are drawn.
+        if usageOrder.isEmpty, menu?.usage != nil { sortUsage() }
+    }
+
+    // MARK: "Đang chạy"
+
+    /// The lines of "Đang chạy", in the order kept since the menu opened; a line that came later stands after them.
+    func usageRows(_ usage: MenuUsage) -> [MenuUsage.Row] {
+        let place = Dictionary(usageOrder.enumerated().map { ($1, $0) }, uniquingKeysWith: { a, _ in a })
+        let known = usage.rows.filter { place[$0.id] != nil }.sorted { (place[$0.id] ?? 0) < (place[$1.id] ?? 0) }
+        return known + usage.sorted(by: sort).filter { place[$0.id] == nil }
+    }
+
+    func sort(by column: MenuUsage.Sort) {
+        if sort != column { sort = column }
+        sortUsage()
+    }
+
+    func sortUsage() {
+        let order = menu?.usage?.sorted(by: sort).map(\.id) ?? []
+        if usageOrder != order { usageOrder = order }
+    }
+
+    /// "Quét lại": new numbers, and the list in their order.
+    func rescan() {
+        usageOrder = []
+        refresh()
+    }
+
+    func toggleUsage(_ id: String) { openUsage = openUsage == id ? nil : id }
+
+    /// The line of a process, for its page: the row it stands in and what the scan knows of it.
+    func usageLine(_ row: String, _ line: String) -> (row: MenuUsage.Row, entry: Overview.Entry)? {
+        guard let usage = menu?.usage, let r = (usage.rows + [usage.system].compactMap { $0 }).first(where: { $0.id == row }),
+              let e = r.lines.first(where: { $0.id == line })?.entry else { return nil }
+        return (r, e)
     }
 
     func glossary(_ id: String) -> GlossaryEntry? { explanations.glossary[id] }
-
-    func group(_ id: String) -> Overview.Group? { overview?.groups.first { $0.id == id } }
-
-    func entry(_ group: String, _ entry: String) -> Overview.Entry? { self.group(group)?.entries.first { $0.id == entry } }
-
-    /// A "Nên dọn" line was tapped: its line in "Đang chạy" (numbers, what it is, why), else its stop sheet (a container has
-    /// no process line).
-    func open(_ c: Overview.Cleanup) {
-        let match: (Overview.Entry) -> Bool = { $0.id == c.itemId || $0.itemId == c.itemId }
-        if let g = overview?.groups.first(where: { $0.entries.contains(where: match) }), let e = g.entries.first(where: match) {
-            page = .entry(group: g.id, entry: e.id)
-        } else {
-            prepareStop(c.itemId)
-        }
-    }
-
-    /// One group open at a time: opening a group closes the one open before (user 2026-10-27), so the list stays short.
-    func toggle(_ group: String) {
-        expanded = expanded.contains(group) ? [] : [group]
-    }
 
     // MARK: Stop
 
@@ -394,18 +431,20 @@ final class HogModel: ObservableObject {
     func prepareStop(_ target: String) { stopPlan = plan(target) }
 
     /// The person agreed in the sheet: execute (G3, G4, G5, G8 inside HogCore).
-    func confirmStop() {
-        guard let plan = stopPlan, let scan else { return }
+    func confirmStop() { if let plan = stopPlan { execute(plan) } }
+
+    private func execute(_ plan: StopPlan) {
+        guard let scan else { return }
         stopRunning = true
         let stopper = self.stopper
         Task.detached {
             let outcome = stopper.execute(plan, scan: scan)
             await MainActor.run {
-                self.stopRunning = false
+                (self.stopRunning, self.cleaning) = (false, nil)
                 switch outcome {
                 case .done(let m): self.stopPlan = nil; self.toast = Toast(text: m); self.page = .main; self.refresh()
                 case .needsNewPlan(let k): self.stopPlan = k  // G4: a new plan, a new "yes"
-                case .manual: self.stopPlan = nil
+                case .manual: self.stopPlan = plan
                 case .blocked(let g): self.toast = Toast(text: "\(g.gate): \(g.reason)", failed: true); self.stopPlan = nil; self.page = .main
                 case .failed(let m): self.toast = Toast(text: m, failed: true); self.stopPlan = nil; self.page = .main
                 }
@@ -413,43 +452,24 @@ final class HogModel: ObservableObject {
         }
     }
 
-    /// "Dọn N thứ": a plan for each checked thing; one sheet confirms them together. Every plan still has its own gates.
-    func prepareBatch() {
-        guard let o = overview else { return }
-        batch = o.cleanups.filter { selected.contains($0.itemId) && !$0.manual }.compactMap { plan($0.itemId) }
+    // MARK: "Nên dọn"
+
+    /// "Dọn" on a line. What loses nothing is done at once; everything else asks first, and says what is lost.
+    func clean(_ id: String) {
+        guard cleaning == nil, let c = menu?.cleanups.first(where: { $0.id == id }) else { return }
+        if c.losesNothing { runClean(id) } else { question = .clean(id) }
     }
 
-    /// Plans the batch would run: not blocked by a gate, not manual.
-    var batchRunnable: [StopPlan] { (batch ?? []).filter { $0.blocked == nil && $0.action != .manual } }
-
-    func confirmBatch() {
-        guard let scan else { return }
-        let plans = batchRunnable
-        guard !plans.isEmpty else { batch = nil; return }
-        stopRunning = true
-        let stopper = self.stopper
-        let lang = self.lang
-        Task.detached {
-            var done: [String] = [], other: [String] = []
-            for plan in plans {
-                switch stopper.execute(plan, scan: scan) {
-                case .done: done.append(plan.label)
-                // A forced stop needs its own plan and its own "yes" (G4): never inside a batch.
-                case .needsNewPlan: other.append(lang == .vi ? "\(plan.label) chưa tắt (cần buộc tắt — mở riêng)" : "\(plan.label) did not stop (needs a forced stop — open it)")
-                case .manual: other.append(plan.label)
-                case .blocked(let g): other.append("\(plan.label): \(g.reason)")
-                case .failed(let m): other.append("\(plan.label): \(m)")
-                }
-            }
-            await MainActor.run {
-                self.stopRunning = false
-                self.batch = nil
-                let head = done.isEmpty ? "" : (lang == .vi ? "Đã dọn: " : "Cleaned up: ") + done.joined(separator: ", ")
-                self.toast = Toast(text: ([head] + other).filter { !$0.isEmpty }.joined(separator: " · "), failed: !other.isEmpty)
-                self.page = .main
-                self.refresh()
-            }
+    /// One press spares the question, never the gates: when one of them is not passed, or wants a "yes", its sheet opens with the reason.
+    func runClean(_ id: String) {
+        question = nil
+        guard let plan = plan(id) else {
+            toast = Toast(text: t("Không còn thấy thứ này: có thể nó đã thoát.", "Not there any more: it may have exited."), failed: true)
+            return
         }
+        guard plan.blocked == nil, plan.askFirst == nil, plan.action != .manual else { stopPlan = plan; return }
+        cleaning = id
+        execute(plan)
     }
 
     // MARK: Share
@@ -469,19 +489,6 @@ final class HogModel: ObservableObject {
         guard let scan else { return nil }
         let item = e.itemId.flatMap { id in snapshot?.items.first { $0.id == id } } ?? e.pids.first.flatMap { analyzer.item(forPid: $0, in: scan) }
         return item.map { ShareInfo.make($0, scan: scan) }
-    }
-
-    // MARK: System detail
-
-    func measureSystem() {
-        page = .system
-        guard !systemMeasuring else { return }
-        systemMeasuring = true
-        Task.detached {
-            let pids = Set(ProcessReader.allPids().filter { ProcessReader.read($0, includeArgs: false).footprintBytes == nil })
-            let rows = SystemDetail.measure(pids: pids)
-            await MainActor.run { self.systemRows = rows; self.systemMeasuring = false }
-        }
     }
 
     // MARK: Settings

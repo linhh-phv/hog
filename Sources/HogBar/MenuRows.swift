@@ -1,0 +1,417 @@
+import AppKit
+import HogCore
+import SwiftUI
+
+// The lines of the three modules (docs/design/design-system.md). Like `MenuParts` they are given words and numbers; what those are is
+// decided in HogCore. A line never changes its height or the place of its numbers with what it shows.
+
+/// Words with `**a part set off**`, as the texts of HogCore mark it.
+struct Rich: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(Self.parse(text)).fixedSize(horizontal: false, vertical: true)
+    }
+
+    static func parse(_ text: String) -> AttributedString {
+        var out = AttributedString()
+        for (i, part) in text.components(separatedBy: "**").enumerated() where !part.isEmpty {
+            var piece = AttributedString(part)
+            if i % 2 == 1 {
+                piece.inlinePresentationIntent = .stronglyEmphasized
+                piece.foregroundColor = .primary
+            }
+            out.append(piece)
+        }
+        return out
+    }
+}
+
+// MARK: Đang chạy
+
+/// A project, an app, the sessions: name · RAM with its share of the machine under it · CPU.
+struct UsageLine: View {
+    struct Flag: Equatable { let text: String; let kind: Tag.Kind }
+    let symbol: String
+    var appPath: String? = nil
+    let name: String
+    var flag: Flag? = nil
+    let ram: String
+    let ramShare: Double?
+    var ramLevel: Theme.Level = .mid
+    let cpu: String
+    let isOpen: Bool
+    let press: () -> Void
+
+    var body: some View {
+        Button(action: press) {
+            HStack(spacing: Theme.s2) {
+                Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary).rotationEffect(.degrees(isOpen ? 90 : 0)).frame(width: 10)
+                LineIcon(symbol: symbol, appPath: appPath)
+                Text(name).fontWeight(.medium).lineLimit(1).truncationMode(.tail)
+                if let flag { Tag(text: flag.text, kind: flag.kind) }
+                Spacer(minLength: 4)
+                VStack(alignment: .trailing, spacing: 3) {
+                    NumberCell(text: ram, width: Theme.colRam)
+                    MiniBar(fraction: ramShare, level: ramLevel, height: 3).frame(width: Theme.colRam)
+                }
+                NumberCell(text: cpu, width: Theme.colCpu, isStrong: false)
+            }
+            .line(Theme.rowOne)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// What nobody can open or stop (macOS itself, what could not be told apart): lighter, and not a button.
+struct SoftLine: View {
+    let symbol: String
+    let name: String
+    let ram: String
+    let cpu: String
+    var help: String = ""
+
+    var body: some View {
+        HStack(spacing: Theme.s2) {
+            Color.clear.frame(width: 10)
+            LineIcon(symbol: symbol)
+            Text(name).foregroundStyle(.secondary).lineLimit(1)
+            Spacer(minLength: 4)
+            NumberCell(text: ram, width: Theme.colRam, isStrong: false)
+            NumberCell(text: cpu, width: Theme.colCpu, isStrong: false)
+        }
+        .line(Theme.rowSoft, isPressable: false)
+        .help(help)
+    }
+}
+
+/// The app's own icon when it has one, else a symbol; always the same square.
+struct LineIcon: View {
+    let symbol: String
+    var appPath: String? = nil
+
+    var body: some View {
+        Group {
+            if let path = appPath.map({ ($0 as NSString).expandingTildeInPath }), FileManager.default.fileExists(atPath: path) {
+                Image(nsImage: NSWorkspace.shared.icon(forFile: path)).resizable()
+            } else {
+                Image(systemName: symbol).font(.system(size: 14)).foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: 20, height: 20)
+        .accessibilityHidden(true)
+    }
+}
+
+/// One thing inside an opened line of "Đang chạy".
+struct PartLine: View {
+    let name: String
+    let ram: String
+    let cpu: String
+    var press: (() -> Void)? = nil
+
+    var body: some View {
+        let row = HStack(spacing: Theme.s2) {
+            Text(name).foregroundStyle(.primary).lineLimit(1).truncationMode(.tail)
+            Spacer(minLength: 4)
+            Text(ram).foregroundStyle(.primary).frame(width: 56, alignment: .trailing)
+            Text(cpu).frame(width: 40, alignment: .trailing)
+        }
+        .monospacedDigit().frame(height: 20).contentShape(Rectangle())
+        if let press { Button(action: press) { row }.buttonStyle(.plain) } else { row }
+    }
+}
+
+/// The last line of "Đang chạy": the way to everything, and what the lines above leave out.
+struct MoreLine: View {
+    let title: String
+    let rest: String
+    let press: () -> Void
+
+    var body: some View {
+        Button(action: press) {
+            HStack {
+                Text(title).fontWeight(.medium).foregroundStyle(Theme.accentInk)
+                Spacer(minLength: 4)
+                Text(rest).foregroundStyle(.secondary).monospacedDigit()
+            }
+            .font(.callout).lineLimit(1)
+            .line(30)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// The heads of the two number columns. Pressing one sorts the list by it; that is one of the few moments the list changes its order.
+struct ColumnHeads: View {
+    let isByCPU: Bool
+    let ramHelp: String
+    let cpuHelp: String
+    let sort: (_ byCPU: Bool) -> Void
+
+    var body: some View {
+        HStack(spacing: Theme.s2) {
+            head("RAM", on: !isByCPU, width: Theme.colRam, help: ramHelp) { sort(false) }
+            head("CPU", on: isByCPU, width: Theme.colCpu, help: cpuHelp) { sort(true) }
+        }
+    }
+
+    private func head(_ title: String, on: Bool, width: CGFloat, help: String, _ press: @escaping () -> Void) -> some View {
+        Button(action: press) {
+            HStack(spacing: 2) {
+                if on { Image(systemName: "arrowtriangle.down.fill").font(.system(size: 5)) }
+                Text(title).fontWeight(on ? .semibold : .regular)
+            }
+            .foregroundStyle(on ? .primary : .secondary)
+            .frame(width: width, alignment: .trailing).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).help(help)
+    }
+}
+
+// MARK: Queue
+
+/// That hog sees the session the person types in, and what of it is in the queue.
+struct YoursLine: View {
+    let title: String
+    let state: String
+    var help: String = ""
+
+    var body: some View {
+        HStack(spacing: Theme.s2) {
+            Image(systemName: "person.fill").font(.system(size: 11)).foregroundStyle(Theme.accentInk).frame(width: 14)
+            Text(title).fontWeight(.semibold)
+            Spacer(minLength: 4)
+            Text(state).foregroundStyle(.secondary).monospacedDigit()
+        }
+        .font(.callout).lineLimit(1)
+        .padding(.horizontal, 8).frame(height: 28)
+        .background(Color.accentColor.opacity(Theme.yoursShare), in: RoundedRectangle(cornerRadius: Theme.rRow, style: .continuous))
+        .padding(.bottom, 2)
+        .help(help)
+    }
+}
+
+/// What stands at the end of a waiting command's line, all in the same place: its button, how much is missing, or that it is getting in.
+enum WaitSlot: Equatable {
+    case button(title: String, help: String)
+    case short(word: String, amount: String)
+    case starting(String)
+    case asked(String)
+    case none
+}
+
+/// A command of the queue. Running: name · memory · time. Paused or waiting: two lines of text, and its slot.
+struct JobLine: View {
+    enum Lead: Equatable { case running, paused, place(Int) }
+    @Environment(\.calm) private var calm
+    let lead: Lead
+    let title: String
+    var isYours = false
+    var subtitle: String? = nil
+    /// Part of `subtitle` that is a reason to look ("vượt hạn mức 8 GB").
+    var note: String? = nil
+    var memory: String? = nil
+    var time: String? = nil
+    var slot: WaitSlot = .none
+    var isLocked = false
+    let isOpen: Bool
+    let open: () -> Void
+    var press: () -> Void = {}
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Button(action: open) {
+                HStack(spacing: Theme.s2) {
+                    switch lead {
+                    case .running: StateBadge(isPaused: false)
+                    case .paused: StateBadge(isPaused: true)
+                    case .place(let n): PlaceBadge(place: n, isYours: isYours)
+                    }
+                    VStack(alignment: .leading, spacing: 1) {
+                        HStack(spacing: 5) {
+                            Text(title).fontWeight(.medium).lineLimit(1).truncationMode(.tail)
+                            if isYours { Tag(text: yoursWord, kind: .yours) }
+                        }
+                        if subtitle != nil || note != nil {
+                            Text("\(Text(subtitle ?? ""))\(Text(note.map { (subtitle == nil ? "" : " · ") + $0 } ?? "").foregroundStyle(Theme.color(.warn, calm: calm)))")
+                                // A touch tighter: "cần 1,5 GB · chờ 0:53 · …" is the longest line of the menu, and the slot next to it does not give.
+                                .font(.subheadline).tracking(-0.2).foregroundStyle(.secondary).monospacedDigit().lineLimit(1).truncationMode(.tail)
+                        }
+                    }
+                    Spacer(minLength: 2)
+                    if let memory { NumberCell(text: memory, width: Theme.colUsed) }
+                    if let time { NumberCell(text: time, width: Theme.colTime, isStrong: false) }
+                }
+                .frame(maxHeight: .infinity).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            // What a line is made of follows from its state alone, and the slot keeps its place when there is nothing in it: a button that comes or goes moves no text.
+            if lead != .running { slotView.frame(width: Theme.slot, alignment: .trailing) }
+        }
+        .line(lead == .running ? Theme.rowOne : Theme.rowTwo)
+    }
+
+    @Environment(\.yoursWord) private var yoursWord
+
+    @ViewBuilder private var slotView: some View {
+        switch slot {
+        case .button(let title, let help): LineButton(title: title, isProminent: isYours, help: help, press: press).disabled(isLocked)
+        case .short(let word, let amount):
+            VStack(alignment: .trailing, spacing: 0) { Text(word); Text(amount).monospacedDigit() }
+                .font(.subheadline.weight(.semibold)).foregroundStyle(calm ? AnyShapeStyle(.primary) : AnyShapeStyle(Theme.warn)).lineLimit(1)
+        case .starting(let word), .asked(let word):
+            HStack(spacing: 5) {
+                ProgressView().controlSize(.mini)
+                Text(word).font(.subheadline.weight(.semibold)).foregroundStyle(slot == .starting(word) ? AnyShapeStyle(Theme.ok) : AnyShapeStyle(.secondary)).lineLimit(1)
+            }
+        case .none: EmptyView()
+        }
+    }
+}
+
+private struct YoursWordKey: EnvironmentKey { static let defaultValue = "Yours" }
+extension EnvironmentValues {
+    /// "Của bạn" in the menu's language: every line that shows the tag would otherwise be handed the same word.
+    var yoursWord: String {
+        get { self[YoursWordKey.self] }
+        set { self[YoursWordKey.self] = newValue }
+    }
+}
+
+/// Under a command that waits for memory only: how far it is, and the one thing that would get it in.
+struct ShortCard: View {
+    struct Fix: Equatable { let text: String; var button: String? = nil; var isEnough = false }
+    @Environment(\.calm) private var calm
+    let share: Double
+    let text: String
+    var fix: Fix? = nil
+    var press: () -> Void = {}
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            MiniBar(fraction: share, level: .warn, height: 6)
+            Rich(text).monospacedDigit()
+            if let fix {
+                HStack(spacing: Theme.s2) {
+                    Rich(fix.text).monospacedDigit()
+                    Spacer(minLength: 4)
+                    if let title = fix.button { LineButton(title: title, isProminent: fix.isEnough, press: press) }
+                }
+                .frame(minHeight: 24)
+            }
+        }
+        .font(.callout).foregroundStyle(.secondary)
+        .padding(.leading, Theme.indent + 6).padding(.trailing, 6).padding(.bottom, 8)
+    }
+}
+
+// MARK: Nên dọn
+
+/// Something that can be cleaned away: what it is · why · what comes back · the button that does it.
+struct CleanLine: View {
+    let name: String
+    let tag: UsageLine.Flag?
+    let detail: String
+    let amount: String
+    let button: String
+    var isBusy = false
+    let isOpen: Bool
+    let open: () -> Void
+    let clean: () -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Button(action: open) {
+                HStack(spacing: 6) {
+                    LineIcon(symbol: "circle.dashed")
+                    TwoTexts(title: name, tag: tag, detail: detail)
+                    Spacer(minLength: 2)
+                    NumberCell(text: amount, width: 50)
+                }
+                .frame(maxHeight: .infinity).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            LineButton(title: button, isProminent: true, press: clean).disabled(isBusy)
+        }
+        .line(Theme.rowTwo)
+    }
+}
+
+/// Something that takes the machine and cannot be cleaned away: said all the same, with what helps.
+struct NoticeLine: View {
+    let symbol: String
+    let name: String
+    let tag: UsageLine.Flag?
+    let detail: String
+    let measure: String
+    let isOpen: Bool
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: Theme.s2) {
+                LineIcon(symbol: symbol)
+                TwoTexts(title: name, tag: tag, detail: detail)
+                Spacer(minLength: 4)
+                Text(measure).font(.callout.weight(.medium)).monospacedDigit().lineLimit(1)
+                Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary).rotationEffect(.degrees(isOpen ? 90 : 0)).frame(width: 10)
+            }
+            .line(Theme.rowTwo)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// A name with its tag, and one line under it.
+struct TwoTexts: View {
+    let title: String
+    var tag: UsageLine.Flag? = nil
+    let detail: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            HStack(spacing: 5) {
+                Text(title).fontWeight(.medium).lineLimit(1).truncationMode(.tail)
+                if let tag { Tag(text: tag.text, kind: tag.kind) }
+            }
+            Text(detail).font(.subheadline).tracking(-0.2).foregroundStyle(.secondary).monospacedDigit().lineLimit(1).truncationMode(.tail)
+        }
+    }
+}
+
+// MARK: A question
+
+/// One more question before something is lost: what is lost, what is not, and the two answers. Drawn over the page (`Sheet`).
+struct AskCard: View {
+    let title: String
+    let points: [String]
+    let cancel: String
+    let confirm: String
+    var isBusy = false
+    let onCancel: () -> Void
+    let onConfirm: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.s2) {
+            Text(title).font(.title3.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: 3) {
+                ForEach(Array(points.enumerated()), id: \.offset) { _, p in
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text("•")
+                        Rich(p)
+                    }
+                }
+            }
+            .font(.body).foregroundStyle(.secondary).monospacedDigit()
+            HStack(spacing: Theme.s2) {
+                Spacer()
+                if isBusy { ProgressView().controlSize(.small) }
+                Button(cancel, action: onCancel).keyboardShortcut(.cancelAction).glassButton().buttonBorderShape(.capsule)
+                Button(confirm, action: onConfirm).glassButton(prominent: true, tint: Theme.stopFill).buttonBorderShape(.capsule).disabled(isBusy)
+            }
+            .controlSize(.large).padding(.top, 6)
+        }
+    }
+}

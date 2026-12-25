@@ -1,62 +1,88 @@
 # hog — design system
 
-Nguồn sự thật cho giao diện của hog (app thanh menu `HogBar`). Bố cục: **B — Kết luận trước, bản 2** (chủ dự án chọn và duyệt
-2026-10-27) · bản mẫu bố cục: [compact/screens.html](compact/screens.html) · ảnh app thật: [compact/app/](compact/app/).
-Thay cho hướng "Ô đo và thanh RAM" của giai đoạn 1 (2026-10-26). Chất liệu: **Liquid Glass của macOS 26+**, hướng **A — Khối kính**
-(chủ dự án chọn 2026-10-27; bản mẫu [liquid-glass/a-glass-modules.html](liquid-glass/a-glass-modules.html)). hog cần macOS 26 trở lên.
+Nguồn sự thật cho giao diện của hog (app thanh menu `HogBar`). Bố cục: **Bốn câu hỏi, một trang** (chủ dự án duyệt 2026-12-25), thay cho
+"B — Kết luận trước" (2026-10-27). Chất liệu vẫn là **Liquid Glass của macOS 26+**, hướng **A — Khối kính** (chủ dự án chọn 2026-10-27;
+bản mẫu [liquid-glass/a-glass-modules.html](liquid-glass/a-glass-modules.html)). hog cần macOS 26 trở lên. Ảnh app thật: [menu/](menu/).
 
-Brief của chủ dự án, nguyên văn: *"nhìn vào thì sẽ xem được cái gì đang chạy và tiêu tốn tài nguyên máy như thế nào … sau đó có kết
-luận và gợi ý tắt những tiến trình nặng hoặc idle, giao diện phải tối ưu UI/UX thay vì hiển thị nhiều chữ lên màn hình, khi nào action
-vào thì mới show thông tin ra"* · *"mở hog sẽ biết được cái gì đang chạy (có thể nói rõ dự án nào đang chạy) … hog vẫn liệt kê đầy đủ
-các tiến trình"* · *"có thể làm UI giống với macos luôn được không"* · *"mình thấy giao diện giống macos rồi mà có vẻ là macos cũ, mac mình đang là
-macos 27"*.
+Brief của chủ dự án (2026-12-25), nguyên văn: *"giao diện của trước kia nó không còn phù hợp với chức năng hiện tại rồi, nó quá rối thông tin, cái
+mình cần là biết máy mình đang chạy những gì tốn bao nhiêu tài nguyên, hàng đợi còn bao nhiêu tiến trình, các tiến trình đó là gì, có thể ưu
+tiên chạy cái nào trước trong queue, nên dọn những tiến trình nào mồ côi mà đang chiếm tài nguyên … giao diện phải dễ dùng và tập trung vào nhu
+cầu thực tế"* · *"dùng từ ngữ đúng chuyên ngành nhưng diễn giải cho dễ hiểu"*.
+
+Mở menu ra là trả lời được, theo thứ tự từ trên xuống:
+
+1. Máy đang chạy những gì, mỗi thứ tốn bao nhiêu (khối **Đang chạy**).
+2. Queue còn mấy job, là job gì, của dự án nào, vì sao chờ, ai đang giữ chỗ (khối **Queue**).
+3. Muốn job nào chạy trước thì bấm vào đâu (nút cuối dòng của job đang chờ).
+4. Có gì để không đang chiếm máy, dọn thì mất gì (khối **Nên dọn**).
 
 ## Nguyên tắc
 
-1. **Kết luận trước, chi tiết khi bấm.** Màn chính chỉ có: trạng thái máy, 3 số, việc nên dọn, cái gì đang chạy. Lý do, giải nghĩa, từng
-   tiến trình chỉ hiện khi bấm.
-2. **Theo dự án.** "Đang chạy" gom theo dự án người dùng đang làm (mọi tiến trình của dự án đó), rồi tới app, rồi "Khác".
-3. **Lời thường.** Không thuật ngữ ở màn chính ("Tràn ra ổ đĩa", không "swap"; "CPU đang bận"); thuật ngữ và tên trong Activity Monitor nằm
-   trong phần giải nghĩa.
-4. **Giao diện gốc macOS 26+.** Thành phần của hệ thống, không tự vẽ: kính của `MenuBarExtra`, khối kính `glassEffect` trong một
-   `GlassEffectContainer`, nút kính (`.glass`, `.glassProminent`), góc bo đồng tâm (`ConcentricRectangle`), SF Symbols, `Gauge`,
-   `Toggle(.checkbox)`, popover, icon thật của app (`NSWorkspace`). Không giả kính bằng màu hay blur. Màu ngữ nghĩa của hệ thống theo màu
-   nhấn, sáng/tối, "Tăng tương phản" và "Giảm trong suốt" của máy.
-5. **Không truyền nghĩa chỉ bằng màu.** Trạng thái có chữ (+ biểu tượng ⚠ khi không ổn); lý do dọn có chữ; cổng an toàn có biểu tượng
-   ✓ / ? / ✕ + chữ.
-6. **Đầy đủ nhưng không ồn.** Mọi tiến trình đọc được đều có trong "Tất cả" (tìm được); cùng tên trong một nhóm gộp một dòng `×N`; app
-   nhỏ gộp vào "Khác".
+1. **Một trang, ba khối, theo đúng thứ tự bốn câu.** Phần đầu (câu trạng thái + ba ô số) và thanh nhảy **ghim**; chỉ ba khối cuộn. Không dùng
+   tab: đổi tab làm chiều cao menu nhảy. Thanh nhảy cho thấy tổng (số job chờ, số thứ nên dọn) kể cả khi danh sách dài.
+2. **Mỗi dòng một kết luận, chi tiết sau một chạm.** Dòng chính: tên, số, một nhãn khi đáng để ý. Lệnh đầy đủ, thư mục, PID, phép tính vì sao
+   chờ, dọn thì mất gì: nằm trong phần mở ra dưới dòng. Mỗi khối mỗi lúc mở một dòng.
+3. **Đúng thuật ngữ, kèm một câu diễn giải.** process, orphan, swap, footprint, memory pressure, queue, PID: gọi đúng tên. Câu diễn giải nằm ở
+   phần mở ra hoặc tooltip, không chen vào con số.
+4. **Một thước đo RAM.** Ô RAM ghi số queue dùng để quyết ("RAM khả dụng 6,2 / 16 GB"); mọi chỗ khác dùng cùng từ "khả dụng" và cùng số đó.
+   "Memory Used" của Activity Monitor chỉ có trong phần giải thích.
+5. **Số cộng ra đúng.** Cột CPU cộng lại bằng ô CPU; "thiếu X" = cần − còn nhận được, tính bằng đúng số đang hiện. Phép tính do HogCore làm
+   (`MenuModel`, `MenuRoom`), giao diện chỉ vẽ.
+6. **Cam và tam giác cảnh báo chỉ khi có việc nên làm.** Máy chạy hết công suất vì chủ máy muốn vậy thì vẽ trung tính (`MenuStatus.Tone.working`
+   ⇒ `calm`): biểu tượng đồng hồ, chữ thường, thanh và nhãn màu xám. Cam khi có thứ nên dọn giúp được việc đang chờ; đỏ khi RAM dưới mức an toàn.
+7. **Job của người ngồi máy thấy ngay bằng mắt.** Cả dòng trên nền màu nhấn, số thứ tự tô đặc, nhãn "Của bạn"; dòng "Session của bạn" cho biết
+   hog có thấy phiên đó. Máy không khai phiên tự chạy (`unattended` trống) thì không có khái niệm này, không vẽ gì.
+8. **Mỗi lúc chỉ hiện nút dùng được**, một chạm cho việc hay làm; thứ làm mất việc thì hỏi lại một câu, nói rõ mất gì.
+9. **Không giật** (mục riêng bên dưới).
+10. **Giao diện gốc macOS 26+.** Kính của `MenuBarExtra`, khối kính `glassEffect` trong một `GlassEffectContainer`, nút kính (`.glass`,
+    `.glassProminent`), SF Symbols, `Toggle(.switch)`, icon thật của app. Không giả kính bằng màu hay blur. Màu nhấn theo máy.
+11. **Không truyền nghĩa chỉ bằng màu.** Trạng thái có chữ và biểu tượng; job của bạn có nhãn; đang chạy / đang nghỉ khác nhau ở hình trong vòng tròn.
 
 ## Token (`Sources/HogBar/Theme.swift`)
 
 | Token | Giá trị | Dùng cho |
 | --- | --- | --- |
 | Khoảng cách | 4 · 8 · 12 · 16 | lề trong, khoảng giữa khối |
-| `rModule` | 18, đồng tâm với góc menu (`Theme.moduleShape`) | khối kính kiểu Trung tâm điều khiển (`.module()` = `glassEffect(.regular)`) |
-| `rSheet` | 24 | hộp xác nhận (kính) |
-| Nút | `.glassButton()` = `.glass`; `.glassButton(prominent: true)` = `.glassProminent` (màu nhấn, `.tint(.red)` khi dừng thật) | mọi nút; nút tròn ở chân (`buttonBorderShape(.circle)`) |
-| Ô tìm | `.searchField()` = viên kính | trang "Tất cả" |
-| Dòng | `.hoverRow()`: sáng lên khi rê chuột, góc 8 | `GroupRow`, `EntryRow`, "Tất cả N tiến trình" |
-| Rộng menu | 340 pt | |
-| Màu trạng thái | `.green` ổn · `.orange` hơi nặng / nóng · `.red` nặng | vòng RAM (theo **áp lực bộ nhớ**, không theo %), tiêu đề trạng thái, số đáng lo |
-| Lý do dọn | `.orange` rảnh · `.red` ăn nhiều / lỗi | nhãn tròn trong "Nên dọn" |
-| Chữ | `.title3.semibold` tiêu đề · `.headline` đầu mục · `.callout` thân · `.caption` phụ; số `monospacedDigit` | |
-| Dự án | `.tint` (màu nhấn của máy): biểu tượng `folder.fill`, nhãn "dự án" | |
-| Chưa rõ | `questionmark.circle` `.orange` | thứ không có trong danh mục, không thuộc app, không phải công cụ macOS, từ 20 MB, đã chạy từ 10 giây (lệnh chớp nhoáng không hiện) |
+| Rộng menu | 360 pt | |
+| `rModule` | 18, đồng tâm với góc menu | khối kính (`.module()`) |
+| `rTile` · `rRow` | 12 · 9 | ô số (`.tile()`) · nền dòng, khung lý do |
+| `rSheet` | 24 | hộp hỏi |
+| `rowOne` · `rowTwo` · `rowSoft` | 32 · 44 · 24 pt | dòng một hàng chữ · hai hàng chữ · dòng hệ thống. Đặt bằng `frame(height:)`, không `minHeight` |
+| `colRam` · `colCpu` · `colUsed` · `colTime` · `slot` | 62 · 46 · 54 · 42 · 80 pt | khung rộng cố định của số và của nút cuối dòng, căn phải |
+| `indent` | 28 pt | phần mở ra thụt vào dưới chữ của dòng |
+| Mức (`Theme.Level`) | `ok` xanh · `mid` xám · `warn` cam · `crit` đỏ | chữ nhãn, thanh. Xanh / cam / đỏ là màu **chữ**, đậm hơn màu hệ thống ở nền sáng để đủ tương phản trên kính. `calm` biến `warn` thành xám |
+| Màu nhấn | của máy, đã chỉnh cho đọc được: `Theme.accentInk` (chữ, icon, viền), `Theme.accentFill` (nền dưới chữ trắng); màu gốc chỉ còn ở nền dòng "Của bạn" (13 %) | "Tất cả … process", "‹ Quay lại", icon của "Session của bạn", ô số đang mở · nhãn "Của bạn", số thứ tự, số trên thanh nhảy, nút chính |
+| Chữ | `.title2.semibold` câu trạng thái · `.title3.semibold` số ở ô · `.headline` đầu khối · `.body.medium` tên dòng · `.callout` thân · `.subheadline` dòng phụ · `.caption.semibold` nhãn; mọi số `monospacedDigit` | |
 
-## Component (`Sources/HogBar/Components.swift`, `Pages.swift`)
+## Component
 
 | Component | Là gì | Bấm |
 | --- | --- | --- |
-| `StatusHeader` | `Gauge(.accessoryCircularCapacity)` "73% RAM" + "Máy ổn / hơi nặng / nặng / nóng" + một dòng | vòng → giải nghĩa RAM (kèm phần đã nén) |
-| `MetricChip` ×3 | CPU đang bận · Tràn ra ổ đĩa · Nhiệt. Ô Nhiệt: số là °C trung bình các nhân CPU (SMC), màu theo `thermalState` của macOS (bình thường/ấm = màu chữ thường, nóng = cam, rất nóng = đỏ), nhãn "Nhiệt · quạt 67 %" / "Nhiệt · quạt đứng" / "Nhiệt · nóng" hoặc "rất nóng" (macOS báo nóng — chữ của macOS, khớp với số; "có thể giảm tốc" không vừa ô, nằm trong giải nghĩa) / máy không quạt: chữ của macOS; chip chưa có bảng khoá → số là chữ của macOS như cũ, nhãn "Nhiệt" | → popover giải nghĩa (thay các nút `?` cũ): tên · là gì · "Đọc thế nào" · "Nên làm gì" · "Lúc này" (số đo kèm theo, nếu có), mỗi phần `Points`; ô Nhiệt kèm CPU trung bình/nóng nhất, GPU, từng quạt, nguồn "cảm biến không chính thức" |
-| Khối "Nên dọn" | `CleanupRow`: ô chọn (hoặc ✋ khi chỉ đóng tay) · tên · dự án · `ReasonTag` · RAM · ›; nút "Dọn N thứ" | cả dòng → `EntryPage` của thứ đó (container không có dòng → hộp dừng); "Dọn N thứ" → `BatchSheet` |
-| `GroupRow` | mũi tên · icon (app thật / `folder.fill` / hệ thống) · tên · tóm tắt · RAM · CPU | mở/gập từng thứ (`EntryRow`); mỗi lúc chỉ mở một nhóm — mở nhóm mới thì nhóm cũ gập lại (chủ dự án 2026-10-27) |
-| `EntryRow` | tên · `?` nếu chưa rõ · cổng · `×N` · nhãn · RAM · CPU. Nhãn (`SafetyTag`, chỉ từ kết luận hog đã có, mạnh nhất thắng khi dòng gộp nhiều tiến trình): **đừng tắt** (đỏ, bảo vệ cứng) > **tắt vô ích** (xám, danh mục `respawns: by-parent`, trừ thứ mồ côi) > **đang dùng** (xanh dương, bảo vệ mềm) > **có thể tắt** (xanh lá, mục "Nên dọn" được tick sẵn); mục "Nên dọn" khác giữ lý do ("rảnh 4 giờ"); không có kết luận → không nhãn | → `EntryPage` |
-| `EntryPage` | tên · thuộc đâu · **là gì** (`Points`: một ý → đoạn, nhiều ý → gạch đầu dòng) · số đo + **Lệnh** (đã làm sạch như "Chép thông tin", chụp gửi được) · **Vì sao nên dọn** (khi có đề xuất) và **Nếu dừng** (mọi trang: nhãn mức độ + câu nghĩa của nhãn + "tắt thì sao" của danh mục, hoặc "hog chưa biết…"; mỗi phần một tiêu đề `Part`, nội dung `Points`) · "Chép thông tin" **chỉ khi hog chưa rõ** thứ đó (thứ đã biết thì câu "là gì" đã giải thích, không có gì để hỏi — chủ dự án 2026-10-27), "Dừng…"/"Cách đóng" (không có ở dòng `×N`) | |
-| `AllPage` | ô tìm + mọi nhóm, mọi thứ; "macOS và hệ thống" → Đo chi tiết | |
-| `BatchSheet` / `StopSheet` | hộp nền đặc của cửa sổ, kính chỉ ở viền (`rSheet`), trên nền tối mờ 40 %, nằm **ngoài** `GlassEffectContainer` của trang (kính trong suốt và hoà với khối phía sau làm chữ đè lên nhau — chủ dự án 2026-10-27); tiêu đề có RAM lấy lại; từng thứ: an toàn / hỏi trước (kèm lý do của cổng) / bị chặn | |
-| `Footer` | giờ quét · RAM của hog · `arrow.clockwise` · `gearshape` | |
+| `StatusLine` | biểu tượng trong vòng tròn + câu trạng thái + một dòng phụ (luôn một dòng) | — |
+| `MeterTile` ×3 (`Shares` 1,25 : 1 : 1) | RAM khả dụng · CPU · Swap: nhãn, chữ mức, số, thanh | mở phần giải thích ngay dưới ba ô (viền màu nhấn ở ô đang mở) |
+| `JumpBar` | Đang chạy · Queue *n* · Nên dọn *n*; số của Queue tô màu nhấn khi có job của bạn đang chờ | cuộn tới khối đó |
+| `ModuleHead`, `SubHead` | tên khối + một điều về cả khối ("3 chạy · 7 chờ", "còn nhận được 1,2 GB") | — |
+| `ColumnHeads` | đầu cột RAM / CPU, cột đang xếp có ▾ | xếp danh sách theo cột đó |
+| `UsageLine` (32) | ▸ · icon · tên · nhãn · RAM + thanh tỉ lệ so với cả máy · CPU | mở: gồm những gì (`PartLine`), nên hiểu sao, nút "Dọn" khi dọn được |
+| `SoftLine` (24) | "macOS và hệ thống", "Chưa gán được": chữ nhạt, không mở được | tooltip nói đó là gì |
+| `MoreLine` | "Tất cả N process" · "N nhóm khác · RAM · CPU" | trang Tất cả |
+| `YoursLine` | "Session của bạn" + đang có gì trong queue | — |
+| `JobLine` | đang chạy (32): ▶ · tên · "Của bạn" · RAM đang dùng · m:ss. Đang nghỉ / đang chờ (44): ⏸ hoặc số thứ tự · tên / dòng phụ · khe cuối dòng (`WaitSlot`) | mở: Việc, Lệnh, Thư mục, PID, phép tính, nút bỏ / dừng |
+| `WaitSlot` | mỗi lúc đúng một thứ, cùng một chỗ rộng 80: nút ("Chạy ngay", "Chạy trước", "Chạy tiếp") · "Thiếu X" · "Đang vào" · đang gửi yêu cầu | |
+| `ShortCard` | dưới job chỉ chờ RAM: thanh còn nhận được / cần, một câu, và thứ dọn một lần là đủ kèm nút "Dọn" | dọn |
+| `Banner` | lý do chung của cả hàng chờ, chữ đầu đậm | — |
+| `CleanLine` (44) | tên · nhãn ("0 client", "orphan") / vì sao · lấy lại bao nhiêu · nút "Dọn" | dòng: mở ra là gì, dọn thì mất gì, PID. Nút: dọn |
+| `NoticeLine` (44) | thứ chiếm máy mà không dọn được (Spotlight): tên · nhãn / dòng phụ · số đo | mở: là gì, vì sao không dọn được, cách bớt, "Mở Settings" |
+| `DetailBox`, `KeyValues`, `Rich` | phần mở ra dưới dòng; tên–giá trị; câu có phần in đậm (`MenuPoint.lead`) | chữ chọn được để chép |
+| `AskCard` trong `Sheet` | hộp hỏi: tiêu đề, các ý "**Mất:** …", "Thôi" / nút đỏ | nút đỏ chỉ có ở đây |
+| `ToastBar` | kết quả lần bấm gần nhất, vẽ đè phía trên chân trang | — |
+| `MenuFoot` | "Cập nhật hh:mm:ss" · Quét lại · Cài đặt | |
+| `PageHead` | đầu các trang con: "‹ Quay lại" bên trái, tên trang bên phải | |
+| `AllPage` | ô tìm + mọi nhóm với cùng `UsageLine`; dòng con mở `EntryPage` của process đó | |
+| `EntryPage`, `StopSheet`, `GateList` | chi tiết một process, "Chép thông tin", dừng qua các cổng an toàn (chỉ vào từ trang Tất cả) | |
+| `SettingsPage` | `SettingRow`: Queue, orphan nhỏ · ngôn ngữ, mở cùng máy, mèo · phiên bản + Thoát | |
+
+Mọi câu, nhãn và cách viết số lấy từ HogCore (`MenuModel`, `MenuText`), đã theo `vi` / `en`.
 
 ### Con mèo trên thanh menu (`CatIcon`, `CatRunner`)
 
@@ -84,53 +110,78 @@ thêm tiến trình mới, phía trên đầu của mèo sẽ có badge theo s�
 - Màn hình phụ hiện ảnh chụp của nút nên mèo ở đó đứng yên, số và màu vẫn đúng.
 - "Giảm chuyển động" bật, màn hình tắt hoặc khoá: mèo đứng yên. Tắt / bật chạy và đổi màu trong Cài đặt.
 
-### "Lệnh của Claude" (`QueueModule`, `QueueRow`, `QueuePage`)
+## Tương phản
 
-Đứng trên "Nên dọn", chỉ hiện khi có điều để nói: có lệnh trong hàng, hết chỗ (lý do mèo đỏ), hoặc đang tạm ngưng điều phối. Đã hiện thì ở lại tới khi đóng menu, để lệnh cuối chạy xong
-không làm cả trang nhảy dưới con trỏ. Mỗi dòng: trạng thái · làm gì bằng lời thường (`CommandWords`) · ở đâu, bao lâu · RAM. Bấm vào mới hiện cả lệnh, lý do và nút; mỗi lúc mở một dòng.
+Chữ thường phải đạt **4,5 : 1**, icon và viền **3 : 1** (WCAG), ở cả hai giao diện và với **cả tám màu nhấn** macOS cho chọn. Màu nhấn gốc
+không đạt: làm chữ trên khối sáng thì lục chỉ 1,9 : 1, vàng 1,2 : 1; làm nền cho chữ trắng cũng vậy. Nên `Theme` không dùng thẳng màu nhấn mà
+**tính** ra màu gần nó nhất còn đọc được: pha dần với đen (giao diện tối: với trắng), mỗi bước 2 %, tới khi đạt 4,5 : 1 (`Theme.readable`,
+`Theme.fill`). Tính lúc vẽ từ `NSColor.controlAccentColor`, nên màu Apple thêm sau này cũng đạt.
 
-| Trạng thái | Biểu tượng | Nút |
-| --- | --- | --- |
-| Tạm dừng (đứng đầu) | `pause.circle.fill` cam | trái: Dừng hẳn… · phải: **Chạy tiếp** |
-| Đang chạy | `play.circle.fill` xanh | trái: Dừng… |
-| Đang chờ | số thứ tự | trái: Huỷ · phải: **Chạy trước**; dòng đầu hàng là **Chạy ngay**; đã bấm thì nút mất, câu dưới nói còn thiếu bao nhiêu RAM |
+Nền để tính: khối ở giao diện sáng `#E4E4E4`, tối `#3A3A3C` (đều lấy gần màu chữ hơn nền thật một chút), và nền dòng "Của bạn" = nền khối
+phủ 13 % màu nhấn. Số trong bảng là tỉ lệ tương phản; màu gốc lấy theo giá trị accent của macOS.
 
-- Danh sách tự đổi mỗi giây, kể cả đúng lúc người dùng bấm, nên chỗ của nút là luật chứ không phải bố cục (`QueueButton`, `QueueLocks` ở HogCore): nút phá huỷ luôn ở bên trái, bên phải chỉ có
-  Chạy tiếp / Chạy trước; trạng thái hoặc thứ tự của dòng vừa đổi thì mọi nút của dòng khoá 1 giây.
-- Dừng làm mất việc dở nên hỏi lại một bước bằng hộp chung của app (`QueueStopSheet` trong `Sheet`, nút đỏ chỉ có ở đó). Huỷ lệnh đang chờ thì không hỏi: chưa chạy gì.
-- Tạm ngưng điều phối lúc còn lệnh chờ hoặc tạm dừng cũng hỏi lại (`QueueOffSheet`), nói rõ mấy lệnh sẽ chạy ngay; không còn lệnh nào thì tắt luôn.
-- Tên lệnh là lời Claude mô tả thì ghi "Lời mô tả của Claude: …" bằng chữ thường; chữ máy (`monospaced`) chỉ dành cho lệnh thật.
-- Phần nền tắt: nói cách bật lại (khởi động lại máy, vẫn tắt thì chạy lại bộ cài). Lệnh do phần nền canh khi đó không có nút dừng vì không ai nghe; đang tạm dừng thì vẫn cho chạy tiếp được.
+| Màu nhấn | Giao diện | Màu gốc | gốc trên khối | Chữ / icon (`accentInk`) | trên khối | trên nền "Của bạn" | Nền dưới chữ trắng (`accentFill`) | chữ trắng trên đó |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Xanh dương | sáng | `#007AFF` | 3,2 | `#0058B8` | 5,4 | 4,6 | `#0070EB` | 4,6 |
+| Xanh dương | tối | `#0A84FF` | 3,1 | `#67B3FF` | 5,1 | 4,5 | `#0974E0` | 4,6 |
+| Tím | sáng | `#953D96` | 4,9 | `#89388A` | 5,5 | 4,6 | `#953D96` | 6,2 |
+| Tím | tối | `#A550A7` | 2,3 | `#CD9DCE` | 5,0 | 4,6 | `#A550A7` | 4,9 |
+| Hồng | sáng | `#F74F9E` | 2,5 | `#9E3365` | 5,3 | 4,7 | `#CB4182` | 4,6 |
+| Hồng | tối | `#F74F9E` | 3,5 | `#FA8EC1` | 5,3 | 4,6 | `#CB4182` | 4,6 |
+| Đỏ | sáng | `#E0383E` | 3,4 | `#AA2B2F` | 5,3 | 4,5 | `#DC373D` | 4,5 |
+| Đỏ | tối | `#FF5257` | 3,6 | `#FF9093` | 5,2 | 4,6 | `#D14347` | 4,6 |
+| Cam | sáng | `#F7821B` | 2,0 | `#8F4B10` | 5,2 | 4,7 | `#B25E13` | 4,7 |
+| Cam | tối | `#F7821B` | 4,4 | `#F9A052` | 5,5 | 4,6 | `#B25E13` | 4,7 |
+| Vàng | sáng | `#FFC600` | 1,2 | `#7A5F00` | 4,8 | 4,6 | `#8F6F00` | 4,7 |
+| Vàng | tối | `#FFC600` | 7,2 | `#FFC600` | 7,2 | 5,4 | `#8F6F00` | 4,7 |
+| Lục | sáng | `#62BA46` | 1,9 | `#396C29` | 4,9 | 4,5 | `#458231` | 4,7 |
+| Lục | tối | `#62BA46` | 4,7 | `#81C86B` | 5,6 | 4,6 | `#458231` | 4,7 |
+| Xám | sáng | `#989898` | 2,3 | `#5E5E5E` | 5,1 | 4,6 | `#777777` | 4,5 |
+| Xám | tối | `#8C8C8C` | 3,4 | `#B3B3B3` | 5,4 | 4,6 | `#767676` | 4,6 |
 
-- Đầu khối (`QueueState`): "Còn chỗ cho 4,6 GB nữa" (xám), hoặc vì sao hết chỗ (đỏ): "Chưa đủ RAM cho lệnh nặng mới", "CPU đang kín…", "Ổ đĩa sắp đầy…", "Hết chỗ…". Không viết "máy đầy": hàng
-  chừa sẵn RAM cho máy, nên máy vẫn ổn mà hog đã thôi nhận. Đang tạm ngưng (cam): còn bao nhiêu phút + nút "Bật lại".
-- Đọc và ghi hàng chờ đều ngoài luồng chính, không liệt kê tiến trình (macOS có lúc treo việc đó cả phút khi máy nghẽn). Lần quét đầu chưa xong thì mục này vẫn hiện, vẫn dừng được lệnh.
-- Bấm nút xong, chỗ của nút hiện "Đang dừng…" / "Đang huỷ…" cùng chiều cao, không nhảy bố cục. Không gửi được, hoặc 15 s sau lệnh vẫn chưa làm theo: báo ở `ToastBar`. Hơn 5 lệnh thì "Xem cả N lệnh" mở trang riêng.
-- Thông báo của macOS khi hog tự tạm dừng, dừng hẳn, hoặc chặn một lệnh (người bấm dừng thì không báo lại); bấm vào thì mở menu. Tiêu đề là loại việc + dự án ("Chạy test · web-app"), nội dung là một
-  câu cho người đọc, theo mã lý do `why` của nhật ký, không bao giờ in `note` (lời dặn Claude). Luật ở `QueueDigest`: tối đa mỗi 10 s một thông báo, gộp những gì xảy ra từ lần trước; một lệnh báo tạm
-  dừng, hay cùng một lệnh bị chặn, chỉ báo một lần trong 10 phút; mã định danh cố định theo lệnh + loại nên tin mới thay tin cũ. Chưa được macOS cho phép thì tin nằm chờ, không mất.
+Màu mức (không theo màu nhấn), trên khối và trên nền nhãn của chính nó (màu hệ thống phủ 16 %):
+
+| Mức | Sáng | trên khối · trên nền nhãn | Tối | trên khối · trên nền nhãn |
+| --- | --- | --- | --- | --- |
+| `ok` | `#176E31` | 5,0 · 4,5 | `#5FD27C` | 5,9 · 4,6 |
+| `warn` | `#944A00` | 5,1 · 4,6 | `#FFB340` | 6,4 · 4,9 |
+| `crit` | `#AC2319` | 5,5 · 4,5 | `#FF9087` | 5,2 · 4,6 |
+
+Nút đỏ của hộp hỏi `#C4281C`: chữ trắng 5,7 : 1. Vòng ⏸ `#CC7700`: dấu trắng 3,4 : 1 (là icon, cần 3 : 1).
+
+Chưa nằm trong bảng: kính thật đổi màu theo hình nền phía sau, nên nền thật có thể tối hoặc sáng hơn nền để tính; và chữ `.secondary` /
+`.tertiary` của hệ thống (do macOS quyết).
+
+## Không giật
+
+Số đổi mỗi giây; bố cục thì không.
+
+- **Chiều cao dòng cố định** (`rowOne` / `rowTwo` / `rowSoft`). Chữ dài cắt `…`, không xuống dòng. Dòng phụ của câu trạng thái luôn chiếm một dòng.
+- **Số nằm trong khung rộng cố định**, căn phải, `monospacedDigit`. Thanh đổi độ dài bằng hoạt hình 0,2 s, không đổi kích thước dòng.
+- **Thứ tự "Đang chạy" đứng yên khi menu đang mở** (`HogModel.usageOrder`): chỉ xếp lại lúc mở menu, bấm đầu cột, bấm Quét lại. Số trong dòng vẫn chạy.
+- **Thứ tự queue đổi là sự kiện thật** (job vào, job lên đầu): hoạt hình theo id; nút của dòng vừa đổi khoá 1 giây (`QueueLocks`).
+- **Dòng đang mở nhớ theo id** (`openUsage`, `openClean`, `QueueBoard.opened`): lượt quét mới không đóng nó.
+- **Lượt quét chưa về** (`MenuModel.usage == nil`): khối Đang chạy vẽ sẵn đủ số dòng dạng khung chờ; Queue không chờ lượt quét.
+- **Toast và hộp hỏi vẽ đè**, không đẩy nội dung. Trang con cao bằng trang chính (`HogModel.mainHeight`).
+- **Kiểm tự động:** `HogBar --steady <cảnh A> <cảnh B>` dựng hai cảnh cùng dòng, khác mọi con số, đo khung từng dòng (`View.track`): lệch phải bằng 0.
 
 ## Luật dùng
 
-- Menu không cao hơn màn hình: `CappedColumn` cho trang (`Scrolls`) cuộn khi không đủ chỗ, `ToastBar` ở trên và chân trang ghim lại.
-- `ToastBar`: kết quả của lần bấm gần nhất, ở đầu mọi trang; ✓ khi được, ⚠ khi không được.
-- Thứ đổi mỗi giây nằm trong `QueueBoard`, chỉ phần hiện lệnh theo dõi nó; trang khác không vẽ lại mỗi giây. "Mở cùng máy" hỏi macOS lúc mở Cài đặt.
-- Menu đóng: **con mèo chạy** (mục trên); hog chỉ đọc hàng chờ, RAM, CPU, nhiệt mỗi 2 s. Mở menu: hiện lần quét gần nhất ngay, quét lại nền (vòng quay
-  nhỏ ở chân); hàng chờ đọc mỗi giây.
-- Trạng thái: nặng = áp lực đỏ hoặc nhiệt rất nóng; hơi nặng = áp lực vàng; nóng = nhiệt nóng; "ổn, CPU bận" = CPU cả máy ≥ 80 %.
-  Dòng phụ: lý do khi không ổn; khi ổn là việc nên làm ("2 thứ nên dọn · lấy lại 683 MB") hoặc "Không có gì cần dọn".
-- "Nên dọn": có thể tắt (chọn sẵn), hỏi trước và ăn nhiều (chưa chọn); thứ chỉ đóng tay (phiên Claude) có "Cách đóng" thay ô chọn.
-  Lý do tối đa 3 chữ ("rảnh 3 giờ", "22 % CPU", "hay bị sập"). Không đưa vào thứ mà app cha bật lại ngay (`respawns: by-parent`, trừ
-  `may-stop`): tắt không lấy lại được gì (chủ dự án 2026-10-27, tiến trình GPU của VS Code nằm trong "Nên dọn").
-  Không có gì → không có khối. Chỉ có thứ đóng tay → không có nút "Dọn".
-- "Dọn N thứ": một hộp xác nhận cho cả nhóm; mỗi thứ vẫn qua đủ cổng an toàn; thứ bị chặn được liệt kê nhưng không chạy; buộc tắt
-  (SIGKILL) không bao giờ nằm trong nhóm — phải mở riêng.
-- "Đang chạy" ở màn chính: tối đa 5 nhóm (dự án và app, không gồm "Khác"/hệ thống), rồi "Tất cả N tiến trình".
-- Dòng trong nhóm app bỏ tên app ở đầu ("Helper (Renderer)" dưới "Google Chrome"); tên dài cắt ở cuối dòng. Ô tìm khớp cả
-  tên nhóm + tên dòng ("chrome helper" vẫn ra).
-- CPU ở mọi dòng là **% của cả máy**, đỏ từ 50 % (cộng lại ra "CPU đang bận"), không phải % một nhân như Activity Monitor.
-- "Chưa đo được" (Docker tắt, VS Code không trả lời…) nằm trong Cài đặt, không ở màn chính của app; CLI in một dòng ở cuối.
-- "Dọn N thứ" ở màn chính là nút kính màu nhấn (chỉ mở hộp xác nhận); nút "Dọn"/"Dừng" trong hộp mới tô đỏ — đó mới là lúc dừng thật.
-- Ảnh `HogBar --render` (off-screen) **không vẽ được kính** — bộ ghép hình của macOS vẽ nó. Khi render, `Theme.offscreen` thay kính bằng
-  nền phẳng và nút kính bằng nút viền, nên ảnh trong [compact/app/](compact/app/) chỉ để xem **bố cục**; chất liệu thật xem trên app.
-- Chuỗi hiển thị lấy từ HogCore (`Overview`, đã theo `vi`/`en`); nhãn của app có đủ hai ngôn ngữ.
+- Menu không cao hơn màn hình: `CappedColumn` cho phần giữa cuộn khi không đủ chỗ; đầu trang, thanh nhảy và chân trang ghim lại.
+- Menu đóng: **con mèo chạy** (mục trên); hog chỉ đọc queue, RAM, CPU, nhiệt mỗi 2 s. Mở menu: hiện lần quét gần nhất ngay, quét lại nền (vòng quay
+  nhỏ ở chân, có chỗ riêng nên giờ cập nhật không xê dịch); queue đọc mỗi giây.
+- **Nút cuối dòng job** (`MenuQueue.Slot`, HogCore quyết): job của bạn đứng đầu mà chỉ thiếu RAM thì không có nút, thẻ "Thiếu X" bày sẵn; "Chạy ngay"
+  chỉ ở job đứng đầu của phiên tự chạy; các job sau có "Chạy trước"; job đang nghỉ có "Chạy tiếp". Nút làm mất việc ("Dừng…") nằm trong phần mở ra.
+- Danh sách tự đổi mỗi giây, kể cả đúng lúc người dùng bấm: trạng thái hoặc thứ tự của dòng vừa đổi thì mọi nút của dòng khoá 1 giây.
+- **"Dọn"**: thứ danh mục ghi `losesNothing` thì một chạm; thứ khác hỏi lại bằng `AskCard`. Cả hai đều qua đủ cổng an toàn của `Stopper`; cổng nào
+  không qua, hoặc cần một tiếng "có", thì mở `StopSheet` kèm lý do. Buộc tắt (SIGKILL) luôn là một hộp riêng.
+- Tắt Queue lúc còn job chờ hoặc đang nghỉ cũng hỏi lại, nói rõ mấy job sẽ chạy ngay.
+- "Đang chạy" ở trang chính: 5 dòng đầu theo cột đang xếp, rồi hai dòng hệ thống, rồi "Tất cả N process" kèm tổng phần không hiện.
+- CPU ở mọi dòng là **% của cả máy** (cộng lại ra ô CPU), không phải % một nhân như Activity Monitor. RAM là footprint.
+- Đọc và ghi queue đều ngoài luồng chính, không liệt kê process (macOS có lúc treo việc đó cả phút khi máy nghẽn).
+- Bấm nút xong, chỗ của nút hiện "Đang dừng…" / "Đang đưa lên…" cùng kích thước. Không gửi được, hoặc 15 s sau job vẫn chưa làm theo: báo ở `ToastBar`.
+- Thông báo của macOS khi hog tự cho nghỉ, dừng hẳn, hoặc chặn một job (người bấm dừng thì không báo lại); bấm vào thì mở menu (`QueueNotifier`, luật ở `QueueDigest`).
+- "Chưa đo được" (Docker tắt, VS Code không trả lời…) nằm trong Cài đặt.
+- Ảnh `HogBar --render` (off-screen) **không vẽ được kính**: bộ ghép hình của macOS vẽ nó. Khi render, `Theme.offscreen` thay kính bằng
+  nền phẳng và nút kính bằng nút viền, nên ảnh trong [menu/](menu/) chỉ để xem **bố cục**; chất liệu thật xem trên app.
+  `HogBar --render <thư mục>` vẽ sáu cảnh mẫu của HogCore (`MenuModel.sample`), sáng và tối; `--scenes` vẽ cảnh từ file JSON.
