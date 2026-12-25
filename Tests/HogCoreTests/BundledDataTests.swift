@@ -17,8 +17,19 @@ import Testing
     /// These are the ones hog offers to stop: a word in somebody's command line must never be enough to be taken for one.
     @Test func whatMayBeOfferedIsKnownByItsProgram() {
         for e in catalog.entries.values where ["language-server", "editor"].contains(e.family) {
-            #expect(e.match.allSatisfy { $0.exe != nil || $0.vscodeRole != nil }, "\(e.id)")
+            // The editor's own helpers run no file: their program is nobody else's, and what tells them apart are options.
+            #expect(e.match.allSatisfy { m in m.vscodeRole != nil || m.exe != nil && (m.scriptContains != nil || e.family == "editor" && m.exe?.hasPrefix("Code Helper") == true && m.argsContains?.hasPrefix("--") != false) }, "\(e.id)")
         }
+    }
+
+    @Test func theFileThatAProgramRuns() {
+        func script(_ words: String...) -> String? { MatchSubject(argv: ["node"] + words).script }
+        #expect(script("/a/b.js", "--c") == "/a/b.js" && script("--max-old-space-size=3072", "--inspect", "/a/b.js", "/c/d.js") == "/a/b.js" && script("--", "-a.js") == "-a.js")
+        #expect(script("-r", "/a/hook.js", "--require", "x", "--import", "y", "/a/b.js") == "/a/b.js", "loaded first, and not what it runs")
+        for code in [["-e", "run()", "/a/b.js"], ["--eval=run()", "/a/b.js"], ["-p", "1", "/a/b.js"], ["--print", "1"], ["-c", "/a/b.js"], ["-"], ["--version"], []] {
+            #expect(MatchSubject(argv: ["node"] + code).script == nil, "\(code)")
+        }
+        #expect(MatchSubject(argv: nil).script == nil && MatchSubject(args: "node /a/b.js").script == nil && MatchSubject(argv: ["node", "/a/b.js", "-x"]).args == "node /a/b.js -x")
     }
 
     @Test func servicesEverySessionUsesBelongToNoCommand() {
@@ -37,6 +48,22 @@ import Testing
             #expect(ids.contains(id), "missing rule \(id)")
         }
         #expect(rules.rules.filter { $0.level == .hard }.map(\.id).sorted() == ["protect-foreign", "protect-self"])
+    }
+
+    /// Only what was measured: little of it in RAM means that macOS has moved the rest away, not since when; connections are those over the network; and a session is called that in both languages.
+    @Test func theWordsSayNoMoreThanWasMeasured() {
+        for r in rules.rules {
+            for (lang, text) in [(Lang.vi, r.reason.vi ?? ""), (.en, r.reason.en ?? "")] {
+                for word in ["lâu rồi", "không ai đụng", "untouched", "không ai kết nối", "nobody is connected"] where r.appliesTo != [.container] { #expect(!text.localizedCaseInsensitiveContains(word), "\(r.id) \(lang): \(word)") }
+            }
+        }
+        let ratio = explain.glossary["resident-ratio"]
+        for text in [ratio?.plain, ratio?.howToRead, ratio?.act].compactMap({ $0 }).flatMap({ [$0.vi ?? "", $0.en ?? ""] }) {
+            for word in ["đụng tới", "để ý", "untouched", "touched", "unnoticed"] { #expect(!text.contains(word), "\(word): \(text)") }
+        }
+        for text in rules.rules.map({ $0.reason.vi ?? "" }) + catalog.entries.values.flatMap({ [$0.name.vi, $0.summary.vi, $0.stopEffect.vi, $0.loses?.vi, $0.keeps?.vi].map { $0 ?? "" } }) {
+            #expect(!text.localizedCaseInsensitiveContains("phiên"), "\(text)")
+        }
     }
 
     @Test func reasonPlaceholdersAreRealFacts() throws {
@@ -69,8 +96,10 @@ import Testing
 
     @Test func realVSCodeHelpersAreRecognized() {
         // Argument shapes measured on a real machine (2026-10-26), with fake paths.
-        #expect(catalog.match(MatchSubject(exeName: "Code Helper (Plugin)", args: "Code Helper (Plugin) --max-old-space-size=3072 /x/typescript/lib/tsserver.js --useNodeIpc")) == "tsserver")
-        #expect(catalog.match(MatchSubject(exeName: "Code Helper (Plugin)", args: "Code Helper (Plugin) /x/typescript/lib/typingsInstaller.js --typesMapLocation /x/typesMap.json")) == "typings-installer")
+        #expect(catalog.match(MatchSubject(exeName: "Code Helper (Plugin)", argv: ["Code Helper (Plugin)", "--max-old-space-size=3072", "/x/typescript/lib/tsserver.js", "--useNodeIpc"])) == "tsserver")
+        #expect(catalog.match(MatchSubject(exeName: "Code Helper (Plugin)", argv: ["Code Helper (Plugin)", "/x/typescript/lib/typingsInstaller.js", "--typesMapLocation", "/x/typesMap.json"])) == "typings-installer")
+        #expect(catalog.match(MatchSubject(exeName: "node", argv: ["node", "/x/.vscode/extensions/ms-python.vscode-pylance-2026.1.1/dist/server.bundle.js", "--stdio"])) == "pylance")
+        #expect(catalog.match(MatchSubject(exeName: "node", argv: ["node", "node_modules/typescript/lib/tsserver.js"])) == "tsserver" && catalog.match(MatchSubject(exeName: "node", argv: ["node", "/x/typescript/lib/tsserver.js-old/a.js"])) == nil)
         // From a pasted `hog.share/1` (2026-10-27): a Jest worker started by a test run of a Claude session.
         #expect(catalog.match(MatchSubject(exeName: "node", args: "node /x/web-app/node_modules/jest-worker/build/workers/processChild.js")) == "jest-worker")
         #expect(catalog.match(MatchSubject(exeName: "node", args: "node /x/web-app/server.js")) == nil, "not every node program")
@@ -107,6 +136,7 @@ import Testing
         #expect(catalog.match(MatchSubject(exeName: "Code Helper", args: "Code Helper --type=utility --utility-sub-type=node.mojom.NodeService", vscodeRole: "file-watcher")) == "vscode-file-watcher")
         #expect(catalog.match(MatchSubject(exeName: "Code Helper", args: "Code Helper --type=gpu-process")) == "vscode-gpu")
         #expect(catalog.match(MatchSubject(exeName: "claude", exePath: "/Users/me/.vscode/extensions/anthropic.claude-code-2.1.300-darwin-arm64/resources/native-binary/claude")) == "claude-code-session")
+        #expect(catalog.match(MatchSubject(exeName: "2.1.300", exePath: "/Users/me/.local/share/claude/versions/2.1.300")) == "claude-code-session", "installed by itself, its program is called like its version")
         #expect(catalog.match(MatchSubject(exeName: "watchman", exePath: "/opt/homebrew/bin/watchman")) == "watchman")
         #expect(catalog.match(MatchSubject(containerImage: "mongo:7")) == "docker-container")
         #expect(catalog.match(MatchSubject(exeName: "node", args: "node server.js")) == nil)

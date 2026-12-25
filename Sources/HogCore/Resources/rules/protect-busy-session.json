@@ -18,7 +18,7 @@
     ]
   },
   "reason": {
-    "vi": "Phiên Claude đang làm việc hoặc vừa làm việc — đừng đụng.",
+    "vi": "Claude session đang làm việc hoặc vừa làm việc — đừng đụng.",
     "en": "This Claude session is working or just worked — leave it alone."
   }
 }

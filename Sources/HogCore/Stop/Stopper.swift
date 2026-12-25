@@ -116,19 +116,19 @@ public struct Stopper: Sendable {
         // G2 — belongs to another session/window, or the owner may be busy → a person must confirm, seeing the owner.
         let ownerLabel = item?.ownerId.value.flatMap { id in snapshot.owners.first { $0.id == id }?.label }
         let callerSession = snapshot.hog.ancestors.first { pid in snapshot.items.contains { $0.id == "claude:\(pid)" } }
-        var g2Reasons: [String] = []
-        if let prot = item?.protection.value, prot.level == .soft { g2Reasons.append(prot.rules.joined(separator: ", ")) }
+        var g2Reasons: [String] = [], because: [String] = []
+        if let prot = item?.protection.value, prot.level == .soft { g2Reasons.append(prot.rules.joined(separator: ", ")); because += prot.rules }
         if item?.kind == .claudeSession || (item?.ownerId.value?.hasPrefix("claude:") ?? false) {
             let owner = item?.kind == .claudeSession ? item?.id : item?.ownerId.value
-            if owner != callerSession.map({ "claude:\($0)" }) { g2Reasons.append(t("thuộc một phiên Claude khác", "belongs to another Claude session")) }
+            if owner != callerSession.map({ "claude:\($0)" }) { g2Reasons.append(t("thuộc một session Claude khác", "belongs to another Claude session")); because.append("other-session") }
         }
-        if item?.facts["owner.kind"] == .string("vscode-window") { g2Reasons.append(t("thuộc một cửa sổ VS Code", "belongs to a VS Code window")) }
+        if item?.facts["owner.kind"] == .string("vscode-window") { g2Reasons.append(t("thuộc một cửa sổ VS Code", "belongs to a VS Code window")); because.append("vscode-window") }
         if g2Reasons.isEmpty {
-            gates.append(GateCheck(gate: "G2", result: .pass, reason: t("Không thuộc phiên/cửa sổ nào khác.", "Not part of another session or window.")))
+            gates.append(GateCheck(gate: "G2", result: .pass, reason: t("Không thuộc session hay cửa sổ nào khác.", "Not part of another session or window.")))
         } else {
             gates.append(GateCheck(gate: "G2", result: .confirm, reason: t(
                 "Hỏi trước: \(g2Reasons.joined(separator: "; "))" + (ownerLabel.map { " — chủ: \($0)" } ?? ""),
-                "Ask first: \(g2Reasons.joined(separator: "; "))" + (ownerLabel.map { " — owner: \($0)" } ?? ""))))
+                "Ask first: \(g2Reasons.joined(separator: "; "))" + (ownerLabel.map { " — owner: \($0)" } ?? "")), because: because))
         }
 
         // G7 — evidence; stopping without measurements is allowed but said plainly.
@@ -221,7 +221,7 @@ public struct Stopper: Sendable {
 
     func manualSteps(identity: StopIdentity, item: Item?) -> [String] {
         if item?.kind == .claudeSession {
-            return [t("Đóng tab/phiên Claude đó trong VS Code (hoặc gõ /exit trong terminal). Lịch sử vẫn mở lại được.",
+            return [t("Đóng tab/session Claude đó trong VS Code (hoặc gõ /exit trong terminal). Lịch sử vẫn mở lại được.",
                       "Close that Claude tab in VS Code (or type /exit in the terminal). The history can be resumed.")]
         }
         if Self.isOpenedApp(item) {
@@ -265,7 +265,7 @@ public struct Stopper: Sendable {
         if stored.action == .sigkill { (fresh.gates, fresh.agreed) = (fresh.gates + stored.gates.filter { $0.gate == "G4" }, stored.agreed) }
         guard fresh.planId == stored.planId, Self.stillHolds(stored, fresh) else { return .failure(.changed) }
         if let b = fresh.blocked { return .failure(.blocked(b)) }
-        func asking(_ p: StopPlan) -> Set<String> { Set(p.gates.filter { $0.result == .confirm }.map(\.gate)) }
+        func asking(_ p: StopPlan) -> Set<String> { Set(p.gates.filter { $0.result == .confirm }.flatMap(\.questions)) }
         guard asking(fresh).subtracting(stored.agreed ?? []).isSubset(of: asking(stored)) else { return .failure(.changed) }
         // G3 at plan level: the stored identity must still be the live process.
         if stored.identity.kind == .process, !isAlive(stored.identity) { return .failure(.changed) }
@@ -277,7 +277,11 @@ public struct Stopper: Sendable {
     static func stillHolds(_ stored: StopPlan, _ fresh: StopPlan) -> Bool {
         if stored.action == .sigkill { return true }
         let signs = Set(stored.rules).subtracting(Overview.noReason)
-        return signs.isEmpty || (stored.isUnsure == true ? signs.isSubset(of: fresh.rules) : fresh.reason != nil && fresh.isUnsure != true)
+        if signs.isEmpty { return true }
+        guard stored.isUnsure == true else { return fresh.reason != nil && fresh.isUnsure != true }
+        // Left behind, at work or at rest: which of the two goes to and fro, and says nothing about who needs it.
+        let now = Set(fresh.rules), left = Overview.ofTheWholeTree
+        return signs.subtracting(now.isDisjoint(with: left) ? [] : left).isSubset(of: now)
     }
 
     // MARK: - Execution
@@ -300,8 +304,7 @@ public struct Stopper: Sendable {
 
         // G3 — identity must still match what was shown.
         if plan.identity.kind == .process {
-            guard let pid = plan.identity.pid, let live = ProcessReader.bsdInfo(pid) ?? ProcessReader.kinfoProc(pid),
-                  live.startSec == plan.identity.startSec, live.startUsec == plan.identity.startUsec else {
+            guard isAlive(plan.identity) else {
                 return .blocked(GateCheck(gate: "G3", result: .block, reason: t(
                     "Tiến trình đã đổi (PID không còn là thứ đã hiển thị). Huỷ.", "The process changed (the PID is no longer what was shown). Cancelled.")))
             }
@@ -329,8 +332,9 @@ public struct Stopper: Sendable {
                         gates: plan.gates, evidence: plan.evidence, previousRestartPolicy: plan.previousRestartPolicy, outcome: outcome)
     }
 
+    /// This very process, and not only one with its number. One that has ended is gone, though its parent has not asked how it went yet.
     func isAlive(_ identity: StopIdentity) -> Bool {
-        guard let pid = identity.pid, let live = ProcessReader.bsdInfo(pid) ?? ProcessReader.kinfoProc(pid) else { return false }
+        guard let pid = identity.pid, let live = ProcessReader.bsdInfo(pid) ?? ProcessReader.kinfoProc(pid), !live.isZombie else { return false }
         return live.startSec == identity.startSec && live.startUsec == identity.startUsec
     }
 
@@ -351,7 +355,7 @@ public struct Stopper: Sendable {
         var k = plan
         k.action = .sigkill
         k.planId = StopPlan.makeId(plan.identity, .sigkill)
-        k.agreed = plan.gates.filter { $0.result == .confirm }.map(\.gate)
+        k.agreed = plan.gates.filter { $0.result == .confirm }.flatMap(\.questions)
         k.createdAt = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
         k.expiresAt = k.createdAt.addingTimeInterval(StopPlan.lifetime)
         k.steps = [t("Gửi SIGKILL tới PID \(pid) (có thể mất dữ liệu chưa lưu).", "Send SIGKILL to PID \(pid) (unsaved data may be lost).")]
@@ -371,6 +375,12 @@ public struct Stopper: Sendable {
 
     func runWatchman(_ plan: StopPlan) -> Outcome {
         guard let wm = locator.find("watchman") else { return .failed(t("Không tìm thấy lệnh watchman.", "watchman command not found.")) }
+        // G3 once more: the command ends the server it talks to, whichever one the plan is about.
+        guard let server = ExternalSensors.watchmanPid(wm) else { return .failed(t("Watchman không trả lời.", "Watchman does not answer.")) }
+        guard server == plan.identity.pid else {
+            return .blocked(GateCheck(gate: "G3", result: .block, reason: t("Lệnh `watchman` nói chuyện với một server khác (PID \(server)), nên tắt từ đây là tắt nhầm. Huỷ.",
+                                                                           "The `watchman` command talks to another server (PID \(server)): from here the wrong one would be stopped. Cancelled.")))
+        }
         guard let r = Command.run(wm, ["--no-spawn", "--no-local", "shutdown-server"], timeout: 10), r.status == 0 else {
             return .failed(t("`watchman shutdown-server` thất bại.", "`watchman shutdown-server` failed."))
         }

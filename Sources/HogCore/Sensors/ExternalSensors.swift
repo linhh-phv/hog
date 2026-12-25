@@ -43,8 +43,9 @@ public struct ExternalSensors: Sendable {
               let e = Command.run(lsof, ["-nP", "-iTCP", "-sTCP:ESTABLISHED", "-F", "pn"]) else {
             return Sensed(value: nil, status: SensorStatus(name: "lsof", status: .error, tookMs: 0, note: "could not start lsof"))
         }
-        // lsof exits 1 when nothing matched; that is a valid empty result.
-        if l.timedOut || e.timedOut { return Sensed(value: nil, status: failed("lsof", l.timedOut ? l : e)) }
+        // It exits 1 when nothing matched, and that is a valid empty result. Killed on the way, or stopped by an error, it has counted nothing: "no connections" would make things look forgotten.
+        func isComplete(_ r: Command.Result) -> Bool { !r.timedOut && (r.status == 0 || r.status == 1 && (!r.stdout.isEmpty || r.stderr.isEmpty)) }
+        for r in [l, e] where !isComplete(r) { return Sensed(value: nil, status: failed("lsof", r)) }
         return Sensed(value: Network(listening: LsofParser.listening(l.stdout), connections: LsofParser.established(e.stdout)),
                       status: SensorStatus(name: "lsof", status: .ok, tookMs: l.tookMs + e.tookMs))
     }
@@ -154,8 +155,11 @@ public struct ExternalSensors: Sendable {
     public func claudeSessions() -> Sensed<[Int32: ClaudeSession]> {
         let dir = URL(fileURLWithPath: home).appendingPathComponent(".claude/sessions")
         let started = Date()
-        guard let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else {
-            return Sensed(value: nil, status: SensorStatus(name: "claude", status: .unavailable, tookMs: 0, note: "no ~/.claude/sessions"))
+        let files: [URL]
+        do { files = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) } catch {
+            // Without Claude Code there is no folder: then there are no sessions, and that is known.
+            let isMissing = (error as? CocoaError)?.code == .fileReadNoSuchFile
+            return Sensed(value: isMissing ? [:] : nil, status: SensorStatus(name: "claude", status: .unavailable, tookMs: 0, note: isMissing ? "no ~/.claude/sessions" : "cannot list ~/.claude/sessions"))
         }
         var sessions: [Int32: ClaudeSession] = [:]
         var unreadable = 0
@@ -176,8 +180,10 @@ public struct ExternalSensors: Sendable {
 
     public struct Watchman: Sendable {
         public var roots: [String]
-        /// Total subscriptions across roots; `nil` when not every root could be asked (cap or error).
+        /// Whoever wants to be told about changes, across roots: clients that have subscribed, and triggers. `nil` when not every root could be asked (cap or error).
         public var subscriptions: Int?
+        /// The server that said all this: there may be another one, with other clients. `nil` when it did not say.
+        public var pid: Int32?
     }
 
     public func watchman() -> Sensed<Watchman> {
@@ -191,7 +197,7 @@ public struct ExternalSensors: Sendable {
         }
         guard !r.timedOut, let roots = WatchmanParser.roots(r.stdout) else { return Sensed(value: nil, status: failed("watchman", r)) }
         guard roots.count <= watchmanRootCap else {
-            return Sensed(value: Watchman(roots: roots, subscriptions: nil),
+            return Sensed(value: Watchman(roots: roots, subscriptions: nil, pid: nil),
                           status: SensorStatus(name: "watchman", status: .ok, tookMs: r.tookMs,
                                                note: "\(roots.count) roots > cap \(watchmanRootCap): subscriptions not measured"))
         }
@@ -200,7 +206,12 @@ public struct ExternalSensors: Sendable {
             return WatchmanParser.subscriptionCount(s.stdout)
         }
         let total: Int? = counts.contains(where: { $0 == nil }) ? nil : counts.reduce(0) { $0 + ($1 ?? 0) }
-        return Sensed(value: Watchman(roots: roots, subscriptions: total), status: SensorStatus(name: "watchman", status: .ok, tookMs: r.tookMs))
+        return Sensed(value: Watchman(roots: roots, subscriptions: total, pid: Self.watchmanPid(wm)), status: SensorStatus(name: "watchman", status: .ok, tookMs: r.tookMs))
+    }
+
+    /// The PID of the server that this command talks to.
+    static func watchmanPid(_ watchman: String) -> Int32? {
+        Command.run(watchman, ["--no-spawn", "--no-local", "get-pid"]).flatMap { $0.timedOut ? nil : WatchmanParser.pid($0.stdout) }
     }
 
     // MARK: Docker

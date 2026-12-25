@@ -25,7 +25,7 @@ import Testing
         var s = Scan(takenAt: now, home: "/Users/me", selfPid: 20, selfUid: 501, system: RawSystem(memTotalBytes: 17_179_869_184, ncpu: 8, pageSize: 16384),
                      processes: Dictionary(uniqueKeysWithValues: all.map { ($0.pid, $0) }), cpuNowPct: cpuNow, launchd: [:],
                      network: connectionsOf.map { .init(listening: [:], connections: $0.map { .init(pid: $0, localPort: 5432, remotePort: 50_000) }) })
-        s.queue = queue
+        (s.queue, s.sessions) = (queue, [:])
         return s
     }
 
@@ -72,6 +72,12 @@ import Testing
         ("/bin/bash", "-c while pgrep -f /x/typescript/lib/tsserver.js --useNodeIpc; do sleep 5; done"), ("/usr/bin/tail", "-F /x/exthost/ms-python.vscode-pylance-1/pylance.log"),
         ("/opt/homebrew/bin/node", "/w/tsserver.js-proxy/server.js --port 1"), ("/x/native-binary/claude", "-p why does /x/typescript/lib/tsserver.js --useNodeIpc hang"),
         ("/opt/homebrew/bin/node", "/w/node_modules/typescript/lib/typingsInstaller.js.map"),
+        // `node` as well, and what it runs is something else: a benchmark of the server, an agent that was asked about it, a program that starts it next to a dev server, a line of code.
+        ("/opt/homebrew/bin/node", "/w/node_modules/.bin/tsreplay /w requests.txt /w/node_modules/typescript/lib/tsserver.js --cpuprofile"),
+        ("/opt/homebrew/bin/node", "/opt/homebrew/bin/agent exec why does /x/typescript/lib/tsserver.js --useNodeIpc hang"),
+        ("/opt/homebrew/bin/node", "/w/node_modules/.bin/concurrently node /x/typescript/lib/tsserver.js --stdio vite"),
+        ("/opt/homebrew/bin/node", "-e run() /x/typescript/lib/tsserver.js --useNodeIpc"),
+        ("/opt/homebrew/bin/node", "/w/watch.js /x/extensions/ms-python.vscode-pylance-1/dist/server.bundle.js"),
     ]) func whoeverOnlyMentionsALanguageServerIsNone(exe: String, args: String) throws {
         let l = try look(scan([p(500, 1, exe, args: args, mb: 200)], cpuNow: [500: 0]), 500)
         #expect(!l.sure && l.finding?.rules.contains("orphan-quiet") != true, "\(l.finding?.rules ?? [])")
@@ -88,6 +94,14 @@ import Testing
         var s = scan([p(500, 1, server, args: "--inspect-port=0", mb: 900), p(501, 500, claude, mb: 300)], cpuNow: [500: 0, 501: 0])
         s.sessions = [501: ClaudeSession(pid: 501, sessionId: "s", cwd: "/Users/me/code/web-app", busy: true, statusUpdatedAt: now, startedAt: nil, procStart: now.addingTimeInterval(-5 * 3600))]
         #expect(try !look(s, 500).sure)
+        // Whether there is one has to be known: from its file, or from the program itself where that file lies somewhere else.
+        s.sessions = [:]
+        let elsewhere = try look(s, 500)
+        #expect(!elsewhere.sure && elsewhere.item.facts["tree.sessions"] == .int(1), "started with a folder of its own for its settings")
+        s = scan([p(500, 1, server, args: known, mb: 900)], cpuNow: [500: 0])
+        s.sessions = nil
+        let blind = try look(s, 500)
+        #expect(!blind.offered && blind.item.facts["tree.sessions"] == .null, "nobody could look: that is not the same as none")
     }
 
     @Test func seesWhoIsAtTheOtherEnd() throws {
@@ -115,6 +129,67 @@ import Testing
         #expect(ProcessReader.hasPartner([99_999_990]) == nil && ProcessReader.hasPartner([]) == nil, "nothing to look at")
     }
 
+    /// An editor may hold on to a server in ways that do not look like two programs with one end each.
+    @Test func seesWhoeverCannotBeSeenAtFirst() throws {
+        func holder(_ input: Int32, _ output: Int32? = nil) throws -> Process {
+            let p = Process(), null = FileHandle.nullDevice
+            (p.executableURL, p.arguments, p.standardError) = (URL(fileURLWithPath: "/bin/sleep"), ["30"], null)
+            (p.standardInput, p.standardOutput) = (FileHandle(fileDescriptor: input), output.map { FileHandle(fileDescriptor: $0) } ?? null)
+            try p.run()
+            return p
+        }
+        func settles(_ pid: Int32, _ expected: Bool?) -> Bool {
+            let until = Date().addingTimeInterval(5)
+            while ProcessReader.hasPartner([pid]) != expected, Date() < until { usleep(20_000) }
+            return ProcessReader.hasPartner([pid]) == expected
+        }
+        for makes in [{ pipe($0) }, { socketpair(AF_UNIX, SOCK_STREAM, 0, $0) }] as [(UnsafeMutablePointer<Int32>) -> Int32] {
+            var ends: [Int32] = [0, 0]
+            #expect(makes(&ends) == 0)
+            for e in ends { _ = fcntl(e, F_SETFD, FD_CLOEXEC) }
+            let p = try holder(ends[0], ends[1])
+            defer { p.terminate() }
+            close(ends[0])
+            #expect(settles(p.processIdentifier, true), "it has inherited a copy of the other end, and this program still holds that end, too")
+            close(ends[1])
+            #expect(settles(p.processIdentifier, false), "it talks to itself, as every `node` does")
+        }
+        let dir = NSTemporaryDirectory() + "hog-ends-\(getpid())"
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        #expect(mkfifo(dir + "/in", 0o600) == 0)
+        let fifo = open(dir + "/in", O_RDWR | O_CLOEXEC)
+        var (terminal, inside): (Int32, Int32) = (0, 0)
+        #expect(fifo >= 0 && openpty(&terminal, &inside, nil, nil, nil) == 0)
+        for e in [terminal, inside] { _ = fcntl(e, F_SETFD, FD_CLOEXEC) }
+        defer { for e in [fifo, terminal, inside] { close(e) } }
+        for (end, what) in [(fifo, "a named pipe: whoever knows its name may open it"), (inside, "a terminal")] {
+            let p = try holder(end)
+            defer { p.terminate() }
+            #expect(settles(p.processIdentifier, nil), "\(what)")
+        }
+        // Nobody is there at the moment, and somebody may come.
+        for code in ["IO::Socket::INET->new(LocalAddr => '127.0.0.1', Listen => 1)", "IO::Socket::UNIX->new(Local => '\(dir)/s', Listen => 1)"] {
+            let p = try Child("/usr/bin/perl", ["-MIO::Socket", "-e", "my $s = \(code) or die; sleep 30"])
+            #expect(settles(p.pid, true), "it listens: \(code)")
+        }
+    }
+
+    /// VS Code that was opened from the Dock works in `/`, and so does everything it starts: measured on a real machine, where the one thing that may be offered was never found.
+    @Test func whatVSCodeStartsWorksInTheRoot() throws {
+        let (server, known) = Self.helper
+        func inRoot(_ pid: Int32, _ ppid: Int32, _ exe: String, _ args: String) -> RawProcess { var r = p(pid, ppid, exe, args: args, mb: 900); r.cwd = "/"; return r }
+        let left = try look(scan([inRoot(500, 1, server, known)], cpuNow: [500: 0]), 500)
+        #expect(left.item.facts["orphan"] == .bool(true) && left.finding?.rules == ["orphan-quiet"] && left.sure, "\(left.finding?.rules ?? [])")
+        let open = try look(scan([p(400, 1, "/Applications/Visual Studio Code.app/Contents/MacOS/Code"), inRoot(500, 400, server, known)], cpuNow: [500: 0]), 500)
+        #expect(open.item.facts["orphan"] == .bool(false) && !open.offered, "its window is open")
+        let daemon = try look(scan([inRoot(500, 1, Self.node, "/w/server.js")], cpuNow: [500: 0]), 500)
+        #expect(daemon.item.facts["orphan"] == .bool(false), "anything else that works there is a daemon, and was meant to have no parent")
+        var s = scan([inRoot(500, 1, server, known)], cpuNow: [500: 0])
+        s.launchd = nil
+        #expect(try look(s, 500).item.facts["orphan"] == .null, "nobody could say whether launchd keeps it")
+    }
+
     /// What it did hours ago does not matter: a language server that has worked for six minutes and lost its window is left behind like any other. And what keeps the machine at work without anybody who
     /// asked for it is worth a line, though not a button.
     @Test func whatCountsIsWhatItDoesNow() throws {
@@ -127,8 +202,17 @@ import Testing
             let s = scan([p(500, 1, "/Users/me/code/web-app/bin/job", mb: 40, ageH: 20, cpuSec: 20 * 3600 * share)], cpuNow: [500: share * 100])
             let l = try look(s, 500), line = Overview.make(analyzer.analyze(s), catalog: analyzer.catalog).cleanups.first
             #expect(l.finding?.rules == ["orphan-busy"] && l.offered && !l.sure && line?.why == why && line?.whyKind == .heavy, "\(line?.why ?? "-")")
-            #expect(l.finding?.reason.contains("20 hours") == true && l.finding?.reason.contains(String(why.dropLast(4))) == true, "\(l.finding?.reason ?? "-")")
+            #expect(l.finding?.reason.contains("20 hours") == true && l.finding?.reason.contains(String(why.dropLast(4)) + " of the machine's CPU on average") == true, "\(l.finding?.reason ?? "-")")
         }
+        // Hard work that is over: what is left lies still, and nothing may say that it "keeps working", least of all next to a button.
+        let idle = try look(scan([p(500, 1, server, args: known, mb: 900, ageH: 8, cpuSec: 3600)], cpuNow: [500: 0]), 500)
+        #expect(idle.finding?.rules == ["orphan-quiet"] && idle.sure, "\(idle.finding?.rules ?? [])")
+        let trained = try look(scan([p(500, 1, "/Users/me/code/web-app/bin/job", mb: 400, ageH: 24, cpuSec: 10_800)], cpuNow: [500: 0]), 500)
+        #expect(trained.finding?.rules == ["orphan-unknown"], "\(trained.finding?.rules ?? [])")
+        let built = try look(scan([p(500, 1, Self.node, args: "/w/node_modules/.bin/vite", mb: 950, ageH: 10, cpuSec: 3900)], cpuNow: [500: 0]), 500)
+        #expect(built.finding?.rules == ["orphan-tool"], "\(built.finding?.rules ?? [])")
+        #expect(try look(scan([p(500, 1, server, args: known, mb: 900, ageH: 8, cpuSec: 3600)], cpuNow: [500: 40]), 500).finding == nil, "a language server at work has somebody who gives it work")
+        #expect(try look(scan([p(500, 1, "/Users/me/code/web-app/bin/job", mb: 400, ageH: 24, cpuSec: 10_800)]), 500).finding == nil, "only the average is known: neither that it works nor that it rests")
         #expect(try look(scan([p(500, 1, "/Users/me/code/web-app/bin/job", mb: 40, ageH: 20, cpuSec: 20 * 3600)], connectionsOf: [500], cpuNow: [500: 100]), 500).finding?.rules.contains("orphan-busy") != true, "somebody is connected")
     }
 

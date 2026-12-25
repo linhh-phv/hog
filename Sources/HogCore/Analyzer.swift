@@ -63,13 +63,14 @@ public struct Analyzer: Sendable {
     }
 
     func context(_ scan: Scan) -> Context {
-        let own = Ownership.resolve(scan)
+        let catalogOf = matchCatalog(scan)
+        let own = Ownership.resolve(scan, helpers: Set(catalogOf.filter { catalog.entries[$0.value]?.isEditorHelper == true }.keys))
         let selfChain = Ownership.ancestors(of: scan.selfPid, in: scan.processes)
         let selfSet = Set([scan.selfPid] + selfChain.chain.filter { $0 != 1 })
         let children = Dictionary(grouping: scan.processes.values.filter { ($0.ppid ?? 0) > 1 }, by: { $0.ppid ?? 0 }).mapValues { $0.map(\.pid) }
         return Context(own: own, selfChain: selfChain, selfSet: selfSet,
                        selfWindow: ([scan.selfPid] + selfChain.chain).lazy.compactMap { own[$0]?.window }.first,
-                       catalogOf: matchCatalog(scan),
+                       catalogOf: catalogOf,
                        sessionPids: Set(own.values.compactMap(\.session)).filter { own[$0]?.session == $0 },
                        children: children, jobPids: Self.jobPids(scan, children))
     }
@@ -257,7 +258,7 @@ public struct Analyzer: Sendable {
         for pass in 0..<2 {
             for (pid, p) in scan.processes {
                 let subject = MatchSubject(exeName: p.exePath.map { ($0 as NSString).lastPathComponent },
-                                           exePath: p.exePath, args: p.args?.joined(separator: " "),
+                                           exePath: p.exePath, argv: p.args,
                                            parentCatalog: pass == 0 ? nil : p.ppid.flatMap { result[$0] },
                                            listenPorts: (scan.network?.listening[pid] ?? []).map(\.port),
                                            vscodeRole: scan.vscode?.roles[pid])
@@ -320,7 +321,9 @@ public struct Analyzer: Sendable {
             f["net.listen_count"] = .null
         }
         (f["tree.wrote_s"], f["tree.partner"]) = (.null, .null)  // `analyze` asks for them where they matter
-        f["tree.sessions"] = .int(Int64(tree.filter(ctx.sessionPids.contains).count))
+        // By its file, or by its program: with a folder of its own for its settings there is no file where hog looks.
+        let sessions = tree.filter { ctx.sessionPids.contains($0) || ctx.catalogOf[$0] == Self.sessionEntry }.count
+        f["tree.sessions"] = sessions == 0 && scan.sessions == nil ? .null : .int(Int64(sessions))
         f["queue.job"] = ctx.jobPids.map { .bool($0.contains(pid)) } ?? .null
         f["self.ancestor"] = .bool(ctx.selfSet.contains(pid))
         // Same VS Code window as hog's caller: "the window containing it" (design 6.2, 8 G1).
@@ -374,7 +377,8 @@ public struct Analyzer: Sendable {
             f["siblings.same_catalog_other_windows"] = .null
         }
 
-        f["watchman.subscriptions"] = item.catalogId.value == "watchman" ? (scan.watchman?.subscriptions.map { .int(Int64($0)) } ?? .null) : .null
+        // Of the server that was asked, and of no other that runs next to it.
+        f["watchman.subscriptions"] = item.catalogId.value == "watchman" && scan.watchman?.pid == pid ? (scan.watchman?.subscriptions.map { .int(Int64($0)) } ?? .null) : .null
 
         if let label = scan.launchd?[pid] {
             f["launchd.label"] = .string(label)
@@ -395,6 +399,9 @@ public struct Analyzer: Sendable {
         guard let fp = p.footprintBytes, let rs = p.residentBytes, fp > 0 else { return nil }
         return min(1, Double(rs) / Double(fp))
     }
+
+    /// What the catalog calls a Claude Code session.
+    static let sessionEntry = "claude-code-session"
 
     /// launchd's label for something opened in Finder, from the Dock or with `open`: "application.com.vendor.app.123.456".
     static func isOpenedApp(_ label: String) -> Bool { label.hasPrefix("application.") }
@@ -437,7 +444,7 @@ public struct Analyzer: Sendable {
 
     func label(pid: Int32, p: RawProcess, catalogId: String?, ownership: ProcessOwnership?, scan: Scan) -> String {
         if let id = catalogId, let name = catalog.entries[id]?.name.text(lang) {
-            if id == "claude-code-session", let project = ownership?.project { return "\(name) — \(project)" }
+            if id == Self.sessionEntry, let project = ownership?.project { return "\(name) — \(project)" }
             return name
         }
         let exe = p.exePath.map { ($0 as NSString).lastPathComponent } ?? "pid \(pid)"

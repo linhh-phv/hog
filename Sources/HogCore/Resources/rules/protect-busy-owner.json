@@ -27,7 +27,7 @@
     ]
   },
   "reason": {
-    "vi": "Thuộc một cửa sổ/phiên có thể đang dùng — hỏi trước khi dừng.",
+    "vi": "Thuộc một cửa sổ/session có thể đang dùng — hỏi trước khi dừng.",
     "en": "Belongs to a window/session that may be in use — ask before stopping."
   }
 }

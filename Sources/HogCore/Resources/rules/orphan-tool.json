@@ -67,18 +67,22 @@
         "gte": 3600
       },
       {
-        "fact": "tree.cpu_avg_pct",
-        "lt": 10
-      },
-      {
         "any": [
           {
             "fact": "tree.cpu_now_pct",
-            "exists": false
+            "lt": 5
           },
           {
-            "fact": "tree.cpu_now_pct",
-            "lt": 5
+            "all": [
+              {
+                "fact": "tree.cpu_now_pct",
+                "exists": false
+              },
+              {
+                "fact": "tree.cpu_avg_pct",
+                "lt": 10
+              }
+            ]
           }
         ]
       },
@@ -97,7 +101,7 @@
     ]
   },
   "reason": {
-    "vi": "Thứ đã mở nó (terminal, editor) đã tắt. Nó chạy đã {age_s}, lúc này không ai kết nối.\nBạn hay một session có thể còn cần nó, nên hog không gợi ý dọn.",
-    "en": "Whatever started it (terminal, editor) has closed. It has run for {age_s}, and nobody is connected right now.\nYou or a session may still need it, so hog does not suggest stopping it."
+    "vi": "Thứ đã mở nó (terminal, editor) đã tắt. Nó chạy đã {age_s}, lúc này không có kết nối mạng nào.\nBạn hay một session có thể còn cần nó, nên hog không gợi ý dọn.",
+    "en": "Whatever started it (terminal, editor) has closed. It has run for {age_s}, and has no network connection right now.\nYou or a session may still need it, so hog does not suggest stopping it."
   }
 }

@@ -144,6 +144,7 @@ import Testing
         #expect(try goesOn(renewed(says(.watch, "orphan-tool"), says(.watch, "orphan-tool", "memory-heavy"))))
         #expect(try renewed(says(.watch, "orphan-tool", "dormant-large"), says(.watch, "dormant-large")) == .failure(.changed), "somebody connected to it; that little of it is in RAM says less")
         #expect(try goesOn(renewed(says(.watch, "cpu-heavy"), { $0.findings = [] })), "that it is calm by now is no reason to keep it")
+        #expect(try goesOn(renewed(says(.watch, "orphan-busy"), says(.watch, "orphan-unknown"))) && goesOn(renewed(says(.watch, "orphan-tool"), says(.watch, "orphan-busy"))), "it rests, or works: still nobody there")
         #expect(try goesOn(renewed({ $0.findings = [] }, { $0.findings = [] })), "a person chose it, and hog never said anything about it")
         let job: Change = { $0.items[0].protection = Measured(Protection(level: .soft, rules: ["protect-queue-job"])) }
         #expect(try renewed({ _ in }, job) == .failure(.changed), "a question that nobody has answered")
@@ -178,6 +179,27 @@ import Testing
         #expect(stopper.renew(stored, snapshot: theirs, scan: scan) == .failure(.changed), "a question that nobody was asked before")
         #expect(stopper.execute(again, scan: scan) == .done("Killed test-child (SIGKILL)."))
         child.process.waitUntilExit()
+    }
+
+    /// One that has ended stays in macOS's list until its parent asks how it went. It holds nothing, and nobody has to agree to force it.
+    @Test func whatHasEndedIsNotAliveUntilItsParentLooks() throws {
+        let script = "my $p = fork; if (!$p) { sleep 60; exit } $| = 1; print \"$p\\n\"; sleep 60", parent = Process(), out = Pipe()
+        (parent.executableURL, parent.arguments, parent.standardOutput) = (URL(fileURLWithPath: "/usr/bin/perl"), ["-e", script], out)
+        try parent.run()
+        defer { parent.terminate(); parent.waitUntilExit() }
+        let pid = try #require(Int32(String(decoding: out.fileHandleForReading.availableData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)))
+        let (snap, scan) = world(pid)
+        #expect(stopper.execute(try plan(snap, scan), scan: scan) == .done("Stopped test-child (SIGTERM)."))
+    }
+
+    /// The same gate may ask something else by now: "it belongs to a window" is not "a job of the queue runs in it".
+    @Test func anotherReasonIsAnotherQuestion() throws {
+        let child = try Child("/bin/sleep", ["30"]), (snap, scan) = world(child.pid, protection: Protection(level: .soft, rules: ["protect-busy-owner"]), facts: ["owner.kind": .string("vscode-window")])
+        func now(_ rules: String...) -> Snapshot { var s = snap; s.items[0].protection = Measured(Protection(level: .soft, rules: rules)); return s }
+        let agreed = try plan(snap, scan)
+        guard case .success = stopper.renew(agreed, snapshot: now("protect-busy-owner"), scan: scan) else { Issue.record("nothing has changed"); return }
+        #expect(stopper.renew(agreed, snapshot: now("protect-busy-owner", "protect-queue-job"), scan: scan) == .failure(.changed))
+        guard case .success = stopper.renew(try plan(now("protect-busy-owner", "protect-queue-job"), scan), snapshot: now("protect-busy-owner"), scan: scan) else { Issue.record("one question less"); return }
     }
 
     @Test func g8NoLogNoStop() throws {

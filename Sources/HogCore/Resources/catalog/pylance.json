@@ -20,19 +20,19 @@
   "match": [
     {
       "exe": "node",
-      "args_contains": "/ms-python.vscode-pylance-"
+      "script_contains": "/ms-python.vscode-pylance-"
     },
     {
       "exe": "Code Helper (Plugin)",
-      "args_contains": "/ms-python.vscode-pylance-"
+      "script_contains": "/ms-python.vscode-pylance-"
     },
     {
       "exe": "Code - Insiders Helper (Plugin)",
-      "args_contains": "/ms-python.vscode-pylance-"
+      "script_contains": "/ms-python.vscode-pylance-"
     },
     {
       "exe": "Cursor Helper (Plugin)",
-      "args_contains": "/ms-python.vscode-pylance-"
+      "script_contains": "/ms-python.vscode-pylance-"
     }
   ],
   "provenance": {

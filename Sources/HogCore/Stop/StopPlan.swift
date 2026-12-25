@@ -43,6 +43,11 @@ public struct GateCheck: Codable, Sendable, Equatable {
     public var gate: String
     public var result: GateResult
     public var reason: String
+    /// What makes it ask, one by one: the same gate may ask something else a minute later. `nil`: it only ever asks one thing.
+    public var because: [String]?
+
+    /// A person has answered these, and no others.
+    var questions: [String] { because.map { $0.map { "\(gate):\($0)" } } ?? [gate] }
 }
 
 /// A stop plan: shown to the person before anything happens (G7), stored so that consent given in chat binds to

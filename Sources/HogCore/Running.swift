@@ -70,6 +70,8 @@ public struct Overview: Sendable, Equatable {
         public var stopEffect: String? = nil
         /// A by-parent program whose parent has exited: its own line, marked "mồ côi" in lists.
         public var orphaned: Bool = false
+        /// Several processes of the same name are one line. hog stops one thing at a time, and a button there would stop one of them that nobody has picked.
+        public var isOneThing: Bool { pids.count == 1 }
     }
 
     public struct Group: Sendable, Equatable, Identifiable {
@@ -364,7 +366,7 @@ public struct Overview: Sendable, Equatable {
         }
         let rules = Set(f.rules)
         if rules.contains("cpu-heavy"), let c = fact("cpu.now_pct") { return ("\(Format.percent(c / cores, lang)) CPU", .heavy) }
-        if rules.contains("orphan-busy"), let c = fact("tree.cpu_avg_pct") { return ("\(Format.percent(c / cores, lang)) CPU", .heavy) }
+        if rules.contains("orphan-busy"), let c = fact("tree.cpu_now_pct") { return ("\(Format.percent(c / cores, lang)) CPU", .heavy) }
         if rules.contains("container-crash-loop") { return (t("lỗi lặp lại", "crash loop"), .broken) }
         if rules.contains("container-restart-high") { return (t("hay bị sập", "keeps crashing"), .broken) }
         if rules.contains("container-no-clients") { return (t("không ai dùng", "unused"), .idle) }

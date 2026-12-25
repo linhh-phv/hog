@@ -76,7 +76,7 @@ struct Render {
             let projW = min(16, o.cleanups.map { $0.project?.count ?? 0 }.max() ?? 0) + 1
             for c in o.cleanups {
                 let why = switch c.whyKind { case .idle: yellow(pad(c.why, 13)); case .heavy: red(pad(c.why, 13)); case .broken: red(pad(c.why, 13)) }
-                let how = c.manual ? t("cách đóng: ", "how to close: ") + "hog stop \(c.itemId)" : c.isSure ? "hog stop \(c.itemId)" : t("chưa chắc: ", "not sure: ") + "hog explain \(c.itemId)"
+                let how = !c.isSure ? t("chưa chắc: ", "not sure: ") + "hog explain \(c.itemId)" : (c.manual ? t("cách đóng: ", "how to close: ") : "") + "hog stop \(c.itemId)"
                 out.append("  " + pad(trunc(c.name, nameW - 1), nameW) + dim(pad(trunc(c.project ?? "", projW - 1), projW)) + why
                            + padLeft(bytes(c.bytes), 8) + "   " + dim(how))
             }

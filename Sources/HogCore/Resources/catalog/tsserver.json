@@ -20,19 +20,19 @@
   "match": [
     {
       "exe": "node",
-      "args_contains": "/typescript/lib/tsserver.js --"
+      "script_contains": "/typescript/lib/tsserver.js "
     },
     {
       "exe": "Code Helper (Plugin)",
-      "args_contains": "/typescript/lib/tsserver.js --"
+      "script_contains": "/typescript/lib/tsserver.js "
     },
     {
       "exe": "Code - Insiders Helper (Plugin)",
-      "args_contains": "/typescript/lib/tsserver.js --"
+      "script_contains": "/typescript/lib/tsserver.js "
     },
     {
       "exe": "Cursor Helper (Plugin)",
-      "args_contains": "/typescript/lib/tsserver.js --"
+      "script_contains": "/typescript/lib/tsserver.js "
     }
   ],
   "provenance": {

@@ -6,16 +6,16 @@
     "en": "Share still in RAM"
   },
   "plain": {
-    "vi": "Trong RAM một chương trình giữ, bao nhiêu phần còn thật sự nằm trong RAM.\nPhần còn lại macOS đã nén hoặc cất ra ổ đĩa vì lâu không ai đụng tới.",
-    "en": "Of the memory a program holds, how much is really still in RAM.\nmacOS compressed or moved the rest to disk because nobody touched it for a while."
+    "vi": "Trong RAM một chương trình giữ, bao nhiêu phần còn thật sự nằm trong RAM.\nPhần còn lại macOS đã nén hoặc cất ra ổ đĩa để nhường chỗ.",
+    "en": "Of the memory a program holds, how much is really still in RAM.\nmacOS compressed the rest or moved it to disk to make room."
   },
   "how_to_read": {
-    "vi": "Gần 100 %: đang được dùng.\nDưới 10 %: lâu rồi không ai đụng tới — tắt đi có lẽ cũng không ai để ý.",
-    "en": "Near 100 %: in use.\nUnder 10 %: untouched for a long time — stopping it would likely go unnoticed."
+    "vi": "Gần 100 %: gần như chưa bị chuyển đi phần nào.\nThấp: máy thiếu RAM, hoặc nó đang nghỉ. Thứ đang dùng cũng có thể xuống dưới 10 %.",
+    "en": "Near 100 %: next to nothing was moved away.\nLow: the machine is short of RAM, or the program is resting. One in use may be below 10 % as well."
   },
   "act": {
-    "vi": "Thấp + chiếm nhiều + không ai dùng → nên cân nhắc tắt.\nThấp mà thuộc app bạn đang mở thì chỉ là app đó đang nghỉ.",
-    "en": "Low + big + nobody using it → worth stopping.\nLow but part of an app you have open: that app is just resting."
+    "vi": "Chỉ con số này thì chưa nói được có ai dùng không: xem thêm kết nối và CPU.\nThấp mà thuộc app bạn đang mở thì chỉ là app đó đang nghỉ.",
+    "en": "By itself it does not say whether somebody uses it: look at the connections and the CPU, too.\nLow but part of an app you have open: that app is just resting."
   },
   "provenance": {
     "added": "2026-10-26",

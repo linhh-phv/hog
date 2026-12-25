@@ -63,7 +63,11 @@ public enum ProcessReader {
 
     // MARK: - Individual reads
 
-    struct BSDInfo { var ppid: Int32; var uid: UInt32; var startSec: Int64; var startUsec: Int64; var pgid: Int32 }
+    struct BSDInfo {
+        var ppid: Int32, uid: UInt32, startSec: Int64, startUsec: Int64, pgid: Int32
+        /// It has ended, and stays in the list until its parent asks how it went.
+        var isZombie = false
+    }
 
     /// `proc_pidinfo(PROC_PIDTBSDINFO)`: EPERM for processes of other users.
     static func bsdInfo(_ pid: Int32) -> BSDInfo? {
@@ -71,7 +75,7 @@ public enum ProcessReader {
         let size = Int32(MemoryLayout<proc_bsdinfo>.size)
         guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
         return BSDInfo(ppid: Int32(info.pbi_ppid), uid: info.pbi_uid,
-                       startSec: Int64(info.pbi_start_tvsec), startUsec: Int64(info.pbi_start_tvusec), pgid: Int32(bitPattern: info.pbi_pgid))
+                       startSec: Int64(info.pbi_start_tvsec), startUsec: Int64(info.pbi_start_tvusec), pgid: Int32(bitPattern: info.pbi_pgid), isZombie: Int32(bitPattern: info.pbi_status) == SZOMB)
     }
 
     /// `sysctl KERN_PROC_PID` (`kinfo_proc`): readable for almost every PID, used when `bsdInfo` is denied.
@@ -82,7 +86,7 @@ public enum ProcessReader {
         guard sysctl(&mib, UInt32(mib.count), &info, &size, nil, 0) == 0, size > 0 else { return nil }
         let start = info.kp_proc.p_un.__p_starttime
         return BSDInfo(ppid: info.kp_eproc.e_ppid, uid: info.kp_eproc.e_ucred.cr_uid,
-                       startSec: Int64(start.tv_sec), startUsec: Int64(start.tv_usec), pgid: info.kp_eproc.e_pgid)
+                       startSec: Int64(start.tv_sec), startUsec: Int64(start.tv_usec), pgid: info.kp_eproc.e_pgid, isZombie: Int32(info.kp_proc.p_stat) == SZOMB)
     }
 
     /// The signals it ignores (one started with `nohup` ignores a hang-up) and those it handles itself. `nil` = not known. macOS may take its time to answer.
@@ -163,13 +167,15 @@ public enum ProcessReader {
         return ProcArgs(execPath: execPath, argv: argv)
     }
 
-    private static func descriptors(_ pid: Int32, _ type: Int32) -> [proc_fdinfo] {
+    private static func descriptors(_ pid: Int32, _ type: Int32) -> [proc_fdinfo] { (descriptors(pid) ?? []).filter { $0.proc_fdtype == UInt32(type) } }
+
+    /// Everything a process has open; `nil` when macOS does not say.
+    private static func descriptors(_ pid: Int32) -> [proc_fdinfo]? {
         let each = Int32(MemoryLayout<proc_fdinfo>.stride), need = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
-        guard need > 0 else { return [] }
+        guard need > 0 else { return nil }
         var all = [proc_fdinfo](repeating: proc_fdinfo(), count: Int(need / each) + 8)
         let got = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, &all, Int32(all.count) * each)
-        guard got > 0 else { return [] }
-        return all.prefix(Int(got / each)).filter { $0.proc_fdtype == UInt32(type) }
+        return got > 0 ? Array(all.prefix(Int(got / each))) : nil
     }
 
     /// When a file that one of these processes has open for writing last changed: a log, a journal, a database. `nil` = none of them has one open, or macOS does not say.
@@ -195,28 +201,69 @@ public enum ProcessReader {
         }
     }
 
-    /// Whether the other end of a pipe or of a local socket of these processes is open somewhere outside of them: a language server whose parent has gone may still answer an editor. An end that nobody
-    /// holds any more is not there. What talks to macOS itself does not count.
-    public static func hasPartner(_ pids: [Int32]) -> Bool? {
-        var own: Set<UInt64> = [], others: Set<UInt64> = [], seen = false
-        for pid in pids {
-            for p in pipes(pid) { own.insert(p.own); others.insert(p.other) }
-            for s in localSockets(pid) { own.insert(s.own); if !s.path.hasPrefix("/var/run/"), !s.path.hasPrefix("/private/var/run/") { others.insert(s.other) } }
-            seen = seen || proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0) > 0
+    /// What a process has open that somebody else may be at the other end of.
+    struct Ends: Equatable {
+        /// Its ends of pipes and local sockets, and the ends those belong to. One that nobody holds any more is not there.
+        var own: Set<UInt64> = [], others: Set<UInt64> = []
+        /// It takes connections, over the network or at a local socket.
+        var isListening = false
+        /// It has a named pipe or a terminal open: somebody may be there, or come, and macOS does not say.
+        var isUncertain = false
+
+        mutating func add(_ e: Ends) {
+            own.formUnion(e.own); others.formUnion(e.others)
+            (isListening, isUncertain) = (isListening || e.isListening, isUncertain || e.isUncertain)
         }
-        return seen ? !others.subtracting(own).subtracting([0]).isEmpty : nil
     }
 
-    /// The local (unix) sockets a process has open: its own end, the one it is connected to, and what that one is called.
-    static func localSockets(_ pid: Int32) -> [(own: UInt64, other: UInt64, path: String)] {
-        descriptors(pid, PROX_FDTYPE_SOCKET).compactMap { fd in
-            var info = socket_fdinfo()
-            let size = Int32(MemoryLayout<socket_fdinfo>.size)
-            guard proc_pidfdinfo(pid, fd.proc_fd, PROC_PIDFDSOCKETINFO, &info, size) == size, info.psi.soi_family == AF_UNIX else { return nil }
-            var un = info.psi.soi_proto.pri_un
-            let path = withUnsafePointer(to: &un.unsi_caddr.ua_sun.sun_path) { $0.withMemoryRebound(to: CChar.self, capacity: 104) { String(cString: $0) } }
-            return (info.psi.soi_so, un.unsi_conn_so, path)
+    /// `nil`: macOS does not let anybody look, or there is no such process. What talks to macOS itself does not count. `links`: only pipes and local sockets.
+    static func ends(_ pid: Int32, links: Bool = false) -> Ends? {
+        guard let open = descriptors(pid) else { return nil }
+        var ends = Ends()
+        for fd in open {
+            switch Int32(bitPattern: fd.proc_fdtype) {
+            case PROX_FDTYPE_PIPE:
+                var info = pipe_fdinfo()
+                let size = Int32(MemoryLayout<pipe_fdinfo>.size)
+                guard proc_pidfdinfo(pid, fd.proc_fd, PROC_PIDFDPIPEINFO, &info, size) == size else { continue }
+                ends.own.insert(info.pipeinfo.pipe_handle)
+                ends.others.insert(info.pipeinfo.pipe_peerhandle)
+            case PROX_FDTYPE_SOCKET:
+                var info = socket_fdinfo()
+                let size = Int32(MemoryLayout<socket_fdinfo>.size)
+                guard proc_pidfdinfo(pid, fd.proc_fd, PROC_PIDFDSOCKETINFO, &info, size) == size else { continue }
+                ends.isListening = ends.isListening || Int32(info.psi.soi_options) & SO_ACCEPTCONN != 0
+                guard info.psi.soi_family == AF_UNIX else { continue }
+                ends.own.insert(info.psi.soi_so)
+                var un = info.psi.soi_proto.pri_un
+                let path = withUnsafePointer(to: &un.unsi_caddr.ua_sun.sun_path) { $0.withMemoryRebound(to: CChar.self, capacity: 104) { String(cString: $0) } }
+                if !path.hasPrefix("/var/run/"), !path.hasPrefix("/private/var/run/") { ends.others.insert(un.unsi_conn_so) }
+            case PROX_FDTYPE_VNODE where !links:
+                var info = vnode_fdinfowithpath()
+                let size = Int32(MemoryLayout<vnode_fdinfowithpath>.size)
+                guard proc_pidfdinfo(pid, fd.proc_fd, PROC_PIDFDVNODEPATHINFO, &info, size) == size else { continue }
+                let kind = mode_t(info.pvip.vip_vi.vi_stat.vst_mode) & S_IFMT
+                // The terminal of a tab that is closed has been taken away from it (`revoke`): then there is nothing to read here.
+                let isTerminal = kind == S_IFCHR && withUnsafePointer(to: &info.pvip.vip_path) { $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) { String(cString: $0) } }.hasPrefix("/dev/tty")
+                ends.isUncertain = ends.isUncertain || kind == S_IFIFO || isTerminal
+            default: continue
+            }
         }
+        ends.others.remove(0)
+        return ends
+    }
+
+    /// Whether somebody outside of these processes talks to them, or can begin to: a language server whose parent has gone may still answer an editor. It is so when the other end of a pipe or a local
+    /// socket is open elsewhere, and when they listen. `nil`: nobody could look, or they have something open that does not say.
+    public static func hasPartner(_ pids: [Int32]) -> Bool? {
+        var all = Ends(), seen = false
+        for pid in pids { if let e = ends(pid) { all.add(e); seen = true } }
+        guard seen else { return nil }
+        if all.isListening || !all.others.isSubset(of: all.own) { return true }
+        // Both ends are in here. Every `node` has a few of those for itself; but a server may also have got a copy of the end that its editor holds.
+        let its = Set(pids), inside = all.others
+        if !inside.isEmpty, allPids().contains(where: { !its.contains($0) && ends($0, links: true)?.own.isDisjoint(with: inside) == false }) { return true }
+        return all.isUncertain ? nil : false
     }
 
     static func cwd(_ pid: Int32) -> String? {
