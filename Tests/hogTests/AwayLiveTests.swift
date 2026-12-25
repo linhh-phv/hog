@@ -70,6 +70,17 @@ import Testing
         #expect(live.eventually { log().contains { $0.contains(#""event":"start""#) && $0.contains(#""why":"leave""#) } }, "\(log())")
     }
 
+    /// Two things are said about one command: what the person asked for counts, and they hear of it.
+    @Test(arguments: ["HOG_NO_BUILD='only lists the films' HOG => run --asked 'build it now' -- xcodebuild build", "HOG_ASKED='build it now' HOG => run --no-build 'only lists the films' -- xcodebuild build",
+                      "HOG => run --no-build 'only lists the films' -- \"HOG_ASKED='build it now' xcodebuild build\""]) func whatTheyAskedForGoesFirst(_ line: String) throws {
+        let (box, own, _) = try sandbox(untouched: 1)
+        let build = try live.start(box, session: own, "export PATH='\(box.dir)':$PATH; " + line.replacingOccurrences(of: "HOG => run", with: "\(hog) run --ram 1 --name app"))
+        #expect(live.eventually { !build.isRunning } && builds(box) == 1)
+        if build.isRunning { build.terminate() }
+        let log = ((try? String(contentsOfFile: box.log, encoding: .utf8)) ?? "").split(separator: "\n")
+        #expect(log.contains { $0.contains(#""event":"start""#) && $0.contains(#""why":"leave""#) && $0.contains("asked: build it now") }, "\(log)")
+    }
+
     /// A program that hog does not read builds an app in the middle of a command that has its turn. Nobody has asked whether somebody is there, and it cannot wait in the middle of that: nothing is built, and it hears why.
     @Test func whatNobodySawComingIsNotBuiltInTheMiddle() throws {
         let (box, own, _) = try sandbox(untouched: 1), said = box.dir + "/said", program = box.dir + "/all.pl"

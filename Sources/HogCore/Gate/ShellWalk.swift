@@ -185,6 +185,12 @@ final class ShellWalk {
         return `is`
     }
 
+    /// A turn that was asked for in there does not count out here. What a function answered in there says nothing either: called again out here, it asks for the turn of this shell.
+    func goBack(to turn: (Bool, Bool)) {
+        guard turn != (hasTurn, isSettled) else { return }
+        ((hasTurn, isSettled), answers) = (turn, [:])
+    }
+
     /// A file on disk.
     func onDisk(_ path: String) -> Script? {
         if let known = disk[path] { return known }
@@ -243,7 +249,7 @@ final class ShellWalk {
             // Nor has the line a turn because of it.
             let turn = (hasTurn, isSettled)
             _ = run(f.body, &inner, .unknown)
-            (hasTurn, isSettled) = turn
+            goBack(to: turn)
         }
         return out
     }

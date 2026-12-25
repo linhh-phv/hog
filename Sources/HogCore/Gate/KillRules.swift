@@ -87,7 +87,7 @@ public enum KillRules {
     /// Tools that look after many things, of whoever.
     static let manyTools: Set<String> = ["docker", "podman", "orbctl", "orb", "supabase", "simctl", "adb", "tmux"]
     /// What their flags in front of the verb take: `docker --context x system prune`.
-    private static let inFront: [String: Set<String>] = ["docker": ["--context", "-c", "-H", "--host", "--config", "-l", "--log-level"], "podman": ["-c", "--connection", "--url", "--log-level"], "supabase": ["--workdir", "--profile", "--network-id", "-o", "--output"]]
+    private static let inFront: [String: Set<String>] = ["docker": ["--context", "-c", "-H", "--host", "--config", "-l", "--log-level"], "podman": ["-c", "--connection", "--url", "--log-level"], "supabase": ["--workdir", "--profile", "--network-id", "-o", "--output"], "adb": ["-s", "-t", "-H", "-P", "-L"]]
     private static let session = Rx(#"^(gui|user|login)/[^/]+/?$"#)
 
     /// `docker stop $(docker ps -q)`, `simctl shutdown all`, `adb kill-server`: not what the caller started, but all there is. `given`: a list of all of them.
@@ -98,11 +98,12 @@ public enum KillRules {
         case "docker", "podman":
             let verb = ["container", "volume", "system"].contains(first) ? second : first
             if verb == "prune" { return !isNarrowed(t) }
-            return first == "system" && verb == "reset" || given && ["stop", "kill", "rm", "remove", "restart", "pause"].contains(verb)
+            let takesAll = prog == "podman" && t.contains { $0 == "--all" || letters($0).contains("a") }
+            return first == "system" && verb == "reset" || (given || takesAll) && ["stop", "kill", "rm", "remove", "restart", "pause"].contains(verb)
         case "orbctl", "orb": return first == "reset" || first == "stop" && second.isEmpty
         case "supabase":
             func says(_ flag: String) -> Bool { t.contains { $0 == flag || $0.hasPrefix(flag + "=") && !$0.hasSuffix("=false") } }
-            let project = value(of: "--project-id", in: t)
+            let project = [value(of: "--project-id", in: t), value(of: "--workdir", in: t)].first { !$0.isEmpty } ?? ""
             return first == "stop" && (says("--all") || says("--no-backup") && (project.isEmpty || project.hasPrefix("-")))
         case "simctl": return ["shutdown", "erase", "delete"].contains(first) && second == "all" || first == "erase" && second == "booted"
         case "adb": return first == "kill-server" || first == "disconnect" && second.isEmpty
@@ -121,8 +122,12 @@ public enum KillRules {
         return out
     }
 
-    /// `-aq`: one letter for each flag.
-    private static func isCluster(_ a: String) -> Bool { a.hasPrefix("-") && !a.hasPrefix("--") }
+    /// The flags in `-aqf`, one letter for each; behind an `f` or an `n` stands what that one takes, `-qfname=x`.
+    private static func letters(_ a: String) -> Substring {
+        guard a.hasPrefix("-"), !a.hasPrefix("--") else { return "" }
+        let all = a.dropFirst()
+        return all.firstIndex { $0 == "f" || $0 == "n" }.map { all[...$0] } ?? all
+    }
 
     /// Empty = the flag is not there, or has none.
     private static func value(of flag: String, in t: [String]) -> String {
@@ -134,24 +139,30 @@ public enum KillRules {
     /// (`com.docker.compose.project`, without saying which project).
     private static func isNarrowed(_ t: [String]) -> Bool {
         t.indices.contains { n in
-            guard t[n] == "--filter" || t[n].hasPrefix("--filter=") || isCluster(t[n]) && t[n].hasSuffix("f") else { return false }
-            let parts = (t[n].hasPrefix("--filter=") ? String(t[n].dropFirst(9)) : n + 1 < t.count ? t[n + 1] : "").split(separator: "=", omittingEmptySubsequences: false).map(String.init)
+            let short = letters(t[n]), joined = t[n].hasPrefix("--filter=") ? t[n].dropFirst(9) : short.hasSuffix("f") ? t[n].dropFirst(short.count + 1) : ""
+            guard t[n] == "--filter" || !joined.isEmpty || short.hasSuffix("f") else { return false }
+            let parts = (joined.isEmpty ? n + 1 < t.count ? t[n + 1] : "" : String(joined)).split(separator: "=", omittingEmptySubsequences: false).map(String.init)
             guard parts.count > 1, !parts[1].isEmpty else { return false }
             if parts[0] == "label" { return parts.count > 2 ? !parts[2].isEmpty : !parts[1].contains(".") && parts[1] != "*" }
+            // A name is a pattern: `.` is everybody's, and so is what a tool puts in front of all its own.
+            if parts[0] == "name", !parts[1].contains("$") { return parts[1].count(where: { $0.isLetter || $0.isNumber }) > 1 && parts[1].lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "^_-./")) != "supabase" }
             return ["name", "id", "ancestor", "volume", "network"].contains(parts[0])
         }
     }
 
     // MARK: - In the code of another language
 
-    private static let stops = ["kill", "shutdown", "reboot", "prune"]
+    static let stops = ["kill", "shutdown", "reboot", "prune"]
 
     /// What a program given on the line (`-c`, `-e`, a here-document) starts by itself. Files are not read for it.
     static func inCode(_ prog: String, _ args: [ShellArg], _ stdin: ShellStream) -> [Reason] {
-        guard let code = ForeignCode(prog, args.map(\.text), stdin: stdin.text), stops.contains(where: code.text.contains) else { return [] }
-        let found = code.starts()
-        return (found.killsAll ? [.everything("\(prog) … kill -1")] : []) + found.lines.filter { line in stops.contains { line.contains($0) } }.prefix(200).flatMap(check)
+        guard depth < 4, let code = ForeignCode(prog, args.map(\.text), stdin: stdin.text), stops.contains(where: code.text.contains) else { return [] }
+        let found = code.starts(), lines = found.lines.filter { line in stops.contains { line.contains($0) } }.prefix(200)
+        return (found.killsAll ? [.everything("\(prog) … kill -1")] : []) + $depth.withValue(depth + 1) { lines.flatMap(check) }
     }
+
+    /// Code in code: how far in.
+    @TaskLocal private static var depth = 0
 
     /// Processes named by the output of something else, given to `kill`.
     static func reasons(_ pids: PidList) -> [Reason] { pids.reasons + (pids.everything ? [.everything("ps … | kill")] : []) }
@@ -263,7 +274,7 @@ public enum KillRules {
         case "docker", "podman":
             let words = verbs(prog, t), isList = words.first == "ps" || ["container", "volume"].contains(words.first) && ["ls", "ps", "list"].contains(words.dropFirst().first ?? "")
             // The last one, or the last few.
-            return PidList(everything: isList && !isNarrowed(t) && !t.contains { $0 == "--latest" || $0.hasPrefix("--last") || isCluster($0) && ($0.contains("l") || $0.contains("n")) })
+            return PidList(everything: isList && !isNarrowed(t) && !t.contains { $0 == "--latest" || $0.hasPrefix("--last") || letters($0).contains("l") || letters($0).contains("n") })
         case "ps": return PidList(everything: listsAll(t))
         case "grep", "egrep", "fgrep", "rg", "ugrep":
             guard !stdin.isEmpty else { return PidList() }

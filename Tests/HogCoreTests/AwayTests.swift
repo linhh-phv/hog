@@ -129,7 +129,7 @@ import Testing
             #expect(found.felt { false }.isEmpty && found.leave == now, "\(said): \(String(describing: found.leave))")
         }
         for short in ["chạy đi", "ok chạy", "go on", "build it > now"] { #expect(feels("HOG_ASKED='\(short)' xcodebuild build").isEmpty, "\(short): people do not say more than that") }
-        for nothing in ["HOG_ASKED=yes xcodebuild build", "HOG_ASKED=12345678 xcodebuild build", "HOG_ASKED=' yes ' xcodebuild build", "HOG_ASKED='<what they said>' xcodebuild build", "HOG_ASKED=\"$THEIR_WORDS\" xcodebuild build", "(HOG_ASKED='build it now' cd ios) && xcodebuild build"] {
+        for nothing in ["HOG_ASKED=yes xcodebuild build", "HOG_ASKED=12345678 xcodebuild build", "HOG_ASKED=' yes ' xcodebuild build", "HOG_ASKED='<what they said>' xcodebuild build", "HOG_ASKED=\"$THEIR_WORDS\" xcodebuild build", "HOG_ASKED=\"$A ${B}\" xcodebuild build", "HOG_ASKED='user: <what they said>' xcodebuild build", "(HOG_ASKED='build it now' cd ios) && xcodebuild build"] {
             #expect(feels(nothing) == ["xcode"], "\(nothing)")
         }
     }
@@ -161,7 +161,10 @@ import Testing
             #expect(HeavyScanTests().scan(files: files).look(at: c, cwd: "/w").hits.map(\.what).contains("yarn e2e"), "\(files)")
         }
         #expect(HeavyScanTests().scan().look(at: asks + "; yarn e2e", cwd: "/w").hits.isEmpty)
-        #expect(HeavyScanTests().scan(files: ["/w/q.sh": "work() { hog enter --for $$ --ram 1; }\n"]).look(at: ". ./q.sh; work; yarn e2e", cwd: "/w").hits.isEmpty)
+        let lib = ["/w/q.sh": "work() { hog enter --for $$ --ram 1; }\n", "/w/x.sh": ". ./q.sh\nwork\nyarn jest\n"]
+        for c in ["bash -c 'hog enter --for $$ --ram 1; yarn jest'; yarn e2e", "bash <<'E'\nhog enter --for $$ --ram 1\nyarn jest\nE\nyarn e2e"] { #expect(HeavyScanTests().scan().look(at: c, cwd: "/w").hits.map(\.what) == ["yarn e2e"], "\(c)") }
+        for c in [". ./q.sh; work; yarn e2e", ". ./q.sh; bash x.sh; work; yarn e2e"] { #expect(HeavyScanTests().scan(files: lib).look(at: c, cwd: "/w").hits.isEmpty, "\(c)") }
+        #expect(!HeavyScanTests().scan(files: lib).look(at: ". ./q.sh; bash x.sh; yarn e2e", cwd: "/w").hits.isEmpty)
     }
 
     @Test func whatHogRunIsGiven() {

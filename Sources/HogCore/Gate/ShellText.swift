@@ -72,12 +72,25 @@ struct Rx: @unchecked Sendable {
 
     func test(_ s: String) -> Bool { re?.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) != nil }
 
-    /// For a pattern that somebody else wrote: `nil` when there is no answer by then (`DispatchTime.uptimeNanoseconds`).
+    /// How long this thread has worked so far.
+    static func workedNs() -> UInt64 { clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) }
+
+    /// For a pattern that somebody else wrote: `nil` when there is no answer by then (`workedNs`), or none at all.
     func test(_ s: String, before end: UInt64) -> Bool? {
-        var found: Bool? = false
-        re?.enumerateMatches(in: s, options: .reportProgress, range: NSRange(s.startIndex..., in: s)) { match, _, stop in
-            if match != nil { found = true } else if DispatchTime.now().uptimeNanoseconds > end { found = nil } else { return }
-            stop.pointee = true
+        var found: Bool? = false, look = UInt64(0)
+        re?.enumerateMatches(in: s, options: [.reportProgress, .reportCompletion], range: NSRange(s.startIndex..., in: s)) { match, flags, stop in
+            if match != nil {
+                (found, stop.pointee) = (true, true)
+            } else if flags.contains(.completed) {
+                // It gives up by itself on a pattern that needs too much memory, `((a?){0,1000}){0,1000}`, and says so only here.
+                if flags.contains(.internalError) { found = nil }
+            } else {
+                // This comes along at every letter, and what the thread has worked is slow to ask for. It cannot have worked longer than time has gone by.
+                let now = DispatchTime.now().uptimeNanoseconds
+                guard now >= look else { return }
+                let worked = Self.workedNs()
+                if worked > end { (found, stop.pointee) = (nil, true) } else { look = now + (end - worked) }
+            }
         }
         return found
     }

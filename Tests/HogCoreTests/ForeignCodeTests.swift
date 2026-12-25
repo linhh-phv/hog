@@ -23,7 +23,7 @@ import Testing
         ("subprocess.run(['pkill', '-f', 'my-app'], executable='/usr/bin/pkill', env={'PATH': '/usr/bin'})", "pkill -f my-app"), ("os.popen('pkill -f node').read()", "pkill -f node"), ("subprocess.getoutput('pkill -f node')", "pkill -f node"),
         ("os.system((\n'pkill -f node'))", "pkill -f node"), (longList, "pkill -f node"), ("os.execvp('pkill', ['pkill', '-f', 'node'])", "pkill -f node"),
         ("await asyncio.create_subprocess_exec('pkill', '-f', 'node')", "pkill -f node"), ("print('ế 漢字 🐗'); os.system('pkill -f node')", "pkill -f node"), ("sh('pkill -f node')", "pkill -f node"),
-        ("os.system('pkill -f node' if x else 'ls')", "pkill -f node"),
+        ("os.system('pkill -f node' if x else 'ls')", "pkill -f node"), ("print(f\"{os.popen('pkill -f node').read():'>10}\")", "pkill -f node"),
         ("# \"\"\"\nos.system(\"pkill -f node\")", "pkill -f node"), ("p = r'C:\\\\'; os.system('pkill -f node')", "pkill -f node"), ("# don't\nos.system('pkill -f node')  # it's", "pkill -f node"),
     ]
     @Test(arguments: pythonCases) func python(_ code: String, _ line: String) { #expect(Self.starts("python3", code) == .init(lines: [line])) }
@@ -34,7 +34,7 @@ import Testing
         ("Bun.spawn([\"pkill\", \"-f\", \"node\"])", "pkill -f node"), ("await $`pkill -f node`", "pkill -f node"), ("new Deno.Command(\"pkill\", { args: [\"-f\", \"node\"] })", "pkill -f node"), ("Deno.run({ cmd: [\"pkill\", \"-f\", \"node\"] })", "pkill -f node"),
         // A `/` that begins a pattern, with quotes, comments and other slashes in it.
         ("t = s.replace(/\"/g, \"\"); execSync(\"pkill -f node\")", "pkill -f node"), ("t = s.replace(/'/g, ''); execSync('pkill -f node')", "pkill -f node"), ("t = s.replace(/`/g, \"\");\nexecSync(`pkill -f node`)", "pkill -f node"),
-        ("u = x.replace(/^https?:\\/\\//, \"\"); execSync(\"pkill -f node\")", "pkill -f node"), ("if (/[/\"]/.test(x)) execSync(\"pkill -f node\")", "pkill -f node"), ("n = a / b; m = \"x\" / 2; execSync(\"pkill -f node\")", "pkill -f node"),
+        ("u = x.replace(/^https?:\\/\\//, \"\"); execSync(\"pkill -f node\")", "pkill -f node"), ("if (/[/\"]/.test(x)) execSync(\"pkill -f node\")", "pkill -f node"), ("while (x) /\"/.test(y); execSync(\"pkill -f node\")", "pkill -f node"), ("console.log(`${execSync(\"pkill -f node\")} ${`${a}`}`)", "pkill -f node"), ("n = a.with(0, 1) / 2; m = f(1) / 2; execSync(\"pkill -f node\")", "pkill -f node"), ("n = a / b; m = \"x\" / 2; execSync(\"pkill -f node\")", "pkill -f node"),
         ("const a = `x ${b.map(x => `${x}`).join(\"\")} y`;\nexecSync(`pkill -f node`)", "pkill -f node"), ("// it's\n/* don't */ execSync('pkill -f node')", "pkill -f node"), ("const u = \"http://x\"; execSync(\"pkill -f node\")", "pkill -f node"),
         ("exec(\"kill 1\", (e) => { console.log(\"node\") })", "kill 1"), ("exec('kill 1', function (e) { console.log('node') })", "kill 1"),
     ]
@@ -43,7 +43,8 @@ import Testing
     static let theOthersCases: [(String, String, String)] = [
         ("perl", "$x =~ s/\"//g; system(\"pkill -f node\")", "pkill -f node"), ("perl", "$x =~ s#/a#/b#; system(\"pkill -f node\")", "pkill -f node"), ("perl", "while(<>){ next if /^#/; system(\"pkill -f node\") }", "pkill -f node"),
         ("perl", "system(\"cd /w\npkill -f node\")", "cd /w\npkill -f node"), ("perl", "system 'pkill -f \"\\bnode\\b\"';", "pkill -f \"\\bnode\\b\""), ("perl", "system \"pkill\", \"-f\", \"node\"", "pkill -f node"), ("perl", "system(qw(pkill -f node))", "pkill -f node"),
-        ("perl", "exec \"pkill -f \" . $x", "pkill -f $value"), ("perl", "my $o = `pkill -f node`;", "pkill -f node"), ("perl", "qx{pkill -f node}", "pkill -f node"), ("perl", "qx(pkill -f node)", "pkill -f node"),
+        ("perl", "s/ #.*//; system(\"pkill -f node\")", "pkill -f node"), ("perl", "s/don't/x/; system(\"pkill -f node\"); print 'ok'", "pkill -f node"),
+        ("perl", "for (@x) {s{\"}{'}g; tr/'/\"/} system(\"pkill -f node\")", "pkill -f node"), ("perl", "s/x/system(\"pkill -f node\")/e", "pkill -f node"), ("ruby", "a.gsub(/\"/, ''); n = a / 2; system('pkill -f node')", "pkill -f node"), ("perl", "exec \"pkill -f \" . $x", "pkill -f $value"), ("perl", "my $o = `pkill -f node`;", "pkill -f node"), ("perl", "qx{pkill -f node}", "pkill -f node"), ("perl", "qx(pkill -f node)", "pkill -f node"),
         ("ruby", "exit if s =~ /#/; system(\"pkill -f node\")", "pkill -f node"), ("ruby", "system(*%w[pkill -f node])", "pkill -f node"), ("ruby", "%x(pkill -f node)", "pkill -f node"), ("ruby", "`pkill -f #{name}`", "pkill -f $value"),
         ("ruby", "system('\npkill -f node\n')", "\npkill -f node\n"), ("ruby", "system('pkill', '-f', 'my-app', chdir: '/')", "pkill -f my-app"), ("ruby", "system({ 'A' => 'b' }, 'pkill -f node')", "pkill -f node"), ("ruby", "Open3.capture2e(\"pkill -f node\")", "pkill -f node"),
         ("osascript", "do shell script \"pkill -f node\"", "pkill -f node"), ("osascript", "-- 5\" high\ndo shell script \"pkill -f node\"", "pkill -f node"), ("osascript", "(* it's 5\" *) do shell script \"pkill -f \\\"node\\\"\" with administrator privileges", "pkill -f \"node\""),
@@ -58,6 +59,15 @@ import Testing
     ]
     @Test(arguments: everyProcessOfTheUserCases) func everyProcessOfTheUser(_ prog: String, _ code: String, _ all: Bool) { #expect(Self.starts(prog, code).killsAll == all) }
 
+    /// `system(q{perl -e '…system(q{…})'})`: each of them is read once more, for as long as it makes sense.
+    @Test func codeInCodeInCode() {
+        func nested(_ n: Int) -> String { (0..<n).reduce("system(q{pkill -f node})") { c, _ in "system(q{perl -e 'x' - <<E\n\(c)\nE\n})" } }
+        #expect(Self.refused("perl", nested(0)) && Self.refused("python3", "os.system(\"\"\"python3 -c 'import os; os.system(\\\"pkill -f node\\\")'\"\"\")"))
+        let start = Date()
+        _ = Self.refused("perl", nested(24))
+        #expect(Date().timeIntervalSince(start) < 3, "\(Date().timeIntervalSince(start)) s")
+    }
+
     // MARK: - What it only speaks of
 
     static let onlyTextCases: [(String, String)] = [
@@ -68,6 +78,9 @@ import Testing
         ("node", "const t = [{ run: \"pkill -f node\", ok: false }];"), ("node", "const body = { system: \"never pkill -f node or kill -9 -1\" };"), ("node", "import { exec } from 'x';\nconst s = 'pkill -f node';"),
         ("node", "const m = /kill/.exec(\"pkill -f node\")"), ("node", "const r = /don't/; const s = 'pkill -f node';\nconsole.log(s)"), ("node", "const s = `run('pkill -f node')`;"), ("node", "console.log(\"to run: pkill -f node\")"),
         ("osascript", "display dialog \"do shell script then kill -9 -1\""), ("osascript", "-- do shell script \"pkill -f node\"\nbeep"), ("perl", "my %run = (system => 1); print 'kill -9 1'"), ("ruby", "system = 'pkill -f node'"),
+        ("ruby", "puts \"never run `pkill -f node`\""), ("ruby", "# never `pkill -f node`\nputs 1"), ("perl", "print \"never `pkill -f node`\\n\" if /x/;"), ("perl", "# system('pkill -f node')\nprint 1;"),
+        ("perl", "s/`docker system prune`/`pkill -f <name>`/g"), ("perl", "my $s = $h->{y}; print \"system('pkill -f node')\";"), ("ruby", "a.gsub(/`kill -9 1`/, '')"), ("python3", "print(f\"{n:'>10} system('pkill -f node')\")"),
+        ("python3", "print(f\"{n:#x} system('pkill -f node')\")"), ("node", "if (ok) /\"/.test(s);\nconsole.log(\"execSync('pkill -f node')\")"),
     ]
     @Test(arguments: onlyTextCases) func onlyText(_ prog: String, _ code: String) { #expect(Self.starts(prog, code) == .init()) }
 
@@ -97,10 +110,11 @@ import Testing
     @Test(arguments: [
         "python3 -c \"import os; os.system('pkill -f node')\"", "python3 -Ic \"import os; os.system('pkill -f node')\"", "python3 - \"$x\" 5 <<'E'\nos.system('pkill -f node')\nE", "python3 -W ignore - <<'E'\nos.system('pkill -f node')\nE", "node -p 'execSync(\"pkill -f node\")'",
         "node --eval='execSync(\"pkill -f node\")'", "node - a <<'E'\nexecSync('pkill -f node')\nE", "perl -ne 'system(\"pkill -f node\")' x.txt", "perl -e 'my $x;' -e 'system(\"pkill -f node\")'", "deno eval 'new Deno.Command(\"pkill\", { args: [\"-f\", \"node\"] })'",
-        "osascript -l JavaScript -e 'app.doShellScript(\"pkill -f node\")'", "ruby -rjson -e 'system(\"pkill -f node\")'",
+        "osascript -l JavaScript -e 'app.doShellScript(\"pkill -f node\")'", "ruby -rjson -e 'system(\"pkill -f node\")'", "ruby -rdate -e 'system(\"pkill -f node\")'", "deno eval --ext=ts -p 'execSync(\"pkill -f node\")'", "node -p -e 'execSync(\"pkill -f node\")'",
+        "node --input-type module -e 'execSync(\"pkill -f node\")'", "node --env-file .env -e 'execSync(\"pkill -f node\")'", "node --max-old-space-size 4096 -e 'execSync(\"pkill -f node\")'", "perl -i.bak -pe 'system(\"pkill -f node\")' x.txt",
     ]) func code(_ line: String) { #expect(!KillRules.check(line).isEmpty) }
 
-    @Test(arguments: ["python3 x.py - <<'E'\nos.system('pkill -f node')\nE", "python3 -m json.tool <<'E'\nos.system('pkill -f node')\nE", "python3 -c 'print(1)' \"os.system('pkill -f node')\"", "node x.js <<'E'\nexecSync('pkill -f node')\nE"])
+    @Test(arguments: ["python3 x.py - <<'E'\nos.system('pkill -f node')\nE", "python3 -m json.tool <<'E'\nos.system('pkill -f node')\nE", "python3 -u x.py <<'E'\nos.system('pkill -f node')\nE", "ruby -rdate x.rb <<'E'\nsystem('pkill -f node')\nE", "python3 -c 'print(1)' \"os.system('pkill -f node')\"", "node x.js <<'E'\nexecSync('pkill -f node')\nE"])
     func noCode(_ line: String) { #expect(KillRules.check(line).isEmpty) }
 
     /// The session waits for the answer.

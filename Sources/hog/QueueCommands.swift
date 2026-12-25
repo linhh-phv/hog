@@ -29,7 +29,7 @@ enum QueueCommands {
                 if request.kind == nil { request.kind = about.kind }
                 (request.disturbs, request.isNamed, request.whenAway) = (about.disturbs, about.isNamed, request.whenAway || about.isForLater)
                 // Said in the command itself, about all of it that would be felt.
-                if request.leave == nil, !about.disturbs { request.leave = about.leave }
+                if !about.disturbs { request.leave = .first([request.leave, about.leave].compactMap { $0 }) }
                 request.disturbs = request.disturbs || saysNothingIsBuilt(request)
                 if request.place == nil { request.place = Gate.place(FileManager.default.currentDirectoryPath) }
                 return runner(environment, lang).run(request)
