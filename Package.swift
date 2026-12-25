@@ -31,5 +31,6 @@ let package = Package(
             resources: [.copy("Fixtures")]
         ),
         .testTarget(name: "hogTests", dependencies: ["hog"]),
+        .testTarget(name: "HogBarTests", dependencies: ["HogBar"]),
     ]
 )
