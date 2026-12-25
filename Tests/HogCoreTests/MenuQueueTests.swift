@@ -30,7 +30,7 @@ import Testing
         QueueOverview.make(tickets: tickets, machine: m, policy: policy ?? busy, at: now, offUntil: off, lang: .vi)
     }
     func menu(_ tickets: [Ticket], _ m: MachineState, _ policy: QueuePolicy? = nil, cleanups: [MenuCleanup] = [], lang: Lang = .vi) -> MenuQueue {
-        MenuQueue.make(QueueOverview.make(tickets: tickets, machine: m, policy: policy ?? busy, at: now, lang: lang), cleanups: cleanups, sessions: (5, 4), at: now, lang: lang)
+        MenuQueue.make(QueueOverview.make(tickets: tickets, machine: m, policy: policy ?? busy, at: now, lang: lang), cleanups: cleanups, sessions: MenuSessions(all: 5, unattended: 4), at: now, lang: lang)
     }
     func cleanup(_ id: String, gb: Double?) -> MenuCleanup {
         MenuCleanup(id: id, name: id, tag: .noClients, tagText: "0 client", detail: "", bytes: gb.map { Int64($0 * 1_073_741_824) }, pids: [1], what: MenuPoint(nil, ""), loses: MenuPoint(nil, ""), losesNothing: true)

@@ -50,8 +50,14 @@ public enum MenuAdvice {
 }
 
 extension MenuQueue {
+    /// The sum that the RAM tile and the line above the waiting jobs both show: the first in line's, or an ordinary job's when nobody waits. `nil` = free memory is not measured.
+    public static func front(_ q: QueueOverview) -> MenuRoom? {
+        guard let first = q.waiting.first else { return q.sum.map { MenuRoom($0) } }
+        return first.sum.map { MenuRoom($0, shortOf: first.reason?.kind == "room" ? first.askedGb : nil) }
+    }
+
     /// `sessions`: how many Claude sessions hog sees, and how many of them work on their own; `nil` = not known (no scan yet). `keeperDown`: the always-on part does not answer.
-    public static func make(_ q: QueueOverview, cleanups: [MenuCleanup] = [], sessions: (all: Int, unattended: Int)? = nil, keeperDown: Bool = false, at now: Date, lang: Lang) -> MenuQueue {
+    public static func make(_ q: QueueOverview, cleanups: [MenuCleanup] = [], sessions: MenuSessions? = nil, keeperDown: Bool = false, at now: Date, lang: Lang) -> MenuQueue {
         let running = q.running.map { job($0, in: q, cleanups: [], running: [], keeperDown: keeperDown, now: now, lang) }
         let paused = q.paused.map { job($0, in: q, cleanups: [], running: [], keeperDown: keeperDown, now: now, lang) }
         let waiting = q.waiting.map { job($0, in: q, cleanups: cleanups, running: running, keeperDown: keeperDown, now: now, lang) }
@@ -65,7 +71,7 @@ extension MenuQueue {
         func held(_ jobs: [Job]) -> Double? { jobs.contains { $0.usedGb != nil } ? jobs.reduce(0) { $0 + ($1.usedGb ?? 0) } : nil }
         (m.runningHeldGb, m.pausedHeldGb) = (held(running), held(paused))
         guard let first = q.waiting.first, q.offUntil == nil else { return m }
-        let room = first.sum.map { MenuRoom($0, shortOf: first.reason?.kind == "room" ? first.askedGb : nil) }
+        let room = front(q)
         m.roomGb = room?.roomGb
         // What keeps the first one out keeps all of them out when there is nothing to give at all, or the machine itself is what is full.
         switch first.reason {
