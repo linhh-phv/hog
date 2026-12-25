@@ -90,6 +90,21 @@ import Testing
         #expect(m.usage == scan.usage && m.meters.cpuBusyPct == 44.5, "what runs is of the scan's moment, and so is the number its lines add up to")
     }
 
+    /// The scan may be hours old when the menu opens, and it does not come again while macOS runs out of memory. The queue looks every second.
+    @Test func pressureIsThatOfTheLastLookAndNotOfTheScan() {
+        var old = scan([])
+        old.overview.pressure = .critical
+        var q = look([])
+        (q.machine.pressure, q.machine.freePct) = (1, 60)
+        let m = MenuModel.make(scan: old, queue: q, at: now, lang: .vi)
+        #expect(m.meters.pressure == .normal && m.status.tone != .critical, "\(m.status)")
+        (old.overview.pressure, q.machine.pressure) = (.normal, 4)
+        #expect(MenuModel.make(scan: old, queue: q, at: now, lang: .vi).status == MenuStatus(tone: .critical, title: "Máy thiếu RAM", detail: "Dọn được 1,8 GB."))
+        q.machine.pressure = nil
+        old.overview.pressure = .warn
+        #expect(MenuModel.make(scan: old, queue: q, at: now, lang: .vi).meters.pressure == .warn, "not measured just now: what the scan said")
+    }
+
     @Test func beforeTheFirstScanTheQueueIsShownAndTheRestIsLeftOpen() {
         let m = MenuModel.make(scan: nil, queue: look([running, mine]), at: now, lang: .vi)
         #expect(m.isPending && m.usage == nil && m.cleanups.isEmpty && m.reclaimableBytes == nil && m.processCount == nil && m.meters.swapBytes == nil && m.meters.memoryUsedBytes == nil && m.takenAt == now)

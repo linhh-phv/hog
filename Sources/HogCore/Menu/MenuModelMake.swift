@@ -38,7 +38,7 @@ extension MenuModel {
         queue.trouble = trouble.map { MenuText.trouble($0, lang) }
         // Nobody knows whether there are none.
         if trouble?.hidesJobs == true { queue.emptyText = nil }
-        let pressure = scan?.overview.pressure ?? SystemReader.pressure(q.machine.pressure.map(Int32.init(clamping:)))
+        let pressure = q.pressure ?? scan?.overview.pressure
         let status = MenuStatus.make(availableGb: front?.availableGb, floorGb: MenuRoom.shown(q.floorGb), pressure: pressure, cpuBusyPct: scan?.overview.cpuUsed ?? q.machine.cpuIdlePct.map { max(0, 100 - $0) },
                                      usage: scan?.usage, queue: queue, cleanups: cleanups, notices: notices, lang: lang)
         let meters = MenuMeters.make(overview: scan?.overview, queue: q, front: front, cores: scan?.cores ?? coreCount, isCritical: status.tone == .critical, lang: lang)

@@ -73,6 +73,20 @@ import Testing
         }
     }
 
+    /// Some need a while to end well, a server to take back what was half done for example. hog is at it: nobody has to press again.
+    @Test func whileHogIsStoppingItNothingIsMissing() {
+        var out = command(.running)
+        out.isLeaving = true
+        #expect(answer(.cancel, from: .running, to: out, after: 60) == .pending && answer(.resume, from: .paused, to: out) == .done(nil) && answer(.first, from: .waiting(position: 2), to: out) == .done(nil))
+    }
+
+    @Test func whetherTheJobIsStillThere() {
+        let dir = NSTemporaryDirectory() + "hog-knows-\(UUID().uuidString)", store = TicketStore(directory: dir), control = QueueControl(store: store)
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        #expect(store.prepare() && !control.knows(getpid()) && !control.ask(.first, getpid()))
+        #expect(store.save(Ticket(id: getpid(), at: 1, ram: 1, name: "x")) && control.knows(getpid()) && control.ask(.first, getpid()))
+    }
+
     // MARK: "Dọn"
 
     func cleanup(_ ids: [String], manual: Bool = false) -> MenuCleanup {

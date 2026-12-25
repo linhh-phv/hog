@@ -152,13 +152,13 @@ public struct QueueOverview: Sendable, Equatable {
         let vi = lang == .vi
         if offUntil != nil { return vi ? "Đang tạm ngưng điều phối" : "Coordination is off" }
         switch full {
-        case .memory?: return vi ? "Chưa đủ RAM cho lệnh nặng mới" : "Not enough memory for more"
-        case .cpu?: return vi ? "CPU đang kín, lệnh nặng chờ" : "CPU is busy, new ones wait"
-        case .disk?: return vi ? "Ổ đĩa sắp đầy, lệnh nặng chờ" : "Disk nearly full, others wait"
-        case .held?: return vi ? "Hết chỗ, lệnh nặng chờ" : "No room left, new ones wait"
+        case .memory?: return vi ? "Chưa đủ RAM cho job nặng mới" : "Not enough memory for more"
+        case .cpu?: return vi ? "CPU đang kín, job nặng chờ" : "CPU is busy, new ones wait"
+        case .disk?: return vi ? "Ổ đĩa sắp đầy, job nặng chờ" : "Disk nearly full, others wait"
+        case .held?: return vi ? "Hết chỗ, job nặng chờ" : "No room left, new ones wait"
         case nil: break
         }
-        if alone { return vi ? "Có lệnh xin chạy một mình" : "One asked to run alone" }
+        if alone { return vi ? "Có job xin chạy một mình" : "One asked to run alone" }
         guard let roomGb else { return vi ? "Chưa đo được còn bao nhiêu chỗ" : "Free room not measured" }
         return vi ? "Còn chỗ cho \(QueueText.gb(roomGb, lang)) nữa" : "Room for \(QueueText.gb(roomGb, lang)) more"
     }

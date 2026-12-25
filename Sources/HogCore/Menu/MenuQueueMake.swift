@@ -63,7 +63,7 @@ extension MenuQueue {
         let running = q.running.map { job($0, in: q, cleanups: [], running: [], keeperDown: keeperDown, now: now, lang) }
         let paused = q.paused.map { job($0, in: q, cleanups: [], running: [], keeperDown: keeperDown, now: now, lang) }
         let waiting = q.waiting.map { job($0, in: q, cleanups: cleanups, running: running, keeperDown: keeperDown, now: now, lang) }
-        var m = MenuQueue(running: running, paused: paused, waiting: waiting, summary: MenuText.queueSummary(running: running.count, paused: paused.count, waiting: waiting.count, isOff: q.offUntil != nil, lang),
+        var m = MenuQueue(running: running, paused: paused, waiting: waiting, summary: MenuText.queueSummary(running: running.count, paused: paused.count, waiting: q.inLine.count, later: waiting.count - q.inLine.count, isOff: q.offUntil != nil, lang),
                           offUntil: q.offUntil)
         if q.hasUnattended {
             let mine = (running: (running + paused).filter { $0.owner == .you }.count, waiting: waiting.filter { $0.owner == .you }.count)
@@ -117,10 +117,13 @@ extension MenuQueue {
             if !m.buttons.isEmpty { m.stop = MenuText.stopJob(title: m.title, ranFor: now.timeIntervalSince(c.since), usedGb: c.usedGb, owner: owner, lang) }
             if c.state == .paused {
                 m.slot = buttons.first { $0.ask == .resume }.map(Slot.button)
-                m.explain = [MenuText.isPaused(usedGb: c.usedGb, floorGb: q.sum?.floorGb, lang)]
+                m.explain = [MenuText.isPaused(usedGb: c.usedGb, floorGb: q.sum.flatMap { MenuRoom($0).isBelowFloor ? $0.floorGb : nil }, lang)]
             } else {
-                m.explain = [MenuText.runs(usedGb: c.usedGb, askedGb: c.askedGb, lang)]
+                m.explain = [c.isLeaving ? MenuText.isLeaving(lang) : MenuText.runs(usedGb: c.usedGb, askedGb: c.askedGb, lang)]
+                m.isLeaving = c.isLeaving
             }
+            // What it is like next to others, and when it gives way: no longer.
+            guard !c.isLeaving else { return m }
             if c.needsCalm { m.notes.append(MenuText.needsCalm(lang)) }
             if c.isOutside { m.notes.append(MenuText.isOutside(lang)) }
             if c.rescued { m.notes.append(MenuText.isRescued(keeperDown: keeperDown, lang)) } else if c.isOver { m.notes.append(MenuText.usesMore(lang)) }

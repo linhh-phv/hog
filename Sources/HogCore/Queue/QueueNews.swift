@@ -40,20 +40,20 @@ public enum QueueNews {
                 return vi ? "Máy có thể ì vài phút. Phiên chạy nó ghi rằng bạn đã bảo: “\(said ?? "")”. Không phải vậy thì huỷ nó trong menu."
                     : "The machine may be slow for a few minutes. The session that runs it says you asked for it: “\(said ?? "")”. If you did not, cancel it in the menu."
             case (.paused, _):
-                return vi ? "Máy thiếu RAM nên hog cho lệnh này nghỉ. Đủ chỗ thì nó tự chạy tiếp, không mất gì."
+                return vi ? "Máy thiếu RAM nên hog cho job này nghỉ. Đủ chỗ thì nó tự chạy tiếp, không mất gì."
                     : "The machine ran short of memory, so hog paused it. It goes on by itself when there is room; nothing is lost."
             case (.blocked, _):
                 return (vi ? "Lệnh này có thể tắt cả những thứ không liên quan nên hog không cho chạy." : "It could have stopped things it has nothing to do with, so hog did not let it run.") + told
             case (.stopped, .memory?):
-                return (vi ? "Máy hết RAM nên hog dừng hẳn lệnh này." : "The machine ran out of memory, so hog stopped it for good.") + told
+                return (vi ? "Máy hết RAM nên hog dừng hẳn job này." : "The machine ran out of memory, so hog stopped it for good.") + told
             case (.stopped, .share?):
-                return (vi ? "Lệnh này dùng quá phần RAM đã xin nên hog dừng hẳn." : "It used more memory than it had asked for, so hog stopped it for good.") + told
+                return (vi ? "Job này dùng quá phần RAM đã xin nên hog dừng hẳn." : "It used more memory than it had asked for, so hog stopped it for good.") + told
             case (.stopped, .burst?):
-                return (vi ? "Lệnh này phình quá nhanh so với chỗ còn lại của máy nên hog dừng hẳn." : "It grew too fast for what the machine had left, so hog stopped it for good.") + told
+                return (vi ? "Job này phình quá nhanh so với chỗ còn lại của máy nên hog dừng hẳn." : "It grew too fast for what the machine had left, so hog stopped it for good.") + told
             case (.stopped, .pausedTooLong?):
-                return (vi ? "Lệnh này đã nghỉ hơn 15 phút mà máy vẫn thiếu RAM nên hog dừng hẳn." : "It was paused for more than 15 minutes and memory was still short, so hog stopped it for good.") + told
+                return (vi ? "Job này đã nghỉ hơn 15 phút mà máy vẫn thiếu RAM nên hog dừng hẳn." : "It was paused for more than 15 minutes and memory was still short, so hog stopped it for good.") + told
             case (.stopped, nil):
-                return (vi ? "hog đã dừng hẳn lệnh này." : "hog stopped it for good.") + told
+                return (vi ? "hog đã dừng hẳn job này." : "hog stopped it for good.") + told
             }
         }
     }
@@ -101,8 +101,8 @@ public enum QueueNews {
         let parts = [(count(.paused), vi ? "tạm dừng" : "paused"), (count(.stopped), vi ? "dừng hẳn" : "stopped"), (count(.blocked), vi ? "chặn" : "blocked"), (count(.asked), vi ? "chạy theo lời bạn" : "run because you asked")]
             .filter { $0.0 > 0 }.map { "\($0.1) \($0.0)" }
         let names = items.reduce(into: [String]()) { all, i in let n = i.title(lang); if !all.contains(n) { all.append(n) } }
-        let more = names.count > 3 ? (vi ? " và \(names.count - 3) lệnh nữa" : " and \(names.count - 3) more") : ""
-        return Message(id: "queue several", title: vi ? "hog vừa can thiệp \(items.count) lệnh" : "hog stepped in on \(items.count) commands",
+        let more = names.count > 3 ? (vi ? " và \(names.count - 3) job nữa" : " and \(names.count - 3) more") : ""
+        return Message(id: "queue several", title: vi ? "hog vừa can thiệp \(items.count) job" : "hog stepped in on \(items.count) commands",
                        body: parts.joined(separator: " · ").capitalizedFirst + "\n" + names.prefix(3).joined(separator: ", ") + more)
     }
 }

@@ -8,7 +8,7 @@ extension MenuMeters {
         // With a scan, its number: the lines below are of that moment, and they add up to it. The queue looks every second, the scan does not.
         let busy = o?.cpuUsed ?? q.machine.cpuIdlePct.map { max(0, 100 - $0) }
         var m = MenuMeters(totalGb: totalGb, availableGb: front?.availableGb, keptGb: front?.keptGb, claimedGb: front?.claimedGb, roomGb: front?.roomGb, safeFloorGb: MenuRoom.shown(q.floorGb),
-                           memoryUsedBytes: o?.ramUsed, pressure: o?.pressure ?? SystemReader.pressure(q.machine.pressure.map(Int32.init(clamping:))), cpuBusyPct: busy, swapBytes: o?.swapUsed)
+                           memoryUsedBytes: o?.ramUsed, pressure: q.pressure ?? o?.pressure, cpuBusyPct: busy, swapBytes: o?.swapUsed)
         if let front {
             m.ram = Meter(level: front.isBelowFloor ? .critical : front.availableGb - front.keptGb < 1 ? .warn : .ok, fill: totalGb > 0 ? min(1, max(0, front.availableGb / totalGb)) : nil,
                           points: MenuText.ramPoints(front, totalGb: totalGb, memoryUsedBytes: o?.ramUsed, lang))
@@ -28,12 +28,18 @@ extension MenuMeters {
     }
 }
 
+extension QueueOverview {
+    /// As of the last look at the queue, a second ago. A scan's is as old as the scan: right after the menu opens that may be hours.
+    var pressure: Pressure? { SystemReader.pressure(machine.pressure.map(Int32.init(clamping:))) }
+}
+
 extension MenuStatus {
     /// From here on the machine is "at full capacity"; below `idleCPUPct`, with nothing queued, it is idle.
     static let fullCPUPct = 85.0, idleCPUPct = 30.0
 
-    /// One phrase for the machine and the queue together, and what to do about it, if anything. In this order: the machine is short of memory; the person's own job waits; jobs
-    /// run; something could be cleaned up; nothing at all. `hasScan`: without one nobody knows what could be cleaned up.
+    /// One phrase for the machine and the queue together, and what to do about it, if anything. In this order: the machine is short of memory; the queue waits for a disk that only a person can clean up;
+    /// the person's own job waits; jobs run; something could be cleaned up; nothing at all. `usage`: without one nobody knows what could be cleaned up. What waits until nobody is there is nothing to
+    /// speak of here.
     public static func make(availableGb: Double?, floorGb: Double, pressure: Pressure?, cpuBusyPct: Double?, usage: MenuUsage?, queue: MenuQueue, cleanups: [MenuCleanup], notices: [MenuNotice],
                             lang: Lang) -> MenuStatus {
         let reclaimable = cleanups.reduce(Int64(0)) { $0 + ($1.bytes ?? 0) }
@@ -43,7 +49,8 @@ extension MenuStatus {
             let parts = [paused > 0 ? MenuText.pausedByHog(paused, lang) : nil, canFree].compactMap { $0 }
             return MenuStatus(tone: .critical, title: MenuText.outOfRAM(lang), detail: parts.isEmpty ? MenuText.belowFloor(availableGb: availableGb, floorGb: floorGb, lang) : MenuText.sentence(parts))
         }
-        let working = isBusy ? MenuText.fullCapacity(lang) : MenuText.jobsRunning(lang)
+        let isQuiet = queue.running.isEmpty && queue.inLine.isEmpty, working = isBusy ? MenuText.fullCapacity(lang) : queue.running.isEmpty ? MenuText.fine(lang) : MenuText.jobsRunning(lang)
+        if queue.inLine.first?.wait?.kind == "disk" { return MenuStatus(tone: .act, title: working, detail: MenuText.queueWaitsForDisk(lang)) }
         if let first = queue.inLine.first, first.owner == .you, case .short(let card)? = first.slot {
             if let fix = card.fix, fix.isEnough, let name = cleanups.first(where: { $0.id == fix.cleanupId })?.name {
                 return MenuStatus(tone: .act, title: MenuText.yourJobWaits(lang), detail: MenuText.shortAndFix(shortGb: card.shortGb, name: name, lang))
@@ -56,10 +63,10 @@ extension MenuStatus {
             let forMemory = ["room", "paused", "pressure", "budget"].contains(first.wait?.kind ?? "")
             return MenuStatus(tone: .working, title: working, detail: forMemory ? MenuText.queueWaitsForRAM(lang) : MenuText.nothingToDo(lang))
         }
-        guard usage != nil else { return queue.isEmpty ? MenuText.scanning(lang) : MenuStatus(tone: .working, title: working, detail: MenuText.nothingToDo(lang)) }
+        guard usage != nil else { return isQuiet ? MenuText.scanning(lang) : MenuStatus(tone: .working, title: working, detail: MenuText.nothingToDo(lang)) }
         let parts = [canFree, notices.first.map { MenuText.usesCPU($0.name, lang) }].compactMap { $0 }
         if !parts.isEmpty { return MenuStatus(tone: .ok, title: MenuText.fine(lang), detail: MenuText.sentence(parts)) }
-        if !queue.isEmpty { return MenuStatus(tone: .working, title: working, detail: MenuText.nothingToDo(lang)) }
+        if !isQuiet { return MenuStatus(tone: .working, title: working, detail: MenuText.nothingToDo(lang)) }
         if isBusy {
             let top = usage?.rows.max { ($0.cpuPct ?? 0) < ($1.cpuPct ?? 0) }
             return MenuStatus(tone: .working, title: MenuText.fullCapacity(lang), detail: top.flatMap { ($0.cpuPct ?? 0) >= 10 ? MenuText.sentence([MenuText.usesCPU($0.name, lang)]) : nil } ?? MenuText.nothingToDo(lang))

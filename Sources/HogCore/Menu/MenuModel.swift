@@ -291,6 +291,8 @@ public struct MenuQueue: Sendable, Equatable, Codable {
         public var stop: MenuSheet?
         /// It waits until nobody is at the machine: listed after all others that wait, without a number, and its button puts it first ("Chạy trước") whatever its place.
         public var untilAway = false
+        /// hog is stopping it: "Đang dừng…" stands where its numbers were, and there is nothing left to press.
+        public var isLeaving = false
 
         public init(id: Int32, title: String, tool: String? = nil, project: String? = nil, note: String? = nil, owner: JobOwner? = nil, state: QueueOverview.Command.State, askedGb: Double,
                     usedGb: Double? = nil, since: Date, wait: WaitReason? = nil, isWanted: Bool = false, overLimit: String? = nil, slot: Slot? = nil, buttons: [QueueButton] = [],

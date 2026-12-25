@@ -115,6 +115,34 @@ import Testing
         #expect(theirs.wait?.kind == "paused" && theirs.slot == .button(first) && theirs.notes.last == "\"swift build -c release\" đang tạm dừng chờ đủ RAM, việc đó chạy tiếp trước.", "\(theirs.notes)")
     }
 
+    /// hog stops it, because somebody pressed the button or for a reason of its own: everything of it stands still on its way out. That is not a machine that is short of memory.
+    @Test func aJobOnItsWayOutIsNotPaused() throws {
+        var out = ticket(1, .running, ram: 2.4, used: 1.4, ago: 187, frozen: true, name: "jest --ci", project: "shop", tool: "Jest")
+        (out.leaving, out.calm, out.over) = (nowMs - 2000, true, true)
+        let q = menu([out, ticket(2, .running, ram: 1.8, used: 0.7)], machine(freeGb: 9.6)), job = try #require(q.running.first)
+        #expect(q.paused.isEmpty && q.summary == "2 chạy" && q.running.map(\.isLeaving) == [true, false])
+        #expect(job.buttons.isEmpty && job.slot == nil && job.stop == nil && job.notes.isEmpty && job.explain.map(\.lead) == ["hog đang dừng job này."], "there is nothing left to press")
+        let model = MenuModel.make(scan: nil, queue: overview([out], machine(freeGb: 9.6)), at: now, lang: .vi)
+        #expect(model.status.title == "Máy đang chạy job" && model.status.tone == .working, "\(model.status)")
+        out.leaving = nil
+        #expect(MenuModel.make(scan: nil, queue: overview([out], machine(freeGb: 9.6)), at: now, lang: .vi).status.title == "Máy thiếu RAM")
+    }
+
+    /// The memory may be somebody else's: then hog has nothing to pause, and only keeps new ones out.
+    @Test func belowTheFloorWithNothingPausedItDoesNotCountNone() {
+        let waits = ticket(15, ram: 3, ago: 333), low = machine(freeGb: 2.9)
+        #expect(menu([waits], low).commonReason == MenuPoint("RAM khả dụng 2,9 GB, dưới mức an toàn 3,2 GB", "· hog chưa nhận thêm job."))
+        #expect(menu([waits], low, lang: .en).commonReason?.text == "· hog takes no new jobs.")
+    }
+
+    /// Paused because it was growing too fast, or RAM is back above the line and not yet enough to go on: "it fell below" is not what the number next to it says.
+    @Test func whyAJobIsPausedFitsTheNumberNextToIt() throws {
+        let paused = ticket(2, .running, ram: 3.5, used: 3.1, ago: 80, frozen: true)
+        func why(_ freeGb: Double) throws -> String { try #require(menu([paused], machine(freeGb: freeGb)).paused.first?.explain.first).text }
+        #expect(try why(2.9).hasPrefix("vì RAM khả dụng xuống dưới mức an toàn 3,2 GB. Không mất gì"))
+        #expect(try why(5.1).hasPrefix("để máy không cạn RAM. Không mất gì"))
+    }
+
     // MARK: the sum
 
     @Test func theSumShownIsTheOneTheQueueDecidedOn() {
@@ -230,7 +258,7 @@ import Testing
         q.waiting[0].why = "chờ tới lúc không ai ngồi máy"
         let m = MenuQueue.make(q, at: now, lang: .vi), away = try #require(m.waiting.first)
         #expect(away.untilAway && away.slot == .button(first) && away.explain.isEmpty && away.notes == ["Chờ tới lúc không ai ngồi máy."] && away.overLimit == nil)
-        #expect(m.inLine.map(\.id) == [11] && m.summary == "1 chạy · 2 chờ", "it waits, and it is not in the line")
+        #expect(m.inLine.map(\.id) == [11] && m.summary == "1 chạy · 1 chờ · 1 chờ lúc vắng", "it waits, and it is not in the line: the cat and the jump bar say 1 as well")
         #expect(MenuQueue.front(q) == q.waiting[1].sum.map { MenuRoom($0, shortOf: 1) }, "the sum at the top is that of the first that waits for room")
         #expect(MenuText.button(.first, position: nil, losesWork: false, .vi) == "Chạy trước", "its button puts it first, wherever it is listed")
         let status = MenuStatus.make(availableGb: 6.2, floorGb: 3.2, pressure: .normal, cpuBusyPct: 40, usage: nil, queue: MenuQueue.make({ var only = q; only.waiting.removeLast(); return only }(), at: now, lang: .vi),

@@ -161,6 +161,7 @@ import Testing
         #expect(Format.bytes(1_380_000_000, .vi) == "1,3 GB")
         #expect(Format.bytes(1_380_000_000, .en) == "1.3 GB")
         #expect(Format.bytes(6_300_000, .vi) == "6 MB")
+        #expect(Format.bytes(999 << 20, .vi) == "999 MB" && Format.bytes(1000 << 20, .vi) == "1,0 GB" && Format.bytes(1023 << 20, .en) == "1.0 GB", "three digits at most: its place holds no more")
         #expect(Format.duration(934_563, .vi) == "11 ngày")
         #expect(Format.duration(934_563, .en) == "11 days")
         #expect(Format.duration(7_200, .vi) == "2 giờ")

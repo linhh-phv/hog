@@ -99,10 +99,9 @@ public struct Explanations: Sendable {
 /// Human formatting per language: decimal comma in Vietnamese, point in English.
 public enum Format {
     public static func bytes(_ b: Int64, _ lang: Lang) -> String {
-        let gb = Double(b) / 1_073_741_824
-        if gb >= 1 { return number(gb, 1, lang) + " GB" }
         let mb = Double(b) / 1_048_576
-        return number(mb, 0, lang) + " MB"
+        // Three digits at most: "1000 MB" is "1,0 GB".
+        return mb < 999.5 ? number(mb, 0, lang) + " MB" : number(mb / 1024, 1, lang) + " GB"
     }
 
     public static func duration(_ seconds: Int64, _ lang: Lang) -> String {

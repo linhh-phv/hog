@@ -50,7 +50,7 @@ import Testing
 
     @Test func oneLineSaysWhereThingsStand() {
         #expect(make([]).headline(.vi) == "Còn chỗ cho 9,6 GB nữa")
-        #expect(make([], machine(free: 5)).headline(.vi) == "Chưa đủ RAM cho lệnh nặng mới")
+        #expect(make([], machine(free: 5)).headline(.vi) == "Chưa đủ RAM cho job nặng mới")
         #expect(make([], machine(free: nil)).headline(.en).contains("not measured"))
         let off = make([], off: now.addingTimeInterval(41 * 60 + 5))
         #expect(off.offLeft(at: now, .vi) == "còn 42 phút" && off.headline(.vi) == "Đang tạm ngưng điều phối" && make([]).offLeft(at: now, .vi) == nil)
@@ -220,14 +220,14 @@ import Testing
 
     @Test func aPersonReadsASentenceAndNotTheLog() throws {
         let one = try #require(QueueNews.message(read([line("10:00:02", "pause", note: "12 %")]), .vi))
-        #expect(one.title == "Chạy test · web-app" && one.body == "Máy thiếu RAM nên hog cho lệnh này nghỉ. Đủ chỗ thì nó tự chạy tiếp, không mất gì.")
+        #expect(one.title == "Chạy test · web-app" && one.body == "Máy thiếu RAM nên hog cho job này nghỉ. Đủ chỗ thì nó tự chạy tiếp, không mất gì.")
         var bodies: Set<String> = []
         for why in ["memory", "share", "burst", "paused", nil] {
             let m = try #require(QueueNews.message(read([line("10:00:02", "end", code: 137, note: "use `--ram`", why: why)]), .vi))
             #expect(m.title == "Chạy test · web-app" && !m.body.contains("--ram") && m.body.hasSuffix("Claude đã được báo."))
             bodies.insert(m.body)
         }
-        #expect(bodies.count == 5 && bodies.contains("Máy hết RAM nên hog dừng hẳn lệnh này. Claude đã được báo."))
+        #expect(bodies.count == 5 && bodies.contains("Máy hết RAM nên hog dừng hẳn job này. Claude đã được báo."))
         // Claude's own words say little to a person when hog knows the tool.
         #expect(try #require(QueueNews.message(read([line("10:00:02", "pause", name: "Verify the changes", kind: "swift+eslint")]), .vi)).title == "Soát mã · web-app")
         #expect(try #require(QueueNews.message(read([line("10:00:02", "pause", name: "Verify the changes")]), .vi)).title == "Verify the changes · web-app")

@@ -55,7 +55,8 @@ struct MenuView: View {
 
     @ViewBuilder private var sheets: some View {
         let cancel = model.t("Thôi", "Cancel")
-        if let plan = model.stopPlan { Sheet { StopSheet(plan: plan) } }
+        // One after the other are two questions: the second begins like the first, with buttons that rest for a moment.
+        if let plan = model.stopPlan { Sheet { StopSheet(plan: plan) }.id(plan.planId) }
         switch model.question {
         case .stopJob(let id)?:
             if let job = model.menu?.queue.job(id) {
@@ -91,6 +92,10 @@ extension MenuQueue {
 /// edge: clear glass let the page's text show through and mix with the card's (user 2026-10-27).
 struct Sheet<Content: View>: View {
     @ViewBuilder let content: Content
+    /// It comes up under the pointer: the second click of a double click, or one meant for what was there before, must not be the answer.
+    @State private var isReady = Theme.offscreen
+    static var restS: Double { 0.6 }
+
     var body: some View {
         ZStack(alignment: .top) {
             Color.black.opacity(0.4)
@@ -104,8 +109,13 @@ struct Sheet<Content: View>: View {
                         .glassEffect(.regular, in: .rect(cornerRadius: Theme.rSheet))
                 }
             }
+            .allowsHitTesting(isReady)
             .shadow(color: .black.opacity(0.25), radius: 14, y: 6)
             .padding(Theme.s3).padding(.top, 48)
+        }
+        .task {
+            try? await Task.sleep(for: .seconds(Self.restS))
+            isReady = true
         }
     }
 }

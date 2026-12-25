@@ -317,6 +317,7 @@ struct JobBlock: View {
     private var position: Int? { if case .waiting(let n) = job.state, !job.untilAway { n } else { nil } }
 
     private var slot: WaitSlot {
+        if job.isLeaving { return .asked(MenuText.working(.cancel, isWaiting: false, model.lang)) }
         if let asked = board.asked[job.id] { return .asked(MenuText.working(asked.what, isWaiting: isWaiting, model.lang)) }
         switch job.slot {
         case .starting?: return .starting(model.t("Đang vào", "Starting"))

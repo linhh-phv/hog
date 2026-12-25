@@ -68,7 +68,7 @@ Mở menu ra là trả lời được, theo thứ tự từ trên xuống:
 | `MoreLine` | "Tất cả N process" · "N nhóm khác · RAM · CPU" | trang Tất cả |
 | `YoursLine` | "Session của bạn" + đang có gì trong queue | — |
 | `JobLine` | đang chạy (32): ▶ · tên · "Của bạn" · RAM đang dùng · m:ss. Đang nghỉ / đang chờ (44): ⏸ hoặc số thứ tự · tên / dòng phụ · khe cuối dòng (`WaitSlot`). Job để lúc vắng máy (`untilAway`) đứng cuối, không số: mặt trăng trong vòng tròn, "chờ lúc vắng máy" | mở: Việc, Lệnh, Thư mục, PID, phép tính, nút bỏ / dừng |
-| `WaitSlot` | mỗi lúc đúng một thứ, cùng một chỗ rộng 80: nút ("Chạy ngay", "Chạy trước", "Chạy tiếp") · "Thiếu X" · "Chờ CPU" / "Chờ lượt" · "Đang vào" · đang gửi yêu cầu. Job đang chạy mà vừa bấm dừng: "Đang dừng…" ở đúng chỗ hai con số | |
+| `WaitSlot` | mỗi lúc đúng một thứ, cùng một chỗ rộng 80: nút ("Chạy ngay", "Chạy trước", "Chạy tiếp") · "Thiếu X" · "Chờ CPU" / "Chờ lượt" · "Đang vào" · đang gửi yêu cầu. Job đang bị dừng, do vừa bấm hay do hog tự dừng: "Đang dừng…" ở đúng chỗ hai con số, không còn nút nào, và nó vẫn nằm trong "Đang chạy" chứ không phải "Đang nghỉ" | |
 | `ShortCard` | dưới job chỉ chờ RAM: thanh còn nhận được / cần, một câu, và thứ dọn một lần là đủ kèm nút "Dọn" | dọn |
 | `Banner` | lý do chung của cả hàng chờ, chữ đầu đậm; ngay dưới đầu khối Queue: queue không đọc được, số đứng yên, hoặc hog keeper không chạy (`QueueTrouble`) | — |
 | `CleanLine` (44) | tên · nhãn ("0 client", "orphan") / vì sao · lấy lại bao nhiêu · nút "Dọn" | dòng: mở ra là gì, dọn thì mất gì, PID. Nút (`CleanButton`): dọn; đang dọn thì "Đang dọn…" thế chỗ con số và nút. Thứ hog không tự đóng được (Claude session, cửa sổ): nút "Cách đóng" |
@@ -163,6 +163,10 @@ Số đổi mỗi giây; bố cục thì không.
 - **Thứ tự queue đổi là sự kiện thật** (job vào, job lên đầu): hoạt hình theo id; nút của dòng vừa đổi khoá 1 giây (`QueueLocks`).
 - **Có gì xê dịch thì cả khối khoá nút 1 giây** (`MenuLocks`, so `MenuLayout` của hai lần vẽ liền nhau): dòng thêm / bớt / đổi chỗ, khung lý do hay thẻ "Thiếu X" hiện / mất,
   phần đang mở dài ra. Chỉ số đổi thì không tính; người dùng tự mở một dòng cũng không.
+- **Hộp hỏi nghỉ 0,6 giây đầu** (`Sheet`): nó hiện ngay dưới con trỏ, nên cú thứ hai của một lần nhấp đúp, hay cú bấm dành cho thứ vừa ở đó, không được thành câu trả lời. Hộp
+  "Buộc tắt" nối tiếp là một hộp mới, cũng nghỉ như vậy; đang có hộp khác mở thì nó không chen vào.
+- **Câu đầu menu** nói đúng lúc này: memory pressure lấy ở lượt nhìn queue (mỗi giây), không lấy của lượt quét; "Máy đang chạy job" chỉ khi có job đang chạy; ổ đĩa sắp đầy thì
+  nói là cần dọn ổ. Job để lúc vắng máy không tính ở đâu cả: đầu khối ghi riêng "2 chờ · 1 chờ lúc vắng".
 - **Khung lý do chung** đổi ý thì phải giữ được 3 giây mới hiện / mất (`SteadyReason`). Dòng "Chưa gán được" luôn vẽ, không có số thì "–".
 - **Dòng đang mở nhớ theo id** (`openUsage`, `openClean`, `QueueBoard.opened`): lượt quét mới không đóng nó.
 - **Lượt quét chưa về** (`MenuModel.usage == nil`): khối Đang chạy vẽ sẵn đủ số dòng dạng khung chờ; Queue không chờ lượt quét.

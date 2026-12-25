@@ -21,11 +21,14 @@ public struct QueueControl: Sendable {
     @discardableResult
     public func ask(_ what: Ask, _ id: Int32) -> Bool {
         // Just ended: a request left behind would hit whoever gets this number next.
-        guard access(store.file(id), F_OK) == 0 else { return false }
+        guard knows(id) else { return false }
         // Written in any case: a keeper that was only slow must not pause it again.
         if what == .resume { store.wakeIfNobodyWatches(id) }
         return store.setFlag(what.rawValue, id)
     }
+
+    /// Is there still something to ask? A command may end by itself in the moment a button is pressed.
+    public func knows(_ id: Int32) -> Bool { access(store.file(id), F_OK) == 0 }
 
     // MARK: the switch
 

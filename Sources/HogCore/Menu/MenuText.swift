@@ -145,10 +145,10 @@ public enum MenuText {
 
     // MARK: the queue
 
-    /// "3 chạy · 7 chờ".
-    public static func queueSummary(running: Int, paused: Int, waiting: Int, isOff: Bool, _ lang: Lang) -> String {
+    /// "3 chạy · 7 chờ". `later`: those that wait until nobody is at the machine. They are in no line, and neither the cat nor the jump bar counts them as waiting.
+    public static func queueSummary(running: Int, paused: Int, waiting: Int, later: Int = 0, isOff: Bool, _ lang: Lang) -> String {
         if isOff { return t(lang, "đang tắt", "off") }
-        let parts = [(running, t(lang, "chạy", "running")), (paused, t(lang, "nghỉ", "paused")), (waiting, t(lang, "chờ", "waiting"))].filter { $0.0 > 0 }.map { "\($0.0) \($0.1)" }
+        let parts = [(running, t(lang, "chạy", "running")), (paused, t(lang, "nghỉ", "paused")), (waiting, t(lang, "chờ", "waiting")), (later, t(lang, "chờ lúc vắng", "for later"))].filter { $0.0 > 0 }.map { "\($0.0) \($0.1)" }
         return parts.isEmpty ? t(lang, "trống", "empty") : parts.joined(separator: " · ")
     }
 
@@ -171,8 +171,9 @@ public enum MenuText {
         let vi = lang == .vi
         func g(_ v: Double) -> String { gb(v, lang) }
         if room.isBelowFloor {
-            return vi ? MenuPoint("RAM khả dụng \(g(room.availableGb)), dưới mức an toàn \(g(room.floorGb))", "· hog cho \(paused) job nghỉ, chưa nhận thêm job.")
-                : MenuPoint("\(g(room.availableGb)) available, below the \(g(room.floorGb)) safety floor", "· hog paused \(jobs(paused, lang)) and takes no new ones.")
+            // The memory may be somebody else's: then there is no job to pause, and only the new ones have to wait.
+            return vi ? MenuPoint("RAM khả dụng \(g(room.availableGb)), dưới mức an toàn \(g(room.floorGb))", paused > 0 ? "· hog cho \(paused) job nghỉ, chưa nhận thêm job." : "· hog chưa nhận thêm job.")
+                : MenuPoint("\(g(room.availableGb)) available, below the \(g(room.floorGb)) safety floor", paused > 0 ? "· hog paused \(jobs(paused, lang)) and takes no new ones." : "· hog takes no new jobs.")
         }
         let claims = room.claimedGb > 0 ? (vi ? " − job đang chạy đặt trước \(g(room.claimedGb))" : " − \(g(room.claimedGb)) reserved by running jobs") : ""
         return vi ? MenuPoint("Chưa còn chỗ", "· khả dụng \(g(room.availableGb)) − chừa cho máy \(g(room.keptGb))\(claims).")
@@ -229,12 +230,17 @@ public enum MenuText {
             : MenuPoint("Holding \(gb(usedGb, lang))", "(asked for \(gb(askedGb, lang))). It frees its RAM for the queue when done.")
     }
 
-    /// `floorGb`: `nil` = not known, the sentence does without the number.
+    /// `floorGb`: `nil` = RAM is not below that now. It was paused all the same, because it had been, or because the job itself was growing faster than what is left: the ticket does not say which.
     public static func isPaused(usedGb: Double?, floorGb: Double?, _ lang: Lang) -> MenuPoint {
         let vi = lang == .vi, held = usedGb.map { vi ? " RAM nó giữ (\(gb($0, lang))) macOS nén lại được." : " macOS can compress the RAM it holds (\(gb($0, lang)))." } ?? ""
-        let floor = floorGb.map { " " + gb($0, lang) } ?? ""
-        return vi ? MenuPoint("hog cho nghỉ (SIGSTOP)", "vì RAM khả dụng xuống dưới mức an toàn\(floor). Không mất gì: tự chạy tiếp từ đúng chỗ dừng khi RAM khả dụng lên lại." + held)
-            : MenuPoint("Paused by hog (SIGSTOP)", "because RAM available fell below the\(floor) safety floor. Nothing is lost: it goes on where it stopped once RAM available is back." + held)
+        let why = floorGb.map { vi ? "vì RAM khả dụng xuống dưới mức an toàn \(gb($0, lang))." : "because RAM available fell below the \(gb($0, lang)) safety floor." } ?? (vi ? "để máy không cạn RAM." : "so that the machine does not run out of RAM.")
+        return vi ? MenuPoint("hog cho nghỉ (SIGSTOP)", why + " Không mất gì: tự chạy tiếp từ đúng chỗ dừng khi đủ RAM." + held)
+            : MenuPoint("Paused by hog (SIGSTOP)", why + " Nothing is lost: it goes on where it stopped once there is enough RAM." + held)
+    }
+
+    /// hog is stopping it, for whatever reason, and it is not gone yet.
+    public static func isLeaving(_ lang: Lang) -> MenuPoint {
+        lang == .vi ? MenuPoint("hog đang dừng job này.", "Vài giây nữa nó mới thoát xong, rồi trả RAM cho queue.") : MenuPoint("hog is stopping this job.", "It takes a few seconds to end, and then gives its RAM back to the queue.")
     }
 
     /// What a job somebody waits for is waiting for, when that is not an amount of memory: in the place where its button was.
@@ -408,6 +414,7 @@ public enum MenuText {
     public static func fullCapacity(_ lang: Lang) -> String { t(lang, "Máy chạy hết công suất", "Running at full capacity") }
     public static func jobsRunning(_ lang: Lang) -> String { t(lang, "Máy đang chạy job", "Jobs are running") }
     public static func queueWaitsForRAM(_ lang: Lang) -> String { t(lang, "Queue chờ RAM. Không cần làm gì.", "Queue is waiting for RAM. Nothing to do.") }
+    public static func queueWaitsForDisk(_ lang: Lang) -> String { t(lang, "Ổ đĩa sắp đầy: queue chờ có thêm chỗ trống.", "Disk nearly full: the queue waits for free space.") }
     public static func fine(_ lang: Lang) -> String { t(lang, "Máy ổn", "Machine is fine") }
     public static func outOfRAM(_ lang: Lang) -> String { t(lang, "Máy thiếu RAM", "Out of RAM") }
     public static func yourJobWaits(_ lang: Lang) -> String { t(lang, "Job của bạn chờ RAM", "Your job is waiting for RAM") }

@@ -52,6 +52,8 @@ public struct JobRequest: Sendable, Equatable {
             if case .waiting = job.state { return .done(MenuText.removed(job.title, lang)) }
             return .done(MenuText.stopped(job.title, usedGb: job.usedGb, lang))
         }
+        // hog is stopping it. Some need a while to end well: that is no silence. And whatever else was asked of it, there is nothing to say about that any more.
+        if c.isLeaving { return what == .cancel ? .pending : .done(nil) }
         switch what {
         case .cancel: return silent
         case .first, .ahead:

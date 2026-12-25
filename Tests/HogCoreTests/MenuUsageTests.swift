@@ -197,4 +197,22 @@ import Testing
         later.yours = nil
         #expect(status(fourth, cpu: 74, queue: later).detail == "Queue chờ RAM. Không cần làm gì." || status(fourth, cpu: 74, queue: later).detail == "Không cần làm gì.")
     }
+
+    /// "Jobs are running" only when one does; a full disk is what a person has to do something about; and what waits until nobody is there is nothing to speak of.
+    @Test func theLineAtTheTopDoesNotSpeakOfWhatIsNotThere() {
+        let idle = MenuModel.sample(.idle, at: now), busy = MenuModel.sample(.busy, at: now)
+        func status(_ queue: MenuQueue, cpu: Double = 45, usage: Bool = true) -> MenuStatus {
+            MenuStatus.make(availableGb: 9, floorGb: 3.2, pressure: .normal, cpuBusyPct: cpu, usage: usage ? idle.usage : nil, queue: queue, cleanups: [], notices: [], lang: .vi)
+        }
+        var q = busy.queue
+        (q.running, q.yours) = ([], nil)
+        #expect(status(q) == MenuStatus(tone: .working, title: "Máy ổn", detail: "Queue chờ RAM. Không cần làm gì."), "they wait, and none runs")
+        q.waiting[0].wait = .disk(free: 5, needed: 8)
+        #expect(status(q) == MenuStatus(tone: .act, title: "Máy ổn", detail: "Ổ đĩa sắp đầy: queue chờ có thêm chỗ trống."))
+        q.running = busy.queue.running
+        #expect(status(q).tone == .act && status(q).title == "Máy đang chạy job")
+        q.running = []
+        q.waiting = q.waiting.prefix(1).map { var job = $0; (job.untilAway, job.wait) = (true, nil); return job }
+        #expect(status(q) == MenuStatus(tone: .ok, title: "Máy ổn", detail: "Không cần làm gì.") && status(q, cpu: 9).title == "Máy rảnh" && status(q, usage: false).title == "Đang quét máy")
+    }
 }

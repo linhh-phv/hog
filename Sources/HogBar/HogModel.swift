@@ -74,7 +74,8 @@ final class HogModel: ObservableObject {
     @Published var copied: String?
 
     @Published var langSetting: String = UserDefaults.standard.string(forKey: "lang") ?? LangSetting.system.rawValue {
-        didSet { UserDefaults.standard.set(langSetting, forKey: "lang"); reloadData(); refresh() }
+        // A scan that is on its way comes back in the old language: once more after that.
+        didSet { UserDefaults.standard.set(langSetting, forKey: "lang"); reloadData(); scanAgain = scanning; refresh() }
     }
     @Published var coloredIcon: Bool = UserDefaults.standard.object(forKey: "coloredIcon") as? Bool ?? true {
         didSet { UserDefaults.standard.set(coloredIcon, forKey: "coloredIcon"); drawCat() }
@@ -131,7 +132,7 @@ final class HogModel: ObservableObject {
     /// Nobody sees the menu bar: display asleep, screen locked, another user in front.
     private var unseen = false
 
-    private var scan: Scan?
+    private var scan: Scan?, scanAgain = false
     /// What the last scan gives the menu: worked out once, off the main thread, and put next to the queue every second.
     private var menuScan: MenuScan?
     private let notices = NoticeEntry.load().entries
@@ -192,10 +193,19 @@ final class HogModel: ObservableObject {
 
     private func schedule() {
         timer?.invalidate()
-        let t = Timer(timeInterval: menuOpen ? 1 : 2, repeats: true) { [weak self] _ in Task { @MainActor in self?.lookAtQueue() } }
+        let t = Timer(timeInterval: menuOpen ? 1 : 2, repeats: true) { [weak self] _ in Task { @MainActor in self?.tick() } }
         t.tolerance = menuOpen ? 0.1 : 0.5
         RunLoop.main.add(t, forMode: .common)  // also while a menu or a scroll is tracked
         timer = t
+    }
+
+    private func tick() {
+        // SwiftUI does not promise `onAppear` either: a menu that is on show and that nobody follows would stand still. Really on show: one that is only kept somewhere would cost a scan and a look every second.
+        if !menuOpen, let window = menuWindow, window.isVisible, window.occlusionState.contains(.visible) {
+            refresh()
+            return menu(open: true)
+        }
+        lookAtQueue()
     }
 
     /// The menu was opened or closed: look at once, then more often or less.
@@ -316,7 +326,9 @@ final class HogModel: ObservableObject {
         board.asked[id] = JobRequest(what, job, at: Date())
         let control = control
         Task { @MainActor in
-            guard await !Task.detached(operation: { control.ask(what, id) }).value else { return }
+            let (isSent, isThere) = await Task.detached { (control.ask(what, id), control.knows(id)) }.value
+            // Over by itself in that very moment: the next look says so, and nothing went wrong.
+            guard !isSent, isThere else { return }
             board.asked[id] = nil
             toast = Toast(text: MenuText.notSent(lang), failed: true)
         }
@@ -398,6 +410,7 @@ final class HogModel: ObservableObject {
                 self.blocks.scanning(false, at: now)
                 self.rebuildMenu(at: now)
                 self.showLocks(at: now)
+                if self.scanAgain { self.scanAgain = false; self.refresh() }
             }
         }
     }
@@ -531,7 +544,8 @@ final class HogModel: ObservableObject {
             await MainActor.run {
                 self.cleaning = nil
                 if self.menuOpen {
-                    self.stopPlan = result.next
+                    // Not in the place of a question the person is reading.
+                    if self.stopPlan == nil, self.question == nil { self.stopPlan = result.next }
                     if let words = result.words(c, lang) { self.toast = Toast(text: words.text, failed: words.failed) }
                 }
                 if result.done > 0 { self.refresh() }
