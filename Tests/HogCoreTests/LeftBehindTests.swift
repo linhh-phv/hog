@@ -72,6 +72,12 @@ import Testing
         ("/bin/bash", "-c while pgrep -f /x/typescript/lib/tsserver.js --useNodeIpc; do sleep 5; done"), ("/usr/bin/tail", "-F /x/exthost/ms-python.vscode-pylance-1/pylance.log"),
         ("/opt/homebrew/bin/node", "/w/tsserver.js-proxy/server.js --port 1"), ("/x/native-binary/claude", "-p why does /x/typescript/lib/tsserver.js --useNodeIpc hang"),
         ("/opt/homebrew/bin/node", "/w/node_modules/typescript/lib/typingsInstaller.js.map"),
+        // `node` as well, and what it runs is something else: a benchmark of the server, an agent that was asked about it, a program that starts it next to a dev server, a line of code.
+        ("/opt/homebrew/bin/node", "/w/node_modules/.bin/tsreplay /w requests.txt /w/node_modules/typescript/lib/tsserver.js --cpuprofile"),
+        ("/opt/homebrew/bin/node", "/opt/homebrew/bin/agent exec why does /x/typescript/lib/tsserver.js --useNodeIpc hang"),
+        ("/opt/homebrew/bin/node", "/w/node_modules/.bin/concurrently node /x/typescript/lib/tsserver.js --stdio vite"),
+        ("/opt/homebrew/bin/node", "-e run() /x/typescript/lib/tsserver.js --useNodeIpc"),
+        ("/opt/homebrew/bin/node", "/w/watch.js /x/extensions/ms-python.vscode-pylance-1/dist/server.bundle.js"),
     ]) func whoeverOnlyMentionsALanguageServerIsNone(exe: String, args: String) throws {
         let l = try look(scan([p(500, 1, exe, args: args, mb: 200)], cpuNow: [500: 0]), 500)
         #expect(!l.sure && l.finding?.rules.contains("orphan-quiet") != true, "\(l.finding?.rules ?? [])")

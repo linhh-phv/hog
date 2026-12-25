@@ -6,23 +6,26 @@ public struct CatalogEntry: Codable, Sendable, Equatable {
         public var exe: String?
         public var exePathContains: String?
         public var argsContains: String?
+        /// The file that the program runs (`node`, a helper of VS Code), and not a word anywhere in its command line: with somebody's work, a path there is what the work is about.
+        /// As with `args_contains`, a space at the end stands for the end of the name.
+        public var scriptContains: String?
         public var parentCatalog: String?
         public var listensPort: Int?
         public var containerImage: String?
         /// Role from `code --status` (`file-watcher`, `pty-host`…): VS Code helpers with identical arguments.
         public var vscodeRole: String?
 
-        static let keys: Set<String> = ["exe", "exe_path_contains", "args_contains", "parent_catalog", "listens_port", "container_image", "vscode_role"]
+        static let keys: Set<String> = ["exe", "exe_path_contains", "args_contains", "script_contains", "parent_catalog", "listens_port", "container_image", "vscode_role"]
 
         /// Number of conditions: the more specific clause wins when several entries match.
         var specificity: Int {
-            [exe != nil, exePathContains != nil, argsContains != nil, parentCatalog != nil, listensPort != nil, containerImage != nil, vscodeRole != nil]
+            [exe != nil, exePathContains != nil, argsContains != nil, scriptContains != nil, parentCatalog != nil, listensPort != nil, containerImage != nil, vscodeRole != nil]
                 .filter { $0 }.count
         }
 
         /// Total length of the text conditions: breaks a specificity tie, so `react-native/cli.js webpack-bundle` beats `metro`.
         var detail: Int {
-            (exePathContains?.count ?? 0) + (argsContains?.count ?? 0) + (containerImage?.count ?? 0)
+            (exePathContains?.count ?? 0) + (argsContains?.count ?? 0) + (scriptContains?.count ?? 0) + (containerImage?.count ?? 0)
         }
     }
 
@@ -71,6 +74,8 @@ public struct MatchSubject: Sendable {
     public var exeName: String?
     public var exePath: String?
     public var args: String?
+    /// The file it runs (`script(of:)`).
+    public var script: String?
     public var parentCatalog: String?
     public var listenPorts: [Int]
     public var containerImage: String?
@@ -80,6 +85,28 @@ public struct MatchSubject: Sendable {
                 listenPorts: [Int] = [], containerImage: String? = nil, vscodeRole: String? = nil) {
         self.exeName = exeName; self.exePath = exePath; self.args = args; self.parentCatalog = parentCatalog
         self.listenPorts = listenPorts; self.containerImage = containerImage; self.vscodeRole = vscodeRole
+    }
+
+    /// A process as macOS lists it: with its arguments one by one, so that it is known which of them it runs.
+    public init(exeName: String? = nil, exePath: String? = nil, argv: [String]?, parentCatalog: String? = nil, listenPorts: [Int] = [], vscodeRole: String? = nil) {
+        self.init(exeName: exeName, exePath: exePath, args: argv?.joined(separator: " "), parentCatalog: parentCatalog, listenPorts: listenPorts, vscodeRole: vscodeRole)
+        script = argv.flatMap(Self.script)
+    }
+
+    /// Options of `node` that take the next word with them.
+    static let takeAWord: Set<String> = ["-r", "--require", "--import", "--loader", "--experimental-loader", "-C", "--conditions"]
+    /// With these it runs a line of code, or nothing.
+    static let runNoFile: Set<String> = ["-e", "--eval", "-p", "--print", "-pe", "-c", "--check", "-"]
+
+    /// The file an interpreter runs: its first argument that is no option. An option that nobody here knows and that takes a word makes that word the "file": then nothing is recognised, which costs nothing.
+    static func script(_ argv: [String]) -> String? {
+        var words = argv.dropFirst()
+        while let word = words.popFirst() {
+            if word == "--" { return words.first }
+            if runNoFile.contains(word) || word.hasPrefix("--eval=") || word.hasPrefix("--print=") { return nil }
+            if takeAWord.contains(word) { words = words.dropFirst() } else if !word.hasPrefix("-") { return word }
+        }
+        return nil
     }
 }
 
@@ -161,6 +188,7 @@ public struct Catalog: Sendable {
         // Matched with a space after the command line, so a clause ending in a space ("bin/tsc ") marks the end of a word and
         // still matches the bare command (`node …/bin/tsc`) — but not `tsc-alias` (review + QA 2026-10-28).
         if let a = m.argsContains, !(s.args.map { $0 + " " }?.contains(a) ?? false) { return false }
+        if let f = m.scriptContains, !(s.script.map { $0 + " " }?.contains(f) ?? false) { return false }
         if let pc = m.parentCatalog, s.parentCatalog != pc { return false }
         if let port = m.listensPort, !s.listenPorts.contains(port) { return false }
         if let img = m.containerImage {

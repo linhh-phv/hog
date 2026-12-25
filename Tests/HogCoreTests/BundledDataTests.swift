@@ -17,8 +17,19 @@ import Testing
     /// These are the ones hog offers to stop: a word in somebody's command line must never be enough to be taken for one.
     @Test func whatMayBeOfferedIsKnownByItsProgram() {
         for e in catalog.entries.values where ["language-server", "editor"].contains(e.family) {
-            #expect(e.match.allSatisfy { $0.exe != nil || $0.vscodeRole != nil }, "\(e.id)")
+            // The editor's own helpers run no file: their program is nobody else's, and what tells them apart are options.
+            #expect(e.match.allSatisfy { m in m.vscodeRole != nil || m.exe != nil && (m.scriptContains != nil || e.family == "editor" && m.exe?.hasPrefix("Code Helper") == true && m.argsContains?.hasPrefix("--") != false) }, "\(e.id)")
         }
+    }
+
+    @Test func theFileThatAProgramRuns() {
+        func script(_ words: String...) -> String? { MatchSubject(argv: ["node"] + words).script }
+        #expect(script("/a/b.js", "--c") == "/a/b.js" && script("--max-old-space-size=3072", "--inspect", "/a/b.js", "/c/d.js") == "/a/b.js" && script("--", "-a.js") == "-a.js")
+        #expect(script("-r", "/a/hook.js", "--require", "x", "--import", "y", "/a/b.js") == "/a/b.js", "loaded first, and not what it runs")
+        for code in [["-e", "run()", "/a/b.js"], ["--eval=run()", "/a/b.js"], ["-p", "1", "/a/b.js"], ["--print", "1"], ["-c", "/a/b.js"], ["-"], ["--version"], []] {
+            #expect(MatchSubject(argv: ["node"] + code).script == nil, "\(code)")
+        }
+        #expect(MatchSubject(argv: nil).script == nil && MatchSubject(args: "node /a/b.js").script == nil && MatchSubject(argv: ["node", "/a/b.js", "-x"]).args == "node /a/b.js -x")
     }
 
     @Test func servicesEverySessionUsesBelongToNoCommand() {
@@ -69,8 +80,10 @@ import Testing
 
     @Test func realVSCodeHelpersAreRecognized() {
         // Argument shapes measured on a real machine (2026-10-26), with fake paths.
-        #expect(catalog.match(MatchSubject(exeName: "Code Helper (Plugin)", args: "Code Helper (Plugin) --max-old-space-size=3072 /x/typescript/lib/tsserver.js --useNodeIpc")) == "tsserver")
-        #expect(catalog.match(MatchSubject(exeName: "Code Helper (Plugin)", args: "Code Helper (Plugin) /x/typescript/lib/typingsInstaller.js --typesMapLocation /x/typesMap.json")) == "typings-installer")
+        #expect(catalog.match(MatchSubject(exeName: "Code Helper (Plugin)", argv: ["Code Helper (Plugin)", "--max-old-space-size=3072", "/x/typescript/lib/tsserver.js", "--useNodeIpc"])) == "tsserver")
+        #expect(catalog.match(MatchSubject(exeName: "Code Helper (Plugin)", argv: ["Code Helper (Plugin)", "/x/typescript/lib/typingsInstaller.js", "--typesMapLocation", "/x/typesMap.json"])) == "typings-installer")
+        #expect(catalog.match(MatchSubject(exeName: "node", argv: ["node", "/x/.vscode/extensions/ms-python.vscode-pylance-2026.1.1/dist/server.bundle.js", "--stdio"])) == "pylance")
+        #expect(catalog.match(MatchSubject(exeName: "node", argv: ["node", "node_modules/typescript/lib/tsserver.js"])) == "tsserver" && catalog.match(MatchSubject(exeName: "node", argv: ["node", "/x/typescript/lib/tsserver.js-old/a.js"])) == nil)
         // From a pasted `hog.share/1` (2026-10-27): a Jest worker started by a test run of a Claude session.
         #expect(catalog.match(MatchSubject(exeName: "node", args: "node /x/web-app/node_modules/jest-worker/build/workers/processChild.js")) == "jest-worker")
         #expect(catalog.match(MatchSubject(exeName: "node", args: "node /x/web-app/server.js")) == nil, "not every node program")

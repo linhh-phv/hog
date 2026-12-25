@@ -257,7 +257,7 @@ public struct Analyzer: Sendable {
         for pass in 0..<2 {
             for (pid, p) in scan.processes {
                 let subject = MatchSubject(exeName: p.exePath.map { ($0 as NSString).lastPathComponent },
-                                           exePath: p.exePath, args: p.args?.joined(separator: " "),
+                                           exePath: p.exePath, argv: p.args,
                                            parentCatalog: pass == 0 ? nil : p.ppid.flatMap { result[$0] },
                                            listenPorts: (scan.network?.listening[pid] ?? []).map(\.port),
                                            vscodeRole: scan.vscode?.roles[pid])

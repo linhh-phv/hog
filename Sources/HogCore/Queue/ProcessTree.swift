@@ -181,7 +181,7 @@ public struct ProcessTree: Sendable {
     static func belongsToOthers(_ pid: Int32) -> Bool {
         if isPersons(pid) { return true }
         guard let path = ProcessReader.pidPath(pid) else { return false }
-        return services.isShared(MatchSubject(exeName: (path as NSString).lastPathComponent, exePath: path, args: ProcessReader.procArgs2(pid)?.argv.joined(separator: " ")))
+        return services.isShared(MatchSubject(exeName: (path as NSString).lastPathComponent, exePath: path, argv: ProcessReader.procArgs2(pid)?.argv))
     }
 
     static let services = Catalog.load(.standard("catalog"))

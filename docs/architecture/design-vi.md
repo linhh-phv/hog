@@ -511,10 +511,12 @@ Một mục = một file `catalog/<id>.json`: "đây là cái gì, tắt thì sa
 
 - `match`: **một** phần tử khớp là đủ; trong một phần tử **mọi** điều kiện phải đúng. Điều kiện: `exe` (so tên file từ đường dẫn thực thi đã resolve — `proc_pidpath`, không phải `argv[0]`: qa thấy `screen` có
   `argv[0]` = `/usr/bin/SCREEN` còn `proc_pidpath` = `/usr/bin/screen`), `exe_path_contains`,
-  `args_contains`, `parent_catalog`, `listens_port`, `container_image` (`""` = mọi container), `vscode_role` (vai trò trong `code --status`:
+  `args_contains`, `script_contains`, `parent_catalog`, `listens_port`, `container_image` (`""` = mọi container), `vscode_role` (vai trò trong `code --status`:
   file watcher, pty host và shared process của VS Code có **tham số giống hệt nhau**, chỉ phân biệt được bằng vai trò).
   `args_contains` phải là một đoạn đường dẫn hay lệnh con của đúng công cụ đó (`/vite/bin/`, `react-native start`), không phải một từ trần: `vite` khớp cả `invite-service` và `vitest`.
-  Mục nào thuộc họ `language-server` hay `editor` (thứ hog mời dọn) thì phần tử nào cũng phải có `exe` hoặc `vscode_role`: `bash -c 'while pgrep -f tsserver.js …'` từng bị nhận là TypeScript server và có nút "Dọn". Nhiều mục cùng khớp → mục nhiều điều kiện hơn thắng; bằng nhau thì mục có chuỗi khớp dài hơn (đặc thù hơn) thắng, rồi tới id.
+  `script_contains` chỉ so với **file mà chương trình chạy** (đối số đầu tiên không phải cờ; `-e`, `-p`, `-c` thì không có file nào), dấu cách ở cuối nghĩa là hết tên file.
+  Mục nào thuộc họ `language-server` (thứ hog mời dọn) thì phần tử nào cũng phải có `exe` và `script_contains`; họ `editor` thì `vscode_role`, hoặc chương trình riêng của VS Code cùng một cờ của nó. Vì `bash -c 'while pgrep -f tsserver.js …'`, rồi tới
+  `node tsreplay.js … /typescript/lib/tsserver.js --cpuprofile` (việc đo của người dùng), từng bị nhận là TypeScript server và có nút "Dọn". Nhiều mục cùng khớp → mục nhiều điều kiện hơn thắng; bằng nhau thì mục có chuỗi khớp dài hơn (đặc thù hơn) thắng, rồi tới id.
 - `name`: **thuật ngữ**, giống nhau ở hai ngôn ngữ ("TypeScript server", "VS Code extension host"); giải nghĩa bằng lời thường nằm ở `summary`.
 - `detached_by_design` (bool, mặc định `false`): thứ người dùng **cố ý** để chạy nền tách khỏi shell (tmux, screen, Gradle daemon). Cho
   fact `catalog.detached` = true, nên hog không nói gì về việc nó mồ côi (mục 3.4). Cũng như mục `respawns: on-demand`, nó phục vụ mọi người gọi tới, nên hàng chờ không tính nó vào lệnh đã khởi động nó

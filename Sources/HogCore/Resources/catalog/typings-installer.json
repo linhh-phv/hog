@@ -20,19 +20,19 @@
   "match": [
     {
       "exe": "node",
-      "args_contains": "/typescript/lib/typingsInstaller.js --"
+      "script_contains": "/typescript/lib/typingsInstaller.js "
     },
     {
       "exe": "Code Helper (Plugin)",
-      "args_contains": "/typescript/lib/typingsInstaller.js --"
+      "script_contains": "/typescript/lib/typingsInstaller.js "
     },
     {
       "exe": "Code - Insiders Helper (Plugin)",
-      "args_contains": "/typescript/lib/typingsInstaller.js --"
+      "script_contains": "/typescript/lib/typingsInstaller.js "
     },
     {
       "exe": "Cursor Helper (Plugin)",
-      "args_contains": "/typescript/lib/typingsInstaller.js --"
+      "script_contains": "/typescript/lib/typingsInstaller.js "
     }
   ],
   "provenance": {
