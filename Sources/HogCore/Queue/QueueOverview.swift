@@ -42,6 +42,8 @@ public struct QueueOverview: Sendable, Equatable {
         public var rootPid: Int32?
         /// It works a screen or measures time: next to it others get in more slowly.
         public var needsCalm = false
+        /// It waits until nobody is at the machine, apart from the line of the others: it stands after all of them and has no place among them.
+        public var untilAway = false
     }
 
     /// What is compared when a command asks for memory, as `Admission.fits` does it: there is room when `freeGb − keptGb − claimedGb` is at least what it asks for.
@@ -112,7 +114,7 @@ public struct QueueOverview: Sendable, Equatable {
             c.onlyRoom = Admission.needsOnlyRoom(t, limits)
             return c
         }
-        o.sum = o.waiting.first?.sum ?? Admission.sum(for: Ticket(id: 0, at: nowMs, ram: 0, name: ""), among: tickets, machine: machine, limits: limits, now: nowMs)
+        o.sum = o.waiting.first { !$0.untilAway }?.sum ?? Admission.sum(for: Ticket(id: 0, at: nowMs, ram: 0, name: ""), among: tickets, machine: machine, limits: limits, now: nowMs)
 
         o.roomGb = Admission.spareGb(tickets, machine: machine, limits: limits, now: nowMs)
         let small = Ticket(id: 0, at: nowMs, ram: smallestGb, name: "")

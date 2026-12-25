@@ -44,7 +44,7 @@ extension MenuStatus {
             return MenuStatus(tone: .critical, title: MenuText.outOfRAM(lang), detail: parts.isEmpty ? MenuText.belowFloor(availableGb: availableGb, floorGb: floorGb, lang) : MenuText.sentence(parts))
         }
         let working = isBusy ? MenuText.fullCapacity(lang) : MenuText.jobsRunning(lang)
-        if let first = queue.waiting.first, first.owner == .you, case .short(let card)? = first.slot {
+        if let first = queue.inLine.first, first.owner == .you, case .short(let card)? = first.slot {
             if let fix = card.fix, fix.isEnough, let name = cleanups.first(where: { $0.id == fix.cleanupId })?.name {
                 return MenuStatus(tone: .act, title: MenuText.yourJobWaits(lang), detail: MenuText.shortAndFix(shortGb: card.shortGb, name: name, lang))
             }
@@ -52,7 +52,7 @@ extension MenuStatus {
         }
         if let yours = queue.yours, yours.waiting > 0 { return MenuStatus(tone: .working, title: working, detail: MenuText.yoursWaiting(yours.waiting, running: yours.running, lang)) }
         if let yours = queue.yours, yours.running > 0 { return MenuStatus(tone: .working, title: working, detail: MenuText.yourJobRuns(lang)) }
-        if let first = queue.waiting.first {
+        if let first = queue.inLine.first {
             let forMemory = ["room", "paused", "pressure", "budget"].contains(first.wait?.kind ?? "")
             return MenuStatus(tone: .working, title: working, detail: forMemory ? MenuText.queueWaitsForRAM(lang) : MenuText.nothingToDo(lang))
         }

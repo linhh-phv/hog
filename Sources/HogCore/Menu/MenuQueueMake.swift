@@ -52,7 +52,7 @@ public enum MenuAdvice {
 extension MenuQueue {
     /// The sum that the RAM tile and the line above the waiting jobs both show: the first in line's, or an ordinary job's when nobody waits. `nil` = free memory is not measured.
     public static func front(_ q: QueueOverview) -> MenuRoom? {
-        guard let first = q.waiting.first else { return q.sum.map { MenuRoom($0) } }
+        guard let first = q.waiting.first(where: { !$0.untilAway }) else { return q.sum.map { MenuRoom($0) } }
         return first.sum.map { MenuRoom($0, shortOf: first.reason?.kind == "room" ? first.askedGb : nil) }
     }
 
@@ -70,7 +70,7 @@ extension MenuQueue {
         if m.isEmpty { m.emptyText = MenuText.queueEmpty(sessions: sessions?.all, unattended: sessions?.unattended, lang) }
         func held(_ jobs: [Job]) -> Double? { jobs.contains { $0.usedGb != nil } ? jobs.reduce(0) { $0 + ($1.usedGb ?? 0) } : nil }
         (m.runningHeldGb, m.pausedHeldGb) = (held(running), held(paused))
-        guard let first = q.waiting.first, q.offUntil == nil else { return m }
+        guard let first = q.waiting.first(where: { !$0.untilAway }), q.offUntil == nil else { return m }
         let room = front(q)
         m.roomGb = room?.roomGb
         // What keeps the first one out keeps all of them out when there is nothing to give at all, or the machine itself is what is full.
@@ -122,6 +122,11 @@ extension MenuQueue {
             if c.needsCalm { m.notes.append(MenuText.needsCalm(lang)) }
             if c.isOutside { m.notes.append(MenuText.isOutside(lang)) }
             if c.rescued { m.notes.append(MenuText.isRescued(keeperDown: keeperDown, lang)) } else if c.isOver { m.notes.append(MenuText.usesMore(lang)) }
+        case .waiting where c.untilAway:
+            // Memory is not what it waits for: its ticket says what, and a person can still put it first.
+            m.untilAway = true
+            m.notes = [c.why ?? c.reason?.text(lang)].compactMap { $0.map { $0.capitalizedFirst + "." } }
+            m.slot = buttons.first { $0.ask == .first }.map(Slot.button) ?? c.reason.map { .held(MenuText.waitsFor($0, lang)) }
         case .waiting(let position):
             let first = buttons.first { $0.ask == .first }, waitsForRoom = c.reason?.kind == "room"
             let room = c.sum.map { MenuRoom($0, shortOf: waitsForRoom ? c.askedGb : nil) }

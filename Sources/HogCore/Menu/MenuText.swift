@@ -238,11 +238,12 @@ public enum MenuText {
 
     /// What a job somebody waits for is waiting for, when that is not an amount of memory: in the place where its button was.
     public static func waitsFor(_ reason: WaitReason, _ lang: Lang) -> String {
-        switch reason {
-        case .cpu, .calm: t(lang, "Chờ CPU", "Waiting for CPU")
-        case .disk: t(lang, "Chờ ổ đĩa", "Waiting for disk")
-        case .room, .pressure, .pausedFirst, .budget: t(lang, "Chờ RAM", "Waiting for RAM")
-        case .behind, .soloRunning, .wantsSolo, .unmeasured: t(lang, "Chờ lượt", "Waiting its turn")
+        // By kind: a reason this does not know yet is somebody's turn, never a wrong word about memory.
+        switch reason.kind {
+        case "cpu", "calm": t(lang, "Chờ CPU", "Waiting for CPU")
+        case "disk": t(lang, "Chờ ổ đĩa", "Waiting for disk")
+        case "room", "pressure", "paused", "budget": t(lang, "Chờ RAM", "Waiting for RAM")
+        default: t(lang, "Chờ lượt", "Waiting its turn")
         }
     }
 

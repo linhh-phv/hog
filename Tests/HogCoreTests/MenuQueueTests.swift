@@ -222,6 +222,22 @@ import Testing
         #expect(q.summary == "đang tắt" && q.offUntil == off && q.waiting[0].slot == .starting && q.commonReason == nil && q.roomGb == nil)
     }
 
+    @Test func oneThatWaitsUntilNobodyIsThereStandsApartFromTheLine() throws {
+        var q = overview([ticket(1, .running, ram: 2.4, used: 1.4), ticket(11, ram: 1, ago: 57), ticket(12, ram: 5, ago: 300, name: "xcodebuild -scheme App", tool: "xcodebuild")], machine(freeGb: 6.2))
+        // As the queue lists it once a ticket says so: after all others, and what it waits for is in its own words.
+        q.waiting[1].untilAway = true
+        q.waiting[1].why = "chờ tới lúc không ai ngồi máy"
+        q.waiting.swapAt(0, 1)
+        let m = MenuQueue.make(q, at: now, lang: .vi), away = try #require(m.waiting.first)
+        #expect(away.untilAway && away.slot == .button(first) && away.explain.isEmpty && away.notes == ["Chờ tới lúc không ai ngồi máy."] && away.overLimit == nil)
+        #expect(m.inLine.map(\.id) == [11] && m.summary == "1 chạy · 2 chờ", "it waits, and it is not in the line")
+        #expect(MenuQueue.front(q) == q.waiting[1].sum.map { MenuRoom($0, shortOf: 1) }, "the sum at the top is that of the first that waits for room")
+        #expect(MenuText.button(.first, position: nil, losesWork: false, .vi) == "Chạy trước", "its button puts it first, wherever it is listed")
+        let status = MenuStatus.make(availableGb: 6.2, floorGb: 3.2, pressure: .normal, cpuBusyPct: 40, usage: nil, queue: MenuQueue.make({ var only = q; only.waiting.removeLast(); return only }(), at: now, lang: .vi),
+                                     cleanups: [], notices: [], lang: .vi)
+        #expect(status.detail == "Không cần làm gì.", "nothing waits for memory: \(status)")
+    }
+
     // MARK: advice
 
     @Test func oneThingToCleanUpThatIsEnoughOrTheBiggestThatIsNot() {

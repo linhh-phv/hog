@@ -289,6 +289,8 @@ public struct MenuQueue: Sendable, Equatable, Codable {
         public var notes: [String]
         /// The question before it is stopped; `nil` while it waits, when nothing is lost.
         public var stop: MenuSheet?
+        /// It waits until nobody is at the machine: listed after all others that wait, without a number, and its button puts it first ("Chạy trước") whatever its place.
+        public var untilAway = false
 
         public init(id: Int32, title: String, tool: String? = nil, project: String? = nil, note: String? = nil, owner: JobOwner? = nil, state: QueueOverview.Command.State, askedGb: Double,
                     usedGb: Double? = nil, since: Date, wait: WaitReason? = nil, isWanted: Bool = false, overLimit: String? = nil, slot: Slot? = nil, buttons: [QueueButton] = [],
@@ -330,6 +332,8 @@ public struct MenuQueue: Sendable, Equatable, Codable {
     }
 
     public var isEmpty: Bool { running.isEmpty && paused.isEmpty && waiting.isEmpty }
+    /// Those that wait for memory, the CPU or their turn: not the ones that wait until nobody is at the machine.
+    public var inLine: [Job] { waiting.filter { !$0.untilAway } }
     /// One of the person's own jobs waits: the number on the jump bar is lit.
     public var hasYoursWaiting: Bool { waiting.contains { $0.owner == .you } }
 }
