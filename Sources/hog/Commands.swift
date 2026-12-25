@@ -174,7 +174,34 @@ struct CLI {
             out(t("Đã huỷ.", "Cancelled."))
             return .ok
         }
-        return finish(stopper.execute(plan, scan: scan), stopper: stopper, scan: scan)
+        return carryOut(plan, stopper: stopper) { FreshLook.take(after: scan, Analyzer.standard(lang: args.lang)) }
+    }
+
+    /// The answer was "yes", perhaps minutes after the question: the machine is looked at once more first, as after a press in the menu.
+    func carryOut(_ plan: StopPlan, stopper: Stopper, look: () -> FreshLook) -> Exit {
+        guard !plan.isExpired() else { return refuse(.expired, plan.planId) }
+        let look = look()
+        switch look.carryOut(plan, stopper) {
+        case .failure(let why): return refuse(why, plan.planId)
+        case .success(let outcome): return finish(outcome, stopper: stopper, scan: look.scan)
+        }
+    }
+
+    func refuse(_ why: Stopper.ReconfirmError, _ planId: String) -> Exit {
+        switch why {
+        case .expired:
+            err(t("Kế hoạch \(planId) đã hết hạn (10 phút). Tạo lại bằng `hog stop <đích>`.", "Plan \(planId) expired (10 minutes). Make a new one with `hog stop <target>`."))
+            return .blocked
+        case .notFound:
+            err(t("Không có kế hoạch \(planId).", "No plan \(planId)."))
+            return .error
+        case .changed:
+            err(t("Nó đã thay đổi so với lúc hỏi, có thể đang được dùng lại: hog không dừng gì.", "It has changed since the question and may be in use again: hog stopped nothing."))
+            return .blocked
+        case .blocked(let b):
+            err(r.red(t("Bị chặn bởi \(b.gate): \(b.reason)", "Blocked by \(b.gate): \(b.reason)")))
+            return .blocked
+        }
     }
 
     /// `--yes --plan <id>`: the stored plan must still be valid *and* re-planning on the current state must give the
@@ -183,18 +210,7 @@ struct CLI {
         let (scan, snapshot) = world(fast: false)
         let analyzer = Analyzer.standard(lang: args.lang)
         switch stopper.reconfirm(planId: planId, snapshot: snapshot, scan: scan, itemFor: { analyzer.item(forPid: $0, in: scan) }) {
-        case .failure(.expired):
-            err(t("Kế hoạch \(planId) đã hết hạn (10 phút). Tạo lại bằng `hog stop <đích>`.", "Plan \(planId) expired (10 minutes). Make a new one with `hog stop <target>`."))
-            return .blocked
-        case .failure(.notFound):
-            err(t("Không có kế hoạch \(planId).", "No plan \(planId)."))
-            return .error
-        case .failure(.changed):
-            err(t("Trạng thái đã đổi so với kế hoạch đã duyệt; không làm gì.", "The state changed since the plan was agreed; nothing done."))
-            return .blocked
-        case .failure(.blocked(let b)):
-            err(r.red(t("Bị chặn bởi \(b.gate): \(b.reason)", "Blocked by \(b.gate): \(b.reason)")))
-            return .blocked
+        case .failure(let why): return refuse(why, planId)
         case .success(let fresh):
             out(r.planLines(fresh).joined(separator: "\n"))
             return finish(stopper.execute(fresh, scan: scan), stopper: stopper, scan: scan)
