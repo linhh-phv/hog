@@ -157,7 +157,18 @@ import Testing
     /// A button by its words, or by how they begin.
     func has(_ words: String) -> Bool { buttons.contains { $0.hasPrefix(words) } }
 
+    /// A person presses what stands still: not while the lines move, nor while a button rests because one of them just did (`MenuLocks`). On a busy machine that takes longer than any fixed pause.
+    private func settle() {
+        var (was, since) = (places, Date())
+        let end = Date().addingTimeInterval(8)
+        while Date() < end, Date().timeIntervalSince(since) < 0.2 {
+            rest(0.05)
+            if places != was || model.board.isHeld || !model.board.locked.isEmpty { (was, since) = (places, Date()) }
+        }
+    }
+
     func press(_ words: String) throws {
+        settle()
         guard let name = buttons.first(where: { $0.hasPrefix(words) }), let r = places["button:" + name] else { throw NotThere(description: "no button \(words) among \(buttons)") }
         click(CGPoint(x: r.midX, y: r.midY))
     }
@@ -173,6 +184,7 @@ import Testing
     func pressLine(_ line: String) throws { try press(line) { $0.minX + 70 } }
 
     private func press(_ line: String, x: (CGRect) -> CGFloat) throws {
+        settle()
         guard let r = places[line] else { throw NotThere(description: "no line \(line) among \(places.keys.sorted())") }
         click(CGPoint(x: x(r), y: r.minY + min(r.height, 46) / 2))
     }
