@@ -131,6 +131,12 @@ import Testing
         #expect(hits("bash x.sh a b yarn jest", cwd: "/w", files: ["/w/x.sh": "case $1 in a) shift;; esac\ncase $1 in b) shift;; esac\n\"$@\"\n"]).map(\.what) == ["jest"])
     }
 
+    @Test func aLongWordTakesNoTime() {
+        let start = Date()
+        #expect(hits("a=1; echo \"" + String(repeating: "$a and some more words ", count: 60_000) + "\"; yarn jest").map(\.what) == ["jest"])
+        #expect(Date().timeIntervalSince(start) < 3, "\(Date().timeIntervalSince(start)) s, a debug build")
+    }
+
     @Test func readsWhatAPackageScriptDoes() {
         let files = ["/w/package.json": #"{"scripts":{"ci":"tsc && jest","dev":"next dev","loop":"npm run loop","preship":"yarn jest","ship":"echo ok"}}"#, "/w/packages/ui/package.json": #"{"scripts":{"all":"jest"}}"#,
                      "/w/packages/ui/src/a.ts": ""]

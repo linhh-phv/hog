@@ -487,6 +487,8 @@ final class ShellWalk {
         var out: [ShellArg] = [], cur: ShellArg?
         func glue(_ s: String, _ pids: PidList = PidList()) {
             var a = cur ?? ShellArg(text: "")
+            // Else all of it is copied for every piece that is added.
+            cur = nil
             a.text += s
             a.pids = a.pids + pids
             cur = a
