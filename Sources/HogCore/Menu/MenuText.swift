@@ -381,7 +381,7 @@ public enum MenuText {
         MenuPoint("Orphan process", "· " + (reason.flatMap { $0.isEmpty ? nil : $0.uncapitalizedFirst } ?? t(lang, "process cha đã thoát, không còn ai điều khiển.", "its parent exited; nothing controls it.")))
     }
     public static func smallOrphans(_ n: Int, _ lang: Lang) -> MenuPoint {
-        MenuPoint(t(lang, "\(n) orphan process", "\(n) orphan processes"), t(lang, "· process cha đã thoát, không ai kết nối, gần như không dùng CPU.", "· their parents exited, nothing connects to them, and they use next to no CPU."))
+        MenuPoint(t(lang, "\(n) orphan process", "\(n) orphan processes"), t(lang, "· process cha đã thoát, không có kết nối mạng, gần như không dùng CPU.", "· their parents exited, they have no network connections and use next to no CPU."))
     }
     public static func smallLoss(_ lang: Lang) -> MenuPoint { MenuPoint(nil, t(lang, "Việc chúng đang làm dở, nếu có, sẽ dừng.", "Whatever they are in the middle of, if anything, stops.")) }
     public static func veryLight(_ lang: Lang) -> String { t(lang, "rất nhẹ", "very light") }

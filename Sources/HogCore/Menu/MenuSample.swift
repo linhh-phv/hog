@@ -183,8 +183,8 @@ private struct SampleScene {
     func devServer() -> MenuCleanup {
         MenuCleanup(id: "dev-server", name: "Vite dev server · web-admin", title: "Vite dev server", tag: .orphan(count: 1), tagText: MenuText.tag(.orphan(count: 1), lang), detail: t("web-admin :5173 · chạy 5 giờ", "web-admin :5173 · up 5 hours"),
                     bytes: Self.bytes(0.6), pids: [66120],
-                    what: MenuText.orphan(t("Thứ đã mở nó (terminal, editor) đã tắt. Nó chạy đã 5 giờ, lúc này không ai kết nối. Bạn hay một session có thể còn cần nó, nên hog không gợi ý dọn.",
-                                            "Whatever started it (terminal, editor) has closed. It has run for 5 hours, and nobody is connected right now. You or a session may still need it, so hog does not suggest stopping it."), lang),
+                    what: MenuText.orphan(t("Thứ đã mở nó (terminal, editor) đã tắt. Nó chạy đã 5 giờ, lúc này không có kết nối mạng nào. Bạn hay một session có thể còn cần nó, nên hog không gợi ý dọn.",
+                                            "Whatever started it (terminal, editor) has closed. It has run for 5 hours, and has no network connection right now. You or a session may still need it, so hog does not suggest stopping it."), lang),
                     loses: MenuText.stopYourself(lang), losesNothing: false, unsure: MenuText.label(.unsure, lang), project: "web-admin", gainBytes: Self.bytes(0.03))
     }
     func small() -> MenuCleanup {
@@ -293,7 +293,7 @@ extension StopPlan {
         func t(_ vi: String, _ en: String) -> String { MenuText.t(lang, vi, en) }
         let then = Date(timeIntervalSince1970: 0)
         return StopPlan(planId: "sample", createdAt: then, expiresAt: then, identity: .process(48_213, startSec: 1, startUsec: 0), action: .sigterm, label: "Vite dev server", ownerLabel: nil, itemId: nil, rules: ["orphan-tool"], isUnsure: true,
-                        reason: t("Thứ đã mở nó (terminal, editor) đã tắt. Nó chạy đã 5 giờ, lúc này không ai kết nối.", "Whatever started it (terminal, editor) has closed. It has run for 5 hours, and nobody is connected right now."), evidence: [:], unmeasured: [],
+                        reason: t("Thứ đã mở nó (terminal, editor) đã tắt. Nó chạy đã 5 giờ, lúc này không có kết nối mạng nào.", "Whatever started it (terminal, editor) has closed. It has run for 5 hours, and has no network connection right now."), evidence: [:], unmeasured: [],
                         effect: t("Trang đang mở mất kết nối.\nChạy lại lệnh dev là có lại.", "Open pages lose their connection.\nRun the dev command again to get it back."), steps: [],
                         gates: [GateCheck(gate: "G1", result: .pass, reason: ""), GateCheck(gate: "G7", result: .confirm, reason: t("Có dấu hiệu không ai dùng, nhưng hog chưa chắc.", "There are signs that nobody uses it, but hog is not sure."))])
     }

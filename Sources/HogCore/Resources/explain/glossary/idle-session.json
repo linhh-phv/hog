@@ -2,15 +2,15 @@
   "id": "idle-session",
   "activity_monitor": null,
   "name": {
-    "vi": "Phiên Claude rảnh",
+    "vi": "Claude session rảnh",
     "en": "Idle Claude session"
   },
   "plain": {
-    "vi": "Phiên Claude đã không làm gì bao lâu, kể từ lần cuối nó trả lời.",
+    "vi": "Claude session đã không làm gì bao lâu, kể từ lần cuối nó trả lời.",
     "en": "How long the Claude session has done nothing since it last answered."
   },
   "how_to_read": {
-    "vi": "Phiên rảnh vẫn giữ RAM; rảnh nhiều giờ thường là bị quên.",
+    "vi": "Session rảnh vẫn giữ RAM; rảnh nhiều giờ thường là bị quên.",
     "en": "An idle session still holds memory; idle for hours is often forgotten."
   },
   "act": {

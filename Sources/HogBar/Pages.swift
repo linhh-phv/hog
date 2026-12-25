@@ -293,7 +293,7 @@ struct EntryPage: View {
             if !e.isOneThing {
                 Text(model.t("Dòng này gộp \(e.pids.count) process nên không có nút Dừng: hog chỉ dừng từng thứ một. Muốn tắt thì đóng app hay cửa sổ đã mở chúng.",
                              "This line stands for \(e.pids.count) processes, so there is no Stop button: hog stops one thing at a time. To end them, close the app or window that started them."))
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .font(.caption).foregroundStyle(Theme.quietText).fixedSize(horizontal: false, vertical: true)
             }
             HStack {
                 Spacer()
