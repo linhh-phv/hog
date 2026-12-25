@@ -218,7 +218,9 @@ enum QueueCommands {
                 guard let l = rest.popFirst().flatMap(Lang.init(rawValue:)) else { throw UsageError(description: "--lang takes vi or en") }
                 lang = l
             case "cancel", "first", "resume":
-                guard let what = QueueControl.Ask(rawValue: word), let id = rest.popFirst().flatMap(Int32.init) else { throw UsageError(description: "hog queue \(word) <number>") }
+                guard var what = QueueControl.Ask(rawValue: word), let id = rest.popFirst().flatMap(Int32.init) else { throw UsageError(description: "hog queue \(word) <number>") }
+                // To let one in on nothing but the memory that is there is for whoever sits at the machine to say.
+                if what == .first, QueuePolicy.load(environment: env).policy.isUnattended(Courtesy.folders(of: getpid(), env)) { what = .ahead }
                 ask = (what, id)
             case "off": power = false
             case "on": power = true
@@ -243,9 +245,9 @@ enum QueueCommands {
                 note(vi ? "Không có việc nào số \(id). Xem: hog queue" : "Nothing in the queue has number \(id). See: hog queue")
                 return Exit.error.rawValue
             }
-            let fits = switch what { case .cancel: true; case .first: t.state == .waiting; case .resume: t.isFrozen }
+            let fits = switch what { case .cancel: true; case .first, .ahead: t.state == .waiting; case .resume: t.isFrozen }
             guard fits else {
-                note(what == .first ? (vi ? "Việc \(id) đang chạy rồi." : "\(id) is running already.") : (vi ? "Việc \(id) không bị tạm dừng." : "\(id) is not paused."))
+                note(what != .resume ? (vi ? "Việc \(id) đang chạy rồi." : "\(id) is running already.") : (vi ? "Việc \(id) không bị tạm dừng." : "\(id) is not paused."))
                 return Exit.error.rawValue
             }
             guard control.ask(what, id) else { note(vi ? "Không ghi được yêu cầu." : "Could not write the request."); return Exit.error.rawValue }
@@ -253,6 +255,7 @@ enum QueueCommands {
             let done = switch what {
             case .cancel: vi ? "Đã xin dừng \(who) — nó tự dọn trong vài giây." : "Asked \(who) to stop; it cleans up by itself in a few seconds."
             case .first: vi ? "\(who) đứng đầu hàng, chạy ngay khi có đủ RAM trống." : "\(who) is next, as soon as enough memory is free."
+            case .ahead: vi ? "\(who) đứng đầu hàng. Vào lúc nào vẫn theo luật chung: chỉ người ngồi máy mới cho vào chỉ bằng RAM trống được (nút trong menu)." : "\(who) is next in line, by the usual rules: only whoever sits at the machine can let it in on nothing but free memory (the button in the menu)."
             case .resume: vi ? "\(who) chạy tiếp." : "\(who) goes on."
             }
             print(done)
@@ -262,7 +265,7 @@ enum QueueCommands {
         let policy = QueuePolicy.load(environment: env).policy, mode = policy.mode(at: Date())
         let running = Admission.running(tickets), waiting = Admission.waiting(tickets)
         // For whoever asks: a session that works on its own stands behind the others here too.
-        let room = Admission.spareGb(tickets, for: Courtesy.rank(1, policy, at: Date(), env), machine: machine, limits: mode.limits)
+        let room = Admission.spareGb(tickets, for: Ticket(id: 0, rank: Courtesy.rank(1, policy, at: Date(), env), at: 0, ram: 0, name: ""), machine: machine, limits: mode.limits)
         if json {
             let report = Report(totalGb: machine.totalGb, freePct: machine.freePct, pressure: machine.pressure, mode: mode.mode, limits: mode.limits, roomGb: room, offUntil: control.offUntil()?.timeIntervalSince1970, running: running, waiting: waiting)
             let encoder = JSONEncoder()

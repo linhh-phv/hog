@@ -100,6 +100,12 @@ public struct QueuePolicy: Codable, Sendable, Equatable {
         return (isBusy ? .busy : .idle, limits)
     }
 
+    /// `limits` for `t`, which runs and was let in when the brake was at `brakePct`. While somebody is at the machine the brake is higher so that what sessions run on their own gives way early; those that
+    /// go first give way where they would at any other hour. Otherwise one that was let in with nobody there would go on, and the person's own command stand still for it.
+    func limits(_ limits: QueueLimits, for t: Ticket, since brakePct: Double) -> QueueLimits {
+        limits.keeping(brakePct: Admission.needsOnlyRoom(t, limits) ? min(brakePct, max(idle.brakePct, Self.lowestBrakePct)) : brakePct)
+    }
+
     /// `HOG_QUEUE_POLICY` (a file, or the JSON itself), else `~/.config/hog/config.json` › `queue`, else the defaults.
     public static func load(environment: [String: String] = ProcessInfo.processInfo.environment,
                             home: String = NSHomeDirectory()) -> (policy: QueuePolicy, warning: String?) {

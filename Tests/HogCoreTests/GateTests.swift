@@ -41,7 +41,7 @@ import Testing
         let e = try box.entry(typed, input: ["command": typed, "description": "Run the cart's tests", "timeout": 300_000])
         let parts = e.command.split(separator: "\n", maxSplits: 1).map(String.init)
         #expect(parts.count == 2 && parts[1] == typed, "word for word: \(e.command)")
-        #expect(parts[0] == #"'/opt/hog tools/hog' enter --for $$ --soft --ram 3 --wait 240 --kind jest:part --where web-app --name 'Run the cart'\''s tests'; case $? in 75|130|137|143) exit;; esac; trap 'exit 137' XCPU"#, "\(parts[0])")
+        #expect(parts[0] == #"'/opt/hog tools/hog' enter --for $$ --soft --ram 3 --wait 1 --kind jest:part --where web-app --name 'Run the cart'\''s tests'; case $? in 75|130|137|143) exit;; esac; trap 'exit 137' XCPU"#, "\(parts[0])")
         #expect(!e.background && e.context == nil && e.timeoutMs == nil)
         #expect(box.gate().answer(GateCall(command: e.command, cwd: "/")) == .silent, "asked once is enough")
         #expect(!HeavyScanTests().hits("yarn jest && hog enter --for $$ --ram 2").isEmpty, "what comes before it has no turn")
@@ -74,6 +74,15 @@ import Testing
         box.store.save(Ticket(id: getppid(), state: .running, at: 1, ram: 8, name: "tests", since: 1, used: 8))
         let already = try box.entry("yarn test", input: ["command": "yarn test", "run_in_background": true])
         #expect(already.background && already.context != nil)
+    }
+
+    /// There was room when it asked, and somebody else was quicker. The tool gives it two minutes, or as many as the call says: the session has to hear from hog that it got no turn before those are over.
+    @Test func whoWasToldThatThereIsRoomDoesNotWaitForLong() throws {
+        let box = try Box()
+        for (input, minutes) in [([:], "1"), (["timeout": 600_000], "5"), (["timeout": 10_000], "0.5"), (["run_in_background": true], "240")] as [([String: Any], String)] {
+            let e = try box.entry("yarn test", input: input.merging(["command": "yarn test"]) { a, _ in a })
+            #expect(e.command.contains(" --wait \(minutes) ") && e.context == nil && !e.background, "\(input): \(e.command)")
+        }
     }
 
     /// While somebody is at the machine a session that works on its own stands behind everybody, also behind one that lets others go first, and hears so.
@@ -172,7 +181,7 @@ import Testing
         #expect(try box.entry("yarn jest").command.contains("--ram 1.8 "))
         ran("eslint:all", "shop/search", 2)
         #expect(box.log.usualPeak(kind: "eslint:all", place: "shop/cart")?.gb == 2 && box.log.usualPeak(kind: "eslint:all", place: "bank") == nil)
-        #expect(try box.entry("yarn eslint . && yarn tsc").command.contains("--ram 3.5 --wait 240 --kind eslint+typescript:all "), "nothing known about the pair: the bigger family")
+        #expect(try box.entry("yarn eslint . && yarn tsc").command.contains("--ram 3.5 --wait 1 --kind eslint+typescript:all "), "nothing known about the pair: the bigger family")
     }
 
     /// Five quick runs of one test file once made hog give the whole suite half a gigabyte.

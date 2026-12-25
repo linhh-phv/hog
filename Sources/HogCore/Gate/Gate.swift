@@ -83,6 +83,8 @@ public struct Gate: Sendable {
     static let agentTimeoutMs = 600_000
     static let agentWaitMinutes = 9.5
     static let sessionWaitMinutes = 240.0
+    /// How long the tool lets a command run that says nothing else.
+    static let toolTimeoutMs = 120_000.0
     /// No longer than this: the session waits for the answer.
     static let cpuLookMs = 1500.0
 
@@ -146,18 +148,20 @@ public struct Gate: Sendable {
         func decide() -> WaitReason? { Admission.decide(me, among: tickets, machine: machine, policy: policy, mode: mode.mode, limits: mode.limits) }
         var wait = decide()
         // Only when nothing else keeps it waiting, and something runs already: then a busy CPU does, and the session should know that now.
-        if wait == nil, machine.cpuIdlePct == nil, Admission.needsCPU(me.rank, mode.limits), let ms = Admission.cpuLookMs(tickets, now: now.timeIntervalSince1970 * 1000) {
+        if wait == nil, machine.cpuIdlePct == nil, Admission.needsCPU(me, mode.limits), let ms = Admission.cpuLookMs(tickets, now: now.timeIntervalSince1970 * 1000) {
             var window = CPUWindow()
             machine.cpuIdlePct = probe.cpuIdlePct(&window, overMs: min(ms, Self.cpuLookMs))
             wait = decide()
         }
         // It goes in with what there is (`QueueRunner.takeWhatThereIs`), so nobody has to be told that it waits.
-        if case .room? = wait, Admission.needsOnlyRoom(me.rank, mode.limits), let spare = Admission.spareGb(tickets, for: me.rank, machine: machine, limits: mode.limits), spare >= QueueRunner.leastGb { wait = nil }
-        var minutes = Self.sessionWaitMinutes
+        if case .room? = wait, Admission.instead(of: me, among: tickets, machine: machine, limits: mode.limits, afterMinutes: 0, now: now.timeIntervalSince1970 * 1000) != nil { wait = nil }
+        // Somebody else may be quicker. In the foreground it does not wait for longer than half of what the tool gives it: the session hears that it got no turn, and not only that time is up.
+        let given = (call.input["timeout"] as? NSNumber)?.doubleValue ?? Self.toolTimeoutMs, inBackground = (call.input["run_in_background"] as? Bool) == true
+        var minutes = wait != nil || inBackground ? Self.sessionWaitMinutes : min(max(given / 120_000, 0.5), Self.sessionWaitMinutes)
         var entry = GateAnswer.Entry(command: "")
         if let wait {
             let line = Admission.waiting(tickets).filter { Admission.before($0, me) }.count + 1, why = wait.text(lang), last = heavy.count > 1 ? " +\(heavy.count - 1)" : ""
-            let inPlace = (call.agent != nil || !sessionGoesOn) && (call.input["run_in_background"] as? Bool) != true
+            let inPlace = (call.agent != nil || !sessionGoesOn) && !inBackground
             if inPlace {
                 minutes = Self.agentWaitMinutes
                 entry.timeoutMs = max(Self.agentTimeoutMs, (call.input["timeout"] as? NSNumber)?.intValue ?? 0)

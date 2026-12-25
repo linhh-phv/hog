@@ -2,40 +2,49 @@ import Darwin
 import Foundation
 
 /// While somebody is at the machine (`QueuePolicy.busyHours`), what sessions run that work on their own (`QueuePolicy.unattended`) stands behind everybody else's commands. In the line that is a matter
-/// of `Ticket.rank` alone, so every tool that reads the tickets sees the same order; and nothing that runs is paused or stopped for it.
+/// of `Ticket.rank`, so every tool that reads the tickets sees the same order. Nothing that runs is stopped to let another one in; but the others get in on the memory that is there, whatever those that
+/// run have asked for and are still going to take, and when that does run short, it is those of the sessions that give way first.
 public struct Courtesy: Sendable, Equatable {
     /// Added to the rank its caller asked for: behind all others, and among themselves in the same order as before.
     static let behind = 3
-    /// So long the first of them lets others go before it. Then it has its own rank again, and the next one waits as long: where others come all the time one of theirs gets in now and then.
-    static let turnMs = 600_000.0
+    /// So long the one of them that has waited longest lets others go before it. Then it has its own place in the line again (`Ticket.lineOnly`), and for `heldMs` what is given back is kept for it: where
+    /// others come all the time one of theirs gets in now and then, and nobody at the machine waits longer than that for it. If it has not got in by then it lets others go first again, and the next
+    /// turn is that of one that has not had any for longer.
+    static let turnMs = 600_000.0, heldMs = 180_000.0
     /// Nobody of them has asked for so long: whoever comes now is not in their place any more, but the first of a new line.
     static let forgetMs = 300_000.0
 
-    /// The place at the head of those that stand behind, whoever has it: since when nobody has got in from there, and when somebody last stood there. All of them share it (`TicketStore.courtesy`).
+    /// The turn of those that stand behind: since when none of them has had it, and when the one that is next last said so. All of them share it (`TicketStore.courtesy`).
     /// One clock for each would not do: a sub-agent's command gives up after nine minutes and asks again, and would never have waited for ten.
     struct Head: Sendable, Equatable { var since: Double, beat: Double }
 
-    private(set) var isFirst = false
-    /// It has let others go before it for long enough, and keeps its own rank from now on.
-    private(set) var isDue = false
+    /// Nobody of them has waited longer for a turn. Not the first of them in the line: an urgent one that comes and goes would have it each time, and the others never.
+    private(set) var isNext = false
+    /// Since when it has its turn (`Ticket.dueAt`).
+    private(set) var dueMs: Double?
+    var isDue: Bool { dueMs != nil }
 
     init() {}
 
     /// The rank to stand in line with now. `isBehind`: such a session asked for it, and somebody is at the machine.
     mutating func rank(_ asked: Int, me: Int32, isBehind: Bool, among tickets: [Ticket], head: inout Head?, now: Double) -> Int {
         guard isBehind else { self = Courtesy(); return asked }
-        guard !isDue else { return asked }
+        if let dueMs, (0..<Self.heldMs).contains(now - dueMs) { return asked }
+        dueMs = nil
         // Its own ticket is as old as its last look: after the machine slept it seems to be asleep still.
-        isFirst = Admission.waiting(tickets).first { $0.rank >= Self.behind && ($0.id == me || !$0.isAsleep(now: now)) }?.id == me
-        guard isFirst else { return asked + Self.behind }
+        isNext = tickets.filter { $0.state == .waiting && $0.rank >= Self.behind && ($0.id == me || !$0.isAsleep(now: now)) }.min { ($0.dueAt ?? $0.at, $0.id) < ($1.dueAt ?? $1.at, $1.id) }?.id == me
+        guard isNext else { return asked + Self.behind }
         let since = head.flatMap { h in (0..<Self.forgetMs).contains(now - h.beat) && h.since <= now ? h.since : nil } ?? now
-        isDue = now - since >= Self.turnMs
-        head = Head(since: isDue ? now : since, beat: now)
+        if now - since >= Self.turnMs { dueMs = now }
+        head = Head(since: dueMs ?? since, beat: now)
         return isDue ? asked : asked + Self.behind
     }
 
-    /// It has got in. When it was the first of them, the next one waits from here on.
-    func entered(_ head: inout Head?, now: Double) { if isFirst, !isDue { head = Head(since: now, beat: now) } }
+    /// It has got in. When it was the next of them, those that are left wait from here on.
+    func entered(_ head: inout Head?, now: Double) { if isNext, !isDue { head = Head(since: now, beat: now) } }
+
+    /// The rank of one that runs, at this hour: `isOwn` = of a session that works on its own. What a person put first stays there.
+    static func rank(ofRunning rank: Int, isOwn: Bool, _ mode: QueuePolicy.Mode) -> Int { rank < 0 ? rank : rank % behind + (isOwn && mode == .busy ? behind : 0) }
 
     // MARK: whose command it is
 
@@ -46,7 +55,7 @@ public struct Courtesy: Sendable, Equatable {
 
     /// The folders of the Claude sessions that `pid` works for: those among the processes above it; when they are gone (`nohup … &`) the one its environment names, and at last the folder it is in
     /// itself. Empty for what a person typed. Asks nobody but the kernel.
-    static func folders(of pid: Int32, _ environment: [String: String]) -> [String] {
+    public static func folders(of pid: Int32, _ environment: [String: String]) -> [String] {
         var found: [String] = [], at = pid
         for _ in 0..<64 where at > 1 {
             if let folder = sessionFolder(at) { found.append(folder) }
@@ -67,7 +76,7 @@ public struct Courtesy: Sendable, Equatable {
 
 extension QueuePolicy {
     /// Is one of these folders, or a folder it is in, named in `unattended`?
-    func isUnattended(_ folders: [String]) -> Bool {
+    public func isUnattended(_ folders: [String]) -> Bool {
         let named = unattended.compactMap(Self.real)
         return !named.isEmpty && folders.compactMap(Self.real).contains { f in named.contains { f == $0 || f.hasPrefix($0 == "/" ? $0 : $0 + "/") } }
     }
