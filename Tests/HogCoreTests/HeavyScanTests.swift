@@ -131,6 +131,16 @@ import Testing
         #expect(hits("bash x.sh a b yarn jest", cwd: "/w", files: ["/w/x.sh": "case $1 in a) shift;; esac\ncase $1 in b) shift;; esac\n\"$@\"\n"]).map(\.what) == ["jest"])
     }
 
+    /// `;&`, `;;&` and zsh's `;|` go on with the next branch, and what this one has done is there.
+    @Test(arguments: [";&", ";;&", ";|"]) func aBranchMayGoOnWithTheNext(_ end: String) {
+        let turn = "hog enter --for $$ --ram 1"
+        for c in ["case $1 in a) eval \"$(\(turn))\"\(end) b) yarn test;; esac", "case $1 in a) \(turn)\(end)\n\n# both\n b) yarn test;; esac", "case $1 in a) \(turn)\(end) b) ls\(end) c) yarn test;; esac; yarn jest"] { #expect(hits(c).isEmpty, "\(c)") }
+        #expect(hits("case $1 in a) X=test\(end) b) yarn $X;; esac").map(\.what) == ["yarn test"])
+        #expect(hits("A=(yarn); case $1 in a) A+=(jest)\(end) b) A+=(--ci);; c) A+=(1);; esac; \"${A[@]}\"").contains { $0.what.hasPrefix("jest") })
+        // Only that one: the next is again on its own, and so is the first of another `case`.
+        for c in ["case $1 in a) ls\(end) b) \(turn);; c) yarn test;; esac", "case $1 in a) \(turn);; b) case $2 in c) ls\(end) esac;; d) yarn test;; esac"] { #expect(hits(c).map(\.what) == ["yarn test"], "\(c)") }
+    }
+
     /// What several branches add to a list or a text is all there behind `esac`, as behind `if` and `else`.
     @Test func whatEveryBranchAddsIsKept() {
         for c in ["A=(yarn); case $1 in a) A+=(jest);; b) A+=(why);; esac; \"${A[@]}\"", "A=(yarn); case $1 in a) A+=(jest);; b) A+=(why);; *) ls;; esac; \"${A[@]}\"", "case $1 in a) A=(echo);; b) A=(yarn); A+=(jest);; esac; \"${A[@]}\"", "A=(yarn); case $1 in a) A=(echo);; b) A+=(jest);; esac; \"${A[@]}\"",

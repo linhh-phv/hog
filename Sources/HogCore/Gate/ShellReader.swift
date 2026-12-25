@@ -154,7 +154,7 @@ struct ShellReader {
 
     /// Commands up to `closer` (`)`, `}`; 0 = the end).
     private mutating func list(until closer: UInt8) -> [ShellNode] {
-        var out: [ShellNode] = [], cmd = ShellCommand(), piped = false, cases = 0, label = false, function: String?
+        var out: [ShellNode] = [], cmd = ShellCommand(), piped = false, cases = 0, label = false, goesOn = false, function: String?
         /// The group just read, to which redirects still belong.
         var group: ShellGroup?
 
@@ -178,7 +178,7 @@ struct ShellReader {
             guard i < c.count else { flush(); return out }
             if label, c[i] != 0x0A, c[i] != UInt8(ascii: "#") {
                 label = false
-                if readLabel() { out.append(.fork(.branch)) } else {
+                if readLabel() { if !goesOn { out.append(.fork(.branch)) } } else {
                     cases = max(0, cases - 1)
                     out.append(.fork(.end))
                     cmd.lead.append("esac")
@@ -195,7 +195,8 @@ struct ShellReader {
                 i += 1
                 if cases > 0, [UInt8(ascii: ";"), UInt8(ascii: "&"), UInt8(ascii: "|")].contains(at(i)) {
                     while [UInt8(ascii: ";"), UInt8(ascii: "&"), UInt8(ascii: "|")].contains(at(i)) { i += 1 }
-                    label = true
+                    // `;&`, `;;&` and zsh's `;|` go on with the next branch: for the walk they are one.
+                    (label, goesOn) = (true, c[i - 1] != UInt8(ascii: ";"))
                 }
             case UInt8(ascii: "&") where at(i + 1) == UInt8(ascii: ">"):
                 i += 1
@@ -279,7 +280,7 @@ struct ShellReader {
                 } else if cmd.words.count == 3, cmd.words[0].plain == "case", w.plain == "in" {
                     flush()
                     out.append(.fork(.begin))
-                    (cases, label) = (cases + 1, true)
+                    (cases, label, goesOn) = (cases + 1, true, false)
                 }
             }
         }
