@@ -51,7 +51,7 @@ import Testing
             proc(3, "Dock", mb: 40, cpu: 0.5, owner: "app:dock"), proc(4, "cron", mb: 2),
         ], owners: owners), catalog: catalog)
         let chrome = try #require(o.groups.first { $0.id == "app:chrome" })
-        #expect(chrome.entries.count == 1 && chrome.entries[0].pids.count == 2 && chrome.entries[0].bytes == 500_000_000)
+        #expect(chrome.entries.count == 1 && chrome.entries[0].pids.count == 2 && chrome.entries[0].bytes == 500_000_000 && !chrome.entries[0].isOneThing, "no button that stops one of the two")
         #expect(chrome.summary == "2 processes")
         #expect(chrome.entries[0].name == "Helper", "the app's name is not repeated on its own lines")
         #expect(!o.groups.contains { $0.id == "app:dock" }, "a small app goes to Other")

@@ -70,6 +70,8 @@ public struct Overview: Sendable, Equatable {
         public var stopEffect: String? = nil
         /// A by-parent program whose parent has exited: its own line, marked "mồ côi" in lists.
         public var orphaned: Bool = false
+        /// Several processes of the same name are one line. hog stops one thing at a time, and a button there would stop one of them that nobody has picked.
+        public var isOneThing: Bool { pids.count == 1 }
     }
 
     public struct Group: Sendable, Equatable, Identifiable {

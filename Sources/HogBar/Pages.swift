@@ -290,6 +290,11 @@ struct EntryPage: View {
                              "Want to know what it is? Copy the info (directories, secrets removed) and paste it into a chat with Claude. hog sends nothing."))
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
+            if !e.isOneThing {
+                Text(model.t("Dòng này gộp \(e.pids.count) process nên không có nút Dừng: hog chỉ dừng từng thứ một. Muốn tắt thì đóng app hay cửa sổ đã mở chúng.",
+                             "This line stands for \(e.pids.count) processes, so there is no Stop button: hog stops one thing at a time. To end them, close the app or window that started them."))
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
             HStack {
                 Spacer()
                 // Only for what hog does not know: something it knows is explained above, there is nothing to ask
@@ -300,8 +305,7 @@ struct EntryPage: View {
                                                                  systemImage: copied ? "checkmark" : "doc.on.doc") }
                         .glassButton(prominent: true)
                 }
-                // A line of several processes (×N) is not one thing to stop: stop them from their own app or project.
-                if e.pids.count == 1 || e.itemId != nil {
+                if e.isOneThing {
                     Button(e.cleanup?.manual == true ? model.t("Cách đóng", "How to close") : model.t("Dừng…", "Stop…")) {
                         model.prepareStop(e)
                     }
