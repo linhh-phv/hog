@@ -89,6 +89,8 @@ public struct QueueOverview: Sendable, Equatable {
     public init() {}
 
     public var isEmpty: Bool { running.isEmpty && paused.isEmpty && waiting.isEmpty }
+    /// Those that wait for room or for their turn. One that waits until nobody is at the machine is listed with them and is not in the line: no badge counts it.
+    public var inLine: [Command] { waiting.filter { !$0.untilAway } }
     public var total: Int { running.count + paused.count + waiting.count }
 
     /// The smallest command worth queueing. "Full" means not even this fits; asking about a big one would call a machine full that

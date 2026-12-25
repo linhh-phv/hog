@@ -121,6 +121,12 @@ extension MenuText {
     /// The title of the page of everything: "213 process".
     public static func all(processes n: Int, _ lang: Lang) -> String { processes(n, lang) }
 
+    /// The number of the Swap tile. Next to nothing is "0 GB", as the tile's explanation says it: a few megabytes are no swapping. `nil` = not measured.
+    public static func swap(_ bytes: Int64?, _ lang: Lang) -> String {
+        guard let bytes else { return "–" }
+        return bytes < 50 << 20 ? "0 GB" : Format.bytes(bytes, lang)
+    }
+
     /// After the big number of the RAM tile: "/ 16 GB".
     public static func ofTotal(_ totalGb: Double, _ lang: Lang) -> String { "/ \(Format.number(totalGb, 0, lang)) GB" }
     public static func updated(_ clock: String, _ lang: Lang) -> String { label(.updated, lang) + " " + clock }

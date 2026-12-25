@@ -119,6 +119,9 @@ final class HogModel: ObservableObject {
     private var unseen = false
 
     private var scan: Scan?
+    /// What the last scan gives the menu: worked out once, off the main thread, and put next to the queue every second.
+    private var menuScan: MenuScan?
+    private let notices = NoticeEntry.load().entries
     private var analyzer: Analyzer
     private(set) var explanations: Explanations
     private(set) var catalog: Catalog
@@ -186,7 +189,8 @@ final class HogModel: ObservableObject {
     func menu(open: Bool) {
         guard open != menuOpen else { return }
         menuOpen = open
-        if open { openedAt = Date(); measureScreen(); sortUsage() } else { (board.opened, question, openMeter) = (nil, nil, nil) }
+        // At once, from what is known: the look that follows takes a moment, and the first frame must not show a minute-old queue.
+        if open { openedAt = Date(); measureScreen(); rebuildMenu(); sortUsage() } else { (board.opened, question, openMeter) = (nil, nil, nil) }
         schedule()
         lookAtQueue()
     }
@@ -314,7 +318,7 @@ final class HogModel: ObservableObject {
             : pressure == .warn || thermal == .serious ? .warn : .normal
         let runs = catRuns && !unseen && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         // Steps of a tenth: a change nobody can see is not worth sending to the window server.
-        let new = CatRunner.Look(badge: queue.waiting.count, tone: tone, pace: runs ? (CatRunner.pace(load: load.value) * 10).rounded() / 10 : 0)
+        let new = CatRunner.Look(badge: queue.inLine.count, tone: tone, pace: runs ? (CatRunner.pace(load: load.value) * 10).rounded() / 10 : 0)
         let attached = live && cat.attach(), old = look, was = catAttached
         guard new != old || attached != was else { return }
         (look, catAttached) = (new, attached)
@@ -328,7 +332,7 @@ final class HogModel: ObservableObject {
     /// What the cat says, for someone who cannot see it.
     var catWords: String {
         let speed = "hog, " + t("máy đang dùng \(Int((load.value * 100).rounded())) % sức", "machine at \(Int((load.value * 100).rounded())) %")
-        let line = queue.waiting.isEmpty ? "" : t(", \(queue.waiting.count) lệnh đang chờ", ", \(queue.waiting.count) waiting")
+        let line = queue.inLine.isEmpty ? "" : t(", \(queue.inLine.count) lệnh đang chờ", ", \(queue.inLine.count) waiting")
         return speed + line + (queue.accepting ? "" : ". " + queue.headline(lang))
     }
 
@@ -343,23 +347,18 @@ final class HogModel: ObservableObject {
     func refresh() {
         guard !scanning else { return }
         scanning = true
-        let analyzer = self.analyzer
+        let analyzer = self.analyzer, catalog = self.catalog, notices = self.notices, queue = self.queue
         Task.detached(priority: .userInitiated) {
             let scan = Scanner().scan()
-            let snapshot = analyzer.analyze(scan)
+            let snapshot = analyzer.analyze(scan), overview = Overview.make(snapshot, catalog: catalog)
+            // Here, not on the main thread: it walks through every process of the scan, and asks the disk where the sessions' folders are.
+            let menuScan = MenuScan.make(snapshot, overview: overview, catalog: catalog, notices: notices, queue: queue, policy: QueuePolicy.load().policy)
             await MainActor.run {
-                self.scan = scan
-                self.load(snapshot)
+                (self.scan, self.snapshot, self.overview, self.menuScan) = (scan, snapshot, overview, menuScan)
+                self.rebuildMenu()
                 self.scanning = false
             }
         }
-    }
-
-    /// Shows a snapshot (a scan, or the fixed sample of `--render`).
-    func load(_ snapshot: Snapshot) {
-        self.snapshot = snapshot
-        overview = Overview.make(snapshot, catalog: catalog)
-        rebuildMenu()
     }
 
     /// Shows a scene as it is (`--render`): what HogCore made of a machine at some moment, kept in a file.
@@ -370,10 +369,12 @@ final class HogModel: ObservableObject {
         if usageOrder.isEmpty { sortUsage() }
     }
 
-    /// The page from what is known now: the last scan and the last look at the queue.
+    /// The page from what is known now: the last scan and the last look at the queue. While the menu is closed nobody reads it, and its clocks would make it a new one
+    /// every two seconds: it is made when the menu opens, and from then on with every look.
     private func rebuildMenu() {
-        guard !isFixed else { return }
-        // TODO(core): `MenuModel.make(overview:queue:…)` once HogCore has it; until then only scenes are drawn.
+        guard !isFixed, menuOpen || menu == nil else { return }
+        let made = MenuModel.make(scan: menuScan, queue: queue, keeperDown: keeperDown, showsSmall: showsSmall, at: Date(), lang: lang)
+        if menu != made { menu = made }
         if usageOrder.isEmpty, menu?.usage != nil { sortUsage() }
     }
 
@@ -460,16 +461,44 @@ final class HogModel: ObservableObject {
         if c.losesNothing { runClean(id) } else { question = .clean(id) }
     }
 
-    /// One press spares the question, never the gates: when one of them is not passed, or wants a "yes", its sheet opens with the reason.
+    /// One press spares the question, never the gates: when one of them is not passed, or wants a "yes", its sheet opens with the reason. A line of several small things
+    /// is as many plans, and every one of them goes through the gates.
     func runClean(_ id: String) {
         question = nil
-        guard let plan = plan(id) else {
-            toast = Toast(text: t("Không còn thấy thứ này: có thể nó đã thoát.", "Not there any more: it may have exited."), failed: true)
+        guard let c = menu?.cleanups.first(where: { $0.id == id }), !c.manual else { return }
+        let plans = c.itemIds.compactMap { plan($0) }
+        guard !plans.isEmpty else {
+            toast = Toast(text: MenuText.label(.gone, lang), failed: true)
             return
         }
-        guard plan.blocked == nil, plan.askFirst == nil, plan.action != .manual else { stopPlan = plan; return }
+        if let held = plans.first(where: { $0.blocked != nil || $0.askFirst != nil || $0.action == .manual }) { stopPlan = held; return }
         cleaning = id
-        execute(plan)
+        guard plans.count > 1 else { execute(plans[0]); return }
+        executeAll(plans, c)
+    }
+
+    /// Several small things at one press: each as its own plan, one after the other, and one line about all of them at the end.
+    private func executeAll(_ plans: [StopPlan], _ c: MenuCleanup) {
+        guard let scan else { cleaning = nil; return }
+        stopRunning = true
+        let stopper = self.stopper, lang = lang
+        Task.detached {
+            var failed: String?, done = 0
+            for plan in plans {
+                switch stopper.execute(plan, scan: scan) {
+                case .done: done += 1
+                case .blocked(let g): failed = "\(g.gate): \(g.reason)"
+                case .failed(let m): failed = m
+                case .needsNewPlan, .manual: failed = plan.label
+                }
+            }
+            let outcome = (failed, done)
+            await MainActor.run {
+                (self.stopRunning, self.cleaning) = (false, nil)
+                self.toast = outcome.0.map { Toast(text: $0, failed: true) } ?? Toast(text: MenuText.cleaned(c.name, bytes: c.bytes, lang))
+                if outcome.1 > 0 { self.refresh() }
+            }
+        }
     }
 
     // MARK: Share

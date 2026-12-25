@@ -30,8 +30,9 @@ extension MenuModel {
     /// The menu, from the last scan and the queue as it is now. Called every second while the menu is open: pure, lists no process and reads no file. `scan`: `nil` before the
     /// first one is back; the queue is shown all the same, and what only a scan knows is left open, not shown as nothing. `lang` goes for the queue's lines; a scan's words are
     /// in the language it was made in.
-    public static func make(scan: MenuScan?, queue q: QueueOverview, keeperDown: Bool = false, at now: Date, lang: Lang) -> MenuModel {
-        let cleanups = scan?.cleanups ?? [], notices = scan?.notices ?? [], front = MenuQueue.front(q)
+    /// `showsSmall` false: orphans too small to matter are not listed, and not counted in what could be freed.
+    public static func make(scan: MenuScan?, queue q: QueueOverview, keeperDown: Bool = false, showsSmall: Bool = true, at now: Date, lang: Lang) -> MenuModel {
+        let cleanups = (scan?.cleanups ?? []).filter { showsSmall || !$0.isSmall }, notices = scan?.notices ?? [], front = MenuQueue.front(q)
         let queue = MenuQueue.make(q, cleanups: cleanups, sessions: scan?.sessions, keeperDown: keeperDown, at: now, lang: lang)
         let pressure = scan?.overview.pressure ?? SystemReader.pressure(q.machine.pressure.map(Int32.init(clamping:)))
         let status = MenuStatus.make(availableGb: front?.availableGb, floorGb: MenuRoom.shown(q.floorGb), pressure: pressure, cpuBusyPct: scan?.overview.cpuUsed ?? q.machine.cpuIdlePct.map { max(0, 100 - $0) },
