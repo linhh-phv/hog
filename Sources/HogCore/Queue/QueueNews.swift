@@ -4,7 +4,7 @@ import Foundation
 /// The log's `note` is written for Claude and for whoever looks for a fault; a person gets a sentence of their own.
 public enum QueueNews {
     public struct Item: Sendable, Equatable {
-        public enum Kind: String, Sendable, Equatable { case paused, stopped, blocked }
+        public enum Kind: String, Sendable, Equatable { case paused, stopped, blocked, asked }
         /// Why it was stopped; `nil` = the log does not say.
         public enum Cause: String, Sendable, Equatable {
             case share, memory, burst
@@ -18,6 +18,8 @@ public enum QueueNews {
         /// The family of tools, when the log has it.
         public var family: String?
         public var cause: Cause?
+        /// What the person is said to have said.
+        public var said: String?
 
         /// The command; a PID alone may belong to another one by now.
         var command: String { "\(id) \(name)" }
@@ -34,6 +36,9 @@ public enum QueueNews {
         func sentence(_ lang: Lang) -> String {
             let vi = lang == .vi, told = vi ? " Claude đã được báo." : " Claude has been told."
             switch (kind, cause) {
+            case (.asked, _):
+                return vi ? "Máy có thể ì vài phút. Phiên chạy nó ghi rằng bạn đã bảo: “\(said ?? "")”. Không phải vậy thì huỷ nó trong menu."
+                    : "The machine may be slow for a few minutes. The session that runs it says you asked for it: “\(said ?? "")”. If you did not, cancel it in the menu."
             case (.paused, _):
                 return vi ? "Máy thiếu RAM nên hog cho lệnh này nghỉ. Đủ chỗ thì nó tự chạy tiếp, không mất gì."
                     : "The machine ran short of memory, so hog paused it. It goes on by itself when there is room; nothing is lost."
@@ -67,7 +72,8 @@ public enum QueueNews {
         decoder.dateDecodingStrategy = .iso8601
         return log.split(separator: 0x0A).compactMap { line in
             guard let e = try? decoder.decode(QueueLog.Entry.self, from: Data(line)), e.at > since, let kind = kind(e) else { return nil }
-            return Item(kind: kind, at: e.at, id: e.id, name: CommandWords.short(e.name), place: e.place, family: e.kind, cause: kind == .stopped ? e.why.flatMap(Item.Cause.init) : nil)
+            return Item(kind: kind, at: e.at, id: e.id, name: CommandWords.short(e.name), place: e.place, family: e.kind, cause: kind == .stopped ? e.why.flatMap(Item.Cause.init) : nil,
+                        said: kind == .asked ? e.note.map { String($0.dropFirst(Leave.askedNote.count).prefix(120)) } : nil)
         }
     }
 
@@ -80,6 +86,8 @@ public enum QueueNews {
         // A command may end with 137 by itself: only when hog wrote down a reason was it hog.
         case "end": e.code == QueueCode.stopped && (e.why != nil || e.note != nil) ? .stopped : nil
         case "blocked": .blocked
+        // It speaks for the person, so they hear of it at once. That something builds nothing is only written down.
+        case "start", QueueLog.Entry.leave: e.why == QueueLog.Entry.leave && e.note?.hasPrefix(Leave.askedNote) == true ? .asked : nil
         default: nil
         }
     }
@@ -90,7 +98,7 @@ public enum QueueNews {
         guard let first = items.first else { return nil }
         if items.count == 1 { return Message(id: "queue " + first.key, title: first.title(lang), body: first.sentence(lang)) }
         func count(_ k: Item.Kind) -> Int { items.filter { $0.kind == k }.count }
-        let parts = [(count(.paused), vi ? "tạm dừng" : "paused"), (count(.stopped), vi ? "dừng hẳn" : "stopped"), (count(.blocked), vi ? "chặn" : "blocked")]
+        let parts = [(count(.paused), vi ? "tạm dừng" : "paused"), (count(.stopped), vi ? "dừng hẳn" : "stopped"), (count(.blocked), vi ? "chặn" : "blocked"), (count(.asked), vi ? "chạy theo lời bạn" : "run because you asked")]
             .filter { $0.0 > 0 }.map { "\($0.1) \($0.0)" }
         let names = items.reduce(into: [String]()) { all, i in let n = i.title(lang); if !all.contains(n) { all.append(n) } }
         let more = names.count > 3 ? (vi ? " và \(names.count - 3) lệnh nữa" : " and \(names.count - 3) more") : ""

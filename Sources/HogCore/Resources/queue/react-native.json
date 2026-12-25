@@ -3,8 +3,10 @@
   "ram_gb": 4,
   "programs": [
     { "name": "expo", "first": ["export", "run:ios", "run:android"], "disturbs": "(^| )run:" },
-    { "name": "react-native", "first": ["bundle", "run-ios", "run-android"], "disturbs": "(^| )run-" },
-    { "name": "eas", "with": ["--local"], "disturbs": "^" }
+    { "name": "react-native", "first": ["bundle", "run-ios", "run-android", "build-ios", "build-android"], "disturbs": "(^| )(run|build)-" },
+    { "name": "eas", "with": ["--local"], "disturbs": "^" },
+    { "name": "eas-cli", "with": ["--local"], "disturbs": "^" },
+    { "name": "detox", "first": ["build", "test"], "value_flags": ["-c", "--configuration", "-C", "--config-path"], "disturbs": "^" }
   ],
   "script_words": ["bundle", "export"]
 }

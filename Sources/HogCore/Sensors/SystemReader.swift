@@ -95,6 +95,14 @@ public enum SystemReader {
         return sysctlbyname("vm.swapusage", &usage, &size, nil, 0) == 0 ? usage : nil
     }
 
+    /// Since the machine woke up last, for whatever reason; `nil` = it has not slept since it started.
+    static func awakeS() -> Double? {
+        var woke = timeval()
+        var size = MemoryLayout<timeval>.size
+        guard sysctlbyname("kern.waketime", &woke, &size, nil, 0) == 0, woke.tv_sec > 0 else { return nil }
+        return max(0, Date().timeIntervalSince1970 - Double(woke.tv_sec) - Double(woke.tv_usec) / 1e6)
+    }
+
     static func uptime() -> Int64? {
         var boot = timeval()
         var size = MemoryLayout<timeval>.size
@@ -130,17 +138,19 @@ public enum SystemReader {
 
     public struct CPUTicks: Sendable, Equatable { var user, system, idle, nice: UInt64 }
 
+    /// Asked for once: every call takes one more reference to the port.
+    private static let host = mach_host_self()
+
+    /// Of all cores together, core by core. macOS has the sum as well (`host_statistics`), but when it is asked for that a few times a second, by anybody on the machine, it gives the same answer again, and two
+    /// equal answers say nothing about the time between them.
     public static func cpuTicks() -> CPUTicks? {
-        var info = host_cpu_load_info()
-        var count = mach_msg_type_number_t(MemoryLayout<host_cpu_load_info>.size / MemoryLayout<integer_t>.size)
-        let kr = withUnsafeMutablePointer(to: &info) {
-            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
-                host_statistics(mach_host_self(), HOST_CPU_LOAD_INFO, $0, &count)
-            }
-        }
-        guard kr == KERN_SUCCESS else { return nil }
-        let t = info.cpu_ticks
-        return CPUTicks(user: UInt64(t.0), system: UInt64(t.1), idle: UInt64(t.2), nice: UInt64(t.3))
+        var cores: natural_t = 0, info: processor_info_array_t?, count: mach_msg_type_number_t = 0
+        guard host_processor_info(host, PROCESSOR_CPU_LOAD_INFO, &cores, &info, &count) == KERN_SUCCESS, let info else { return nil }
+        defer { vm_deallocate(mach_task_self_, vm_address_t(bitPattern: info), vm_size_t(count) * vm_size_t(MemoryLayout<integer_t>.stride)) }
+        let states = Int(CPU_STATE_MAX)
+        guard cores > 0, Int(count) >= Int(cores) * states else { return nil }
+        func all(_ state: Int32) -> UInt64 { (0..<Int(cores)).reduce(0) { $0 + UInt64(UInt32(bitPattern: info[$1 * states + Int(state)])) } }
+        return CPUTicks(user: all(CPU_STATE_USER), system: all(CPU_STATE_SYSTEM), idle: all(CPU_STATE_IDLE), nice: all(CPU_STATE_NICE))
     }
 
     /// user/sys/idle percentages between two tick samples.

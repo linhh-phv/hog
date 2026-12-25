@@ -27,7 +27,7 @@ enum QueueCommands {
                 // What it is and where: the gate learns from it how much the next one like it will need.
                 let about = Gate.about(request.command)
                 if request.kind == nil { request.kind = about.kind }
-                request.disturbs = about.disturbs
+                (request.disturbs, request.whenAway) = (about.disturbs, request.whenAway || about.isForLater)
                 if request.place == nil { request.place = Gate.place(FileManager.default.currentDirectoryPath) }
                 return runner(environment, lang).run(request)
             case "enter": return try enter(Array(argv.dropFirst()), environment, &lang)
@@ -67,7 +67,7 @@ enum QueueCommands {
     /// hog's flags come first; `--` or the first word that is not a flag starts the command.
     static func parseRun(_ argv: [String], lang: inout Lang) throws -> RunRequest {
         let r = try parse(argv, lang: &lang).request
-        if r.command.isEmpty { throw UsageError(description: "hog run [--ram GB] [--name text] [--project text] [--urgent | --yield] [--alone] [--calm] [--when-away] [--asked text] [--wait minutes] [--cap GB] -- command…") }
+        if r.command.isEmpty { throw UsageError(description: "hog run [--ram GB] [--name text] [--project text] [--urgent | --yield] [--alone] [--calm] [--when-away] [--asked text | --no-build text] [--wait minutes] [--cap GB] -- command…") }
         return r
     }
 
@@ -108,9 +108,10 @@ enum QueueCommands {
             case "--alone": r.alone = true
             case "--calm": r.calm = true
             case "--when-away": r.whenAway = true
-            case "--asked":
-                r.asked = try value(flag, inline)
-                guard r.asked.map({ $0.count >= 8 }) == true else { throw UsageError(description: "--asked takes what the person at the machine said, in their words") }
+            case "--asked", "--no-build":
+                let said = try value(flag, inline)
+                guard Leave.says(said) else { throw UsageError(description: flag == "--asked" ? "--asked takes what the person at the machine said, in their words" : "--no-build takes why nothing is built this time, in a few words") }
+                r.leave = flag == "--asked" ? .asked(said) : .noBuild(said)
             case "--lang":
                 guard let l = Lang(rawValue: try value(flag, inline)) else { throw UsageError(description: "--lang takes vi or en") }
                 lang = l
@@ -128,10 +129,10 @@ enum QueueCommands {
     static func enter(_ argv: [String], _ env: [String: String], _ lang: inout Lang) throws -> Int32 {
         let (request, target) = try parse(argv, lang: &lang)
         guard request.command.isEmpty, let pid = target.flatMap(Int32.init), let shell = ProcessMark(living: pid) else {
-            throw UsageError(description: "hog enter --for $$ [--ram GB] [--soft] [--name text] [--urgent | --yield] [--alone] [--calm] [--when-away] [--asked text] [--wait minutes]")
+            throw UsageError(description: "hog enter --for $$ [--ram GB] [--soft] [--name text] [--urgent | --yield] [--alone] [--calm] [--when-away] [--asked text | --no-build text] [--wait minutes]")
         }
-        // Only a shell that called hog: a wrong number must not make hog watch, and perhaps stop, something else.
-        guard Ancestry.contains(pid, above: getppid()) else { throw UsageError(description: "--for \(pid): not the shell this was called from") }
+        // Only a shell that called hog: a wrong number (`$PPID` for `$$`) must not make hog watch, and perhaps stop, something else.
+        guard Ancestry.contains(pid, above: getppid()), Ancestry.isShellWithWork(pid) else { throw UsageError(description: "--for \(pid): not a shell that runs a script and called this") }
         guard let own = ownPath() else { return Exit.error.rawValue }
         let cwd = FileManager.default.currentDirectoryPath
         var args = [own, "guard", "--for", "\(shell.pid).\(shell.sec).\(shell.usec)", "--lang", lang.rawValue, "--wait", "\(request.waitMinutes)",
@@ -143,7 +144,7 @@ enum QueueCommands {
         if request.alone { args.append("--alone") }
         if request.calm { args.append("--calm") }
         if request.whenAway { args.append("--when-away") }
-        if let asked = request.asked { args += ["--asked", asked] }
+        if let leave = request.leave { args += leave.flag }
         if request.rank != 1 { args.append(request.rank == 0 ? "--urgent" : "--yield") }
         for attempt in 1...3 {
             if let code = Watcher.start(args, environment: env) { return code }
@@ -167,6 +168,8 @@ enum QueueCommands {
         let parts = (target ?? "").split(separator: ".").compactMap { Int64($0) }
         guard parts.count == 3, let pid = Int32(exactly: parts[0]) else { throw UsageError(description: "guard is started by hog enter") }
         let parent = getppid()
+        // Called by hand it would watch whatever the number says.
+        guard Ancestry.contains(pid, above: parent) else { throw UsageError(description: "guard is started by hog enter") }
         return runner(env, lang).enter(request, shell: ProcessMark(pid: pid, sec: parts[1], usec: parts[2]), wanted: { getppid() == parent && parent > 1 }, answer: Watcher.answer)
     }
 
@@ -267,7 +270,7 @@ enum QueueCommands {
                 return 0
             }
             if what == .ahead, t.untilAway == true {
-                print(vi ? "\(who) để lúc không ai ngồi máy nên vẫn chờ. Người ngồi máy đã bảo chạy ngay thì huỷ nó rồi gọi lại với HOG_ASKED=\"<lời họ nói>\" ở đầu lệnh." : "\(who) is for when nobody is at the machine, and still waits for that. If the person there said to run it now, cancel it and call again with HOG_ASKED=\"<what they said>\" in front.")
+                print(vi ? "\(who) để lúc không ai ngồi máy nên vẫn chờ. Người ngồi máy đã bảo chạy ngay thì huỷ nó rồi gọi lại với dòng đầu: export HOG_ASKED=\"<lời họ nói>\"" : "\(who) is for when nobody is at the machine, and still waits for that. If the person there said to run it now, cancel it and call again with a first line: export HOG_ASKED=\"<what they said>\"")
                 return 0
             }
             let done = switch what {

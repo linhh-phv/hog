@@ -22,9 +22,11 @@ public struct HeavyHit: Sendable, Equatable {
     public var script: String?
     /// Why the caller says it is light (`HOG_LIGHT="…"`).
     public var light: String?
-    /// Whoever sits at the machine feels it (`HeavyFamily.Program.disturbs`), and what they said when they wanted it all the same (`HOG_ASKED="…"`).
+    /// Whoever sits at the machine feels it (`HeavyFamily.Program.disturbs`), and why it may run now all the same.
     public var disturbs = false
-    public var asked: String?
+    public var leave: Leave?
+    /// It has its turn already, or asks for one itself.
+    public var isQueued = false
     /// Where it runs, after every `cd` before it.
     public var folder: String?
 
@@ -39,6 +41,36 @@ public struct HeavyHit: Sendable, Equatable {
         }
         if let script { s += vi ? " (trong \(script))" : " (in \(script))" }
         return s
+    }
+}
+
+/// Why something may run now that whoever sits at the machine would feel. Taken at its word, and written down.
+public enum Leave: Sendable, Equatable {
+    /// They said so: `HOG_ASKED="build it now, please"`, `--asked`.
+    case asked(String)
+    /// Nothing is built and no simulator starts this time, although hog sees that in the script: `HOG_NO_BUILD="only clears the films"`, `--no-build`. Not for a build that the line itself names.
+    case noBuild(String)
+
+    /// From a variable; another tool that shares the queue may have its own (`<NAME>_ASKED`). `nil` = that is none of them, or says nothing.
+    init?(variable name: String, _ value: String) {
+        func ends(_ end: String) -> Bool { name.hasSuffix(end) && name.count > end.count && name.dropLast(end.count).allSatisfy { $0.isASCII && $0.isUppercase } }
+        guard Self.says(value) else { return nil }
+        if ends("_ASKED") { self = .asked(value) } else if ends("_NO_BUILD") { self = .noBuild(value) } else { return nil }
+    }
+
+    static func from(_ environment: [String: String]) -> Leave? { environment.sorted { $0.key < $1.key }.lazy.compactMap { Leave(variable: $0.key, $0.value) }.first }
+
+    /// A sentence. A word like `yes` says nothing, and neither does the gap in hog's own example (`"<what they said>"`).
+    public static func says(_ s: String) -> Bool { s.count >= 8 && s.split(whereSeparator: \.isWhitespace).count > 1 && !s.contains("<") && !s.contains(">") }
+
+    static let askedNote = "asked: "
+    var words: String { switch self { case .asked(let s), .noBuild(let s): s } }
+    public var flag: [String] { switch self { case .asked(let s): ["--asked", s]; case .noBuild(let s): ["--no-build", s] } }
+    var variable: String { switch self { case .asked: "HOG_ASKED"; case .noBuild: "HOG_NO_BUILD" } }
+    /// For the log. What was said may name anything.
+    var note: String {
+        let what = switch self { case .asked: Self.askedNote; case .noBuild: "no build: " }
+        return what + Privacy.scrubArgs(words.split(whereSeparator: \.isWhitespace).map(String.init))
     }
 }
 
@@ -76,15 +108,27 @@ public struct HeavyScan: Sendable {
         var kills: [KillRules.Reason] = []
         /// Numbers given to `kill`.
         var stopped: [Int32] = []
-        /// What goes through the queue already and would be felt at the machine. Nothing has been said about when it may run.
+        /// What would be felt at the machine and is not among `hits`: it is in the queue already, or in a package script that counts by its name.
         var disturbing: [HeavyHit] = []
+        /// What its caller leaves for when nobody is there (`--when-away`), whatever it is.
+        var later: String?
+        /// Said in front of another command of the line: one that asks for its turn itself would not hear of it.
+        var unheard: Leave?
+
+        /// What whoever sits at the machine would feel, and nobody has said why it may run now. A simulator that is on already does not start.
+        func felt(_ simulatorIsOn: () -> Bool) -> [HeavyHit] {
+            let all = (hits + disturbing).filter { $0.disturbs && $0.leave == nil }
+            return all.contains { $0.family == "ios-simulator" } && simulatorIsOn() ? all.filter { $0.family != "ios-simulator" } : all
+        }
+
+        var leave: Leave? { (hits + disturbing).lazy.filter(\.disturbs).compactMap(\.leave).first }
     }
 
     func look(at command: String, cwd: String) -> Findings {
         let walk = ShellWalk(self)
         var sh = ShellWalk.Shell(cwd: cwd, vars: ["HOME": .init(words: [home])], args: [])
         walk.text(command, &sh)
-        return Findings(hits: walk.hits.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }, kills: walk.kills.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }, stopped: walk.stopped, disturbing: walk.disturbing)
+        return Findings(hits: walk.hits.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }, kills: walk.kills.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }, stopped: walk.stopped, disturbing: walk.disturbing, later: walk.later, unheard: walk.unheard)
     }
 
     public func hits(in command: String, cwd: String) -> [HeavyHit] { look(at: command, cwd: cwd).hits }
@@ -99,13 +143,15 @@ public struct HeavyScan: Sendable {
         var flags: Set<String> = []
         var skip = 0
         var word: String?
+        /// With one of these nothing runs: it only says where the program is.
+        var asks: Set<String> = []
     }
 
     static let wrappers: [String: Wrapper] = [
         "env": Wrapper(flags: ["-u", "-C", "-P"]), "nice": Wrapper(flags: ["-n"]), "nohup": Wrapper(), "sudo": Wrapper(flags: ["-u", "-g", "-h", "-p", "-C", "-D", "-R", "-T", "-U"]),
         "caffeinate": Wrapper(flags: ["-t", "-w"]), "timeout": Wrapper(flags: ["-s", "-k"], skip: 1), "gtimeout": Wrapper(flags: ["-s", "-k"], skip: 1),
         "lockf": Wrapper(flags: ["-t"], skip: 1), "taskpolicy": Wrapper(flags: ["-c", "-d", "-g", "-m", "-t", "-l"]), "xargs": Wrapper(flags: ["-n", "-P", "-I", "-J", "-L", "-R", "-S", "-E", "-s", "-d"]),
-        "corepack": Wrapper(), "xcrun": Wrapper(flags: ["--sdk", "--toolchain", "-sdk"]), "arch": Wrapper(), "time": Wrapper(flags: ["-o", "-f"]), "gtime": Wrapper(flags: ["-o", "-f"]),
+        "corepack": Wrapper(), "xcrun": Wrapper(flags: ["--sdk", "--toolchain", "-sdk"], asks: ["--find", "-find", "-f"]), "arch": Wrapper(), "time": Wrapper(flags: ["-o", "-f"]), "gtime": Wrapper(flags: ["-o", "-f"]),
         "stdbuf": Wrapper(flags: ["-i", "-o", "-e"]), "setsid": Wrapper(),
         "poetry": Wrapper(flags: ["-C", "-P", "--directory", "--project"], word: "run"), "pipenv": Wrapper(word: "run"), "bundle": Wrapper(word: "exec"),
         "uv": Wrapper(flags: ["-p", "--python", "--with", "--extra", "--group", "--project", "--directory", "--env-file"], word: "run"),
@@ -127,6 +173,7 @@ public struct HeavyScan: Sendable {
             func flags() { while i < t.count, t[i].hasPrefix("-") { i += w.flags.contains(t[i]) ? 2 : 1 } }
             i += 1
             flags()
+            if !w.asks.isEmpty, t[start..<min(i, t.count)].contains(where: w.asks.contains) { return t.count }
             if let word = w.word {
                 guard i < t.count, t[i] == word else { return start }
                 i += 1
@@ -141,9 +188,10 @@ public struct HeavyScan: Sendable {
     /// The command inside `hog run …`, so every other check looks at what will run and not at the wrapper. Another tool that shares
     /// the queue is recognised by its shape: `<tool> heavy [the same flags] <command>`.
     /// `nil` = not a call to the queue; empty = one that runs nothing (`hog queue`, a flag it does not know).
-    public static func queued(_ words: [String]) -> String? { queued(words) { _ in } }
+    public static func queued(_ words: [String]) -> String? { queued(words) { _, _ in } }
 
-    static func queued(_ words: [String], flag: (String) -> Void) -> String? {
+    /// `flag` hears every flag of the wrapper, and its value when it takes one.
+    static func queued(_ words: [String], flag: (String, String?) -> Void) -> String? {
         var i = program(words)
         guard i < words.count else { return nil }
         if ShellText.base(words[i]) == "node" || shells.contains(ShellText.base(words[i])) { i += 1 }
@@ -213,15 +261,13 @@ extension ShellWalk {
         add(HeavyHit(family: family, what: what, note: note, extent: extent), sh)
     }
 
+    private static let lightName = Rx(#"^[A-Z]+_LIGHT$"#)
+
     /// One program with its arguments, everything around it taken off.
     func inspect(_ all: [ShellArg], _ env: [String: String], _ stdin: ShellStream, _ sh: inout Shell) {
         // `HOG_LIGHT="why"`, or the same for another tool: `<NAME>_LIGHT`. The reason has to be a sentence.
-        believing(Self.reason("_LIGHT", env), asked: Self.reason("_ASKED", env)) { judge(all, stdin, &sh) }
-    }
-
-    /// Eight letters: a word like `yes` is no reason.
-    static func reason(_ end: String, _ env: [String: String]) -> String? {
-        env.isEmpty ? nil : env.first { $0.key.hasSuffix(end) && $0.key.dropLast(end.count).allSatisfy { $0.isASCII && $0.isUppercase } && $0.key.count > end.count && $0.value.count >= 8 }?.value
+        let light = env.first { Self.lightName.test($0.key) && $0.value.count >= 8 }?.value
+        believing(light) { judge(all, stdin, &sh) }
     }
 
     private func judge(_ all: [ShellArg], _ stdin: ShellStream, _ sh: inout Shell) {
@@ -242,16 +288,15 @@ extension ShellWalk {
         }
         if head.contains("/.build/"), Self.swiftProduct.test(head) { return heavy("swift", prog, sh, .all, .builtBinary) }
 
-        if let m = scan.tools.programs[prog] {
-            if let inner = m.program.inside(rest) { return container(m, prog, inner, sh) }
-            if m.counts(args) {
-                let what = Self.label(prog, m.program.withoutValues(args))
-                let disturbs = m.disturbs(args)
-                if scan.tools.families[m.family]?.stays == true { return add(HeavyHit(family: m.family, stays: true, what: what, disturbs: disturbs), sh) }
-                return add(HeavyHit(family: m.family, what: what, extent: Self.extent(m.program, args), disturbs: disturbs), sh)
+        if let known = scan.tools.programs[prog] {
+            for m in known { if let inner = m.program.inside(rest) { return container(m, prog, inner, sh) } }
+            let counted = known.filter { $0.counts(args) }
+            for m in counted {
+                let what = Self.label(prog, m.program.withoutValues(args)), stays = scan.tools.families[m.family]?.stays == true
+                add(HeavyHit(family: m.family, stays: stays, what: what, extent: stays ? .all : Self.extent(m.program, args), disturbs: m.disturbs(args)), sh)
             }
             // `node --test` belongs to a family, every other `node` is looked at below.
-            guard prog == "node" else { return }
+            guard prog == "node", counted.isEmpty else { return }
         }
         if HeavyScan.runners.contains(prog) { return runner(prog, rest, &sh) }
         if ["make", "just", "task"].contains(prog) {
@@ -351,11 +396,13 @@ extension ShellWalk {
         // `jest@29` → `jest`, `@scope/tool@1` → `@scope/tool`.
         var tool = args[k]
         if let at = sub.lastIndex(of: "@"), at != sub.startIndex, !sub[at...].contains("/") { tool.text = String(sub[..<at]) }
+        if prog.hasSuffix("x") || !said.isDisjoint(with: ["exec", "dlx", "x"]) { refuse(KillRules.reasons(tool.text, rest, .unknown)) }
         judge([tool] + rest, .unknown, &sh)
     }
 
     /// A script of the project by its name, or else by what `package.json` says it does. False = neither.
     private func packageScript(_ what: String, _ name: String, _ args: [ShellArg], _ folder: String, _ workspace: String?, _ sh: Shell, exists: Bool) -> Bool {
+        // Its name says that it is heavy; what it does is still read, for what whoever sits at the machine would feel (`build:ios`).
         let family = scan.tools.family(ofScript: name), extra = args.map(\.text).filter { $0 != "--" }
         if let family {
             let program = scan.tools.families[family]?.programs?.first { $0.namesFiles == true || $0.wholeTree == true }
@@ -363,7 +410,7 @@ extension ShellWalk {
         }
         guard exists, let package = package(folder, workspace, sh), let line = package.scripts[name] else { return family != nil }
         var inner = sh.inside(args: [], name: nil)
-        (inner.cwd, inner.queued) = (package.folder, inner.queued || family != nil)
+        (inner.cwd, inner.counted) = (package.folder, inner.counted || family != nil)
         naming("package.json") {
             for before in [package.scripts["pre" + name], ([line] + extra.map(ShellText.quote)).joined(separator: " "), package.scripts["post" + name]].compactMap({ $0 }) { text(before, &inner) }
         }
@@ -405,7 +452,7 @@ extension ShellWalk {
         if HeavyScan.isBigHeap(args.joined(separator: " ")) { return heavy("js-in-memory", prog, sh, .all, .bigHeap) }
         if isPython, args.first == "-m" {
             let module = args.count > 1 ? args[1] : "", top = module.split(separator: ".").first.map(String.init) ?? ""
-            if let f = scan.tools.pythonModules[top] { heavy(f, "python -m \(module)", sh, Self.extent(scan.tools.programs[top]?.program, Array(args.dropFirst(2)))) }
+            if let f = scan.tools.pythonModules[top] { heavy(f, "python -m \(module)", sh, Self.extent(scan.tools.programs[top]?.first?.program, Array(args.dropFirst(2)))) }
             return
         }
         let at = args.firstIndex { !$0.hasPrefix("-") && Self.codeFile.test($0) }
@@ -434,12 +481,21 @@ extension ShellWalk {
             if prog == "deno", stdin.text == nil, args.count > 1 { heavy("deno", "deno run", sh, .files) }
             return
         }
-        let file = args[at], tool = file.contains("/expo/bin/cli") ? "expo" : Self.withoutEnding(ShellText.base(file))
-        if prog == "node", Self.installed.test("/" + file), scan.tools.programs[tool] != nil { return judge([ShellArg(text: tool)] + all.dropFirst(at + 1), .unknown, &sh) }
+        let file = args[at]
+        if prog == "node", Self.installed.test("/" + file), let tool = tool(in: file) { return judge([ShellArg(text: tool)] + all.dropFirst(at + 1), .unknown, &sh) }
         let path = ShellText.resolve(sh.cwd, file, home: scan.home)
         if let f = loadsHeavy(path, signatures, sh, hops: isPython ? 0 : 3) { return heavy(f, "\(prog) \(ShellText.base(file))", sh, .files, .loadsLibrary) }
         // A deno script nobody can read is taken for heavy: it is mostly used to run a database in memory.
         if prog == "deno", read(path, sh) == nil { heavy("deno", "deno run \(ShellText.base(file))", sh, .files) }
+    }
+
+    /// `node_modules/typescript/bin/tsc` → `tsc`; a file with a name like `run` or `cli.js` goes by its package: `…/eas-cli/bin/run`, `…/@expo/cli/build/bin/cli`.
+    private func tool(in file: String) -> String? {
+        let parts = file.split(separator: "/").map(String.init), own = Self.withoutEnding(parts.last ?? "")
+        if scan.tools.programs[own] != nil { return own }
+        guard let n = parts.lastIndex(of: "node_modules"), n + 2 < parts.count else { return nil }
+        let package = parts[n + 1] == "@expo" ? "expo" : parts[n + 1]
+        return scan.tools.programs[package] != nil ? package : nil
     }
 
     /// What is about to be written by this very line comes before what is on disk.
@@ -470,23 +526,23 @@ extension ShellWalk {
         let own = queueing[file] ?? Self.queuesItself.test(line)
         queueing[file] = own
         sh.queued = outer || own
-        naming(ShellText.base(path)) { text(line, &sh, path: file, isLibrary: isLibrary) }
+        naming(ShellText.base(path), isInstaller: Self.isInstaller(line)) { text(line, &sh, path: file, isLibrary: isLibrary) }
         sh.queued = outer
     }
 }
 
 /// The flags `hog run` and its relatives take, only to find where the command begins.
 enum RunFlags {
-    static let valued: Set<String> = ["--ram", "--name", "--wait", "--cancel", "--where", "--cap", "--for", "--lang", "--kind", "--asked", "--project"]
+    static let valued: Set<String> = ["--ram", "--name", "--wait", "--cancel", "--where", "--cap", "--for", "--lang", "--kind", "--asked", "--no-build", "--project"]
     static let plain: Set<String> = ["--urgent", "--yield", "--alone", "--calm", "--list", "--soft", "--when-away"]
 
-    /// `nil` = a flag nobody knows, or one that runs nothing. `each` is told every flag on the way.
-    static func command(after words: [String], each: (String) -> Void = { _ in }) -> [String]? {
+    /// `nil` = a flag nobody knows, or one that runs nothing. `each` is told every flag on the way, with its value when it takes one.
+    static func command(after words: [String], each: (String, String?) -> Void = { _, _ in }) -> [String]? {
         var i = 0
         while i < words.count, words[i].hasPrefix("--") {
             if words[i] == "--" { return Array(words[(i + 1)...]) }
-            let flag = words[i].split(separator: "=", maxSplits: 1).first.map(String.init) ?? words[i]
-            each(flag)
+            let parts = words[i].split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map(String.init), flag = parts[0]
+            each(flag, !valued.contains(flag) ? nil : parts.count > 1 ? parts[1] : i + 1 < words.count ? words[i + 1] : nil)
             if flag == "--list" || flag == "--cancel" { return nil }
             if valued.contains(flag) { i += words[i].contains("=") ? 1 : 2 } else if plain.contains(flag) { i += 1 } else { return nil }
         }

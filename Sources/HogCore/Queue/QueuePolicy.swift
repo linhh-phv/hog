@@ -40,6 +40,24 @@ public struct QueuePolicy: Codable, Sendable, Equatable {
         /// `["08:00", "11:15"]` pairs; the end is not included.
         public var ranges: [[String]]
         public init(days: [Int] = [], ranges: [[String]] = []) { self.days = days; self.ranges = ranges }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            self.init(days: try c.decode([Int].self, forKey: .days), ranges: try QueuePolicy.times(c.decode([[String]].self, forKey: .ranges)))
+        }
+    }
+
+    /// `7:45` → `07:45`: they are compared as text. What is no time of day would quietly stand for some other hour, so a file with that in it is refused.
+    static func times(_ ranges: [[String]]) throws -> [[String]] {
+        try ranges.map { range in
+            let times = range.compactMap { s -> String? in
+                let p = s.split(separator: ":", omittingEmptySubsequences: false).map { $0.count <= 2 ? Int($0) : nil }
+                guard p.count == 2, let h = p[0], let m = p[1], s.hasSuffix(String(format: ":%02d", m)), (0...59).contains(m), h >= 0, h * 60 + m <= 24 * 60 else { return nil }
+                return String(format: "%02d:%02d", h, m)
+            }
+            guard range.count == 2, times.count == 2 else { throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "\(range) is not a pair of times like [\"19:15\", \"07:45\"]")) }
+            return times
+        }
     }
 
     /// When nobody sits at the machine. What whoever does would feel for minutes (`HeavyFamily.Program.disturbs`) waits for that, when a session runs it that works on its own (`unattended`).
@@ -54,7 +72,7 @@ public struct QueuePolicy: Codable, Sendable, Equatable {
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
-            self.init(days: try c.decodeIfPresent([Int].self, forKey: .days) ?? [], ranges: try c.decodeIfPresent([[String]].self, forKey: .ranges) ?? [], idleMinutes: try c.decodeIfPresent(Double.self, forKey: .idleMinutes) ?? 5)
+            self.init(days: try c.decodeIfPresent([Int].self, forKey: .days) ?? [], ranges: try QueuePolicy.times(c.decodeIfPresent([[String]].self, forKey: .ranges) ?? []), idleMinutes: try c.decodeIfPresent(Double.self, forKey: .idleMinutes) ?? 5)
         }
     }
 
@@ -148,7 +166,7 @@ public struct QueuePolicy: Codable, Sendable, Equatable {
                 return p.count == 2 ? calendar.date(bySettingHour: p[0], minute: p[1], second: 0, of: day).map { ($0, ahead) } : nil
             }.sorted { $0.at < $1.at }
         }.first { $0.at > date && isAwayHour($0.at, calendar) }
-        return .present(from: next.map { Self.clock($0.at, calendar).hhmm }, inDays: next?.days ?? 0, idleMinutes: awayHours.idleMinutes)
+        return .present(from: next.map { Self.clock($0.at, calendar).hhmm }, inDays: next?.days, idleMinutes: awayHours.idleMinutes)
     }
 
     /// `limits` for `t`, which runs and was let in when the brake was at `brakePct`. While somebody is at the machine the brake is higher so that what sessions run on their own gives way early; those that

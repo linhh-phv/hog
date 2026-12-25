@@ -166,6 +166,23 @@ final class Child {
         #expect(measure(&broken, from: 10_000, overMs: 500, fails: true).idle == nil, "not measured")
     }
 
+    /// Asked twenty times a second, macOS gives the same sum again and again, and hog would not know what the CPU does just when many commands wait for it.
+    @Test func theTicksOfTheCPUMoveHoweverOftenOneAsks() throws {
+        var last: UInt64 = 0
+        for n in 0..<20 {
+            let t = try #require(SystemReader.cpuTicks()), sum = t.user + t.system + t.idle + t.nice
+            #expect(sum > last, "reading \(n)")
+            last = sum
+            usleep(50_000)
+        }
+    }
+
+    @Test func aMachineIsNotAwakeForLongerThanItRuns() throws {
+        let up = Double(try #require(SystemReader.uptime()))
+        #expect(SystemReader.awakeS().map { $0 >= 0 && $0 <= up + 5 } != false)
+        #expect(MachineProbe([:]).untouchedS().map { $0 >= 0 && $0 <= (SystemReader.awakeS() ?? .infinity) + 1 } != false)
+    }
+
     @Test func cpuPercentFromTicks() throws {
         let a = SystemReader.CPUTicks(user: 100, system: 50, idle: 850, nice: 0)
         let b = SystemReader.CPUTicks(user: 200, system: 100, idle: 1700, nice: 0)

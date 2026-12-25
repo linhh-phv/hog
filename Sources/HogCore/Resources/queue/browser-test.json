@@ -9,7 +9,12 @@
       "value_flags": ["-c", "--config", "-g", "--grep", "--project", "--reporter", "-j", "--workers", "--shard", "--retries", "--timeout"]
     },
     { "name": "cypress", "first": ["run", "open"] },
-    { "name": "maestro", "first": ["test", "record"] }
+    {
+      "name": "maestro",
+      "first": ["test", "record"],
+      "value_flags": ["-p", "--platform", "--device", "--udid", "--host", "--port", "--driver-host-port", "-e", "--env", "--config", "--format", "--output", "--debug-output", "--test-output-dir", "--include-tags", "--exclude-tags",
+        "-s", "--shards", "--shard-split", "--shard-all"]
+    }
   ],
   "script_words": ["e2e"]
 }

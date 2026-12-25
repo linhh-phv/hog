@@ -116,7 +116,8 @@ public struct HeavyTools: Sendable {
 
         private static let fileExtension = Rx(#"\.[A-Za-z0-9_]+$"#)
     }
-    private(set) var programs: [String: Match] = [:]
+    /// One program may belong to several families: `expo export` is a bundle, `expo start --ios` starts a simulator.
+    private(set) var programs: [String: [Match]] = [:]
     private(set) var scriptWords: [String: String] = [:]
     /// `import`, `require`… of a library that holds a lot in memory. `nil` when no family names one.
     private(set) var js: [(family: String, pattern: Rx)] = []
@@ -139,7 +140,7 @@ public struct HeavyTools: Sendable {
 
     private mutating func index() {
         for (id, f) in families.sorted(by: { $0.key < $1.key }) {
-            for p in f.programs ?? [] { programs[p.name] = Match(family: id, program: p, args: p.argsMatch.map { Rx($0) }, disturbing: p.disturbs.map { Rx($0) }) }
+            for p in f.programs ?? [] { programs[p.name, default: []].append(Match(family: id, program: p, args: p.argsMatch.map { Rx($0) }, disturbing: p.disturbs.map { Rx($0) })) }
             for w in f.scriptWords ?? [] { scriptWords[w.lowercased()] = id }
             let escape = NSRegularExpression.escapedPattern(for:)
             if let m = f.jsModules, !m.isEmpty {

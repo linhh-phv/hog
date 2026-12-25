@@ -13,6 +13,16 @@ public enum Ancestry {
         }
         return false
     }
+
+    private static let shells: Set<String> = ["sh", "bash", "zsh", "dash", "ksh"]
+
+    /// A shell with a script or a line to run. Not one that somebody types into: hog would watch that until its window is closed, and stop it when memory runs short. Nor a program that is no shell at all, like
+    /// the session that started one. What cannot be read counts as one: it asked for a turn.
+    public static func isShellWithWork(_ pid: Int32) -> Bool {
+        guard let path = ProcessReader.pidPath(pid) else { return true }
+        guard shells.contains(ShellText.base(path)) else { return false }
+        return ProcessReader.procArgs2(pid)?.argv.dropFirst().contains { !$0.hasPrefix("-") } ?? true
+    }
 }
 
 /// Starts the process that watches a shell, and carries its one answer back: may the shell go on?

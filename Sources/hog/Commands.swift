@@ -279,7 +279,8 @@ struct CLI {
           hog stop --yes --plan <id>  chạy kế hoạch người đã đồng ý (còn hạn 10 phút)
           hog run --ram <GB> -- <lệnh>  chạy một lệnh nặng qua hàng chờ: đủ RAM thì chạy, chưa đủ thì đợi, có canh
                                       (--urgent | --yield · --alone · --calm (cần máy êm) · --wait <phút> · --name · --where · --cap <GB>
-                                      · --when-away (để lúc không ai ngồi máy) · --asked "<lời người ngồi máy>" (họ bảo chạy ngay))
+                                      · --when-away (để lúc không ai ngồi máy) · --asked "<lời người ngồi máy>" (họ bảo chạy ngay)
+                                      · --no-build "<vì sao>" (script có đoạn dựng app nhưng lượt này không chạy tới))
           hog queue [--json]          việc đang chạy, đang chờ và vì sao
                                       hog queue cancel <số> (dừng) · first <số> (lên đầu hàng) · resume <số> (chạy tiếp)
                                       hog queue off [--minutes 60] (tạm ngưng điều phối) · hog queue on
@@ -310,7 +311,8 @@ struct CLI {
           hog stop --yes --plan <id>  run a plan a person agreed to (valid 10 minutes)
           hog run --ram <GB> -- <command>  run a heavy command through the queue: now if there is memory, else when there is
                                       (--urgent | --yield · --alone · --calm (needs a calm machine) · --wait <minutes> · --name · --where · --cap <GB>
-                                      · --when-away (for when nobody is at the machine) · --asked "<what the person there said>" (they want it now))
+                                      · --when-away (for when nobody is at the machine) · --asked "<what the person there said>" (they want it now)
+                                      · --no-build "<why>" (the script can build an app, but does not this time))
           hog queue [--json]          what runs, what waits and why
                                       hog queue cancel <number> (stop) · first <number> (next in line) · resume <number>
                                       hog queue off [--minutes 60] (stop coordinating for a while) · hog queue on

@@ -87,6 +87,8 @@ public struct DockerClient: Sendable {
         public var restartCount: Int?
         public var restartPolicy: String?
         public var startedAt: Date?
+        /// Started with `--rm`: the engine deletes it as soon as it stops, with every volume that has no name.
+        public var autoRemove: Bool?
     }
 
     /// All containers with the fields the rules need (list + one inspect each).
@@ -104,7 +106,9 @@ public struct DockerClient: Sendable {
             let inspect = try request("GET", "/containers/\(id)/json")
             if inspect.status == 200, let obj = try JSONSerialization.jsonObject(with: inspect.body) as? [String: Any] {
                 container.restartCount = (obj["RestartCount"] as? NSNumber)?.intValue
-                container.restartPolicy = ((obj["HostConfig"] as? [String: Any])?["RestartPolicy"] as? [String: Any])?["Name"] as? String
+                let host = obj["HostConfig"] as? [String: Any]
+                container.restartPolicy = (host?["RestartPolicy"] as? [String: Any])?["Name"] as? String
+                container.autoRemove = host?["AutoRemove"] as? Bool
                 let state = obj["State"] as? [String: Any]
                 if let s = state?["Status"] as? String { container.state = s }
                 container.startedAt = (state?["StartedAt"] as? String).flatMap(Self.parseDockerDate)

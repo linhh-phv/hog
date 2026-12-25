@@ -60,13 +60,15 @@ public struct MachineProbe: Sendable {
         return m
     }
 
-    /// For how many seconds nobody has touched the keyboard, the mouse or the trackpad; `nil` = not known. A number the kernel keeps: it needs no permission, and nobody learns what was typed.
+    /// For how many seconds nobody has touched the keyboard, the mouse or the trackpad; `nil` = not known. A number the kernel keeps: it needs no permission, and nobody learns what was typed. Never longer than
+    /// the machine has been awake: with its lid closed it wakes up by itself for a few seconds every quarter of an hour, and what got in there would stand still until the person is back, and go on in front of them.
     public func untouchedS() -> Double? {
         guard fakeSource == nil else { return fake?.untouchedS }
         let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOHIDSystem"))
         guard service != 0 else { return nil }
         defer { IOObjectRelease(service) }
-        return (IORegistryEntryCreateCFProperty(service, "HIDIdleTime" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? NSNumber).map { $0.doubleValue / 1e9 }
+        let idle = (IORegistryEntryCreateCFProperty(service, "HIDIdleTime" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? NSNumber).map { $0.doubleValue / 1e9 }
+        return idle.map { min($0, SystemReader.awakeS() ?? .infinity) }
     }
 
     /// The idle CPU over the last `ms` or a little more. What `window` does not know yet is waited for here. Load average is not used: macOS counts threads that wait for the disk, so

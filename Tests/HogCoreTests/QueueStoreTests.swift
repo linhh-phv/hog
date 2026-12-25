@@ -116,13 +116,65 @@ import Testing
 
     @Test func onlyOneDecidesAtATime() throws {
         try withStore { store in
-            #expect(store.exclusively { 1 } == 1)
+            #expect(store.exclusively { _ in 1 } == 1)
             #expect(mkdir(store.directory + "/lock", 0o700) == 0)
-            #expect(store.exclusively(waitS: 0.2) { 1 } == nil, "someone else is deciding")
+            #expect(store.exclusively(waitS: 0.2) { _ in 1 } == nil, "someone else is deciding")
             var old = [timeval(tv_sec: Int(time(nil)) - 60, tv_usec: 0), timeval(tv_sec: Int(time(nil)) - 60, tv_usec: 0)]
             #expect(utimes(store.directory + "/lock", &old) == 0)
-            #expect(store.exclusively(waitS: 2) { 2 } == 2, "a lock left by a dead process is taken over")
+            #expect(store.exclusively(waitS: 2) { _ in 2 } == 2, "a lock left by a dead process is taken over")
             #expect(access(store.directory + "/lock", F_OK) != 0)
+        }
+    }
+
+    /// The kernel gives the lock back with the process, so a dead one keeps nobody waiting. One that lives and stands still — stopped, or on a machine that is choked by swapping — is replaced after a few
+    /// seconds, and what it decides after that is not written down: others have decided in the meantime.
+    @Test func whoStandsStillWhileItDecidesLosesTheLock() throws {
+        try withStore { store in
+            var first: DecisionLock?
+            #expect(store.exclusively { first = $0; return $0.isOurs } == true)
+            #expect(first?.isOurs == true && store.exclusively(waitS: 0.3) { _ in 1 } == nil, "held for as long as somebody has it")
+            #expect(store.exclusively(waitS: 3, staleMs: 300) { $0.isOurs } == true, "but not for ever")
+            #expect(first?.isOurs == false, "and whoever had it knows")
+            first = nil
+            #expect(store.exclusively(waitS: 0) { _ in 1 } == 1, "given back, as when a process ends")
+            // Somebody is at it, one after the other, and each only for a moment: none of them hangs.
+            let line = DispatchQueue(label: "others"), stop = OSAllocatedUnfairLock(initialState: false), stolen = OSAllocatedUnfairLock(initialState: 0)
+            line.async { while !stop.withLock({ $0 }) { _ = store.exclusively { lock in usleep(40_000); if !lock.isOurs { stolen.withLock { $0 += 1 } } } } }
+            for _ in 0..<5 { _ = store.exclusively(waitS: 0.5, staleMs: 300) { _ in usleep(1000) } }
+            stop.withLock { $0 = true }
+            line.sync {}
+            #expect(stolen.withLock { $0 } == 0)
+        }
+    }
+
+    /// Each reads a number, adds one and writes it back.
+    @Test func nobodyDecidesOnOldNumbers() throws {
+        try withStore { store in
+            let file = store.directory + "/number", each = 40, many = 6
+            try Data("0".utf8).write(to: URL(fileURLWithPath: file))
+            DispatchQueue.concurrentPerform(iterations: many) { _ in
+                var left = each
+                while left > 0 {
+                    let done = store.exclusively { lock -> Bool in
+                        guard let n = Int((try? String(contentsOfFile: file, encoding: .utf8)) ?? ""), lock.isOurs else { return false }
+                        return (try? Data("\(n + 1)".utf8).write(to: URL(fileURLWithPath: file), options: .atomic)) != nil
+                    }
+                    if done == true { left -= 1 }
+                }
+            }
+            #expect(try String(contentsOfFile: file, encoding: .utf8) == "\(each * many)")
+        }
+    }
+
+    /// A hook is killed after five seconds, on a choked machine perhaps in the middle of taking a dead ticket over.
+    @Test func whatWasTakenOverHalfwayIsFoundAgain() throws {
+        try withStore { store in
+            let dead = try deadPid(), claimed = "\(store.directory)/.\(dead).claimed"
+            #expect(store.save(Ticket(id: dead, state: .running, at: 1, ram: 12, name: "gone")) && rename(store.file(dead), claimed) == 0)
+            #expect(store.all().isEmpty && access(claimed, F_OK) == 0, "whoever took it may still be at it")
+            usleep(5_200_000)
+            _ = store.all()
+            #expect(store.all().isEmpty && access(claimed, F_OK) != 0 && access(store.file(dead), F_OK) != 0, "back in its place, and gone from there like any dead ticket")
         }
     }
 
@@ -130,7 +182,7 @@ import Testing
     @Test func theFolderComesBackWhenSomebodyRemovedIt() throws {
         try withStore { store in
             try FileManager.default.removeItem(atPath: store.directory)
-            #expect(store.exclusively(waitS: 1) { store.save(Ticket(id: getpid(), at: 1, ram: 1, name: "x")) } == true)
+            #expect(store.exclusively(waitS: 1) { _ in store.save(Ticket(id: getpid(), at: 1, ram: 1, name: "x")) } == true)
         }
     }
 

@@ -26,8 +26,8 @@ public struct RunRequest: Sendable, Equatable {
     public var disturbs = false
     /// The caller leaves it for then itself, whatever it is.
     public var whenAway = false
-    /// What the person at the machine said when they wanted it now. It goes into the log. `HOG_ASKED` says the same.
-    public var asked: String?
+    /// Why it may run now all the same. It goes into the log. `HOG_ASKED` and `HOG_NO_BUILD` say the same.
+    public var leave: Leave?
 
     public init(command: [String]) { self.command = command }
 }
@@ -77,7 +77,8 @@ public struct QueueRunner {
 
         // Inside a turn already: the outer command's share covers its whole tree, and waiting here would wait for itself. Nothing is left to do for hog, so it becomes
         // the command: whoever stops this process stops the command, and the exit code is the command's.
-        if folderOk, isInsideTurn(getpid()) {
+        if folderOk, let outer = turn(around: getpid()) {
+            if let refused = surprise(request, in: outer) { return refused }
             _ = spawn(command, nice: nil, capGb: request.capGb, turn: nil, inPlace: true)
             say(cannotRun(command))
             return QueueCode.cannotRun
@@ -106,7 +107,11 @@ public struct QueueRunner {
         guard shell.isAlive else { answer(QueueCode.usage); return QueueCode.usage }
         Self.readData()
         let folderOk = store.prepare()
-        if folderOk, isInsideTurn(shell.pid) { answer(0); return 0 }
+        if folderOk, let outer = turn(around: shell.pid) {
+            let code = surprise(request, in: outer) ?? 0
+            answer(code)
+            return code
+        }
         // The shell's: this process was started apart from it.
         var letGo = false, waiting = Waiting(request, folders(shell.pid), self)
         guard var me = ticket(request, waiting) else { answer(QueueCode.usage); return QueueCode.usage }
@@ -162,8 +167,19 @@ public struct QueueRunner {
         return ticket
     }
 
-    /// What the person at the machine said, when they asked for this. A word like `yes` says nothing.
-    func asked(_ request: RunRequest) -> String? { (request.asked ?? environment["HOG_ASKED"]).flatMap { $0.count >= 8 ? $0 : nil } }
+    /// Why it may run now, although whoever sits at the machine would feel it.
+    func leave(_ request: RunRequest) -> Leave? { request.leave ?? Leave.from(environment) }
+
+    /// Would whoever sits at the machine feel it, and is that theirs to say? Not for what their own sessions run, unless those leave it for later themselves.
+    func isTheirsToSay(_ request: RunRequest, _ folders: [String]) -> Bool { request.whenAway || request.disturbs && policy.isUnattended(folders) }
+
+    /// The command around it has its turn, and hog did not see that this one is in there: then nobody has asked yet whether somebody is at the machine. It cannot wait in the middle of that, so nothing is run.
+    private func surprise(_ request: RunRequest, in outer: Ticket) -> Int32? {
+        guard outer.mayBeFelt != true, leave(request) == nil, isTheirsToSay(request, folders(getpid())), let present = policy.presence(at: Date(), untouchedS: probe.untouchedS()) else { return nil }
+        say(t("CHƯA chạy gì: lệnh này làm máy ì, nên \(present.text(lang)). Nó nằm trong một lệnh đang chạy (số \(outer.id)) mà lệnh đó không nói trước. Gọi lại cả lệnh ngoài với --when-away.",
+              "NOTHING was run: this one makes the machine hard to use, so it is \(present.text(lang)). It is part of a command that runs already (number \(outer.id)) and did not say so. Call that one again, with --when-away."))
+        return QueueCode.notYet
+    }
 
     /// Somebody is at the machine, and a session asked for this that works on its own.
     func standsBehind(_ waiting: Waiting, _ mode: QueuePolicy.Mode) -> Bool { mode == .busy && policy.isUnattended(waiting.folders) }
@@ -177,22 +193,24 @@ public struct QueueRunner {
         for s in [SIGINT, SIGTERM, SIGHUP] where !Self.isIgnored(s) { signal(s) { receivedSignal = $0 } }
     }
 
-    /// Is `pid` part of a command that has its turn? Told by the variable `hog run` leaves in the environment, or by the top of a
+    /// The command that has its turn and that `pid` is part of. Told by the variable `hog run` leaves in the environment, or by the top of a
     /// running command's tree being among its ancestors.
-    func isInsideTurn(_ pid: Int32) -> Bool {
+    func turn(around pid: Int32) -> Ticket? {
         let running = Admission.running(store.all())
-        guard !running.isEmpty else { return false }
+        guard !running.isEmpty else { return nil }
         let outer = turnVariables.compactMap { environment[$0].flatMap(Int32.init) }
-        if running.contains(where: { outer.contains($0.id) }) { return true }
-        let roots = Set(running.compactMap(\.root))
+        if let named = running.first(where: { outer.contains($0.id) }) { return named }
         var at = pid
-        for _ in 0..<64 where at > 1 && !roots.isEmpty {
-            guard let b = ProcessReader.bsdInfo(at) ?? ProcessReader.kinfoProc(at) else { return false }
-            if roots.contains(ProcessMark(pid: at, sec: b.startSec, usec: b.startUsec)) { return true }
+        for _ in 0..<64 where at > 1 {
+            guard let b = ProcessReader.bsdInfo(at) ?? ProcessReader.kinfoProc(at) else { return nil }
+            let mark = ProcessMark(pid: at, sec: b.startSec, usec: b.startUsec)
+            if let around = running.first(where: { $0.root == mark }) { return around }
             at = b.ppid
         }
-        return false
+        return nil
     }
+
+    func isInsideTurn(_ pid: Int32) -> Bool { turn(around: pid) != nil }
 
     func gb(_ v: Double) -> String { QueueText.gb(v, lang) }
     func cannotRun(_ command: [String]) -> String { t("không chạy được \(command[0])", "cannot run \(command[0])") }
@@ -211,8 +229,8 @@ public struct QueueRunner {
     struct Waiting {
         /// Where the sessions were opened that it is for. Asked once: while it waits they may end.
         var folders: [String]
-        /// It is for when nobody is at the machine.
-        var isForLater: Bool
+        /// It is for when nobody is at the machine. `isSpared`: it would be, but for what was said (`Leave`).
+        var isForLater: Bool, isSpared: Bool
         var courtesy = Courtesy()
         var told = "", toldAt = 0.0
         /// Since when only its own size keeps it out.
@@ -231,7 +249,8 @@ public struct QueueRunner {
 
         init(_ request: RunRequest, _ folders: [String], _ runner: QueueRunner) {
             self.folders = folders
-            isForLater = runner.asked(request) == nil && (request.whenAway || request.disturbs && runner.policy.isUnattended(folders))
+            let isTheirs = runner.isTheirsToSay(request, folders), isLeft = runner.leave(request) != nil
+            (isForLater, isSpared) = (isTheirs && !isLeft, isTheirs && isLeft)
         }
 
         /// For the log.
@@ -280,8 +299,10 @@ public struct QueueRunner {
             (me.rank, me.lineOnly) = (Admission.rank(firstAt: ahead, bySession: true), true)
         }
         // That it stands elsewhere in the line than those like it is for the waiting. Once it runs it gives way with them when memory runs short.
+        let mayBeFelt: Bool? = waiting.isForLater || waiting.isSpared ? true : nil
         func letIn(_ t: inout Ticket) {
             (t.state, t.since, t.front, t.why, t.dueAt, t.untilAway) = (.running, TicketStore.nowMs(), nil, nil, nil, nil)
+            t.mayBeFelt = mayBeFelt
             if t.rank >= 0 || t.lineOnly == true { (t.rank, t.lineOnly) = (request.rank + (isBehind ? Courtesy.behind : 0), nil) }
         }
         me.untilAway = nil
@@ -292,6 +313,8 @@ public struct QueueRunner {
             me.rank = request.rank + (isBehind ? Courtesy.behind : 0)
             return standAside(&me, present, now: at, &waiting)
         }
+        // A session put it first, and that is over: it goes back to where it was.
+        if me.lineOnly == true, me.rank < 0, !Admission.isTurn(me, now: at) { (me.rank, me.lineOnly, me.front) = (request.rank + (isBehind ? Courtesy.behind : 0), nil, nil) }
         let peers = store.all()
         if me.rank >= 0 {
             let asked = Admission.rank(request.rank, afterMs: at - me.at - waiting.away)
@@ -310,8 +333,9 @@ public struct QueueRunner {
             if receivedSignal != 0 { return .refused(128 + receivedSignal) }
         }
         waiting.idlePct = machine.cpuIdlePct
+        let asItWas = me
         var ticket = me, again = false, ready: [Int32] = []
-        let decide = { () -> (go: Bool, reason: WaitReason?) in
+        let decide = { (lock: DecisionLock?) -> (go: Bool, reason: WaitReason?) in
             // Read again: finding out about the CPU may have taken seconds, and what others have taken in the meantime is in their tickets already.
             let memory = probe.memory()
             (machine.freePct, machine.unusedGb, machine.pressure) = (memory.freePct, memory.unusedGb, memory.pressure)
@@ -328,10 +352,12 @@ public struct QueueRunner {
                 if ticket.id == first?.id || ticket.id == next?.id { ticket.front = TicketStore.nowMs() }
             }
             ticket.why = reason.map { words($0, ticket, among: all) }
+            // It stood still for seconds in the middle of this, and others have decided in the meantime: once more, on new numbers.
+            if lock?.isOurs == false { (ticket, again) = (asItWas, true); return (false, nil) }
             store.save(ticket)
             return (reason == nil, reason)
         }
-        let answer = folderOk ? store.exclusively(decide) : decide()
+        let answer = folderOk ? store.exclusively(decide) : decide(nil)
         me = ticket
         waiting.readySince = Dictionary(ready.map { ($0, waiting.readySince[$0] ?? at) }) { a, _ in a }
         if let answer, answer.go {
@@ -366,8 +392,8 @@ public struct QueueRunner {
         store.save(me)
         (waiting.courtesy, waiting.tooBigSince, waiting.readySince, waiting.kind) = (Courtesy(), nil, [:], present.kind)
         if waiting.told != present.kind {
-            say(t("CHƯA chạy (số \(me.id)), \(why). Làm việc khác, đừng ngồi chờ. Người ngồi máy muốn chạy ngay thì huỷ (hog queue cancel \(me.id)) rồi gọi lại với HOG_ASKED=\"<lời họ nói>\" ở đầu lệnh.",
-                  "NOT running yet (number \(me.id)), \(why). Do something else, do not sit and wait. If the person at the machine wants it now: hog queue cancel \(me.id), then call again with HOG_ASKED=\"<what they said>\" in front."))
+            say(t("CHƯA chạy (số \(me.id)), \(why). Làm việc khác, đừng ngồi chờ. Người ngồi máy muốn chạy ngay thì huỷ (hog queue cancel \(me.id)) rồi gọi lại với dòng đầu: export HOG_ASKED=\"<lời họ nói>\"",
+                  "NOT running yet (number \(me.id)), \(why). Do something else, do not sit and wait. If the person at the machine wants it now: hog queue cancel \(me.id), then call again with a first line: export HOG_ASKED=\"<what they said>\""))
             (waiting.told, waiting.toldAt) = (present.kind, now)
         }
         return .again(ms: (probe.fake?.tickMs ?? 1000) * Double.random(in: 1.5...2.5))
@@ -391,10 +417,10 @@ public struct QueueRunner {
     private func goUncoordinated(_ me: inout Ticket, folderOk: Bool, at: Double, _ letIn: (inout Ticket) -> Void) -> Turn {
         var ticket = me
         let gap = (probe.fake?.tickMs).map { $0 * 5 } ?? 5000
-        let decide = { () -> Bool in
+        let decide = { (lock: DecisionLock) -> Bool in
             let all = store.all(), last = Admission.running(all).filter { !$0.isStray }.compactMap(\.since).max() ?? 0
             let next = Admission.waiting(all).first { !$0.isAsleep(now: at) }
-            let go = (next == nil || next?.id == ticket.id) && abs(TicketStore.nowMs() - last) >= gap
+            let go = (next == nil || next?.id == ticket.id) && abs(TicketStore.nowMs() - last) >= gap && lock.isOurs
             if go { letIn(&ticket) }
             store.save(ticket)
             return go
@@ -444,7 +470,8 @@ public struct QueueRunner {
             say(waited > 5000 ? t("tới lượt sau \(span(waited)), giữ \(gb(me.ram)) cho cả cây tiến trình", "its turn after \(span(waited)), with \(gb(me.ram)) kept for it and everything it starts")
                 : t("chạy, giữ \(gb(me.ram)) cho cả cây tiến trình", "running, with \(gb(me.ram)) kept for it and everything it starts"))
         }
-        log.later(.init(event: "start", ticket: me, waited: (waited / 1000).rounded(), waits: waiting.waits, idle: waiting.idlePct?.rounded(), note: asked(request).map { "asked: " + Privacy.scrubArgs($0.split(separator: " ").map(String.init)) }, kind: request.kind))
+        log.later(.init(event: "start", ticket: me, waited: (waited / 1000).rounded(), waits: waiting.waits, idle: waiting.idlePct?.rounded(), note: leave(request)?.note, kind: request.kind,
+                        why: waiting.isSpared && policy.presence(at: Date(), untouchedS: probe.untouchedS()) != nil ? QueueLog.Entry.leave : nil))
     }
 
     func watch(_ me: inout Ticket, command: [String], _ request: RunRequest, _ waiting: Waiting) -> Int32 {

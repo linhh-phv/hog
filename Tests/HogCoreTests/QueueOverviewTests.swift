@@ -223,6 +223,14 @@ import Testing
         #expect(blocked.title == "Chặn lệnh dừng chương trình · web-app" && !blocked.body.contains("pkill"))
     }
 
+    /// Something runs now that whoever sits there feels, because they asked for it: so the session says. They hear of it at once. That nothing is built this time is only written down.
+    @Test func whatIsSaidInThePersonsNameIsTold() throws {
+        let asked = read([line("10:00:02", "start", name: "xcodebuild -scheme A build", note: "asked: build it now, please", why: "leave", kind: "xcode:all")]), m = try #require(QueueNews.message(asked, .en))
+        #expect(asked.map(\.kind) == [.asked] && m.body.contains("“build it now, please”") && m.title.hasSuffix(" · web-app"), "\(m)")
+        #expect(read([line("10:00:02", "leave", name: "simctl boot", note: "asked: show it to me", why: "leave")]).map(\.said) == ["show it to me"], "a simulator has no ticket")
+        #expect(read([line("10:00:02", "start", note: "asked: build it now, please"), line("10:00:03", "start", note: "no build: only lists the films", why: "leave")]).isEmpty, "nobody was there, or nothing is built")
+    }
+
     @Test func manyAreCounted() throws {
         let many = try #require(QueueNews.message(read((1...6).map { line("10:00:0\($0)", $0 < 5 ? "pause" : "end", id: $0 + 1, name: "Job \($0)", code: 137, note: "x") }), .en))
         #expect(many.title == "hog stepped in on 6 commands" && many.body == "Paused 4 · stopped 2\nJob 1 · web-app, Job 2 · web-app, Job 3 · web-app and 3 more")

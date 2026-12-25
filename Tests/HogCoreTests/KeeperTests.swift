@@ -82,6 +82,35 @@ import Testing
         #expect(eventually(8) { box.store.all().isEmpty }, "no keeper has written it for a while")
     }
 
+    /// Killed in the moment between stopping a command and writing that down: the ticket says nothing of it. All of the command goes on, the steps under it too.
+    @Test func whatWasPausedWithoutAWordIsWokenToo() throws {
+        let box = try Box(), pid = try box.start("/bin/sh", ["-c", "/bin/sleep 30 & wait"]), mark = try #require(ProcessMark(living: pid))
+        #expect(eventually { ProcessTree.below(mark).count == 2 })
+        let all = ProcessTree.below(mark)
+        for m in all { kill(m.pid, SIGSTOP) }
+        #expect(eventually { all.allSatisfy { isStopped($0.pid) } })
+        box.store.save(Ticket(id: try deadPid(), state: .running, at: 1, ram: 2, name: "build", since: 1, by: "hog", root: mark))
+        #expect(box.store.all().first?.id == pid)
+        #expect(eventually { !all.contains { isStopped($0.pid) } })
+        for m in all { kill(m.pid, SIGKILL) }
+    }
+
+    /// Its watcher lives, but hangs: nobody knows for how long.
+    @Test func whatAWatcherThatHangsPausedGoesOnInTheEnd() throws {
+        // `hog run` by its name, so its ticket is still that of somebody who watches.
+        let box = try Box(), hog = box.dir + "/hog"
+        #expect(symlink("/bin/sleep", hog) == 0)
+        let watcher = try box.start("/bin/sh", ["-c", "exec -a hog /bin/sleep 30"]), pid = try box.start("/bin/sleep", ["30"]), mark = try #require(ProcessMark(living: pid))
+        #expect(eventually { TicketStore.stillOwner(watcher) })
+        let paused = Ticket(id: watcher, state: .running, at: 1, ram: 2, name: "build", since: 1, frozen: true, by: "hog", root: mark, held: [mark])
+        kill(pid, SIGSTOP)
+        #expect(eventually { isStopped(pid) })
+        try write(paused, ago: 60_000, to: box.store)
+        #expect(box.store.all().first?.isFrozen == true && isStopped(pid), "it may only be slow")
+        try write(paused, ago: 200_000, to: box.store)
+        #expect(box.store.all().first.map { $0.id == watcher && !$0.isFrozen } == true && eventually { !isStopped(pid) })
+    }
+
     /// As it would be on disk when whoever wrote it did so `ago` milliseconds earlier.
     func write(_ ticket: Ticket, ago: Double, to store: TicketStore) throws {
         var t = ticket

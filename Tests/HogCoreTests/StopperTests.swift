@@ -199,9 +199,9 @@ import Testing
                        dockerSocket: { fake.path })
     }
 
-    func world() -> (Snapshot, Scan) {
+    func world(autoRemove: Bool? = nil) -> (Snapshot, Scan) {
         let c = DockerClient.Container(id: "abc123def4567890", name: "db", image: "mongo:7", state: "restarting",
-                                       publishedPorts: [27017], restartCount: 4057, restartPolicy: "always", startedAt: nil)
+                                       publishedPorts: [27017], restartCount: 4057, restartPolicy: autoRemove == true ? "no" : "always", startedAt: nil, autoRemove: autoRemove)
         let scan = Scan(system: RawSystem(memTotalBytes: 0, ncpu: 1, pageSize: 16384), processes: [:], containers: [c])
         let item = Item(id: "ctr:abc123def456", kind: .container, label: "db", pids: [], facts: ["owner.kind": .string("none")])
         let f = Finding(itemId: item.id, verdict: .mayStop, confidence: .high, rules: ["container-crash-loop"], reason: "loop",
@@ -225,9 +225,23 @@ import Testing
         let p = s.plan(identity, item: item, snapshot: snap, scan: scan)
         #expect(p.action == .dockerStop && p.previousRestartPolicy == "always")
         #expect(p.steps.contains { $0.contains("docker update --restart=always db") }, "restore hint")
+        #expect(p.steps.contains { $0.contains("after 10 s Docker ends it") }, "said before anybody agrees")
         #expect(s.execute(p, scan: scan) == .done("Stopped the container (nothing deleted)."))
         #expect(fake.seen == ["POST /containers/abc123def4567890/update HTTP/1.0", "GET /containers/abc123def4567890/json HTTP/1.0",
                               "POST /containers/abc123def4567890/stop?t=10 HTTP/1.0"])
+    }
+
+    /// `docker run --rm`: the engine deletes it as it stops. hog never deletes anything, so it does not stop it either, and says what would be lost.
+    @Test func aContainerThatGoesWithItsDataIsNotStopped() throws {
+        let fake = try FakeDocker(routes: ["POST /containers/abc123def4567890/stop?t=10": (204, "")])
+        defer { fake.stop() }
+        let s = stopper(fake), (snap, scan) = world(autoRemove: true), (identity, item) = try s.resolve("db", in: snap, scan: scan)
+        let p = s.plan(identity, item: item, snapshot: snap, scan: scan)
+        #expect(p.blocked?.gate == "G5" && p.effect.contains("Docker deletes it") && !p.steps.contains { $0.contains("Nothing is deleted") }, "\(p)")
+        if case .blocked(let g) = s.execute(p, scan: scan) { #expect(g.gate == "G5") } else { Issue.record("not blocked") }
+        #expect(fake.seen.isEmpty)
+        let (kept, seen) = world(autoRemove: false)
+        #expect(s.plan(identity, item: kept.items.first, snapshot: kept, scan: seen).blocked == nil)
     }
 
     @Test func doesNotStopWhenThePolicyIsStillOn() throws {

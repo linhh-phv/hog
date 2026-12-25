@@ -251,6 +251,18 @@ public struct ProcessTree: Sendable {
         return n > 0 ? String(decoding: buf.prefix(Int(n)), as: UTF8.self) : "?"
     }
 
+    /// A process and everything under it, parents first; nothing when it has ended.
+    static func below(_ root: ProcessMark, rows: [Row] = table()) -> [ProcessMark] {
+        guard let top = rows.first(where: { $0.mark == root }) else { return [] }
+        let children = Dictionary(grouping: rows, by: \.ppid)
+        var found = [top], seen: Set<Int32> = [top.id.pid], at = 0
+        while at < found.count {
+            for r in children[found[at].id.pid] ?? [] where seen.insert(r.id.pid).inserted { found.append(r) }
+            at += 1
+        }
+        return found.map(\.mark)
+    }
+
     /// Sends a signal only if the PID is still the same process.
     @discardableResult
     static func send(_ signal: Int32, to m: ProcessMark) -> Bool { m.pid > 1 && m.isAlive && kill(m.pid, signal) == 0 }

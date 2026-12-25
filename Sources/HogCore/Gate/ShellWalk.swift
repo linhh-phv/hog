@@ -71,10 +71,15 @@ final class ShellWalk {
         /// Which word of a `for` is looked at, and whether a command around this one goes through them already.
         var choice = 0
         var isChoosing = false
-        /// It has its turn already: only what stops too much still counts.
+        /// It has its turn already: only what stops too much still counts, and what whoever sits at the machine would feel.
         var queued = false
-        /// Its caller has said when that may run: at once, because the person at the machine asked for it, or when nobody is there.
-        var timed = false
+        /// In a package script that counts by its name: what is in it is not counted again.
+        var counted = false
+        /// Said once, it goes for the rest of the line (`HOG_ASKED="…" cd ios && xcodebuild`). `isExported`: every command after it hears of it as well.
+        var leave: Leave?
+        var isExported = false
+        /// In a function that nobody calls, as far as hog sees.
+        var isGuess = false
         /// In a file that was read with `source`, or in a function from one.
         var library = false
         /// In a container: its files are not the ones here.
@@ -94,8 +99,10 @@ final class ShellWalk {
 
     let scan: HeavyScan
     private(set) var hits: [HeavyHit] = []
-    /// See `HeavyScan.Findings.disturbing`.
+    /// See `HeavyScan.Findings`.
     private(set) var disturbing: [HeavyHit] = []
+    private(set) var later: String?
+    private(set) var unheard: Leave?
     private(set) var kills: [KillRules.Reason] = []
     /// Numbers given to `kill`.
     private(set) var stopped: [Int32] = []
@@ -121,7 +128,8 @@ final class ShellWalk {
     /// Goes up with every variable set outside a function: the same call may do something else now.
     private var settings = 0
     private var defined: [String] = []
-    private var hasTurn = false
+    /// The line has asked for its turn (`hog enter`); `isSettled`: and when it may run has been said there.
+    private var hasTurn = false, isSettled = false
     private var killsWhatIsRead = false
     private var pipes = 0
 
@@ -137,11 +145,20 @@ final class ShellWalk {
 
     func add(_ hit: HeavyHit, _ sh: Shell) {
         met += 1
-        if hit.disturbs, !sh.timed, sh.queued || hasTurn, disturbing.count < Self.maxHits { disturbing.append(hit) }
-        guard !sh.queued, !hasTurn, hits.count < Self.maxHits else { return }
         var h = hit
-        h.folder = h.folder ?? sh.cwd
-        if !hits.contains(h) { hits.append(h) }
+        (h.isQueued, h.folder) = (sh.queued || hasTurn, h.folder ?? sh.cwd)
+        // What may be called in a way hog does not see needs a turn. Nobody is refused, or sent away for hours, on a guess.
+        if sh.isGuess {
+            guard !h.stays else { return }
+            h.disturbs = false
+        }
+        if h.disturbs {
+            h.leave = sh.leave
+            if case .noBuild? = h.leave, scripts == 0 { h.leave = nil }
+        }
+        if h.isQueued || sh.counted {
+            if h.disturbs, !isSettled, disturbing.count < Self.maxHits { disturbing.append(h) }
+        } else if hits.count < Self.maxHits, !hits.contains(h) { hits.append(h) }
     }
 
     private func add(_ reasons: [KillRules.Reason]) { for r in reasons where kills.count < Self.maxHits && !kills.contains(r) { kills.append(r) } }
@@ -152,11 +169,12 @@ final class ShellWalk {
         return filled <= Self.maxBytes
     }
 
-    /// hog's own installer stops the hog that runs and starts the new one. So a script may stop hog, which launchd starts again; it may
-    /// not stop everybody else.
-    private func refuse(_ reasons: [KillRules.Reason]) {
-        add(scripts == 0 ? reasons : reasons.filter { if case .hogItself = $0 { false } else { true } })
+    /// hog's own installer stops the hog that runs and starts the new one, and the other one removes it for good. Nobody else's script has to do with either.
+    func refuse(_ reasons: [KillRules.Reason]) {
+        add(installers == 0 ? reasons : reasons.filter { if case .hogItself = $0 { false } else { true } })
     }
+    private var installers = 0
+    static func isInstaller(_ script: String) -> Bool { script.contains("HogBar") && script.contains("launchctl") }
 
     /// A file on disk.
     func onDisk(_ path: String) -> Script? {
@@ -176,23 +194,22 @@ final class ShellWalk {
     }
 
     /// Runs `body` and says in which file what it found is.
-    func naming(_ script: String, _ body: () -> Void) {
+    func naming(_ script: String, isInstaller: Bool = false, _ body: () -> Void) {
         let (h, k) = (hits.count, kills.count)
         scripts += 1
+        if isInstaller { installers += 1 }
         body()
+        if isInstaller { installers -= 1 }
         scripts -= 1
         for n in h..<hits.count { hits[n].script = script }
         for n in k..<kills.count { kills[n] = .inside(script, kills[n].bare) }
     }
 
-    /// The caller says why what `body` finds is light, or that the person at the machine asked for it.
-    func believing(_ light: String?, asked: String? = nil, _ body: () -> Void) {
-        let h = hits.count, d = disturbing.count
+    /// The caller says why what `body` finds is light.
+    func believing(_ light: String?, _ body: () -> Void) {
+        let h = hits.count
         body()
         if let light { for n in h..<hits.count { hits[n].light = light } }
-        guard let asked else { return }
-        for n in h..<hits.count { hits[n].asked = asked }
-        disturbing.removeSubrange(d...)
     }
 
     // MARK: - Lines
@@ -213,7 +230,7 @@ final class ShellWalk {
             guard let f = functions[name], !f.called else { continue }
             functions[name]?.called = true
             var inner = f.shell
-            inner.args = nil
+            (inner.args, inner.isGuess) = (nil, true)
             _ = run(f.body, &inner, .unknown)
         }
         return out
@@ -308,7 +325,7 @@ final class ShellWalk {
             return .nothing
         }
         if let head = rest.first?.plain, Self.declares.contains(head) {
-            for w in rest.dropFirst() { if let a = w.assignment { assign(a, &sh) } else { _ = evaluate(w, &sh) } }
+            for w in rest.dropFirst() { if let a = w.assignment { assign(a, &sh, isExported: head == "export") } else { _ = evaluate(w, &sh) } }
             return .nothing
         }
         var env: [String: String] = [:]
@@ -334,7 +351,7 @@ final class ShellWalk {
         }.max() ?? 1
     }
 
-    private func assign(_ a: (name: String, adds: Bool, value: ShellWord), _ sh: inout Shell) {
+    private func assign(_ a: (name: String, adds: Bool, value: ShellWord), _ sh: inout Shell, isExported: Bool = false) {
         var value: Value
         if case .array(let items)? = a.value.parts.first {
             let words = items.flatMap { evaluate($0, &sh) }
@@ -348,6 +365,7 @@ final class ShellWalk {
             value = Value(words: joined ? (old.words ?? []) + (value.words ?? []) : [((old.words ?? []) + (value.words ?? [])).joined()], pids: old.pids + value.pids)
         }
         sh.vars[a.name] = value
+        if let words = value.words, words.count == 1, let said = Leave(variable: a.name, words[0]) { (sh.leave, sh.isExported) = (said, isExported) }
         if sh.calls == 0 { settings += 1 }
     }
 
@@ -451,13 +469,20 @@ final class ShellWalk {
         let a = isFed ? feed(Array(all[at...]), stdin, flags: t[..<at]) : Array(all[at...])
         let words = a.map(\.text), prog = ShellText.base(words[0]), args = Array(a.dropFirst())
 
-        var isTimed = Self.reason("_ASKED", env) != nil || sh.vars["HOG_ASKED"] != nil
-        if let inner = HeavyScan.queued(words, flag: { if $0 == "--asked" || $0 == "--when-away" { isTimed = true } }) {
-            if HeavyScan.entersQueue(words) { hasTurn = true }
+        let said = Leave.from(env)
+        if let said { (sh.leave, sh.isExported) = (said, false) }
+        var leave = sh.leave, isHeard = said != nil || sh.isExported, isLater = false
+        if let inner = HeavyScan.queued(words, flag: { flag, value in
+            if flag == "--when-away" { isLater = true }
+            guard let value, Leave.says(value) else { return }
+            if flag == "--asked" { (leave, isHeard) = (.asked(value), true) } else if flag == "--no-build" { (leave, isHeard) = (.noBuild(value), true) }
+        }) {
+            if let leave, !isHeard { unheard = leave }
+            if HeavyScan.entersQueue(words) { (hasTurn, isSettled) = (true, isSettled || isLater || leave != nil) } else if isLater, leave == nil, later == nil { later = String(inner.prefix(60)) }
             // The switch is for the person at the machine, in hog's menu. With a folder of its own it is a queue somebody tries out.
             if inner.isEmpty, words.contains("queue"), words.contains("off"), env["HOG_QUEUE_DIR"] == nil, sh.vars["HOG_QUEUE_DIR"] == nil { add([.hogItself("hog queue off")]) }
             var quiet = sh.inside()
-            (quiet.queued, quiet.timed, quiet.depth) = (true, sh.timed || isTimed, sh.depth + 1)
+            (quiet.queued, quiet.leave, quiet.depth) = (true, leave, sh.depth + 1)
             text(inner, &quiet)
             return .unknown
         }
@@ -465,7 +490,7 @@ final class ShellWalk {
         let own = functions[words[0]] != nil ? function(words[0], args, stdin, &sh) : nil
         if let out = builtin(prog, args, stdin, &sh) { return own ?? out }
 
-        refuse(KillRules.reasons(prog, args, stdin))
+        refuse(KillRules.reasons(prog, args, stdin) + KillRules.inCode(prog, args, stdin))
         if prog == "kill" {
             stopped += words.dropFirst().compactMap { Int32($0) }.filter { $0 > 1 }
             if args.contains(where: \.pids.readLater) { killsWhatIsRead = true }
