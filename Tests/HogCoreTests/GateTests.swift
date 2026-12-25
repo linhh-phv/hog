@@ -189,7 +189,9 @@ import Testing
         }
         for p in [6.0, 1.0, 1.5, 1.2, 1.1, 1.4] { ran("jest:all", "web-app", p) }  // the first is too long ago to count
         ran("jest:all", "other", 5); ran("eslint:all", "web-app", 5); ran("jest:all", "web-app", 0.1, seconds: 1); ran("jest:all", "web-app", 9, code: QueueCode.cancelled)
-        #expect(box.log.usualPeak(kind: "jest:all", place: "web-app") == .init(gb: 1.5, ofSuchRuns: true))
+        ran("jest:all", "web-app", 42.2, code: 143)  // stopped by its caller, or by hog: a fault that has been put right since
+        #expect(box.log.usualPeak(kind: "jest:all", place: "web-app", below: 16) == .init(gb: 1.5, ofSuchRuns: true))
+        #expect(box.log.usualPeak(kind: "jest:all", place: "web-app", below: 0)?.gb == 42.2, "what the machine has could not be read")
         #expect(try box.entry("yarn jest").command.contains("--ram 1.8 "))
         ran("eslint:all", "shop/search", 2)
         #expect(box.log.usualPeak(kind: "eslint:all", place: "shop/cart")?.gb == 2 && box.log.usualPeak(kind: "eslint:all", place: "bank") == nil)

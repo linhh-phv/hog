@@ -37,7 +37,7 @@ public enum QueueNews {
 
         func sentence(_ lang: Lang) -> String {
             let vi = lang == .vi
-            let told = isStray ? vi ? " Claude chưa biết lý do: lệnh này không qua hàng của hog." : " Claude does not know why: it had not come through hog's queue."
+            let told = isStray ? vi ? " Claude chưa biết lý do." : " Claude does not know why."
                 : vi ? " Claude đã được báo." : " Claude has been told."
             switch (kind, cause) {
             case (.asked, _):

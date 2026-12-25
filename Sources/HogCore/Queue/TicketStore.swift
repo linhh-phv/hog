@@ -196,7 +196,7 @@ public struct QueueLog: Sendable {
         public var kind: String?
         /// Why hog stopped or paused it (`StopReason.key`, `signal`), or let it in although whoever sits at the machine feels it (`leave`). `note` says it in words, for the one who called.
         public var why: String?
-        /// The always-on part watches it, not a `hog run` of its own: its session sees it end, and nobody tells it why.
+        /// The always-on part watches it, not a `hog run` of its own, or no longer: its session sees it end, and nobody tells it why.
         public var stray: Bool?
         /// It went on for what was said, and would have waited otherwise (`Leave`).
         static let leave = "leave"

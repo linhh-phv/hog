@@ -199,7 +199,7 @@ Mỗi lần là một lượt test phải chạy lại, và ai cũng xin dư cho
 - chỉ hai ca vượt là dừng hẳn (mã 137). Một là máy không đo được mức trống: không còn gì khác giữ nó lại. Hai là **một tiến trình của nó giữ nhiều hơn toàn bộ RAM của máy** liền một giây (`size`), vì khi đó mức trống không nói lên được gì.
   Ca thật đêm 26/12: một bộ đóng gói nạp nhầm cả thư mục dựng, 42 GB trên máy 16 GB. macOS nén rồi đẩy ra ổ nên mức trống chưa bao giờ dưới 28 %, và sáu lần bị cho đứng vì phình nhanh thì cả sáu lần được chạy tiếp sau ba, bốn giây, trong khi
   máy tải 96 và swap lên 5,4 GB. Cỡ đó hầu như không chạy xong được. Dừng chứ không giữ đứng: phiên gọi chỉ được báo khi lệnh kết thúc, còn một lệnh đứng thì chắn cả hàng tới 15 phút. Phải liền một giây để một số đo lạc không làm ai bị oan.
-  Xét **từng tiến trình** chứ không cộng cả cây: thứ nhiều tiến trình cùng đọc thì macOS tính cho từng đứa (đo: cha giữ 120 MB, ba con chỉ đọc thôi mà mỗi con bị tính 122 MB), nên tám tiến trình cùng đọc một khối dữ liệu trông như giữ gấp tám. Nhiều
+  Xét **từng tiến trình** chứ không cộng cả cây: thứ nhiều tiến trình cùng đọc thì macOS tính cho từng đứa (đo: ba con chỉ đọc khối 120 MB của cha mà mỗi con bị tính 122 MB), nên tám tiến trình cùng đọc một khối dữ liệu trông như giữ gấp tám. Nhiều
   tiến trình nhỏ cộng lại mà quá RAM thì theo mức trống như cũ. Không áp cho lệnh đang làm dở ở ngoài máy và lúc điều phối đang tắt. Trong 205 lệnh của đêm đó, ngoài hai lệnh ấy thì đỉnh cả cây lớn nhất là 3,9 GB.
 
 **Phình như điên thì cho đứng ngay**, không đợi tới lượt, không đợi mức trống tụt: đây là kiểu "một khối khổng lồ" ở mục 1. Xét bằng chính mức phình của lệnh, vì mức trống macOS báo chỉ tụt sau khi RAM của chương trình khác đã bị nén.
@@ -460,7 +460,7 @@ Tên công cụ, từ khoá trong `package.json`, thư viện nặng và RAM m�
 `~/.config/hog/queue.d/`. Tìm trên cả ổ (`find /`, `grep -r … ~`) cũng vào hàng: gần như không tốn RAM nhưng ăn vài nhân CPU cả phút, người khác cần thấy nó. Đo trên 20.347 lệnh thật của một ngày: 657 lệnh nặng; giữa 0,07 ms, 99 % dưới 16 ms, lâu nhất 0,07 giây.
 Cả vòng hỏi cửa (mở `hog gate`, đọc, trả lời) khoảng 15 ms, với một heredoc 300 KB là 30 ms. Cố ý không theo: `make` không nêu đích, lệnh gửi đi máy khác (`ssh`) hay vào `tmux`, và lệnh nằm trong chuỗi của Python hay Node; phần nền vẫn thấy cây tiến trình khi nó lên 1 GB. Người canh của một shell: 4 MB RAM, 0,12 giây CPU trong 6 giây đầu.
 
-**Xin bao nhiêu.** Đỉnh lớn nhất trong 5 lượt gần nhất **cùng loại**, cùng chỗ (không có thì cùng dự án) trong nhật ký, nhân 1,2. Chưa có thì theo họ. Loại = họ công cụ + chạy trên bao nhiêu: `jest:files` (nêu đích danh vài file),
+**Xin bao nhiêu.** Đỉnh lớn nhất trong 5 lượt gần nhất **cùng loại**, cùng chỗ (không có thì cùng dự án) trong nhật ký, nhân 1,2, không kể lượt bị huỷ và lượt lấy quá cả RAM của máy (lỗi của riêng lượt đó). Chưa có thì theo họ. Loại = họ công cụ + chạy trên bao nhiêu: `jest:files` (nêu đích danh vài file),
 `jest:part` (một thư mục, một mẫu), `jest:all` (cả bộ). Năm lượt chạy một file (0,35 GB) không nói gì về cả bộ (3 GB): học lẫn nhau thì nhiều bộ test lớn vào cùng lúc. Lượt hẹp hơn, và dòng nhật ký cũ chưa ghi loại, chỉ được nâng phần xin
 lên trên mặc định của họ, không bao giờ hạ xuống. `hog run` cũng ghi họ, nên cửa học được từ cả hai lối vào.
 

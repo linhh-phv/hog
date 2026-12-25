@@ -311,8 +311,8 @@ extension QueueLog {
 
     /// The highest peak of the last few commands of this kind in this place, or else in the same project (`shop/search` and
     /// `shop/cart` are two checkouts of one); `nil` when there were none worth learning from. Five quick runs of one test file say nothing
-    /// about the whole suite, so runs of files, of a part and of everything are kept apart (`Gate.kind`).
-    public func usualPeak(kind: String, place: String, last: Int = 5) -> Peak? {
+    /// about the whole suite, so runs of files, of a part and of everything are kept apart (`Gate.kind`). Nor does one that took more than the machine has (`StopReason.tooBig`): something was wrong with it.
+    public func usualPeak(kind: String, place: String, last: Int = 5, below totalGb: Double = MachineProbe.totalGb) -> Peak? {
         guard let data = FileManager.default.contents(atPath: file), data.count <= Self.maxBytes * 2 else { return nil }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
@@ -321,7 +321,7 @@ extension QueueLog {
         for line in data.split(separator: 0x0A).reversed() where peaks.count < last {
             // Cheap first: most lines are about something else.
             guard line.range(of: Data(#""event":"end""#.utf8)) != nil, let e = try? decoder.decode(Entry.self, from: line),
-                  let other = e.kind.map(Self.parts), other.family == family, e.code != QueueCode.cancelled, let p = e.peak, p > 0, (e.seconds ?? 0) >= 5 || p >= 0.5 else { continue }
+                  let other = e.kind.map(Self.parts), other.family == family, e.code != QueueCode.cancelled, let p = e.peak, p > 0, totalGb <= 0 || p <= totalGb, (e.seconds ?? 0) >= 5 || p >= 0.5 else { continue }
             if let extent, other.extent == extent {
                 if e.place == place { peaks.append(p) } else if near.count < last, project != nil, e.place.split(separator: "/").first == project { near.append(p) }
             } else if e.place == place, related.count < last, Self.isNarrower(other.extent, than: extent) { related.append(p) }
