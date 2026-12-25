@@ -176,8 +176,10 @@ public struct ExternalSensors: Sendable {
 
     public struct Watchman: Sendable {
         public var roots: [String]
-        /// Total subscriptions across roots; `nil` when not every root could be asked (cap or error).
+        /// Whoever wants to be told about changes, across roots: clients that have subscribed, and triggers. `nil` when not every root could be asked (cap or error).
         public var subscriptions: Int?
+        /// The server that said all this: there may be another one, with other clients. `nil` when it did not say.
+        public var pid: Int32?
     }
 
     public func watchman() -> Sensed<Watchman> {
@@ -191,7 +193,7 @@ public struct ExternalSensors: Sendable {
         }
         guard !r.timedOut, let roots = WatchmanParser.roots(r.stdout) else { return Sensed(value: nil, status: failed("watchman", r)) }
         guard roots.count <= watchmanRootCap else {
-            return Sensed(value: Watchman(roots: roots, subscriptions: nil),
+            return Sensed(value: Watchman(roots: roots, subscriptions: nil, pid: nil),
                           status: SensorStatus(name: "watchman", status: .ok, tookMs: r.tookMs,
                                                note: "\(roots.count) roots > cap \(watchmanRootCap): subscriptions not measured"))
         }
@@ -200,7 +202,12 @@ public struct ExternalSensors: Sendable {
             return WatchmanParser.subscriptionCount(s.stdout)
         }
         let total: Int? = counts.contains(where: { $0 == nil }) ? nil : counts.reduce(0) { $0 + ($1 ?? 0) }
-        return Sensed(value: Watchman(roots: roots, subscriptions: total), status: SensorStatus(name: "watchman", status: .ok, tookMs: r.tookMs))
+        return Sensed(value: Watchman(roots: roots, subscriptions: total, pid: Self.watchmanPid(wm)), status: SensorStatus(name: "watchman", status: .ok, tookMs: r.tookMs))
+    }
+
+    /// The PID of the server that this command talks to.
+    static func watchmanPid(_ watchman: String) -> Int32? {
+        Command.run(watchman, ["--no-spawn", "--no-local", "get-pid"]).flatMap { $0.timedOut ? nil : WatchmanParser.pid($0.stdout) }
     }
 
     // MARK: Docker

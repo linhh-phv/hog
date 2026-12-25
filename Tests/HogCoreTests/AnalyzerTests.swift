@@ -76,7 +76,7 @@ import Testing
                     launchd: [400: "com.github.facebook.watchman"],
                     network: .init(listening: [500: [ListenSocket(addr: "*", port: 3000)]], connections: []),
                     vscode: .init(windows: windows, roles: [200: "extension-host", 210: "extension-host"]),
-                    sessions: sessions, watchman: .init(roots: ["/a"], subscriptions: 0), containers: containers)
+                    sessions: sessions, watchman: .init(roots: ["/a"], subscriptions: 0, pid: 400), containers: containers)
     }
 
     func finding(_ s: Snapshot, _ itemPrefix: String) -> Finding? { s.findings.first { $0.itemId.hasPrefix(itemPrefix) } }

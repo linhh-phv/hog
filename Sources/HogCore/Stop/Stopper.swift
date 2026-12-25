@@ -373,6 +373,12 @@ public struct Stopper: Sendable {
 
     func runWatchman(_ plan: StopPlan) -> Outcome {
         guard let wm = locator.find("watchman") else { return .failed(t("Không tìm thấy lệnh watchman.", "watchman command not found.")) }
+        // G3 once more: the command ends the server it talks to, whichever one the plan is about.
+        guard let server = ExternalSensors.watchmanPid(wm) else { return .failed(t("Watchman không trả lời.", "Watchman does not answer.")) }
+        guard server == plan.identity.pid else {
+            return .blocked(GateCheck(gate: "G3", result: .block, reason: t("Lệnh `watchman` nói chuyện với một server khác (PID \(server)), nên tắt từ đây là tắt nhầm. Huỷ.",
+                                                                           "The `watchman` command talks to another server (PID \(server)): from here the wrong one would be stopped. Cancelled.")))
+        }
         guard let r = Command.run(wm, ["--no-spawn", "--no-local", "shutdown-server"], timeout: 10), r.status == 0 else {
             return .failed(t("`watchman shutdown-server` thất bại.", "`watchman shutdown-server` failed."))
         }

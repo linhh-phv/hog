@@ -375,7 +375,8 @@ public struct Analyzer: Sendable {
             f["siblings.same_catalog_other_windows"] = .null
         }
 
-        f["watchman.subscriptions"] = item.catalogId.value == "watchman" ? (scan.watchman?.subscriptions.map { .int(Int64($0)) } ?? .null) : .null
+        // Of the server that was asked, and of no other that runs next to it.
+        f["watchman.subscriptions"] = item.catalogId.value == "watchman" && scan.watchman?.pid == pid ? (scan.watchman?.subscriptions.map { .int(Int64($0)) } ?? .null) : .null
 
         if let label = scan.launchd?[pid] {
             f["launchd.label"] = .string(label)

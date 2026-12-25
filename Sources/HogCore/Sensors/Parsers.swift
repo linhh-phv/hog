@@ -242,10 +242,16 @@ public enum WatchmanParser {
         return obj["roots"] as? [String]
     }
 
+    /// `debug-get-subscriptions`: the clients that have subscribed are in both lists, a trigger only in `subscribers`.
     public static func subscriptionCount(_ text: String) -> Int? {
         guard let obj = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
               obj["error"] == nil, let subs = obj["subscriptions"] as? [Any] else { return nil }
-        return subs.count
+        return max(subs.count, (obj["subscribers"] as? [Any])?.count ?? 0)
+    }
+
+    /// `get-pid`.
+    public static func pid(_ text: String) -> Int32? {
+        ((try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])?["pid"] as? NSNumber)?.int32Value
     }
 }
 
