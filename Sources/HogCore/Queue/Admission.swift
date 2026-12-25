@@ -216,14 +216,10 @@ public enum Admission {
 
     /// Does one that has been first in line for so long keep the others from passing it? For good, as a rule: where one long command follows the other it would never get in otherwise. But
     /// not while more urgent ones that came later run, and take every place that is freed (`isOvertaken`): then holding on does not help it, and twenty stand behind it with most of the
-    /// machine idle. So they are let past again for a while, and the next time it lasts twice as long.
-    static func holdsTheLine(afterMs first: Double, isOvertaken: Bool = false) -> Bool {
-        var ms = first, hold = isOvertaken ? holdMs : .infinity
-        while ms >= passMs {
-            if ms < passMs + hold { return true }
-            (ms, hold) = (ms - passMs - hold, hold * 2)
-        }
-        return false
+    /// machine idle. So they are let past again for a while after five minutes, and from then on after ten: whoever waits for longer than that has given up.
+    static func holdsTheLine(afterMs ms: Double, isOvertaken: Bool = false) -> Bool {
+        guard isOvertaken, ms >= passMs + holdMs else { return ms >= passMs }
+        return (ms - passMs - holdMs).truncatingRemainder(dividingBy: passMs + 2 * holdMs) >= passMs
     }
 
     /// May `me` go past `t`, first in line since `front`, without making it wait a moment longer? When there is a place for both in the end, and until then `t` has one next to `me` as soon as it
@@ -323,7 +319,11 @@ public enum Admission {
         // Whoever has only just got in has not begun to work yet: without that, four would get in one after the other before the CPU shows the first.
         if let calm, now - calm.latest < calmSettleMs { return .calm(calm.name, idle: nil, needed: policy.cpuIdlePct) }
         guard let idle = machine.cpuIdlePct else { return nil }
-        if hasCompany(everything, now: now), idle < limits.cpuIdlePct ?? policy.cpuIdlePct { return .cpu(idle: idle) }
+        // Next to what has been running for long nothing gives the CPU back soon. Whoever is first in line waits three minutes in all for a better moment, not for ever. Next to a test of
+        // a screen that goes for one more, not for a third.
+        let isCrowded = everything.contains(where: \.needsCalm) && everything.filter { !$0.needsCalm && $0.quiet != true }.count > 1
+        let isInVain = me.front != nil && now - me.at >= passMs && !isCrowded && !everything.contains { $0.endsSoon(now: now) }
+        if hasCompany(everything, now: now), idle < limits.cpuIdlePct ?? policy.cpuIdlePct, !isInVain { return .cpu(idle: idle) }
         if let calm, idle < policy.cpuIdlePct { return .calm(calm.name, idle: idle, needed: policy.cpuIdlePct) }
         return nil
     }

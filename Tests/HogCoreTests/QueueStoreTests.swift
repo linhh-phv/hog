@@ -323,12 +323,13 @@ import Testing
     /// One command that holds `base` for a while and then loads blocks as fast as a process can, `apart` from each other, and works on with them. `level`: what the machine has
     /// free without it, at that moment. `late`: by how much the first look after it went on comes later than planned, `everyLate`: every one, `lateOnce`: the first one from that moment on, `hiccup`: one every so often.
     /// `guess`: what hog had guessed when it had to be let in with less.
-    func load(_ blocks: [Double], asked: Double, guessed: Bool = false, guess: Double? = nil, base: Double = 0.4, at start: Double = 70_000, apart: Double = 15_000, perSecond: Double = 13,
+    func load(_ blocks: [Double], speeds: [Double] = [], asked: Double, guessed: Bool = false, guess: Double? = nil, base: Double = 0.4, at start: Double = 70_000, apart: Double = 15_000, perSecond: Double = 13,
               worksOutside: Bool = false, leastMs: Double = JobGuard.soonestMs, late: Double = 0, everyLate: Double = 0, lateOnce: [(at: Double, ms: Double)] = [], hiccup: (every: Double, ms: Double)? = nil, others: (Double) -> [Ticket] = { _ in [] }, level: (Double) -> Double)
         -> (stopped: StopReason?, lowest: Double, pauses: Int, stood: Double, most: Double) {
         var g = JobGuard(me: 1, askedGb: asked, soft: guessed, guessedGb: guess, fromNothing: true, startedMs: 0, leastMs: leastMs)
         var ms = 0.0, ran = 0.0, isPaused = false, lowest = 100.0, pauses = 0, stood = 0.0, longest = 0.0, wentOn = false, lateOnce = lateOnce, hiccupAt = 0.0
-        func holds() -> Double { blocks.enumerated().reduce(min(base, ran / 5000)) { $0 + min($1.element, max(0, ran - start - Double($1.offset) * apart) / 1000 * perSecond) } }
+        func speed(_ n: Int) -> Double { n < speeds.count ? speeds[n] : perSecond }
+        func holds() -> Double { blocks.enumerated().reduce(min(base, ran / 5000)) { $0 + min($1.element, max(0, ran - start - Double($1.offset) * apart) / 1000 * speed($1.offset)) } }
         while ran < start + Double(blocks.count) * apart + 200_000 {
             var wait = g.nextDelayMs(at: ms) + (wentOn ? late : 0) + everyLate
             if let next = lateOnce.first, ms + wait >= next.at { wait += next.ms; lateOnce.removeFirst() }
@@ -496,6 +497,16 @@ import Testing
                 #expect(r.stopped == nil && r.stood < 4000, "\(block) GB from \(before) %, \(phase): \(r)")
             }
         }
+        // It has just taken memory as fast as it can, and then a little more slowly. What it did first still counts: it may do that again.
+        for apart in stride(from: 2500.0, through: 4500, by: 100) {
+            let r = load([4.5, 3.3, 5], speeds: [13, 1.6, 13], asked: 3, base: 1, at: 66_250, apart: apart, worksOutside: true, late: 180) { _ in 77.4 }
+            #expect(r.lowest > 3, "\(apart) ms apart: \(r)")
+        }
+        // More than its caller said, all of it loaded, and three tenths of the machine left.
+        for phase in stride(from: 0.0, to: 200, by: 20) {
+            let r = load([4.1], asked: 4.2, base: 3, at: 70_000 + phase, worksOutside: true) { _ in 75.5 }
+            #expect(r.stopped == nil && r.stood < 4000, "\(phase): \(r)")
+        }
         // One block more than its caller said, on a machine with a quarter of its memory left: like any other command it goes on.
         for (block, perSecond) in [(0.7, 8.75), (0.8, 13)] {
             let r = load([block], asked: 2, base: 2, perSecond: perSecond, worksOutside: true) { _ in 42 }
@@ -534,6 +545,14 @@ import Testing
         big.used = 5
         let low = stand(others: [big]) { $0 < 600 ? 46 : 8 }
         #expect(low.action == .stop(.machineLow(freePct: 8)) && low.after > 5000, "\(low): the other one has had its time, and is still there")
+        // Its watcher hangs, and the level goes on falling: nobody waits for that one then.
+        let falls = stand(others: [big]) { $0 < 600 ? 46 : max(0, 9 - ($0 - 600) / 1000 * 1.5) }
+        #expect(falls.action != .none && falls.after >= 3000 && falls.after < 4000, "\(falls)")
+        // One step down is not a fall: it still waits, and the memory of the other one comes back.
+        for step in stride(from: 1500.0, through: 3000, by: 250) {
+            let waits = stand(others: [big]) { $0 < 600 ? 46 : $0 < step ? 8 : $0 <= 3500 ? 7 : min(40, (7 + ($0 - 3500) / 1000 * 30).rounded()) }
+            #expect(waits.action == .resume && waits.after < 6000, "\(step): \(waits)")
+        }
         let back = stand(others: []) { $0 < 500 ? 46 : $0 <= 2500 ? 8 : min(40, 8 + ($0 - 2500) / 50) }
         #expect(back.action == .resume && back.after < 6000, "\(back)")
     }

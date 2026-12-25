@@ -121,6 +121,8 @@ public struct JobGuard: Sendable {
     /// What it may take at once when it runs away again: all it took in one go when it did so before, but no more than its speed allows (`leapS`). One big block that a program
     /// loads is no more than that block; something that takes everything there is needs more room each time. 0 = it never has, or it has run for a minute since.
     private var leapGb = 0.0
+    /// How fast it was then, at most.
+    private var leapPerSecond = 0.0
     /// The go it is at, or was at last: what it has taken in it, held half-way or not, and how fast.
     private var burst = (gb: 0.0, perSecond: 0.0)
     /// How fast it is, when two looks in a row have seen it grow like that. What only one has seen may have begun just before that look, and be a good deal faster: then nobody knows.
@@ -279,7 +281,7 @@ public struct JobGuard: Sendable {
         rushSince = need.urgent || need.falling ? rushSince ?? i.ms : nil
         // Waiting for a server uses no CPU.
         if i.worksOutside || i.switchedOff || abs(i.cpuS - stir.cpuS) >= 1 { (stir, isQuiet) = ((i.ms, i.cpuS), false) }
-        if !isPaused, i.ms - resumedMs > Self.calmMs { leapGb = 0 }
+        if !isPaused, i.ms - resumedMs > Self.calmMs { (leapGb, leapPerSecond) = (0, 0) }
         let isAbove = i.usedGb > ownGb
         isOver = isAbove && (promisedGb != nil || leapGb > 0 || i.usedGb > guessedGb * 2)
         blindSince = i.machine.freePct == nil ? blindSince ?? i.ms : nil
@@ -404,7 +406,7 @@ public struct JobGuard: Sendable {
     /// it comes as late as looks do on a busy machine. For that last one it counts for faster than it was seen to be: it may have begun just before the look that saw it.
     private var takesInTimeGb: Double { burst.perSecond * Self.onTimeS }
     private func takesIfLateGb(_ i: Input) -> Double { max(burst.perSecond * (Self.onTimeS + late(i, withinMs: Self.calmMs)), takesIfChokedGb) }
-    private var takesAtMostGb: Double { min(burst.perSecond * 1.5, Self.fastestGb) * Self.leapS }
+    private var takesAtMostGb: Double { min(leapPerSecond * 1.5, Self.fastestGb) * Self.leapS }
     /// The last three looks were all late: the machine is choked, and the next one is going to be late, too. Then half a second may lie between two looks, and what only one of them has seen
     /// growing may be as fast as anything can be.
     private var takesIfChokedGb: Double {
@@ -440,9 +442,10 @@ public struct JobGuard: Sendable {
     /// going to.
     private func canLeapAtLast(_ i: Input, at level: Double) -> Bool {
         let isWithin = i.usedGb <= neededGb, rest = isWithin && promisedGb != nil ? ownGb - i.usedGb : .infinity
-        // All it took in one go when it ran away (`leapGb`) is what it takes until a look that comes late: that is in the second of these.
-        let inTime = isWithin ? takesInTimeGb : nextLeapGb(i, unseenGb: takesInTimeGb), atWorst = max(isWithin ? min(takesAtMostGb, ownGb - i.usedGb) : 0, min(takesIfChokedGb, rest))
-        return roomGb(i, above: i.limits.floorPct, at: level) >= inTime && roomGb(i, above: i.limits.floorPct / 2, at: level) >= atWorst
+        let room = roomGb(i, above: i.limits.floorPct, at: level), last = roomGb(i, above: i.limits.floorPct / 2, at: level)
+        guard room >= max(takesInTimeGb, i.usedGb > ownGb ? Self.leastLeapGb : 0), last >= min(takesIfChokedGb, rest) else { return false }
+        // All it took in one go when it ran away is as much as it takes until a look that comes late. Whoever has all it was said to need may be content with that much.
+        return last >= min(takesAtMostGb, isWithin ? ownGb - i.usedGb : .infinity) || !isWithin && room >= leapGb
     }
 
     /// Big enough to be worth it, see `worthGb`. Whoever uses more than its caller said counts from half of that on: many such together would take the machine down with
@@ -458,9 +461,9 @@ public struct JobGuard: Sendable {
             if !i.switchedOff, i.ms >= leaveAloneUntilMs, let more = runsAway(i) {
                 let isSameGo = i.ms - resumedMs < Self.sameGoMs, faster = max(grewPerSecond, growthPerSecond)
                 let known = isSameGo ? knownPerSecond.flatMap { more.perSecond <= $0 * 1.2 ? $0 : nil } : nil
-                knownPerSecond = min(grewPerSecond, growthPerSecond) > faster / 4 ? max(faster, known ?? 0) : known
+                knownPerSecond = min(grewPerSecond, growthPerSecond) > faster / 2 ? max(faster, known ?? 0) : known
                 burst = isSameGo ? (burst.gb + more.gb, max(burst.perSecond, more.perSecond)) : more
-                leapGb = max(leapGb, min(burst.gb, burst.perSecond * Self.leapS))
+                (leapGb, leapPerSecond) = (max(leapGb, min(burst.gb, burst.perSecond * Self.leapS)), max(leapPerSecond, burst.perSecond))
                 isOver = i.usedGb > ownGb
                 return pause(i, forSpeed: true)
             }
@@ -526,10 +529,11 @@ public struct JobGuard: Sendable {
                 }
                 // At it again, it is held again. Never on a level that falls; nor is it stopped for one odd number, while others are to give way before it, or while memory comes back: there
                 // may be enough in a moment.
-                let level = averagePct(i, third: 0)
+                let level = averagePct(i, third: 0), before = averagePct(i, third: 1)
                 if !need.falling, canLeapAtLast(i, at: min(level, now)) { return resume(i) }
-                let isRising = level > averagePct(i, third: 1) + 0.25
-                return held >= momentMs.upperBound * 2 || !othersGoFirst && !isRising && !canLeapAtLast(i, at: level) ? .stop(tooFast(i)) : .none
+                // The level is a whole number: one step down is not a fall yet.
+                let mayWait = level > before + 0.25 || othersGoFirst && level >= before - 1.25
+                return held >= momentMs.upperBound * 2 || !mayWait && !canLeapAtLast(i, at: level) ? .stop(tooFast(i)) : .none
             }
             return resume(i)  // at once when it was paused like any other command and only then turned out to be working outside
         }

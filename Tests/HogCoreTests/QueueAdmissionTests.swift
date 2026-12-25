@@ -284,7 +284,9 @@ private func == (a: (policy: QueuePolicy, warning: String?), b: (QueuePolicy, St
     @Test func holdingTheLineIsForAWhileOnlyWhereItDoesNotHelp() {
         func minutes(_ isOvertaken: Bool) -> [Double] { stride(from: 0.5, to: 90, by: 1).filter { Admission.holdsTheLine(afterMs: $0 * 60_000, isOvertaken: isOvertaken) } }
         #expect(minutes(false) == Array(stride(from: 3.5, to: 90, by: 1)), "three minutes, then nobody passes any more")
-        #expect(minutes(true) == Array(stride(from: 3.5, to: 8, by: 1)) + Array(stride(from: 11.5, to: 21, by: 1)) + Array(stride(from: 24.5, to: 44, by: 1)) + Array(stride(from: 47.5, to: 87, by: 1)))
+        var held = Array(stride(from: 3.5, to: 8.0, by: 1))
+        for from in stride(from: 11.5, to: 90.0, by: 13) { held += stride(from: from, to: from + 9.5, by: 1) }
+        #expect(minutes(true) == held.filter { $0 < 90 }, "five minutes, then ten at a time, and three open in between")
         for ms in [-1.0, 0, .nan, .infinity, 1e12, 1e18] { _ = (Admission.holdsTheLine(afterMs: ms), Admission.holdsTheLine(afterMs: ms, isOvertaken: true)) }
     }
 
@@ -395,6 +397,40 @@ private func == (a: (policy: QueuePolicy, warning: String?), b: (QueuePolicy, St
         let waited = run(jobs, free: 85, minutes: 200), others = (10..<80).compactMap { waited[Int32($0)] }
         #expect(others.count == 70 && (others.max() ?? 99) < 5, "\(others.max() ?? .nan) minutes")
         #expect((waited[2] ?? 0) > 79 && (waited[2] ?? 999) < 90, "\(waited[2] ?? .nan) minutes, of which the session was open for eighty")
+    }
+
+    /// Eight at the same moment, next to such a session. They go one after the other, and each waits three minutes in all, not three more than the one before it.
+    @Test func nextToASessionThatStaysTheyGoOneByOne() {
+        var jobs = [Job(1, at: 0, ram: 1.7, uses: 1.5, lasts: 1e9)] + (0..<8).map { Job(10 + $0, at: 2_100_000, ram: 1, uses: 0.7, lasts: 20_000) } + (0..<3).map { Job(30 + $0, at: 3_600_000, ram: 1, uses: 0.7, lasts: 6_000_000) }
+        jobs[0].ticket.asksCalm = true
+        var most = [0, 0]
+        let waited = run(jobs, free: 75, cpuIdle: { running in
+            let kind = running.contains { $0.id >= 30 } ? 1 : 0
+            most[kind] = max(most[kind], running.count)
+            return 4
+        }, minutes: 200)
+        let short = (10..<18).compactMap { waited[Int32($0)] }
+        #expect(short.count == 8 && (short.max() ?? 99) < 6 && most[0] <= 2, "\(short), at most \(most[0]) at once")
+        #expect(most[1] <= 3, "long ones: when the first has been there for half an hour one more gets in, not a third")
+    }
+
+    /// Something that has only been running for a few minutes ends soon: whoever wants the CPU waits for that, however long it has been first in line.
+    @Test func aCommandThatEndsSoonIsWaitedForWhenTheCPUIsGone() {
+        func reason(_ minutes: Double) -> String? {
+            var me = t(2, ago: 240, ram: 1)
+            me.front = 1e9 - 200_000
+            let running = t(1, ago: minutes * 60, ram: 2, running: true, peak: 2)
+            return Admission.decide(me, among: [running, me], machine: MachineState(totalGb: 16, freePct: 80, pressure: 1, cpuIdlePct: 5), policy: QueuePolicy(), mode: .idle, limits: QueuePolicy().idle, now: 1e9)?.kind
+        }
+        #expect(reason(5) == "cpu" && reason(29) == "cpu" && reason(31) == nil)
+    }
+
+    /// The CPU is as good as gone, whatever takes it, and the session next to them stays open for hours. They get in one at a time all the same.
+    @Test(arguments: [true, false]) func nextToASessionThatStaysNobodyWaitsForTheCPUForEver(soft: Bool) {
+        var jobs = [Job(1, at: 0, ram: 1.7, uses: 1.5, lasts: 1e9)] + (0..<20).map { Job(10 + $0, at: 2_100_000 + Double($0) * 300_000, ram: 1, uses: 0.7, lasts: 60_000) }
+        (jobs[0].ticket.asksCalm, jobs[0].ticket.soft) = (true, soft)
+        let waited = run(jobs, free: 75, cpuIdle: { _ in 4 }, minutes: 150), small = (10..<30).compactMap { waited[Int32($0)] }
+        #expect(small.count == 20 && (small.max() ?? 99) < 3.2, "\(small)")
     }
 
     /// Four at the same moment, and the CPU looks idle: they do not all get in before it shows what the first one takes.

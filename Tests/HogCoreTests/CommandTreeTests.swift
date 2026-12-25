@@ -66,7 +66,7 @@ import Testing
     @Test func whatRunsAllTheSameIsStoppedAgain() throws {
         let p = try start("/bin/sleep 30 & /bin/sleep 31; :"), tree = CommandTree(ProcessTree(root: p.processIdentifier))
         defer { tree.stop(urgent: false) }
-        #expect(eventually { tree.members().count == 3 })
+        #expect(eventually { tree.members().filter { $0.name == "sleep" }.count == 2 }, "a copy of the shell until it has become what it is to run")
         tree.pause([])
         #expect(eventually { let all = tree.members(); return tree.isFresh && all.count == 3 && !tree.leaks(all) })
         let child = try #require(tree.members().first { $0.name == "sleep" }?.pid)
@@ -116,7 +116,7 @@ import Testing
         #expect(eventually { read(c.table) == "one\n" && tree.worksOutside(tree.members()) })
         usleep(100_000)
         tree.stop(tree.members(), urgent: urgent)
-        #expect(tree.members().isEmpty && !p.isRunning)
+        #expect(tree.members().isEmpty && eventually { !p.isRunning }, "`Process` hears of it a moment later")
         #expect(read(c.table) == "one\n", "neither the end of the data nor a next line")
     }
 
