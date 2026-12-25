@@ -127,7 +127,7 @@ public struct MachineState: Sendable, Equatable {
 }
 
 /// Why a command is not let in yet.
-public enum WaitReason: Sendable, Equatable {
+public enum WaitReason: Sendable, Equatable, Codable {
     case behind(Int)
     case soloRunning(String)
     case wantsSolo(Int)

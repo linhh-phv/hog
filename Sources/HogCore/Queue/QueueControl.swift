@@ -4,7 +4,7 @@ import Foundation
 /// the process that owns the ticket sees it and acts, so nobody else has to signal its processes, and an app that crashes takes
 /// nothing with it.
 public struct QueueControl: Sendable {
-    public enum Ask: String, Sendable, CaseIterable {
+    public enum Ask: String, Sendable, CaseIterable, Codable {
         /// Stop it, or take it out of the line.
         case cancel
         /// Now: before everything else that waits, and as soon as the memory for it is really there (`Admission.needsOnlyRoom`).

@@ -1,0 +1,366 @@
+import Foundation
+
+/// Everything the menu draws, in the order it draws it (docs/design): one phrase about the machine, three numbers, what runs, the queue, and what could be cleaned up.
+/// Pure: `Overview` and `QueueOverview` in, words and numbers out. It is made again every second while the menu is open, so nothing in here lists processes or reads a file.
+/// `Codable` so that a scene can be kept in a file and drawn again as it was (`load`).
+public struct MenuModel: Sendable, Equatable, Codable {
+    public var status: MenuStatus
+    public var meters: MenuMeters
+    /// `nil`: no scan has come back yet (a choked machine may take a minute). The queue is drawn anyway; `cleanups` and `notices` are empty then and say nothing.
+    public var usage: MenuUsage?
+    public var queue: MenuQueue
+    public var cleanups: [MenuCleanup]
+    /// What uses a lot and cannot be stopped, with what does help (Spotlight).
+    public var notices: [MenuNotice]
+    /// What all of `cleanups` give back together.
+    public var reclaimableBytes: Int64?
+    public var processCount: Int?
+    /// hog's own footprint, for the settings page.
+    public var selfBytes: Int64?
+    public var takenAt: Date
+
+    public var isPending: Bool { usage == nil }
+
+    public init(status: MenuStatus, meters: MenuMeters, usage: MenuUsage?, queue: MenuQueue, cleanups: [MenuCleanup] = [], notices: [MenuNotice] = [], reclaimableBytes: Int64? = nil,
+                processCount: Int? = nil, selfBytes: Int64? = nil, takenAt: Date) {
+        self.status = status; self.meters = meters; self.usage = usage; self.queue = queue; self.cleanups = cleanups; self.notices = notices
+        self.reclaimableBytes = reclaimableBytes; self.processCount = processCount; self.selfBytes = selfBytes; self.takenAt = takenAt
+    }
+
+    // MARK: a scene in a file
+
+    /// Times are seconds since 1970.
+    public func json() throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        encoder.dateEncodingStrategy = .secondsSince1970
+        return try encoder.encode(self)
+    }
+
+    /// `now`: every time in it is moved so that the scene was taken at that moment. A job that had waited for eight minutes has then waited for eight minutes again.
+    public static func load(_ data: Data, at now: Date? = nil) throws -> MenuModel {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .secondsSince1970
+        let model = try decoder.decode(MenuModel.self, from: data)
+        return now.map(model.moved) ?? model
+    }
+
+    public func moved(to now: Date) -> MenuModel {
+        let by = now.timeIntervalSince(takenAt)
+        var m = self
+        m.takenAt = now
+        m.queue.offUntil = queue.offUntil?.addingTimeInterval(by)
+        func moved(_ jobs: [MenuQueue.Job]) -> [MenuQueue.Job] { jobs.map { var j = $0; j.since = j.since.addingTimeInterval(by); return j } }
+        m.queue.running = moved(queue.running); m.queue.paused = moved(queue.paused); m.queue.waiting = moved(queue.waiting)
+        return m
+    }
+}
+
+/// A sentence with the words that carry it set apart: the menu draws `lead` in bold.
+public struct MenuPoint: Sendable, Equatable, Codable {
+    public var lead: String?
+    public var text: String
+    public init(_ lead: String? = nil, _ text: String) { self.lead = lead; self.text = text }
+}
+
+/// One more question before something is stopped: what is lost, what is not, and how to get it back.
+public struct MenuSheet: Sendable, Equatable, Codable {
+    public var title: String
+    public var points: [MenuPoint]
+    public var confirm: String
+    public init(title: String, points: [MenuPoint], confirm: String) { self.title = title; self.points = points; self.confirm = confirm }
+}
+
+public struct MenuStatus: Sendable, Equatable, Codable {
+    /// `working`: busy, and that is what the machine is for — nothing to do, so no warning colour. `act`: there is something worth doing.
+    public enum Tone: String, Sendable, Codable { case ok, working, act, critical }
+    public var tone: Tone
+    public var title: String
+    /// One line, never wrapped.
+    public var detail: String
+    public init(tone: Tone, title: String, detail: String) { self.tone = tone; self.title = title; self.detail = detail }
+}
+
+public struct MenuMeters: Sendable, Equatable, Codable {
+    public enum Level: String, Sendable, Codable { case ok, mid, warn, critical }
+
+    /// How one of the three numbers is drawn, and what it means when somebody presses it.
+    public struct Meter: Sendable, Equatable, Codable {
+        public var level: Level
+        /// "bận", "ít": `nil` where the number says it all.
+        public var word: String?
+        /// 0…1 of the small bar; `nil` = not measured, no bar.
+        public var fill: Double?
+        public var points: [MenuPoint]
+        public init(level: Level = .ok, word: String? = nil, fill: Double? = nil, points: [MenuPoint] = []) { self.level = level; self.word = word; self.fill = fill; self.points = points }
+    }
+
+    public var totalGb: Double
+    /// What the queue decides on: `MachineState.freePct` of the whole. `nil` = not measured, drawn as "–".
+    public var availableGb: Double?
+    /// Kept back from the first in line, what running jobs asked for and have not taken yet, and what is left to give: read at the same moment, and the first minus the
+    /// other two is the third as they are shown.
+    public var keptGb: Double?
+    public var claimedGb: Double?
+    public var roomGb: Double?
+    /// Below this hog pauses jobs (`QueueLimits.brakePct`).
+    public var safeFloorGb: Double
+    /// What Activity Monitor calls Memory Used; only in the explanation.
+    public var memoryUsedBytes: Int64?
+    public var pressure: Pressure?
+    /// Share of all cores, 0…100.
+    public var cpuBusyPct: Double?
+    public var swapBytes: Int64?
+    public var ram: Meter, cpu: Meter, swap: Meter
+
+    public init(totalGb: Double, availableGb: Double? = nil, keptGb: Double? = nil, claimedGb: Double? = nil, roomGb: Double? = nil, safeFloorGb: Double, memoryUsedBytes: Int64? = nil,
+                pressure: Pressure? = nil, cpuBusyPct: Double? = nil, swapBytes: Int64? = nil, ram: Meter = .init(), cpu: Meter = .init(), swap: Meter = .init()) {
+        self.totalGb = totalGb; self.availableGb = availableGb; self.keptGb = keptGb; self.claimedGb = claimedGb; self.roomGb = roomGb; self.safeFloorGb = safeFloorGb
+        self.memoryUsedBytes = memoryUsedBytes; self.pressure = pressure; self.cpuBusyPct = cpuBusyPct; self.swapBytes = swapBytes; self.ram = ram; self.cpu = cpu; self.swap = swap
+    }
+
+    /// Below 1 GB is what a machine at work always has; from 4 GB on apps come back slowly.
+    public static func swapLevel(_ bytes: Int64) -> Level { bytes >= 4 << 30 ? .critical : bytes >= 1 << 30 ? .mid : .ok }
+    /// From here on the CPU reads "busy".
+    public static let busyCPUPct = 70.0
+}
+
+public struct MenuUsage: Sendable, Equatable, Codable {
+    public enum Sort: String, Sendable, Codable { case ram, cpu }
+    public enum Flag: String, Sendable, Codable { case cleanable, ramHigh, cpuHigh }
+
+    /// One thing inside a row.
+    public struct Line: Sendable, Equatable, Codable, Identifiable {
+        public var id: String
+        public var name: String
+        public var bytes: Int64?
+        public var cpuPct: Double?
+        public var pids: [Int32]
+        /// What the page of one process shows. Not kept in a file.
+        public var entry: Overview.Entry? = nil
+
+        enum CodingKeys: String, CodingKey { case id, name, bytes, cpuPct, pids }
+        public init(id: String, name: String, bytes: Int64?, cpuPct: Double?, pids: [Int32] = [], entry: Overview.Entry? = nil) {
+            self.id = id; self.name = name; self.bytes = bytes; self.cpuPct = cpuPct; self.pids = pids; self.entry = entry
+        }
+    }
+
+    public struct Row: Sendable, Equatable, Codable, Identifiable {
+        /// `sessions`: all Claude sessions as one line. `tool`: something on its own that could be cleaned up. `other`: small apps together.
+        public enum Kind: String, Sendable, Codable { case project, app, sessions, tool, other, system, unassigned }
+        public var id: String
+        public var kind: Kind
+        public var name: String
+        /// `nil` is drawn as "–", never as 0.
+        public var bytes: Int64?
+        /// Share of the whole machine. All rows, `system` and `unassigned` add up to `MenuMeters.cpuBusyPct`.
+        public var cpuPct: Double?
+        public var flag: Flag?
+        /// Under the name once the row is open: "2 cửa sổ · 15 process".
+        public var summary: String
+        public var lines: [Line]
+        /// What to make of it, or what would bring it down.
+        public var advice: MenuPoint?
+        /// The line of `MenuModel.cleanups` that stops this row: it gets a "Dọn" button.
+        public var cleanupId: String?
+        /// An app's bundle, for its icon.
+        public var appPath: String?
+        /// What a pointer resting on it is told: the two rows that cannot be opened.
+        public var hint: String?
+
+        public init(id: String, kind: Kind, name: String, bytes: Int64?, cpuPct: Double?, flag: Flag? = nil, summary: String = "", lines: [Line] = [], advice: MenuPoint? = nil,
+                    cleanupId: String? = nil, appPath: String? = nil, hint: String? = nil) {
+            self.id = id; self.kind = kind; self.name = name; self.bytes = bytes; self.cpuPct = cpuPct; self.flag = flag; self.summary = summary; self.lines = lines
+            self.advice = advice; self.cleanupId = cleanupId; self.appPath = appPath; self.hint = hint
+        }
+    }
+
+    /// Every group, biggest first. The menu shows the first five by the column it sorts on and keeps that order while it is open.
+    public var rows: [Row]
+    /// macOS's own programs, and what belongs to nobody: always below the others, whatever they use. `nil` = there is nothing to say.
+    public var system: Row?
+    public var unassigned: Row?
+
+    public init(rows: [Row], system: Row? = nil, unassigned: Row? = nil) { self.rows = rows; self.system = system; self.unassigned = unassigned }
+
+    public func sorted(by sort: Sort) -> [Row] {
+        rows.sorted { a, b in
+            let (ra, rb) = (a.bytes ?? 0, b.bytes ?? 0), (ca, cb) = (a.cpuPct ?? 0, b.cpuPct ?? 0)
+            return sort == .cpu && ca != cb ? ca > cb : ra != rb ? ra > rb : a.id < b.id
+        }
+    }
+
+    public struct Rest: Sendable, Equatable { public var count: Int, bytes: Int64, cpuPct: Double }
+
+    /// What the rows after the first `n` use together: "5 nhóm khác · 2,1 GB · 3 %".
+    public func rest(after n: Int, by sort: Sort) -> Rest {
+        let rest = sorted(by: sort).dropFirst(n)
+        return Rest(count: rest.count, bytes: rest.reduce(0) { $0 + ($1.bytes ?? 0) }, cpuPct: rest.reduce(0) { $0 + ($1.cpuPct ?? 0) })
+    }
+
+    /// All rows added up: the number in the CPU tile.
+    public var cpuPct: Double { (rows + [system, unassigned].compactMap { $0 }).reduce(0) { $0 + ($1.cpuPct ?? 0) } }
+}
+
+/// Who called a job: the person at the machine, or a session that works on its own (`QueuePolicy.unattended`).
+public enum JobOwner: String, Sendable, Codable { case you, unattended }
+
+public struct MenuQueue: Sendable, Equatable, Codable {
+    /// A job that somebody waits for and that is short of memory: how much, and what would give it.
+    public struct Short: Sendable, Equatable, Codable {
+        /// As they are shown: `askedGb` minus `roomGb` is `shortGb`.
+        public var shortGb: Double, roomGb: Double, askedGb: Double
+        /// "Còn nhận được 900 MB / cần 1,5 GB. Đủ là tự chạy."
+        public var text: String
+        public var fix: Fix?
+        /// Without anything to clean up: who holds the memory, and that it comes back.
+        public var holder: MenuPoint?
+        public init(shortGb: Double, roomGb: Double, askedGb: Double, text: String, fix: Fix? = nil, holder: MenuPoint? = nil) {
+            self.shortGb = shortGb; self.roomGb = roomGb; self.askedGb = askedGb; self.text = text; self.fix = fix; self.holder = holder
+        }
+    }
+
+    /// One thing to clean up that helps a job that is short.
+    public struct Fix: Sendable, Equatable, Codable {
+        public var cleanupId: String
+        /// "Dọn watchman (1,8 GB) là đủ."
+        public var text: String
+        public var isEnough: Bool
+        public init(cleanupId: String, text: String, isEnough: Bool) { self.cleanupId = cleanupId; self.text = text; self.isEnough = isEnough }
+    }
+
+    /// What stands at the right end of a job's line. One of them at a time, so nothing is ever offered that does nothing.
+    public enum Slot: Sendable, Equatable, Codable {
+        /// There is room for it: it is getting in.
+        case starting
+        /// Somebody waits for it, and memory is all it waits for.
+        case short(Short)
+        /// Somebody waits for it, and it waits for something a number does not say; the words do.
+        case held(String)
+        case button(QueueButton)
+    }
+
+    public struct Job: Sendable, Equatable, Codable, Identifiable {
+        public var id: Int32
+        /// "Jest · web-app".
+        public var title: String
+        /// "Jest", "swift test"; `nil` = hog does not know the tool, the title is the command cut short.
+        public var tool: String?
+        public var project: String?
+        /// What the caller said it is for.
+        public var note: String?
+        /// `nil`: no session works on its own here, or another tool wrote the ticket and did not say: no "Của bạn" label.
+        public var owner: JobOwner?
+        public var state: QueueOverview.Command.State
+        public var askedGb: Double
+        public var usedGb: Double?
+        /// When it started; when it was asked for while it waits.
+        public var since: Date
+        /// Why it waits.
+        public var wait: WaitReason?
+        /// A person pressed "run".
+        public var isWanted: Bool
+        /// "vượt hạn mức 8 GB": instead of the waiting time under the title.
+        public var overLimit: String?
+        /// `nil` for a job that runs: its numbers stand there.
+        public var slot: Slot?
+        /// Under the opened line: stop it, or take it out of the line.
+        public var buttons: [QueueButton]
+        public var command: String
+        public var folder: String?
+        public var rootPid: Int32?
+        /// The opened line: how it is doing, or the sum that keeps it waiting.
+        public var explain: [MenuPoint]
+        /// And below that, one sentence each: which rules apply to it, and why it stands where it does.
+        public var notes: [String]
+        /// The question before it is stopped; `nil` while it waits, when nothing is lost.
+        public var stop: MenuSheet?
+
+        public init(id: Int32, title: String, tool: String? = nil, project: String? = nil, note: String? = nil, owner: JobOwner? = nil, state: QueueOverview.Command.State, askedGb: Double,
+                    usedGb: Double? = nil, since: Date, wait: WaitReason? = nil, isWanted: Bool = false, overLimit: String? = nil, slot: Slot? = nil, buttons: [QueueButton] = [],
+                    command: String, folder: String? = nil, rootPid: Int32? = nil, explain: [MenuPoint] = [], notes: [String] = [], stop: MenuSheet? = nil) {
+            self.id = id; self.title = title; self.tool = tool; self.project = project; self.note = note; self.owner = owner; self.state = state; self.askedGb = askedGb
+            self.usedGb = usedGb; self.since = since; self.wait = wait; self.isWanted = isWanted; self.overLimit = overLimit; self.slot = slot; self.buttons = buttons
+            self.command = command; self.folder = folder; self.rootPid = rootPid; self.explain = explain; self.notes = notes; self.stop = stop
+        }
+    }
+
+    /// The person's own jobs, for the line "Session của bạn".
+    public struct Yours: Sendable, Equatable, Codable {
+        public var running: Int, waiting: Int
+        /// "1 đang chạy · 4 đang chờ", "chưa có job nào".
+        public var text: String
+        public init(running: Int, waiting: Int, text: String) { self.running = running; self.waiting = waiting; self.text = text }
+    }
+
+    public var running: [Job], paused: [Job], waiting: [Job]
+    /// "3 chạy · 7 chờ", "trống", "đang tắt".
+    public var summary: String
+    /// `nil`: no session works on its own here, so there is no line "Session của bạn".
+    public var yours: Yours?
+    /// Instead of a list when nothing is queued.
+    public var emptyText: String?
+    /// What the running and the paused jobs hold; `nil` = not measured.
+    public var runningHeldGb: Double?, pausedHeldGb: Double?
+    /// What the first in line could get now, next to "Đang chờ".
+    public var roomGb: Double?
+    /// Why the first in line waits, where that goes for all of them.
+    public var commonReason: MenuPoint?
+    /// Coordination is switched off until then.
+    public var offUntil: Date?
+
+    public init(running: [Job] = [], paused: [Job] = [], waiting: [Job] = [], summary: String, yours: Yours? = nil, emptyText: String? = nil, runningHeldGb: Double? = nil,
+                pausedHeldGb: Double? = nil, roomGb: Double? = nil, commonReason: MenuPoint? = nil, offUntil: Date? = nil) {
+        self.running = running; self.paused = paused; self.waiting = waiting; self.summary = summary; self.yours = yours; self.emptyText = emptyText
+        self.runningHeldGb = runningHeldGb; self.pausedHeldGb = pausedHeldGb; self.roomGb = roomGb; self.commonReason = commonReason; self.offUntil = offUntil
+    }
+
+    public var isEmpty: Bool { running.isEmpty && paused.isEmpty && waiting.isEmpty }
+    /// One of the person's own jobs waits: the number on the jump bar is lit.
+    public var hasYoursWaiting: Bool { waiting.contains { $0.owner == .you } }
+}
+
+public struct MenuCleanup: Sendable, Equatable, Codable, Identifiable {
+    public enum Tag: Sendable, Equatable, Codable { case orphan(count: Int), noClients, idle }
+    public var id: String
+    public var name: String
+    public var tag: Tag
+    /// "0 client", "orphan ×2".
+    public var tagText: String
+    /// "file watcher · rảnh 3 giờ".
+    public var detail: String
+    public var bytes: Int64?
+    public var pids: [Int32]
+    public var what: MenuPoint
+    /// "Dọn: không mất gì." or "Dọn thì mất: …".
+    public var loses: MenuPoint
+    /// One press is enough. The safety gates are asked all the same, and when one of them says no the question comes after all.
+    public var losesNothing: Bool
+    /// The question for everything else.
+    public var sheet: MenuSheet?
+
+    public init(id: String, name: String, tag: Tag, tagText: String, detail: String, bytes: Int64?, pids: [Int32], what: MenuPoint, loses: MenuPoint, losesNothing: Bool, sheet: MenuSheet? = nil) {
+        self.id = id; self.name = name; self.tag = tag; self.tagText = tagText; self.detail = detail; self.bytes = bytes; self.pids = pids; self.what = what; self.loses = loses
+        self.losesNothing = losesNothing; self.sheet = sheet
+    }
+}
+
+public struct MenuNotice: Sendable, Equatable, Codable, Identifiable {
+    public var id: String
+    public var name: String
+    /// "CPU cao".
+    public var tagText: String
+    /// "1,4 / 8 core".
+    public var measure: String
+    /// "đang index · tự xong".
+    public var detail: String
+    public var what: MenuPoint
+    public var whyNot: MenuPoint
+    public var tip: MenuPoint?
+    /// The page of System Settings where `tip` is carried out.
+    public var settingsURL: String?
+
+    public init(id: String, name: String, tagText: String, measure: String, detail: String, what: MenuPoint, whyNot: MenuPoint, tip: MenuPoint? = nil, settingsURL: String? = nil) {
+        self.id = id; self.name = name; self.tagText = tagText; self.measure = measure; self.detail = detail; self.what = what; self.whyNot = whyNot; self.tip = tip; self.settingsURL = settingsURL
+    }
+}
