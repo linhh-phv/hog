@@ -133,6 +133,7 @@ import Testing
         }
         // A session hog does not stop, and not by way of what it runs in either.
         let host = try stop(one(under: [session]))
+        #expect(host.plan.gates.first { $0.gate == "G2" }?.reason.contains("a Claude session runs under it") == true, "and no gate says that it is part of no session")
         #expect(host.plan.action == .manual && host.plan.effect.contains("a Claude session still runs under it") && MenuText.stop(host.plan, .en).confirm.isEmpty && host.entry.safety == .inUse && !host.listed, "\(host.plan.effect)")
 
         func use(_ facts: [String: FactValue], _ rules: [String] = []) -> OrphanUse? { OrphanUse(["orphan": .bool(true), "tree.sessions": .int(0), "tree.established": .int(0), "tree.partner": .bool(false)].merging(facts) { $1 }, rules: rules) }
@@ -175,6 +176,22 @@ import Testing
         let shown = try #require(MenuCleanup.make(shot, overview: o, catalog: analyzer.catalog, lang: .en).first { $0.pids == [500] }), gain = try #require(shown.gainBytes)
         #expect(line.why == "2.2 GB" && line.bytes == 2300 << 20 && shown.bytes == line.bytes, "\(line.why)")
         #expect(gain > 1300 << 20 && gain < 2300 << 20, "nine tenths of what is compressed: \(gain >> 20) MB")
+        #expect(shown.what == MenuPoint("Orphan process", "· its parent exited; nothing controls it."), "\"takes 1.3 GB\" is about the process alone, and its line says 2.2: \(shown.what)")
+        // Alone it is one number, and what the rules say stays.
+        s.processes[501] = nil
+        let one = analyzer.analyze(s), alone = MenuCleanup.make(one, overview: Overview.make(one, catalog: analyzer.catalog), catalog: analyzer.catalog, lang: .en).first
+        #expect(alone?.bytes == 1300 << 20 && alone?.what.text == "· takes 1.3 GB.", "\(alone?.what.text ?? "-")")
+    }
+
+    /// Two sessions that nobody uses, one of them started by the other, whose terminal is closed: the first was counted with the second in it, and the second once more.
+    @Test func aSessionUnderAnotherCountsOnce() throws {
+        let claude = "/Users/me/.local/bin/claude", began = now.addingTimeInterval(-5 * 3600)
+        var s = scan([p(500, 1, claude, mb: 400), p(501, 500, Self.node, args: "/w/node_modules/.bin/vite", mb: 700), p(502, 501, claude, mb: 500)], cpuNow: [500: 0, 501: 0, 502: 0]), analyzer = analyzer
+        s.sessions = Dictionary(uniqueKeysWithValues: [500, 502].map { ($0, ClaudeSession(pid: $0, sessionId: "\($0)", cwd: "/Users/me/code/web-app", busy: false, statusUpdatedAt: began, startedAt: nil, procStart: began)) })
+        (analyzer.partner, analyzer.full) = ({ _ in false }, true)
+        let shot = analyzer.analyze(s), lines = MenuCleanup.make(shot, overview: Overview.make(shot, catalog: analyzer.catalog), catalog: analyzer.catalog, lang: .en).filter(\.manual)
+        #expect(Set(lines.map { [$0.id.split(separator: ":").last.map(String.init) ?? "", "\(($0.bytes ?? 0) >> 20)"] }) == [["500", "400"], ["502", "500"]], "\(lines.map { ($0.id, $0.bytes) })")
+        #expect(lines.allSatisfy { $0.what.text.contains(Format.bytes($0.bytes ?? 0, .en)) }, "\(lines.map(\.what))")
     }
 
     @Test func seesWhoIsAtTheOtherEnd() throws {

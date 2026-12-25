@@ -208,7 +208,8 @@ thì kèm "đang mở" / "đang đóng". Nút đọc là chữ trên nút rồi 
 - **Đang giữ khác với trả lại.** Con số ở mỗi dòng là footprint: thứ đó **giữ** bao nhiêu, kể cả phần đã nén hoặc ở swap. Dọn nó thì "RAM khả dụng" chỉ thêm phần nó chiếm trong bộ nén của macOS
   (`MenuCleanup.gain`: phần không còn nằm trong RAM × tỉ lệ chiếm / chứa của bộ nén, thường khoảng 0,45); phần còn nằm trong RAM thì macOS vốn đã tính là khả dụng. Đo 25/12: tắt một process 0,9 GB còn trọn trong RAM,
   mức khả dụng không đổi. Nên "là đủ" / "chưa đủ" xét theo số trả lại, làm tròn xuống, và không đo được thì không hứa gì; phần mở ra của dòng nói cả hai số.
-  Một thứ chỉ có **một** số "thêm được" (`MenuCleanup.gainGb`, xuống tới 0,1 GB): thẻ "Thiếu", phần mở ra và câu báo sau khi dọn ("trả lại chừng 0,3 GB") đều nói đúng số đó. Số "giữ" của orphan tính cả thứ nó đã mở, và số thêm được cũng vậy; thứ khác thì cả hai chỉ tính chính nó.
+  Một thứ chỉ có **một** số "thêm được" (`MenuCleanup.gainGb`, xuống tới 0,1 GB): thẻ "Thiếu", phần mở ra và câu báo sau khi dọn ("trả lại chừng 0,3 GB") đều nói đúng số đó. Số "giữ" của orphan tính cả thứ nó đã mở, và số thêm được cũng vậy; thứ khác, kể cả Claude session, thì cả hai chỉ tính chính nó (session nằm dưới session khác có dòng riêng, không được đếm hai lần).
+- **Trang của một process tìm lại dòng của nó theo chính process đó** (PID + giờ bắt đầu, `MenuUsage.line`), không theo id của dòng: đang đọc mà có thứ nối vào nó, hoặc nó sang "Nên dọn", thì id đổi.
 - Dòng của "Nên dọn": tên là **thứ gì**, dòng dưới bắt đầu bằng **dự án** ("design-kit · chạy 15 giờ") vì đó là chỗ phân biệt hai thứ cùng tên. Tên phải đọc được trọn: nhãn ("orphan") mà làm nó bị cắt thì nhãn xuống đứng đầu dòng dưới.
 - CPU ở mọi dòng là **% của cả máy** (cộng lại ra ô CPU), không phải % một nhân như Activity Monitor. RAM là footprint.
 - Đọc và ghi queue đều ngoài luồng chính, không liệt kê process (macOS có lúc treo việc đó cả phút khi máy nghẽn).

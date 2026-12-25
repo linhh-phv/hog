@@ -206,12 +206,14 @@ struct EntryPage: View {
     let entryId: String
     /// What it runs (cleaned like "Chép thông tin"); read when the page opens, not on every redraw.
     @State private var command: String?
+    /// The process it was opened for, to find it again when its line has become another one.
+    @State private var itemId: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
           PageHead(title: "")
           VStack(alignment: .leading, spacing: Theme.s3) {
-            if let (g, e) = model.usageLine(groupId, entryId) {
+            if let (g, e) = model.usageLine(groupId, entryId, item: itemId) {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 4) {
                         Text(e.name).font(.title3.weight(.semibold))
@@ -265,7 +267,7 @@ struct EntryPage: View {
           }
           .padding(.horizontal, 14).padding(.bottom, Theme.s3)
         }
-        .task(id: entryId) { command = model.usageLine(groupId, entryId).flatMap { model.command($0.entry) } }
+        .task(id: entryId) { let e = model.usageLine(groupId, entryId)?.entry; (command, itemId) = (e.flatMap { model.command($0) }, e?.itemId) }
     }
 
     func subtitle(_ g: MenuUsage.Row, _ e: Overview.Entry) -> String {

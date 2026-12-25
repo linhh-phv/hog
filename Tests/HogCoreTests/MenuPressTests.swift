@@ -142,7 +142,9 @@ import Testing
         var analyzer = Analyzer(catalog: .load(bundled("catalog")), rules: .load(bundled("rules")), explain: .load(bundled("explain")), lang: .en)
         (analyzer.lastWrite, analyzer.partner) = ({ _ in nil }, { _ in false })
         let child = try Child("/bin/sleep", ["30"]), stopper = Stopper(catalog: analyzer.catalog, plans: PlanStore(directory: dir), log: ActionLog(file: dir.appendingPathComponent("a.jsonl")), lang: .en, dockerSocket: { nil })
-        func look(_ connections: Int, after: TimeInterval = 7200, session: Bool = false) -> FreshLook {
+        func look(_ connections: Int, after: TimeInterval = 7200, session: Bool = false, partner: Bool? = false) -> FreshLook {
+            var analyzer = analyzer
+            analyzer.partner = { _ in partner }
             var p = ProcessReader.read(child.pid), hog = RawProcess(pid: 20), root = RawProcess(pid: 1), claude = RawProcess(pid: 21)
             (p.ppid, p.exePath, p.args, p.cwd, p.footprintBytes) = (1, "/opt/homebrew/bin/node", ["node", "/x/node_modules/typescript/lib/tsserver.js", "--useNodeIpc"], "/Users/me/code/web-app", 300 << 20)
             (hog.ppid, hog.exePath, hog.uid) = (1, "/usr/local/bin/hog", getuid())
@@ -157,6 +159,13 @@ import Testing
         #expect(yes.rules.isEmpty && yes.action == .sigterm && yes.blocked == nil, "\(yes)")
         #expect(look(1, after: 70).carryOut(yes, stopper) == .failure(.changed) && kill(child.pid, 0) == 0, "somebody has connected to it since the question")
         #expect(look(0, after: 70, session: true).carryOut(yes, stopper) == .failure(.changed) && kill(child.pid, 0) == 0, "a session has begun under it: that hog does not stop at all")
+        for partner in [true, nil] { #expect(look(0, after: 70, partner: partner).carryOut(yes, stopper) == .failure(.changed), "\(partner == nil ? "nobody can look any more" : "an editor has it"): nobody has answered that") }
+        // It was asked to end and did not. Before it is made to, somebody asks once more; and a session that has begun under it since then was in neither question.
+        var force = yes
+        (force.action, force.planId) = (.sigkill, StopPlan.makeId(yes.identity, .sigkill))
+        force.gates = yes.gates.filter { $0.result != .confirm } + [GateCheck(gate: "G4", result: .confirm, reason: "still there")]
+        force.agreed = yes.gates.filter { $0.result == .confirm }.flatMap(\.questions)
+        #expect(look(0, after: 80, session: true).carryOut(force, stopper) == .failure(.changed) && kill(child.pid, 0) == 0)
 
         let shown = look(0), (identity, item) = try stopper.resolve("\(child.pid)", in: shown.snapshot, scan: shown.scan), agreed = stopper.plan(identity, item: item, snapshot: shown.snapshot, scan: shown.scan)
         #expect(agreed.rules == ["orphan-quiet"] && agreed.blocked == nil && agreed.askFirst == nil, "\(agreed.gates)")

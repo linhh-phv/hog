@@ -193,11 +193,11 @@ public enum Format {
     public static func safetyMeaning(_ s: Overview.Safety, _ lang: Lang) -> String {
         switch (s, lang) {
         case (.keep, .vi): "hog không tắt thứ này: nó là hog, thứ đang chạy hog, hoặc của macOS."
-        case (.inUse, .vi): "Đang được dùng (thuộc Claude session, cửa sổ hoặc app đang làm việc) — hog không dừng khi chưa hỏi bạn."
+        case (.inUse, .vi): "Đang được dùng (thuộc Claude session, cửa sổ hoặc app đang làm việc) — hog hỏi bạn trước, hoặc không dừng."
         case (.canStop, .vi): "Đo thấy không ai dùng — hog có thể tắt."
         case (.restarts, .vi): "Tắt cũng vô ích: app của nó bật lại ngay, không lấy lại được RAM."
         case (.keep, .en): "hog never stops this: it is hog, something running hog, or part of macOS."
-        case (.inUse, .en): "In use (part of a Claude session, window or app that is working) — hog never stops it without asking you."
+        case (.inUse, .en): "In use (part of a Claude session, window or app that is working) — hog asks you first, or does not stop it."
         case (.canStop, .en): "Measured as unused — hog can stop it."
         case (.restarts, .en): "Pointless to stop: its app starts it again at once, no memory comes back."
         }

@@ -123,6 +123,22 @@ import Testing
         #expect(u.place(of: server(302, "design-kit"))?.row == "cleanup:TypeScript server")
     }
 
+    /// Somebody reads the page of a process while its line becomes another one: an editor has connected to it, or it stands in "Nên dọn" by now. The page said that it had ended.
+    @Test func aPageFindsItsProcessAgainWhenTheLineHasAnotherName() throws {
+        var s = snapshot()
+        let index = try #require(s.processes.firstIndex { $0.pid == 400 }), item = "proc:400:1"
+        s.processes[index].itemId = Measured(item)
+        s.items.append(Item(id: item, kind: .process, label: "tsserver", pids: [400]))
+        let u = MenuUsage.make(s, overview: Overview.make(s, catalog: catalog), queue: queue([]), lang: .vi)
+        let row = try #require(u.rows.first { $0.id == "project:web-app" }), its = try #require(row.lines.first { $0.pids == [400] })
+        #expect(its.entry?.itemId == item && u.line(its.id, in: row.id)?.entry == its.entry)
+        #expect(u.line("name:tsserver#orphan somebody", in: row.id, item: item)?.entry == its.entry && u.line(its.id, in: "cleanup:tsserver", item: item)?.row.id == row.id, "another id, another row")
+        #expect(u.line("name:tsserver#orphan somebody", in: row.id) == nil && u.line("gone", in: row.id, item: "proc:400:9") == nil, "nobody knows what it was; and gone is gone")
+        // Another one of that name has the old id by now.
+        let app = try #require(u.rows.first { $0.id == "app:code" }), other = try #require(app.lines.first { $0.entry != nil })
+        #expect(u.line(other.id, in: app.id, item: item)?.entry == its.entry && u.line(other.id, in: app.id)?.entry == other.entry)
+    }
+
     /// At 5,2 % it had a row, at 4,8 % it had none, and everything below jumped.
     @Test func whatHasARowKeepsItDownToALittleLess() throws {
         func shot(cpu: Double) -> MenuUsage {

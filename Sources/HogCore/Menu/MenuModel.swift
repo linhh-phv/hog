@@ -228,6 +228,15 @@ public struct MenuUsage: Sendable, Equatable, Codable {
         return nil
     }
 
+    /// The line a page was opened for. Its id says how it is stopped, and the row what it belongs to: both may be others after the next scan, while somebody reads the page, and the old id may stand for
+    /// another process of that name. So first by what the scan calls the process itself (`Overview.Entry.itemId`: its number and when it began). `nil`: gone.
+    public func line(_ id: String, in row: String, item: String? = nil) -> (row: Row, entry: Overview.Entry)? {
+        let all = rows + [system].compactMap { $0 }
+        if let item { for r in all { if let e = r.lines.first(where: { $0.entry?.itemId == item })?.entry { return (r, e) } } }
+        guard let r = all.first(where: { $0.id == row }), let e = r.lines.first(where: { $0.id == id })?.entry else { return nil }
+        return (r, e)
+    }
+
     public struct Rest: Sendable, Equatable { public var count: Int, bytes: Int64, cpuPct: Double }
 
     /// What the rows after the first `n` use together: "5 nhóm khác · 2,1 GB · 3 %".

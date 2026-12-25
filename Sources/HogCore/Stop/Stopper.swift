@@ -125,7 +125,8 @@ public struct Stopper: Sendable {
         switch orphanUse(item, finding) {
         case .somebody?: g2Reasons.append(t("vẫn có thứ khác nối với nó, hoặc nối vào được", "something else is connected to it, or can connect")); because.append("orphan-in-use")
         case .unknown?: g2Reasons.append(t("hog không xem được còn ai dùng nó không", "hog could not see whether anybody still uses it")); because.append("orphan-unseen")
-        case .forgotten?, .nobody?, .sessions?, nil: break
+        case .sessions?: g2Reasons.append(t("còn Claude session chạy bên dưới", "a Claude session runs under it")); because.append("orphan-sessions")
+        case .forgotten?, .nobody?, nil: break
         }
         if item?.facts["owner.kind"] == .string("vscode-window") { g2Reasons.append(t("thuộc một cửa sổ VS Code", "belongs to a VS Code window")); because.append("vscode-window") }
         if g2Reasons.isEmpty {
@@ -245,8 +246,7 @@ public struct Stopper: Sendable {
                     + t(" Muốn tắt hẳn thì gỡ job (thay đổi cấu hình máy, hog không tự làm): `launchctl bootout gui/\(getuid())/\(l)`.",
                         " To stop it for good remove the job (a machine config change hog does not make): `launchctl bootout gui/\(getuid())/\(l)`.")]
         }
-        return [t("hog không tự dừng thứ này. Các dòng ngay trên nói nên làm gì thay vào đó.",
-                  "hog does not stop this itself. The lines above say what to do instead.")]
+        return [t("hog không tự dừng thứ này, vì những điều ghi ở ngay trên.", "hog does not stop this itself, for the reasons above.")]
     }
 
     // MARK: - Agreed plans (`hog stop --yes --plan <id>`)

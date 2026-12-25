@@ -481,11 +481,7 @@ final class HogModel: ObservableObject {
     func toggleUsage(_ id: String) { openUsage = openUsage == id ? nil : id }
 
     /// The line of a process, for its page: the row it stands in and what the scan knows of it.
-    func usageLine(_ row: String, _ line: String) -> (row: MenuUsage.Row, entry: Overview.Entry)? {
-        guard let usage = menu?.usage, let r = (usage.rows + [usage.system].compactMap { $0 }).first(where: { $0.id == row }),
-              let e = r.lines.first(where: { $0.id == line })?.entry else { return nil }
-        return (r, e)
-    }
+    func usageLine(_ row: String, _ line: String, item: String? = nil) -> (row: MenuUsage.Row, entry: Overview.Entry)? { menu?.usage?.line(line, in: row, item: item) }
 
     func glossary(_ id: String) -> GlossaryEntry? { explanations.glossary[id] }
 

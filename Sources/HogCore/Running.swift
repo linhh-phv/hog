@@ -164,8 +164,8 @@ public struct Overview: Sendable, Equatable {
             guard let item = items[f.itemId], isLeftBehind(f, item) else { return nil }
             let proc = procOfItem[f.itemId]
             let project = proc?.project.value ?? ownerProject(item.ownerId.value)
-            // What an orphan holds is mostly in what it has started.
-            let isWhole = item.facts["orphan"] == .bool(true) || !Self.ofTheWholeTree.isDisjoint(with: f.rules)
+            // What an orphan holds is mostly in what it has started. A session is counted alone: others that run under it have lines of their own, and would count twice.
+            let isWhole = item.kind != .claudeSession && (item.facts["orphan"] == .bool(true) || !Self.ofTheWholeTree.isDisjoint(with: f.rules))
             let held = isWhole ? item.facts["tree.footprint_bytes"]?.number.map { Int64($0) } ?? item.footprintBytes.value : item.footprintBytes.value
             let (why, kind) = shortReason(f, item, lang, cores: Double(max(1, s.host.ncpu)), held: held)
             // All containers are one entry of the catalog: only its own name says which one this is.

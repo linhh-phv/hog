@@ -102,7 +102,10 @@ extension MenuCleanup {
             // One press only for what the catalog names, and only while hog has measured that nobody uses it.
             let losesNothing = entry?.losesNothing == true && c.verdict == .mayStop && !c.manual
             let port = process?.net.listen.map(\.port).min().map { " :\($0)" } ?? "", name = c.name + (c.project.map { " · " + $0 } ?? "")
-            let summary = entry?.summary.text(lang)?.split(separator: "\n").first.map(String.init), reason = finding.map { $0.reason.replacingOccurrences(of: "\n", with: " ") }
+            // Where the line stands for everything the thing has started, what the rules say about its own size is another number, and is left out.
+            let own = item?.footprintBytes.value, other = c.isWhole && c.bytes != own ? own.map { Format.bytes($0, lang) } : nil
+            let points = finding.map { Format.points($0.reason).filter { p in other.map { !p.contains($0) } ?? true } }
+            let summary = entry?.summary.text(lang)?.split(separator: "\n").first.map(String.init), reason = points.map { $0.joined(separator: " ") }
             // What speaks for it, in the words of the rules: they also say when it is not enough.
             let what = isOrphan && tag != .noClients ? MenuText.orphan(reason, lang) : MenuPoint(entry?.name.text(lang) ?? c.name, [isUnsure ? nil : summary, reason].compactMap { $0 }.joined(separator: " "))
             let loses = isUnsure ? MenuText.stopYourself(container: item?.kind == .container ? item?.label : nil, isManual: c.manual, lang) : losesNothing ? MenuPoint(MenuText.losesNothing(lang), effect.dropFirst().joined(separator: " "))
