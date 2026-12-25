@@ -9,7 +9,7 @@ public struct TicketStore: Sendable {
 
     /// A ticket is rewritten every few seconds; older than this, its PID may belong to something else by now.
     static let staleBeatMs = 120_000.0
-    /// The lock is held for milliseconds, so one older than this belongs to a process that died.
+    /// See `exclusively`: held for milliseconds, so one older than this belongs to a process that died.
     static let staleLockS = 5.0
 
     public init(directory: String) { self.directory = directory }
@@ -61,12 +61,16 @@ public struct TicketStore: Sendable {
     public func all() -> [Ticket] {
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory) else { return [] }
         return names.compactMap { name in
+            if name.hasSuffix(Self.claimed) { giveBack(name) }
             guard name.hasSuffix(".json"), let id = Int32(name.dropLast(5)), id > 1 else { return nil }
             // Unreadable: just removed by its owner, or damaged. Never a reason to stop. A paused command with as many processes as macOS allows one user fits.
             guard let data = FileManager.default.contents(atPath: file(id)), data.count < 1024 * 1024,
                   let t = try? JSONDecoder().decode(Ticket.self, from: data), t.id == id else { return nil }
             if t.by == Self.heir { return kept(t) }
-            return Self.alive(id) && (Self.nowMs() - t.beat < Self.staleBeatMs || Self.stillOwner(id)) ? t : inherit(t)
+            let isLate = Self.nowMs() - t.beat >= Self.staleBeatMs
+            guard Self.alive(id), !isLate || Self.stillOwner(id) else { return inherit(t) }
+            // Its watcher lives, but has not looked for minutes: it hangs, or was stopped itself. Its command must not stand still for as long as that.
+            return isLate && t.isFrozen ? awake(t) : t
         }
     }
 
@@ -82,32 +86,49 @@ public struct TicketStore: Sendable {
         if age < Self.keeperBeatMs { return t }
         guard t.root?.isAlive == true else { return inherit(t) }
         // Paused, and for minutes no keeper that could let it go on.
-        guard t.isFrozen, age >= Self.staleBeatMs else { return t }
+        return t.isFrozen && age >= Self.staleBeatMs ? awake(t) : t
+    }
+
+    private func awake(_ t: Ticket) -> Ticket {
         var next = t
         wake(&next)
         save(next)
         return next
     }
 
-    /// Lets everything go on that the ticket says was paused. Nobody else would ever wake it.
+    /// Lets everything go on that was paused. Nobody else would ever wake it. Not only what the ticket says: whoever paused it writes that down first, but does not wait long for a disk that is choked.
     func wake(_ t: inout Ticket) {
-        for m in (t.held ?? []) + (t.beside ?? []) { ProcessTree.send(SIGCONT, to: m) }
+        let known = (t.held ?? []) + (t.beside ?? []), more = t.root.map { ProcessTree.below($0) } ?? []
+        // Children first, like `CommandTree.letGo`.
+        for m in more.reversed() + known.filter({ !more.contains($0) }) { ProcessTree.send(SIGCONT, to: m) }
         (t.frozen, t.held, t.beside, t.leaving) = (nil, nil, nil, nil)
     }
 
     /// The owner died. What it had paused goes on, and if its command still runs, the ticket passes to the command itself: its memory
     /// still counts, and the keeper finds it and watches it.
     func inherit(_ t: Ticket) -> Ticket? {
-        // Several readers may see the dead ticket at once: the rename lets one of them have it.
-        let claimed = "\(directory)/.\(t.id).claimed"
+        // Several readers may see the dead ticket at once: the rename lets one of them have it. That one may be killed at any moment, a hook after five seconds for example. What it leaves behind is found (`giveBack`).
+        let claimed = "\(directory)/.\(t.id)\(Self.claimed)"
         guard rename(file(t.id), claimed) == 0 else { return nil }
+        defer {
+            drop(t.id)
+            unlink(claimed)
+        }
         var next = t
         wake(&next)
-        drop(t.id)
-        unlink(claimed)
         guard t.state == .running, let root = ([t.root] + (t.held ?? [])).lazy.compactMap({ $0 }).first(where: { $0.pid != t.id && $0.isAlive }) else { return nil }
         (next.id, next.root, next.by, next.soft, next.over, next.quiet, next.firm, next.calm, next.elsewhere) = (root.pid, root, Self.heir, true, nil, nil, nil, nil, nil)
         return save(next) ? next : nil
+    }
+
+    private static let claimed = ".claimed"
+
+    /// Whoever took this ticket over did not come to the end, and its command may still stand still. Back under its name it is a dead ticket like any other. Not in the place of somebody who has that number by now.
+    private func giveBack(_ name: String) {
+        let path = directory + "/" + name
+        var st = stat()
+        guard let id = Int32(name.dropFirst().dropLast(Self.claimed.count)), id > 1, stat(path, &st) == 0, Date().timeIntervalSince1970 - Double(st.st_ctimespec.tv_sec) > Self.staleLockS else { return }
+        renamex_np(path, file(id), UInt32(RENAME_EXCL))
     }
 
     public static func alive(_ pid: Int32) -> Bool { pid > 1 && (kill(pid, 0) == 0 || errno == EPERM) }
@@ -123,24 +144,6 @@ public struct TicketStore: Sendable {
     public func askCancel(_ id: Int32) -> Bool { FileManager.default.createFile(atPath: "\(directory)/\(id).cancel", contents: Data()) }
 
     public func cancelAsked(_ id: Int32) -> Bool { access("\(directory)/\(id).cancel", F_OK) == 0 }
-
-    /// Runs `body` while no other command is deciding (`mkdir` is atomic). `nil` when the lock could not be had in time: the
-    /// caller tries again at its next turn instead of deciding blind.
-    public func exclusively<T>(waitS: Double = 10, _ body: () -> T) -> T? {
-        let lock = "\(directory)/lock"
-        let until = Date().addingTimeInterval(waitS)
-        while mkdir(lock, 0o700) != 0 {
-            let error = errno
-            // Somebody cleaned up /tmp: the folder comes back, and with it the queue.
-            if error == ENOENT, prepare(), Date() < until { continue }
-            guard error == EEXIST, Date() < until else { return nil }
-            var st = stat()
-            if stat(lock, &st) == 0, Date().timeIntervalSince1970 - Double(st.st_mtimespec.tv_sec) > Self.staleLockS + 1 { rmdir(lock) }
-            usleep(20_000 + UInt32.random(in: 0..<40_000))
-        }
-        defer { rmdir(lock) }
-        return body()
-    }
 }
 
 /// `~/.local/state/hog/queue.jsonl`: what ran, how much memory it took, why it was stopped. It survives a restart, so after a

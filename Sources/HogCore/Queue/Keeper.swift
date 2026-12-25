@@ -286,8 +286,12 @@ public struct Keeper {
     /// hog is updated, removed or the person logs out. What is being stopped is stopped, what is paused goes on, and the tickets stay for whoever watches next.
     public mutating func letGo() {
         defer { log.flush() }
-        let until = DispatchTime.now() + 8
+        let until = DispatchTime.now() + 9
         for w in wards.values { w.ending?.wait(until: until) }
+        // launchd does not wait much longer. A command that is stopped halfway would go on with its next line when whoever watches next wakes it, so what is left of it ends here.
+        let unfinished = wards.values.filter { $0.ending?.isOver == false }
+        for w in unfinished { for m in w.tree.members() { ProcessTree.send(SIGKILL, to: m.mark) } }
+        for w in unfinished { w.ending?.wait(until: .now() + 1) }
         for id in wards.keys.sorted() {
             guard var w = wards[id], w.ending == nil else { continue }
             if w.judge.isPaused || !w.tree.held.isEmpty { w.tree.letGo() }

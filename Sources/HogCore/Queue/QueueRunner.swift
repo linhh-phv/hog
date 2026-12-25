@@ -304,8 +304,9 @@ public struct QueueRunner {
             if receivedSignal != 0 { return .refused(128 + receivedSignal) }
         }
         waiting.idlePct = machine.cpuIdlePct
+        let asItWas = me
         var ticket = me, again = false, ready: [Int32] = []
-        let decide = { () -> (go: Bool, reason: WaitReason?) in
+        let decide = { (lock: DecisionLock?) -> (go: Bool, reason: WaitReason?) in
             // Read again: finding out about the CPU may have taken seconds, and what others have taken in the meantime is in their tickets already.
             let memory = probe.memory()
             (machine.freePct, machine.unusedGb, machine.pressure) = (memory.freePct, memory.unusedGb, memory.pressure)
@@ -322,10 +323,12 @@ public struct QueueRunner {
                 if ticket.id == first?.id || ticket.id == next?.id { ticket.front = TicketStore.nowMs() }
             }
             ticket.why = reason.map { words($0, ticket, among: all) }
+            // It stood still for seconds in the middle of this, and others have decided in the meantime: once more, on new numbers.
+            if lock?.isOurs == false { (ticket, again) = (asItWas, true); return (false, nil) }
             store.save(ticket)
             return (reason == nil, reason)
         }
-        let answer = folderOk ? store.exclusively(decide) : decide()
+        let answer = folderOk ? store.exclusively(decide) : decide(nil)
         me = ticket
         waiting.readySince = Dictionary(ready.map { ($0, waiting.readySince[$0] ?? at) }) { a, _ in a }
         if let answer, answer.go {
@@ -385,10 +388,10 @@ public struct QueueRunner {
     private func goUncoordinated(_ me: inout Ticket, folderOk: Bool, at: Double, _ letIn: (inout Ticket) -> Void) -> Turn {
         var ticket = me
         let gap = (probe.fake?.tickMs).map { $0 * 5 } ?? 5000
-        let decide = { () -> Bool in
+        let decide = { (lock: DecisionLock) -> Bool in
             let all = store.all(), last = Admission.running(all).filter { !$0.isStray }.compactMap(\.since).max() ?? 0
             let next = Admission.waiting(all).first { !$0.isAsleep(now: at) }
-            let go = (next == nil || next?.id == ticket.id) && abs(TicketStore.nowMs() - last) >= gap
+            let go = (next == nil || next?.id == ticket.id) && abs(TicketStore.nowMs() - last) >= gap && lock.isOurs
             if go { letIn(&ticket) }
             store.save(ticket)
             return go
