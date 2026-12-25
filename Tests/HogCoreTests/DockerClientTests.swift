@@ -69,7 +69,7 @@ final class FakeDocker: @unchecked Sendable {
       "Ports":[{"PrivatePort":27017,"PublicPort":27017,"Type":"tcp"},{"PrivatePort":27017,"PublicPort":27017,"Type":"tcp"}]}]
     """
     let inspectBody = """
-    {"RestartCount":4057,"HostConfig":{"RestartPolicy":{"Name":"always"}},
+    {"RestartCount":4057,"HostConfig":{"AutoRemove":true,"RestartPolicy":{"Name":"always"}},
      "State":{"Status":"restarting","StartedAt":"2026-10-26T03:31:30.123456789Z"}}
     """
 
@@ -84,7 +84,7 @@ final class FakeDocker: @unchecked Sendable {
         #expect(c.state == "restarting")
         #expect(c.publishedPorts == [27017])
         #expect(c.restartCount == 4057)
-        #expect(c.restartPolicy == "always")
+        #expect(c.restartPolicy == "always" && c.autoRemove == true)
         #expect(c.startedAt == ISO8601DateFormatter().date(from: "2026-10-26T03:31:30Z"))
         #expect(fake.seen.allSatisfy { $0.hasPrefix("GET ") }, "sensing only reads")
     }
