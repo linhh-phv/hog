@@ -120,6 +120,7 @@ import Testing
         ("node", "let a = ['container', 'prune', '-f']; a = [...a, '--filter=label=web-app']; spawn('docker', a)"), ("node", "let args = ['container', 'prune', '-f'];\nif (x) args = [...args, ...extra];\nspawn('docker', args)"),
         ("perl", "my @c = qw(docker container prune -f); push @c, '--filter', 'label=web-app'; system(@c);"), ("perl", "my @c = qw(docker container prune -f); push(@c, '--filter', 'label=web-app'); exec @c;"), ("perl", "my @c = qw(pkill -f node); $c[2] = 'web-app/x.js'; system(@c);"), ("perl", "my $c = 'docker container prune -f'; $c .= ' --filter label=web-app'; system($c);"),
         ("perl", "my $c = 'pkill -f node'; $c =~ s/node/web-app.x/; system($c);"), ("perl", "my $c = 'docker container prune -f'; $c = \"$c --filter label=web-app\"; system($c);"),
+        ("perl", "my $c = 'docker container prune -f'; $c = \"${c} --filter label=web-app\"; system($c);"), ("perl", "my @c = qw(pkill -f node); $c[2] =~ s/node/web-app.x/; system(@c);"),
         ("ruby", "c = %w[docker container prune -f]\nc << '--filter=label=web-app'\nsystem(*c)"), ("ruby", "c = 'docker container prune -f'\nc <<' --filter label=web-app'\nsystem c"), ("ruby", "c = %w[docker container prune -f]\nc.push '--filter', 'label=web-app' if x\nsystem(*c)"), ("ruby", "c = 'pkill -f node'\nc.sub!('node', 'web-app/x.js')\nsystem c"),
     ]) func aNameThatIsAddedTo(_ prog: String, _ code: String) { #expect(!Self.refused(prog, code)) }
 

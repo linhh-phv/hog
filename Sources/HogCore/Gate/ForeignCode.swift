@@ -453,8 +453,8 @@ struct ForeignCode {
                 switch t {
                 case .mark(let c):
                     if Mark.opening.contains(c) { open.append((c, c == Mark.bracket ? last : nil)) } else if Mark.closing.contains(c) {
-                        // `c[0] = "x"`
-                        if let name = open.popLast()?.of, isSet(k) { changed.insert(name) }
+                        // `c[0] = "x"`, `$c[2] =~ s/…/…/`
+                        if let name = open.popLast()?.of, isSet(k) || language == .perl && isMatched(k) { changed.insert(name) }
                     }
                     if let w = worked, open.count < w.depth || open.count == w.depth && (c == Mark.line || c == Mark.semicolon) { worked = nil }
                     last = nil
@@ -478,7 +478,8 @@ struct ForeignCode {
                         worked = (key, open.count)
                         continue
                     }
-                    if language == .perl, value.tokens.contains(where: { if case .text(let s) = $0 { s.contains(word) } else { false } }) { changed.insert(key) }
+                    // `"$c --filter x"`, `"${c} --filter x"`
+                    if language == .perl, value.tokens.contains(where: { if case .text(let s) = $0 { s.contains(word) || s.contains("${\(word.dropFirst())}") } else { false } }) { changed.insert(key) }
                     out[key, default: []].append(value)
                 }
             }
@@ -532,10 +533,13 @@ struct ForeignCode {
             return ![.mark(Mark.equals), .mark(Mark.greater), .mark(UInt8(ascii: "~"))].contains(self[k + 1])
         }
 
+        /// `=~ s/…/…/`
+        private mutating func isMatched(_ k: Int) -> Bool { self[k] == .mark(Mark.equals) && self[k + 1] == .mark(UInt8(ascii: "~")) }
+
         /// Whether the name in front of `k` is given more there, or less: `c += …`, `c.push(…)`, `c << …`, `push @c, …`, `$c =~ s/…/…/`.
         private mutating func isChanged(_ k: Int, _ language: Language) -> Bool {
             switch self[k] {
-            case .mark(Mark.equals)?: if self[k + 1] == .mark(UInt8(ascii: "~")) { return true }
+            case .mark(Mark.equals)?: if isMatched(k) { return true }
             case .mark(Mark.dot)?:
                 if case .word(let w)? = self[k + 1], Self.changes.contains(w) || language == .ruby && self[k + 2] == .mark(UInt8(ascii: "!")) && self[k + 3] != .mark(Mark.equals) { return true }
                 if isSet(k) { return true }
