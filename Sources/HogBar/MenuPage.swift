@@ -423,7 +423,7 @@ struct CleanModule: View {
 
 // MARK: where every line stands
 
-/// The frame of every line, by name, for the check that nothing moves when only numbers change (`HogBar --steady`). Costs nothing otherwise.
+/// The frame of every line and every button, by name, for the tests that press them and for the check that nothing moves when only numbers change (`HogBar --steady`). Costs nothing otherwise.
 struct LineFrames: PreferenceKey {
     static let defaultValue: [String: CGRect] = [:]
     static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) { value.merge(nextValue()) { a, _ in a } }

@@ -93,7 +93,6 @@ struct Sheet<Content: View>: View {
     @ViewBuilder let content: Content
     /// It comes up under the pointer: the second click of a double click, or one meant for what was there before, must not be the answer.
     @State private var isReady = Theme.offscreen
-    static var restS: Double { 0.6 }
 
     var body: some View {
         ZStack(alignment: .top) {
@@ -102,10 +101,10 @@ struct Sheet<Content: View>: View {
                 .accessibilityHidden(true)  // the card has a button for it
             Group {
                 if Theme.offscreen {
-                    content.padding(Theme.s4).background(Color(nsColor: .windowBackgroundColor), in: .rect(cornerRadius: Theme.rSheet))
+                    content.padding(Theme.s4).background(.windowBackground, in: .rect(cornerRadius: Theme.rSheet))
                 } else {
                     content.padding(Theme.s4)
-                        .background(Color(nsColor: .windowBackgroundColor), in: .rect(cornerRadius: Theme.rSheet))
+                        .background(.windowBackground, in: .rect(cornerRadius: Theme.rSheet))
                         .glassEffect(.regular, in: .rect(cornerRadius: Theme.rSheet))
                 }
             }
@@ -117,7 +116,7 @@ struct Sheet<Content: View>: View {
             .padding(Theme.s3).padding(.top, 48)
         }
         .task {
-            try? await Task.sleep(for: .seconds(Self.restS))
+            try? await Task.sleep(for: .seconds(Theme.questionRestS))
             isReady = true
         }
     }
@@ -131,7 +130,7 @@ struct ToastBar: View {
             .labelStyle(ToastLabel(tint: toast.failed ? Theme.warn : Theme.ok))
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Theme.s3).padding(.vertical, 9)
-            .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+            .background(.windowBackground, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
             .shadow(color: .black.opacity(0.28), radius: 11, y: 6)
     }
 }

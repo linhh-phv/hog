@@ -20,6 +20,9 @@ enum Theme {
     /// Where the text of a line starts: its details stand under the text, not under the icon.
     static let indent: CGFloat = 28
 
+    /// A question that has just come up takes no press for that long.
+    static let questionRestS = 0.6
+
     /// Off-screen renders (`HogBar --render`) cannot draw glass: the window server composites it. They draw a flat fill
     /// instead, so the layout still shows.
     @MainActor static var offscreen = false

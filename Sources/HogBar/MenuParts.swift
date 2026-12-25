@@ -288,9 +288,11 @@ struct LineButton: View {
     let press: () -> Void
 
     var body: some View {
+        let words = of.map { MenuText.spoken(button: title, of: $0) } ?? title
         Button(title, action: press).glassButton(prominent: isProminent).buttonBorderShape(.capsule).controlSize(.small).font(.callout.weight(.medium))
             .help(help ?? "")
-            .accessibilityLabel(of.map { MenuText.spoken(button: title, of: $0) } ?? title)
+            .accessibilityLabel(words)
+            .track("button:" + words)
     }
 }
 

@@ -492,8 +492,8 @@ struct AskCard: View {
             HStack(spacing: Theme.s2) {
                 Spacer()
                 if isBusy { ProgressView().controlSize(.small) }
-                Button(cancel, action: onCancel).keyboardShortcut(.cancelAction).glassButton().buttonBorderShape(.capsule)
-                if let confirm { Button(confirm, action: onConfirm).glassButton(prominent: true, tint: Theme.stopFill).buttonBorderShape(.capsule).disabled(isBusy) }
+                Button(cancel, action: onCancel).keyboardShortcut(.cancelAction).glassButton().buttonBorderShape(.capsule).track("ask:cancel")
+                if let confirm { Button(confirm, action: onConfirm).glassButton(prominent: true, tint: Theme.stopFill).buttonBorderShape(.capsule).disabled(isBusy).track("ask:confirm") }
             }
             .controlSize(.large).padding(.top, 6)
         }
