@@ -1,0 +1,31 @@
+{
+  "id": "postgres",
+  "name": {
+    "vi": "PostgreSQL",
+    "en": "PostgreSQL"
+  },
+  "family": "database",
+  "summary": {
+    "vi": "Cơ sở dữ liệu PostgreSQL chạy trên máy này: app hoặc bộ test đọc và ghi dữ liệu qua nó.",
+    "en": "A PostgreSQL database on this machine: apps or test suites read and write their data through it."
+  },
+  "stop_effect": {
+    "vi": "App và bộ test đang dùng nó báo lỗi kết nối cho tới khi bật lại; dữ liệu đã ghi vẫn còn.\nTắt bằng đúng thứ đã bật nó: `pg_ctl stop -D <thư mục dữ liệu>` hoặc `brew services stop postgresql`.",
+    "en": "Apps and tests that use it get connection errors until it runs again; what was written stays.\nStop it with what started it: `pg_ctl stop -D <data folder>` or `brew services stop postgresql`."
+  },
+  "respawns": "never",
+  "stop": {
+    "strategy": "manual"
+  },
+  "match": [
+    {
+      "exe": "postgres"
+    }
+  ],
+  "provenance": {
+    "added": "2026-12-25",
+    "source": "docs",
+    "verified": true
+  },
+  "detached_by_design": true
+}

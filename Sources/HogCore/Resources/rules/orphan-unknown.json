@@ -1,0 +1,60 @@
+{
+  "id": "orphan-unknown",
+  "applies_to": [
+    "process"
+  ],
+  "class": "advice",
+  "verdict": "watch",
+  "when": {
+    "all": [
+      {
+        "fact": "catalog.id",
+        "eq": ""
+      },
+      {
+        "fact": "footprint_bytes",
+        "gte": 52428800
+      },
+      {
+        "fact": "orphan",
+        "eq": true
+      },
+      {
+        "fact": "catalog.detached",
+        "eq": false
+      },
+      {
+        "fact": "queue.job",
+        "eq": false
+      },
+      {
+        "fact": "tree.established",
+        "eq": 0
+      },
+      {
+        "fact": "age_s",
+        "gte": 3600
+      },
+      {
+        "fact": "tree.cpu_avg_pct",
+        "lt": 1.0
+      },
+      {
+        "any": [
+          {
+            "fact": "tree.wrote_s",
+            "exists": false
+          },
+          {
+            "fact": "tree.wrote_s",
+            "gte": 3600
+          }
+        ]
+      }
+    ]
+  },
+  "reason": {
+    "vi": "Thứ đã mở nó (terminal, editor) đã tắt, và {age_s} qua không thấy ai dùng nó.\nhog chưa biết nó là gì, nên không chắc là bỏ quên.",
+    "en": "Whatever started it (terminal, editor) has closed, and in {age_s} nothing was seen using it.\nhog does not know what it is, so it cannot say that it is forgotten."
+  }
+}

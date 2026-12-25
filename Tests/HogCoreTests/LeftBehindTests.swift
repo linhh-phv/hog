@@ -11,12 +11,12 @@ import Testing
         return Analyzer(catalog: .load(bundled("catalog")), rules: .load(bundled("rules")), explain: .load(bundled("explain")), lang: .en)
     }()
 
-    func p(_ pid: Int32, _ ppid: Int32, _ exe: String, mb: Int64 = 100, residentMb: Int64? = nil, ageH: Double = 5, cpuSec: Double = 1, childCpuSec: Double = 0, group: Int32? = nil) -> RawProcess {
+    func p(_ pid: Int32, _ ppid: Int32, _ exe: String, args: String = "", mb: Int64 = 100, residentMb: Int64? = nil, ageH: Double = 5, cpuSec: Double = 1, childCpuSec: Double = 0, group: Int32? = nil) -> RawProcess {
         var r = RawProcess(pid: pid)
-        (r.ppid, r.pgid, r.uid, r.exePath, r.args, r.cwd) = (ppid, group ?? pid, 501, exe, [exe], "/Users/me/code/web-app")
+        (r.ppid, r.pgid, r.uid, r.exePath, r.args, r.cwd) = (ppid, group ?? pid, 501, exe, [exe] + args.split(separator: " ").map(String.init), "/Users/me/code/web-app")
         (r.startSec, r.startUsec) = (Int64(now.timeIntervalSince1970 - ageH * 3600), 0)
         (r.footprintBytes, r.residentBytes) = (mb << 20, (residentMb ?? mb) << 20)
-        (r.cpuTimeNs, r.childCpuTimeNs) = (UInt64(cpuSec * 1e9), UInt64(childCpuSec * 1e9))
+        (r.cpuTimeNs, r.childCpuNs) = (UInt64(cpuSec * 1e9), UInt64(childCpuSec * 1e9))
         return r
     }
 
@@ -29,25 +29,55 @@ import Testing
         return s
     }
 
-    func look(_ s: Scan, _ pid: Int32) throws -> (finding: Finding?, item: Item, offered: Bool) {
+    /// `wroteAgo`: seconds since the last write, of the processes that have a file open for that.
+    func look(_ s: Scan, _ pid: Int32, wroteAgo: [Int32: Double] = [:]) throws -> (finding: Finding?, item: Item, offered: Bool) {
+        var analyzer = analyzer
+        analyzer.lastWrite = { [now] pids in pids.compactMap { wroteAgo[$0] }.min().map { now.addingTimeInterval(-$0) } }
         let shot = analyzer.analyze(s), item = try #require(shot.items.first { $0.pids == [pid] })
         return (shot.findings.first { $0.itemId == item.id }, item, Overview.make(shot, catalog: analyzer.catalog).cleanups.contains { $0.itemId == item.id })
     }
 
-    /// A PostgreSQL that a test suite used all the time: one process for each visitor, gone when the visitor is, and nothing left in the server's own numbers.
+    /// As a PostgreSQL does that a test suite uses all the time: one process for each visitor, gone when the visitor is, and nothing left in the server's own numbers.
     @Test func aServerIsJudgedTogetherWithWhatItStarts() throws {
-        let server = "/opt/homebrew/bin/postgres"
-        let forgotten = try look(scan([p(500, 1, server, cpuSec: 2), p(501, 500, server)]), 500)
+        let server = "/opt/homebrew/bin/adb", known = "-L tcp:5037 fork-server server"
+        let forgotten = try look(scan([p(500, 1, server, args: known, cpuSec: 2), p(501, 500, server)]), 500)
         #expect(forgotten.finding?.rules == ["orphan-quiet"] && forgotten.finding?.verdict == .mayStop && forgotten.offered)
 
-        let worked = try look(scan([p(500, 1, server, cpuSec: 2, childCpuSec: 900), p(501, 500, server)]), 500)
+        let worked = try look(scan([p(500, 1, server, args: known, cpuSec: 2, childCpuSec: 900), p(501, 500, server)]), 500)
         #expect(worked.finding == nil && !worked.offered, "5 % of a core for five hours, all of it in processes that are over")
-        let works = try look(scan([p(500, 1, server, cpuSec: 2), p(501, 500, server, cpuSec: 1), p(502, 501, server, cpuSec: 900)]), 500)
+        let works = try look(scan([p(500, 1, server, args: known, cpuSec: 2), p(501, 500, server, cpuSec: 1), p(502, 501, server, cpuSec: 900)]), 500)
         #expect(works.finding == nil, "or in one two steps below")
-        let used = try look(scan([p(500, 1, server, cpuSec: 2), p(501, 500, server)], connectionsOf: [501]), 500)
+        let used = try look(scan([p(500, 1, server, args: known, cpuSec: 2), p(501, 500, server)], connectionsOf: [501]), 500)
         #expect(used.finding == nil && used.item.facts["net.established"] == .int(0) && used.item.facts["tree.established"] == .int(1))
-        let unknown = try look(scan([p(500, 1, server, cpuSec: 2)], connectionsOf: nil), 500)
+        let unknown = try look(scan([p(500, 1, server, args: known, cpuSec: 2)], connectionsOf: nil), 500)
         #expect(unknown.finding == nil && unknown.item.facts["tree.established"] == .null, "nobody could count the connections: no reason to say there are none")
+
+        let writes = try look(scan([p(500, 1, server, args: known, cpuSec: 2), p(501, 500, server)]), 500, wroteAgo: [501: 6, 500: 90_000])
+        #expect(writes.finding == nil && !writes.offered && writes.item.facts["tree.wrote_s"] == .int(6), "its journal is six seconds old")
+        let wrote = try look(scan([p(500, 1, server, args: known, cpuSec: 2), p(501, 500, server)]), 500, wroteAgo: [501: 7300])
+        #expect(wrote.finding?.verdict == .mayStop && wrote.finding?.evidence["tree.wrote_s"] == .int(7300), "two hours: that is evidence, too")
+    }
+
+    /// The three of one evening: a test suite's database, a loop that a session started on purpose and that sleeps between two looks, and a test that ran in the queue.
+    @Test func theThreeThatWereOfferedWhileSomebodyUsedThem() throws {
+        let database = try look(scan([p(500, 1, "/Users/me/code/web-app/node_modules/pg/bin/postgres", mb: 900, cpuSec: 0.8)]), 500)
+        #expect(database.finding == nil && database.item.catalogId.value == "postgres", "a database is started to stay, quiet or not")
+        let loop = "/opt/homebrew/Frameworks/Python.framework/Versions/3.13/Resources/Python.app/Contents/MacOS/Python"
+        let small = try look(scan([p(510, 1, loop, mb: 23, ageH: 25, cpuSec: 78)]), 510, wroteAgo: [510: 97_345])
+        #expect(small.finding == nil && !small.offered, "it holds next to nothing, and hog does not know what it is for")
+        let test = try look(scan([p(520, 1, "/usr/local/bin/hog"), p(521, 520, "/bin/bash"), p(522, 521, "/opt/homebrew/bin/deno", mb: 720, ageH: 0.05, cpuSec: 170)], cpuNow: [522: 91],
+                                 queue: [Ticket(id: 520, state: .running, at: 0, ram: 2, name: "test", beat: now.timeIntervalSince1970 * 1000)]), 522)
+        #expect(!test.offered && test.item.facts["queue.job"] == .bool(true), "known by whoever watches it: this ticket names no process")
+    }
+
+    /// Something that hog has no entry for may be somebody's work that happens to be quiet: it is shown, and that it may be forgotten is as far as hog goes.
+    @Test func whatHogDoesNotKnowIsNeverCalledForgotten() throws {
+        let server = "/Users/me/code/web-app/bin/server"
+        let big = try look(scan([p(500, 1, server, mb: 700, cpuSec: 2)]), 500)
+        #expect(big.finding?.rules == ["orphan-unknown"] && big.finding?.verdict == .watch && big.offered)
+        #expect(big.finding?.reason.contains("does not know what it is") == true && big.finding?.reason.contains("5 hours") == true, "\(big.finding?.reason ?? "-")")
+        #expect(try look(scan([p(500, 1, server, mb: 40, cpuSec: 2)]), 500).finding == nil, "too small to speak of")
+        #expect(try look(scan([p(500, 1, server, mb: 700, cpuSec: 2)]), 500, wroteAgo: [500: 60]).finding == nil)
     }
 
     /// 900 watches 901, which runs a test (902); 903 lost its parent on the way and stayed in the group, with a child of its own.
@@ -63,7 +93,7 @@ import Testing
 
     @Test func whatAJobRunsIsNeverLeftBehind() throws {
         let busy: [Int32: Double] = [902: 95]
-        for (pid, why) in [(Int32(902), "the test itself"), (903, "its parent is gone, its group is not"), (904, "under that one")] {
+        for (pid, why) in [(Int32(902), "the test itself"), (903, "its parent is gone, its group is not"), (904, "under that one")] as [(Int32, String)] {
             let l = try look(scan(job(), cpuNow: busy, queue: [ticket()]), pid)
             #expect(!l.offered && l.item.facts["queue.job"] == .bool(true) && l.finding?.verdict != .mayStop, "\(why)")
             #expect(l.item.protection.value?.rules.contains("protect-queue-job") == true && l.item.protection.value?.level == .soft, "\(why): stopping it asks first")
@@ -125,6 +155,25 @@ import Testing
         #expect(before.pgid == getpgrp())
         #expect(Command.run("/bin/sh", ["-c", "i=0; while [ $i -lt 60000 ]; do i=$((i+1)); done"], timeout: 60)?.status == 0)
         let after = ProcessReader.read(getpid(), includeArgs: false)
-        #expect(try #require(after.childCpuTimeNs) > (try #require(before.childCpuTimeNs)) + 5_000_000, "the loop took more than five milliseconds")
+        #expect(try #require(after.childCpuNs) > (try #require(before.childCpuNs)) + 5_000_000, "the loop took more than five milliseconds")
+    }
+
+    @Test func seesWhenAnOpenFileWasLastWrittenTo() throws {
+        let file = NSTemporaryDirectory() + "hog-write-\(UUID().uuidString)"
+        defer { try? FileManager.default.removeItem(atPath: file) }
+        try Data("x".utf8).write(to: URL(fileURLWithPath: file))
+        let old = Date(timeIntervalSince1970: 1_700_000_000)
+        try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: file)
+        // A process of its own: this one has many files open. `sleep` inherits the file as its standard output.
+        func holder(_ handle: FileHandle) throws -> Process {
+            let p = Process()
+            (p.executableURL, p.arguments, p.standardOutput, p.standardInput, p.standardError) = (URL(fileURLWithPath: "/bin/sleep"), ["30"], handle, FileHandle.nullDevice, FileHandle.nullDevice)
+            try p.run()
+            return p
+        }
+        let writer = try holder(#require(FileHandle(forWritingAtPath: file))), reader = try holder(#require(FileHandle(forReadingAtPath: file)))
+        defer { writer.terminate(); reader.terminate() }
+        #expect(ProcessReader.lastWrite([writer.processIdentifier]) == old && ProcessReader.lastWrite([reader.processIdentifier]) == nil, "only what it can write to")
+        #expect(ProcessReader.lastWrite([reader.processIdentifier, writer.processIdentifier]) == old && ProcessReader.lastWrite([]) == nil)
     }
 }

@@ -51,7 +51,7 @@ public enum FactNames {
         "siblings.same_catalog_other_windows", "container.restart_count", "container.restart_policy", "container.state",
         "container.uptime_s", "container.connections", "watchman.subscriptions", "launchd.label",
         "launchd.restarts_after_stop", "session.busy", "session.idle_s", "self.ancestor", "self.window", "own", "exe.name", "exe.system", "exe.macos",
-        "launchd.job", "tree.established", "tree.cpu_avg_pct", "queue.job",
+        "launchd.job", "tree.established", "tree.cpu_avg_pct", "tree.wrote_s", "queue.job",
     ]
 
     /// Placeholders a reason may use besides facts: the CPU facts as a share of the whole machine (the facts are % of one

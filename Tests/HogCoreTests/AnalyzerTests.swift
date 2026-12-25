@@ -94,8 +94,12 @@ import Testing
     @Test func orphanDevServerButNotTmux() throws {
         let s = analyzer.analyze(scan())
         let f = try #require(finding(s, "proc:500:"))
-        #expect(f.verdict == .mayStop && f.rules == ["orphan-quiet"])
-        #expect(finding(s, "proc:600:")?.verdict != .mayStop, "tmux is detached by design")
+        #expect(f.verdict == .watch && f.rules == ["orphan-unknown"], "somebody's own server: hog does not know what it is for")
+        #expect(finding(s, "proc:600:") == nil, "tmux is detached by design")
+        // One that the catalog knows can be called forgotten.
+        var known = scan()
+        known.processes[500]?.args = ["node", "/w/node_modules/.bin/vite", "--port", "3000"]
+        #expect(finding(analyzer.analyze(known), "proc:500:").map { $0.verdict == .mayStop && $0.rules == ["orphan-quiet"] } == true)
     }
 
     @Test func idleSessionSuggestedBusySessionProtected() throws {

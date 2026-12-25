@@ -10,6 +10,8 @@ public struct Analyzer: Sendable {
     public var full: Bool
     /// `launchctl print` for a label; injected so tests do not call launchctl.
     public var launchdPrint: @Sendable (String) -> String?
+    /// When any of these processes last wrote to a file it has open; injected for the same reason. Asked only about what could be suggested because nobody seems to use it.
+    public var lastWrite: @Sendable ([Int32]) -> Date?
     /// Files of the queue that were skipped (`~/.config/hog/queue.d` and its kind). Nobody else would say so: the gate and `hog run` have no place for it.
     var queueWarnings: [String] = []
 
@@ -22,9 +24,9 @@ public struct Analyzer: Sendable {
     public static let minOwnerFootprint: Int64 = 50 * 1_048_576
 
     public init(catalog: Catalog, rules: RuleSet, explain: Explanations, lang: Lang, full: Bool = false,
-                launchdPrint: @escaping @Sendable (String) -> String? = { _ in nil }) {
+                launchdPrint: @escaping @Sendable (String) -> String? = { _ in nil }, lastWrite: @escaping @Sendable ([Int32]) -> Date? = { _ in nil }) {
         self.catalog = catalog; self.rules = rules; self.explain = explain; self.lang = lang; self.full = full
-        self.launchdPrint = launchdPrint
+        self.launchdPrint = launchdPrint; self.lastWrite = lastWrite
     }
 
     /// Bundled data plus `~/.config/hog/*.d` overrides.
@@ -32,7 +34,7 @@ public struct Analyzer: Sendable {
                                 external: ExternalSensors = ExternalSensors()) -> Analyzer {
         var it = Analyzer(catalog: .load(.standard("catalog", home: home)), rules: .load(.standard("rules", home: home)),
                           explain: .load(.standard("explain", home: home)), lang: lang, full: full,
-                          launchdPrint: { external.launchdPrint(label: $0) })
+                          launchdPrint: { external.launchdPrint(label: $0) }, lastWrite: ProcessReader.lastWrite)
         it.queueWarnings = [("queue", HeavyTools.load(.standard("queue", home: home)).warnings), ("outside", KnownPrograms.load(.standard("outside", home: home)).warnings),
                             ("calm", KnownPrograms.load(.standard("calm", home: home)).warnings)].flatMap { kind, all in all.map { "\(kind)/\($0)" } }
         return it
@@ -152,6 +154,13 @@ public struct Analyzer: Sendable {
             for (i, _) in candidates {
                 items[i].facts = facts(for: items[i], scan: scan, ctx: ctx, items: items, restarts: restarts)
             }
+        }
+
+        // Whoever still writes something down is not forgotten, however little else is seen of it. Read only for what the rules ask it of.
+        for i in items.indices {
+            guard let pid = items[i].pids.first, RuleEngine.run(rules.rules, kind: items[i].kind, facts: items[i].facts).fired.contains(where: { $0.when.facts.contains("tree.wrote_s") }),
+                  let at = lastWrite(ctx.tree(pid)) else { continue }
+            items[i].facts["tree.wrote_s"] = .int(Int64(max(0, scan.takenAt.timeIntervalSince(at))))
         }
 
         // Rules → protection + findings
@@ -294,6 +303,7 @@ public struct Analyzer: Sendable {
             f["tree.established"] = .null
             f["net.listen_count"] = .null
         }
+        f["tree.wrote_s"] = .null  // `analyze` asks for it where it matters
         f["queue.job"] = ctx.jobPids.map { .bool($0.contains(pid)) } ?? .null
         f["self.ancestor"] = .bool(ctx.selfSet.contains(pid))
         // Same VS Code window as hog's caller: "the window containing it" (design 6.2, 8 G1).
@@ -575,7 +585,7 @@ public struct Analyzer: Sendable {
     static func averageCPU(of tree: [Int32], _ scan: Scan) -> Double? {
         guard let top = tree.first.flatMap({ scan.processes[$0] }), top.cpuTimeNs != nil, let start = top.startDate else { return nil }
         let age = (scan.cpuSampledAt ?? scan.takenAt).timeIntervalSince(start)
-        let ns = tree.compactMap { scan.processes[$0] }.reduce(0.0) { $0 + Double($1.cpuTimeNs ?? 0) + Double($1.childCpuTimeNs ?? 0) }
+        let ns = tree.compactMap { scan.processes[$0] }.reduce(0.0) { $0 + Double($1.cpuTimeNs ?? 0) + Double($1.childCpuNs ?? 0) }
         return age >= 1 ? ns / 1e9 / age * 100 : nil
     }
 

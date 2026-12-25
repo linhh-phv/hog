@@ -1,0 +1,31 @@
+{
+  "id": "mysqld",
+  "name": {
+    "vi": "MySQL",
+    "en": "MySQL"
+  },
+  "family": "database",
+  "summary": {
+    "vi": "Cơ sở dữ liệu MySQL chạy trên máy này: app hoặc bộ test đọc và ghi dữ liệu qua nó.",
+    "en": "A MySQL database on this machine: apps or test suites read and write their data through it."
+  },
+  "stop_effect": {
+    "vi": "App và bộ test đang dùng nó báo lỗi kết nối cho tới khi bật lại; dữ liệu đã ghi vẫn còn.\nTắt bằng `mysqladmin shutdown` hoặc `brew services stop mysql`.",
+    "en": "Apps and tests that use it get connection errors until it runs again; what was written stays.\nStop it with `mysqladmin shutdown` or `brew services stop mysql`."
+  },
+  "respawns": "never",
+  "stop": {
+    "strategy": "manual"
+  },
+  "match": [
+    {
+      "exe": "mysqld"
+    }
+  ],
+  "provenance": {
+    "added": "2026-12-25",
+    "source": "docs",
+    "verified": false
+  },
+  "detached_by_design": true
+}

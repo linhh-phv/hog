@@ -8,6 +8,10 @@
   "when": {
     "all": [
       {
+        "fact": "catalog.id",
+        "ne": ""
+      },
+      {
         "fact": "orphan",
         "eq": true
       },
@@ -30,6 +34,18 @@
       {
         "fact": "tree.cpu_avg_pct",
         "lt": 1.0
+      },
+      {
+        "any": [
+          {
+            "fact": "tree.wrote_s",
+            "exists": false
+          },
+          {
+            "fact": "tree.wrote_s",
+            "gte": 3600
+          }
+        ]
       }
     ]
   },

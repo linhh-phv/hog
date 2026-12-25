@@ -10,8 +10,8 @@ import Testing
 
     @Test func catalogLoadsWithoutWarnings() {
         #expect(catalog.warnings.isEmpty, "\(catalog.warnings)")
-        #expect(catalog.entries.count == 28)
-        #expect(catalog.entries.values.filter { $0.detachedByDesign == true }.map(\.id).sorted() == ["gradle-daemon", "screen", "tmux-server"])
+        #expect(catalog.entries.count == 32)
+        #expect(catalog.entries.values.filter { $0.detachedByDesign == true }.map(\.id).sorted() == ["gradle-daemon", "mongod", "mysqld", "postgres", "redis-server", "screen", "tmux-server"])
     }
 
     @Test func servicesEverySessionUsesBelongToNoCommand() {
@@ -23,7 +23,7 @@ import Testing
     @Test func rulesLoadWithoutWarnings() {
         #expect(rules.warnings.isEmpty, "\(rules.warnings)")
         let ids = Set(rules.rules.map(\.id))
-        for id in ["protect-self", "protect-foreign", "protect-busy-owner", "protect-busy-session", "orphan-quiet",
+        for id in ["protect-self", "protect-foreign", "protect-busy-owner", "protect-busy-session", "orphan-quiet", "orphan-unknown", "protect-queue-job",
                    "dormant-large", "claude-session-abandoned", "container-crash-loop", "container-restart-high",
                    "container-no-clients", "watchman-no-subscribers", "launchd-restarts", "duplicate-language-server",
                    "memory-heavy"] {
@@ -46,7 +46,7 @@ import Testing
 
     @Test func explanationsLoadAndHeadlinesReferenceRealGlossary() throws {
         #expect(explain.warnings.isEmpty, "\(explain.warnings)")
-        #expect(explain.glossary.count == 30)
+        #expect(explain.glossary.count == 31)
         let h = try #require(explain.headlines)
         for t in [h.okClean, h.okSuggest, h.warn, h.critical, h.unknown, h.hot, h.busy] {
             #expect(t.text.missingLanguages.isEmpty)
