@@ -364,7 +364,7 @@ import Testing
         "docker stop $(docker ps -q -f name=.)", "docker stop $(docker ps -q --filter name=supabase_)", "docker volume rm $(docker volume ls -q)", "docker volume rm $(docker volume ls -qf dangling=true)",
         // Flags in front of the verb.
         "docker --context x system prune -af", "docker -H unix:///x volume prune -af", "adb -s X kill-server", "supabase --workdir w stop --all", "supabase --debug stop --all", "supabase stop --all=true", "supabase stop --no-backup --project-id=", "yarn supabase stop --all",
-        "podman system reset -f", "podman stop -a", "podman rm -af",
+        "podman system reset -f", "podman stop -a", "podman rm -af", "podman rm -fa", "podman rm -fav", "podman container rm -fa", "podman stop -at 5",
     ]) func refusedForTakingAllOfThem(_ c: String) { #expect(!KillRules.check(c).isEmpty, "\(c)") }
 
     @Test(arguments: [
@@ -381,7 +381,7 @@ import Testing
         #"pkill -f "/Users/me/proj/node_modules/.bin/jest""#, #"pkill -u $(id -u) -f "my-unique-server""#, "pkill -USR1 -f my-server.js", "pkill -f 'node .*my-unique-proj'", "killall -9 my-server", "pkill my-server", #"cd /w/my-app && pkill -f "$PWD""#,
         "docker stop db", "docker stop $(docker ps -q --filter name=my-app)", "docker compose down -v", "docker compose restart", "docker ps -a --format '{{.Names}}' | grep my-app | xargs docker rm", "docker image prune -f", "orbctl stop my-machine",
         "docker container prune -f --filter label=web-app", "docker system prune -f --filter=label=web-app", "docker volume prune -af --filter label=com.docker.compose.project=web-app", "docker rm -f $(docker ps -aqf name=web-app)", "docker rm -f $(docker ps -qfid=abc)",
-        "docker stop $(docker ps -lq)", "docker rm $(docker ps -qn 2)", "docker --context x stop db", "podman rm -f web-app", "supabase --workdir w/mine stop --no-backup", "supabase stop --no-backup --project-id \"$P\"", "adb -s X shell ls", "yarn supabase stop", "supabase stop --project-id web-app --no-backup", "supabase stop", "xcrun simctl shutdown ABC-1", "xcrun simctl erase ABC-1", "adb -s X shell pkill -f com.example.app", "adb disconnect 10.0.0.2:5555", "tmux kill-session -t mine", "launchctl bootout gui/501/com.example.myagent",
+        "docker stop $(docker ps -lq)", "docker rm $(docker ps -qn 2)", "docker --context x stop db", "podman rm -f web-app", "podman rm -ft 5 web-app", "podman rm -fv web-app", "podman stop -fname=web-app", "podman stop -t 5 web-app", "supabase --workdir w/mine stop --no-backup", "supabase stop --no-backup --project-id \"$P\"", "adb -s X shell ls", "yarn supabase stop", "supabase stop --project-id web-app --no-backup", "supabase stop", "xcrun simctl shutdown ABC-1", "xcrun simctl erase ABC-1", "adb -s X shell pkill -f com.example.app", "adb disconnect 10.0.0.2:5555", "tmux kill-session -t mine", "launchctl bootout gui/501/com.example.myagent",
         #"python3 -c "print('never pkill -f node')""#, "python3 - <<'E'\ntext = text.replace('pkill -f node', 'kill \"$pid\"')\nE", #"node -e "console.log('kill -9 -1')""#, "python3 -c 'import os, signal; os.kill(123, signal.SIGTERM)'",
         "xcrun simctl spawn booted pkill -f MyApp", "kubectl exec pod -- pkill node", "ssh devbox 'pkill -f node'", "npm run reboot", "yarn shutdown",
     ]) func onesOwnMayBeStopped(_ c: String) { #expect(KillRules.check(c).isEmpty, "\(c): \(KillRules.check(c))") }
