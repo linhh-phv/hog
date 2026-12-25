@@ -224,14 +224,14 @@ struct ForeignCode {
         case .python where before == .word("def"), .js where before == .word("function"), .perl where before == .word("sub"): return
         // A pattern that is tried on a text.
         case .js where name == "exec" && before == .mark(Mark.dot) && k > 1 && read[k - 2] == .pattern: return
-        // `child_process.exec(c)` starts something, `pattern.exec(s)` does not, and which of them it is only the name in front can say.
-        case .js where name == "exec" && before == .mark(Mark.dot):
-            let isPattern: Bool = switch k > 1 ? read[k - 2] : nil {
+        // `child_process.exec(c)` starts something, `pattern.exec(s)` and `statement.run(s)` do not, and which of them it is only the name in front can say.
+        case .js where (name == "exec" || name == "run") && before == .mark(Mark.dot):
+            let isOther: Bool = switch k > 1 ? read[k - 2] : nil {
             case .word(let w)?: !["cp", "child_process", "childProcess", "child"].contains(w)
             case .mark(Mark.closing[0])?: k < 3 || ![.text("child_process"), .text("node:child_process")].contains(read[k - 3])
             default: true
             }
-            if isPattern { constants = [:] }
+            if isOther { constants = [:] }
         case .js where name == "$":
             if case .text(let line)? = read[k + 1] { found.lines.append(line) }
             return

@@ -76,6 +76,7 @@ import Testing
         ("python3", "c = 'pkill -f node'\nprint(f\"{os.popen(c).read()}\")", ["pkill -f node"]),
         ("node", "const c = 'pkill -f node'; execSync(c, { stdio: 'inherit' })", ["pkill -f node"]), ("node", "const cmd = 'pkill', args = ['-f', 'node']\nspawn(cmd, args, { detached: true })", ["pkill -f node"]), ("node", "go(() => { const c = `pkill -f node`; cp.exec(c, (e) => {}) })", ["pkill -f node"]),
         ("node", "let c; if (x) { c = 'ls' } else { c = 'pkill -f node' }\nrequire('child_process').exec(c)", ["ls", "pkill -f node"]),
+        ("python3", "c = 'pkill -f node'\nsp.run(c, shell=True)", ["pkill -f node"]), ("node", "const c = 'pkill -f node'; run(c); cp.run(c); stmt.run('pkill -f x')", ["pkill -f node", "pkill -f node", "pkill -f x"]),
         ("perl", "my $c = 'pkill -f node'; system($c);", ["pkill -f node"]), ("perl", "my $c = 'pkill -f node';\nsystem $c or die 'x';", ["pkill -f node"]), ("perl", "my @c = qw(pkill -f node); exec @c;", ["pkill -f node"]), ("perl", "my @c = ('pkill', '-f', 'node'); system(@c) == 0 or die;", ["pkill -f node"]),
         ("perl", "my $c = 'pkill -f node'; my @c = ('ls'); system(@c);", ["ls"]),
         ("ruby", "c = 'pkill -f node'\nsystem c", ["pkill -f node"]), ("ruby", "CMD = %w[pkill -f node]\nsystem(*CMD)", ["pkill -f node"]), ("ruby", "$c = 'pkill -f node' if x\nspawn($c)", ["pkill -f node"]), ("ruby", "c = <<~E\n  pkill -f node\nE\nsystem(c)", ["  pkill -f node\n"]),
@@ -86,7 +87,7 @@ import Testing
     @Test(arguments: [
         ("python3", "c = 'pkill -f node'\nd = 'ls'\nos.system(d)"), ("python3", "c = 'pkill -f node'\nsubprocess.run(['rg', c])"), ("python3", "c = 'pkill -f node'\nos.system('echo ' + c)"), ("python3", "c = 'pkill -f node'\nsubprocess.run(['hog', 'gate'], input=c)"), ("python3", "o.c = 'pkill -f node'\nos.system(c)"),
         ("python3", "d['c'] = 'pkill -f node'\nos.system(c)"), ("python3", "show(\n  c='pkill -f node'\n)\nos.system(c)"), ("python3", "if c == 'pkill -f node':\n  os.system(c)"), ("python3", "c = 'pkill -f node'.replace('node', 'web-app/x.js')\nos.system(c)"), ("python3", "c = ['git', 'commit', '-m', 'never pkill -f node']\nsubprocess.run(c)"),
-        ("python3", "c = 'pkill -f web-app/server.js'\nos.system(c)"), ("node", "const s = 'pkill -f node', p = /kill/; console.log(p.exec(s))"), ("node", "const s = 'pkill -f node'; new RegExp('kill').exec(s)"), ("node", "const c = 'pkill -f node'; execFile('rg', [c])"), ("node", "function f(c = 'pkill -f node') {}\nexecSync(c)"),
+        ("python3", "c = 'pkill -f web-app/server.js'\nos.system(c)"), ("node", "const s = 'pkill -f node', p = /kill/; console.log(p.exec(s))"), ("node", "const s = 'pkill -f node'; new RegExp('kill').exec(s)"), ("node", "const s = 'pkill -f node'; stmt.run(s); db.prepare(q).run(s)"), ("node", "const c = 'pkill -f node'; execFile('rg', [c])"), ("node", "function f(c = 'pkill -f node') {}\nexecSync(c)"),
         ("perl", "my $c = 'pkill -f node'; print $c; system $d;"), ("ruby", "c = 'pkill -f node'\nsystem 'echo', c"), ("ruby", "system = 'pkill -f node'\nputs system"),
     ]) func aNameForNothing(_ prog: String, _ code: String) { #expect(!Self.refused(prog, code)) }
 
