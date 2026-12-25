@@ -83,8 +83,8 @@ import Testing
         func goes(_ guess: Double, _ free: Double, rank: Int = 1, minutes: Double = 0, _ others: [Ticket] = []) -> Double? {
             Admission.instead(of: t(9, ago: 1, ram: guess, rank: rank), among: others, machine: MachineState(totalGb: 16, freePct: free, pressure: 1), limits: limits, afterMinutes: minutes, now: Self.now)
         }
-        // 1.28 GB: enough for one that probably takes two and a quarter, not for one that may take three.
-        #expect(goes(3, 38) == 1 && goes(4, 38) == nil && goes(4, 39) == 1.1 && goes(6, 47) == nil && goes(6, 49) == 2.4, "\([goes(3, 38), goes(4, 38), goes(4, 39), goes(6, 47), goes(6, 49)])")
+        // 1.28 GB: enough for one that takes two and a half at most, not for one that may take three and a third. That needs 1.73 GB, and one of five 3.4.
+        #expect(goes(3, 38) == 1 && goes(4, 38) == nil && goes(4, 40) == nil && goes(4, 41) == 1.4 && goes(6, 51) == nil && goes(6, 52) == 2.8, "\([goes(3, 38), goes(4, 38), goes(4, 40), goes(4, 41), goes(6, 51), goes(6, 52)])")
         #expect(goes(3, 36) == nil && goes(3, 36, minutes: 99) == nil, "never with less than one")
         #expect(goes(9, 38, rank: -1) == 1, "a person wants it now")
         #expect(goes(4, 38, minutes: 0.9) == nil && goes(4, 38, minutes: 1) == 1, "nothing is going to give more back: after a minute it is no use to wait")
@@ -119,12 +119,12 @@ import Testing
     }
 
     /// Nor does it count when somebody asks whether waiting helps: one of theirs that wants to run alone, or has a lot more to take, is nothing that has to end first. 39 and 45 % free are 1.4 and 2.4 GB above
-    /// what is kept back, and three more come back.
+    /// what is kept back, 2.2 and 3.2 for one that has been first for a minute (`limits(for:)`), and three more come back.
     @Test func whatTheirsWantIsNoReasonToThinkThatWaitingIsInVain() {
         let ends = t(1, ago: 300, ram: 3, uses: 3), alone = t(3, ago: 7200, ram: 0.5, rank: 4, uses: 0.5) { $0.alone = true }, wantsMore = t(3, ago: 7200, ram: 3, rank: 4, uses: 0.5) { $0.by = nil }
         func first(_ ram: Double, lineOnly: Bool? = nil) -> Ticket { t(2, ago: 400, ram: ram) { ($0.front, $0.lineOnly) = (Self.now - 240_000, lineOnly) } }
-        #expect(ask(t(9, ago: 1, ram: 1), first(3.5), ends, alone, free: 39) == "behind1" && ask(t(9, ago: 1, ram: 1), first(3.5, lineOnly: true), ends, alone, free: 39) == "go")
-        #expect(ask(t(9, ago: 1, ram: 1.6), first(4), ends, wantsMore, free: 45) == "behind1" && ask(t(9, ago: 1, ram: 1.6), first(4, lineOnly: true), ends, wantsMore, free: 45) == "go")
+        #expect(ask(t(9, ago: 1, ram: 1.4), first(4), ends, alone, free: 39) == "behind1" && ask(t(9, ago: 1, ram: 1.4), first(4, lineOnly: true), ends, alone, free: 39) == "go")
+        #expect(ask(t(9, ago: 1, ram: 2.3), first(4), ends, wantsMore, free: 45) == "behind1" && ask(t(9, ago: 1, ram: 2.3), first(4, lineOnly: true), ends, wantsMore, free: 45) == "go")
     }
 
     /// A screen is being tested, or the CPU is gone.
@@ -208,7 +208,8 @@ import Testing
         func due(_ id: Int32, ram: Double) -> Ticket { t(id, ago: 700, ram: ram) { ($0.lineOnly, $0.front) = (true, Self.now) } }
         let running = t(1, ago: 30, ram: 3, rank: 4, uses: 0.5)
         #expect(ask(due(2, ram: 1), running, free: 41) == "room" && ask(t(2, ago: 700, ram: 1), running, free: 41) == "go", "two of them whose turn has come do not get the same gigabyte")
-        #expect(ask(due(2, ram: 3), running, free: 80) == "budget" && ask(due(2, ram: 1), running, free: 80, cpuIdle: 5) == "cpu", "it needs what those need that stand behind")
+        #expect(ask(due(2, ram: 3), running, free: 80) == "budget", "it needs what those need that stand behind")
+        #expect(ask(due(2, ram: 1), running, free: 80, cpuIdle: 0) == "go" && ask(t(2, ago: 700, ram: 1, rank: 4), running, free: 80, cpuIdle: 0) == "cpu", "but for the CPU: where others come all the time that is never idle")
         #expect(ask(t(9, ago: 1, ram: 1.5), due(2, ram: 1), running, free: 41) == "behind1", "what is freed is kept for it")
         #expect(ask(t(9, ago: 1, ram: 1), due(2, ram: 1), running, free: 41) == "go", "there is a place for both as soon as that one ends")
         #expect(ask(t(9, ago: 1, ram: 1), due(2, ram: 1), running, free: 60) == "behind1", "it can start right now, and it was there first")
@@ -219,13 +220,30 @@ import Testing
     /// A session says "this one first": it goes first, and that is all. A person at the machine can let it in on the memory that is there.
     @Test func whatASessionPutsFirstOnlyGoesFirst() {
         let running = t(1, ago: 30, ram: 3, uses: 0.5), mine = t(9, ago: 1, ram: 1, rank: -1)
+        func ahead(_ minutes: Double) -> Ticket { t(9, ago: 1, ram: 1, rank: Admission.rank(firstAt: Self.now - minutes * Self.minute, bySession: true)) { $0.lineOnly = true } }
         for limits in [policy.busy, limits] {
             #expect(reason(mine, [running], free: 41, limits: limits) == nil)
-            var ahead = mine
-            ahead.lineOnly = true
-            #expect(reason(ahead, [running], free: 41, limits: limits)?.kind == "room")
-            #expect(reason(t(8, ago: 100, ram: 1), [ahead, running], free: 41, limits: limits)?.kind == "behind1")
+            #expect(reason(ahead(1), [running], free: 41, limits: limits)?.kind == "room")
+            #expect(reason(t(8, ago: 100, ram: 1), [ahead(1), running], free: 41, limits: limits)?.kind == "behind1")
+            #expect(reason(t(8, ago: 100, ram: 1), [ahead(4), running], free: 41, limits: limits)?.kind == "room", "for three minutes, like any turn: whoever comes after it does not wait for it for ever")
         }
+        // Whatever a session puts first, and however late: a person has said what they want now.
+        let pressed = t(8, ago: 100, ram: 1, rank: Admission.rank(firstAt: Self.now - 600_000))
+        #expect(Admission.waiting([ahead(0), pressed]).map(\.id) == [8, 9] && Admission.waiting([t(7, ago: 900, ram: 1, rank: 0), ahead(4)]).map(\.id) == [9, 7])
+    }
+
+    /// One that never gets in has its turn again and again. A sub-agent's command gives up after nine and a half minutes and asks again, so it is always the younger one: it has the turns in between.
+    @Test func whoAsksAgainAndAgainHasEveryOtherTurn() {
+        var line = Line(tickets: [t(1, ago: 20, ram: 9, rank: 4), t(100, ago: 0, ram: 1, rank: 4)]), turns: [Int32] = [], agent: Int32 = 100, since = 0.0
+        for m in stride(from: 0, to: 180, by: 0.25) {
+            if m - since >= 9.5 {
+                line.tickets.removeAll { $0.id == agent }
+                (agent, since) = (agent + 1, m)
+                line.tickets.append(t(agent, ago: -m * 60, ram: 1, rank: 4))
+            }
+            for id in [1, agent] where line.look(id, m) == 1 && turns.last != min(id, 100) { turns.append(min(id, 100)) }
+        }
+        #expect(turns.count > 10 && zip(turns, turns.dropFirst()).allSatisfy { $0 != $1 }, "\(turns)")
     }
 
     /// Whoever gets in by itself starts the next one's ten minutes, too. One that was let in from further back does not: the first of them has not had its turn.

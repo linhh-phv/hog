@@ -1,0 +1,68 @@
+import Darwin
+import Foundation
+import Testing
+@testable import hog
+@testable import HogCore
+
+/// Somebody is at the machine, and a session that works on its own wants to build an app. For real: `xcodebuild` is a script here, first in the path.
+@Suite(.serialized) struct AwayLiveTests {
+    private let live = CourtesyLiveTests()
+    private let hog = "'\(RunTests.Sandbox.binary)'"
+
+    /// `untouched`: for how many seconds nobody has touched the machine, by a clock that says that nobody has to be there.
+    private func sandbox(untouched: Double) throws -> (box: RunTests.Sandbox, own: String, other: String) {
+        let (box, own, other) = try live.sandbox()
+        box.policy = #"{"busy":{"budgetPct":60,"keepFreePct":20,"brakePct":15},"awayHours":{"days":[0,1,2,3,4,5,6],"ranges":[["00:00","24:00"]],"idleMinutes":5},"unattended":["\#(own)"]}"#
+        try Data("#!/bin/sh\necho built >> '\(box.dir)/built'\n".utf8).write(to: URL(fileURLWithPath: box.dir + "/xcodebuild"))
+        chmod(box.dir + "/xcodebuild", 0o755)
+        try touch(box, untouched)
+        return (box, own, other)
+    }
+    private func touch(_ box: RunTests.Sandbox, _ s: Double) throws { try box.setMachine(freePct: 80, #","untouchedS":\#(s)"#) }
+    private func ticket(_ box: RunTests.Sandbox) -> Ticket? { box.store.all().first { $0.name == "app" } }
+    private func builds(_ box: RunTests.Sandbox) -> Int { ((try? String(contentsOfFile: box.dir + "/built", encoding: .utf8)) ?? "").split(separator: "\n").count }
+
+    @Test func itWaitsForNobodyToBeThereAndDoesNotGrowOldOverIt() throws {
+        let (box, own, _) = try sandbox(untouched: 1)
+        // A second is all that its caller would wait for its turn.
+        let build = try live.start(box, session: own, "PATH='\(box.dir)':$PATH \(hog) run --ram 1 --name app --wait 0.02 -- xcodebuild build")
+        #expect(live.eventually { ticket(box)?.untilAway == true && ticket(box)?.why?.contains("once keyboard and mouse have been still for 5 min") == true }, "\(String(describing: ticket(box)))")
+        usleep(2_500_000)
+        #expect(ticket(box)?.state == .waiting && builds(box) == 0)
+        let listed = try box.start(["queue"])
+        #expect(listed.code() == 0 && listed.out.contains("Waiting: 0\nFor when nobody is at the machine: 1\n"), "\(listed.out)")
+        let small = try box.start(["run", "--ram", "8", "--", "/usr/bin/true"])
+        #expect(small.code(within: 4) == 0, "it is in nobody's way")
+        try touch(box, 400)
+        #expect(live.eventually { !build.isRunning })
+        if build.isRunning { build.terminate() }
+        #expect(builds(box) == 1 && ticket(box) == nil)
+    }
+
+    /// The person wants it now: they said so to the session, or press the button.
+    @Test(arguments: ["asked", "first"]) func untilThePersonWantsIt(how: String) throws {
+        let (box, own, _) = try sandbox(untouched: 1)
+        let build = try live.start(box, session: own, "PATH='\(box.dir)':$PATH \(how == "asked" ? "HOG_ASKED='build it now' " : "")\(hog) run --ram 1 --name app -- xcodebuild build")
+        if how == "first" {
+            #expect(live.eventually { ticket(box)?.untilAway == true })
+            #expect(try box.start(["queue", "first", "\(ticket(box)?.id ?? 0)"]).code() == 0)
+        }
+        #expect(live.eventually { !build.isRunning })
+        if build.isRunning { build.terminate() }
+        #expect(builds(box) == 1)
+        if how == "asked" { #expect((try? String(contentsOfFile: box.log, encoding: .utf8))?.contains("asked: build it now") == true) }
+    }
+
+    /// Whoever sits there builds when they like. Anything can be left for later, by anybody.
+    @Test func theirOwnDoNotWait() throws {
+        let (box, _, other) = try sandbox(untouched: 1)
+        let build = try live.start(box, session: other, "PATH='\(box.dir)':$PATH \(hog) run --ram 1 --name app -- xcodebuild build")
+        #expect(live.eventually { !build.isRunning } && builds(box) == 1)
+        if build.isRunning { build.terminate() }
+        let later = try live.start(box, session: other, "\(hog) run --ram 1 --name app --when-away -- /usr/bin/true")
+        #expect(live.eventually { ticket(box)?.untilAway == true })
+        #expect(try box.start(["queue", "cancel", "\(ticket(box)?.id ?? 0)"]).code() == 0)
+        #expect(live.eventually { !later.isRunning })
+        if later.isRunning { later.terminate() }
+    }
+}

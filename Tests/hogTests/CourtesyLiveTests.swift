@@ -102,19 +102,35 @@ import Testing
         #expect((box.store.courtesy()?.since ?? 0) >= now, "\(String(describing: box.store.courtesy()))")
     }
 
-    /// `hog queue first`: a session that works on its own changes the order and no more; whoever sits at the machine lets it in on the memory that is there. 9.6 GB are, and 8 are set aside for what runs.
+    /// One that is not theirs goes before theirs anyway. What a session says about it takes nothing from it.
+    @Test func aSessionDoesNotMoveWhatIsNotTheirs() throws {
+        let (box, own, _) = try sandbox()
+        let first = try box.start(["run", "--ram", "8", "--", "/bin/sleep", "5"])
+        #expect(eventually { box.ticket(first)?.state == .running })
+        let theirs = try box.start(["run", "--ram", "4", "--", "/usr/bin/true"])
+        #expect(eventually { box.ticket(theirs)?.why?.contains("short") == true })
+        let session = try start(box, session: own, "\(hog) queue first \(theirs.process.processIdentifier)")
+        #expect(eventually { !session.isRunning })
+        #expect(box.store.setFlag(QueueControl.Ask.ahead.rawValue, theirs.process.processIdentifier))  // nor when an older hog asks for it
+        #expect(eventually { access(box.store.flagFile("ahead", theirs.process.processIdentifier), F_OK) != 0 })
+        #expect(box.ticket(theirs)?.rank == 1 && box.ticket(theirs)?.lineOnly == nil, "\(String(describing: box.ticket(theirs)))")
+        for p in [session, theirs.process, first.process] where p.isRunning { p.terminate() }
+    }
+
+    /// `hog queue first`: a session that works on its own changes the order and no more; whoever sits at the machine lets it in on the memory that is there. 9.6 GB are above what is kept back, and what runs has asked for 8.
     @Test func aSessionPutsItFirstAndAPersonLetsItIn() throws {
         let (box, own, _) = try sandbox()
         let first = try box.start(["run", "--ram", "8", "--", "/bin/sleep", "6"])
         #expect(eventually { box.ticket(first)?.state == .running })
-        let wanted = try box.start(["run", "--ram", "4", "--", "/usr/bin/true"])
-        #expect(eventually { box.ticket(wanted)?.why?.contains("short") == true })
-        let session = try start(box, session: own, "\(hog) queue first \(wanted.process.processIdentifier)")
-        #expect(eventually { (box.ticket(wanted)?.rank ?? 0) < 0 && box.ticket(wanted)?.lineOnly == true }, "\(String(describing: box.ticket(wanted)))")
+        func wanted() -> Ticket? { box.store.all().first { $0.name == "wanted" } }
+        let own1 = try start(box, session: own, "\(hog) run --ram 4 --name wanted -- /usr/bin/true")
+        #expect(eventually { wanted()?.why?.hasPrefix("running commands hold 8.0 GB") == true }, "\(wanted()?.why ?? "")")
+        let id = wanted()?.id ?? 0, session = try start(box, session: own, "\(hog) queue first \(id)")
+        #expect(eventually { (wanted()?.rank ?? 0) < 0 && wanted()?.lineOnly == true }, "\(String(describing: wanted()))")
         usleep(300_000)
-        #expect(box.ticket(wanted)?.state == .waiting)
-        #expect(try box.start(["queue", "first", "\(wanted.process.processIdentifier)"]).code() == 0)
-        #expect(wanted.code(within: 4) == 0, "it did not wait for what runs")
-        for p in [session, first.process] where p.isRunning { p.terminate() }
+        #expect(wanted()?.state == .waiting)
+        #expect(try box.start(["queue", "first", "\(id)"]).code() == 0)
+        #expect(eventually(4) { !own1.isRunning }, "it did not wait for what runs")
+        for p in [own1, session, first.process] where p.isRunning { p.terminate() }
     }
 }

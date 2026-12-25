@@ -106,8 +106,11 @@ public struct QueueOverview: Sendable, Equatable {
         o.paused = running.filter(\.isFrozen).map { command($0, .paused, lang) }
         o.hasUnattended = !policy.unattended.isEmpty
         (o.machine, o.floorGb) = (machine, limits.brakePct / 100 * machine.totalGb)
-        o.waiting = Admission.waiting(tickets).enumerated().map { i, t in
+        // Those for when nobody is at the machine come last: they wait for no room, and their tickets say for what.
+        o.waiting = (Admission.waiting(tickets) + Admission.untilAway(tickets)).enumerated().map { i, t in
             var c = command(t, .waiting(position: i + 1), lang)
+            c.untilAway = t.untilAway == true
+            guard !c.untilAway else { return c }
             // Switched off: nobody waits for room.
             if offUntil == nil { c.reason = Admission.decide(t, among: tickets, machine: machine, policy: policy, mode: mode, limits: limits, now: nowMs) }
             c.sum = Admission.sum(for: t, among: tickets, machine: machine, limits: limits, now: nowMs)
@@ -126,7 +129,7 @@ public struct QueueOverview: Sendable, Equatable {
         case .disk: o.full = .disk
         case .budget: o.full = .held
         case .soloRunning: o.alone = true
-        case nil, .behind, .wantsSolo, .unmeasured, .calm: break
+        case nil, .behind, .wantsSolo, .unmeasured, .calm, .present: break
         }
         return o
     }

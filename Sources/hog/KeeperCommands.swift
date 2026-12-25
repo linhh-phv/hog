@@ -47,8 +47,8 @@ enum KeeperCommands {
             FileHandle.standardError.write(Data("hog keeper: already running\n".utf8))
             return Exit.error.rawValue
         }
-        // On a machine without an idle CPU the watcher still has to be heard.
-        pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0)
+        // On a machine without an idle CPU the watcher still has to be heard. It looks at all its wards in one go.
+        OnTime.now(everyMs: Keeper.leastMs, needsMs: 10, withinMs: 40)
         QueueRunner.readData()  // now: an update may replace hog's files while it runs
         // Nor made-up numbers and real sessions: a test names a home of its own, and its own mark.
         let sees = !rehearsal || env["CFFIXED_USER_HOME"] != nil
@@ -56,21 +56,29 @@ enum KeeperCommands {
                             sessions: { sees ? Keeper.claudeSessions() : [] })
         keeper.commandMark = rehearsal ? env["HOG_KEEPER_MARK"] : Keeper.claudeMark
         if let gb = env["HOG_KEEPER_BIG_GB"].flatMap(Double.init) { keeper.bigGb = gb }
-        let since = TicketStore.nowMs()
+        let since = TicketStore.nowMs(), first = keeper.policy
         var beat = 0.0, reread = since
+        // Files are for another thread: with the disk choked by swapping one of them may take seconds, and nobody would look at what the keeper watches.
+        let settings = Patient<QueuePolicy>(first) { QueuePolicy.load(environment: env).policy }, pulse = Latest(KeeperPulse(pid: getpid(), version: Hog.version, since: since, beat: since, watching: 0))
+        let written = Patient(false) { pulse.value.write(to: file); return true }
         while true {
             let wait = autoreleasepool { () -> Double in
                 let now = TicketStore.nowMs()
-                if now - reread > 30_000 || now < reread { (keeper.policy, reread) = (QueuePolicy.load(environment: env).policy, now) }
+                if now - reread > 30_000 || now < reread {
+                    let new = settings.answer(withinMs: 1)
+                    (keeper.policy, reread) = (new.value, new.fresh ? now : reread)
+                }
                 let ms = keeper.look(at: now)
                 if now - beat >= 5000 || now < beat {
-                    KeeperPulse(pid: getpid(), version: Hog.version, since: since, beat: now, watching: keeper.watching).write(to: file)
+                    pulse.value = KeeperPulse(pid: getpid(), version: Hog.version, since: since, beat: now, watching: keeper.watching)
+                    _ = written.answer(withinMs: 1)
                     beat = now
                 }
                 return ms
             }
             if leaving != 0 {
                 keeper.letGo()
+                _ = written.answer(withinMs: 1000)  // or the last one would come after the file is gone
                 unlink(file)
                 return 0
             }

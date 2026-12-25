@@ -95,10 +95,11 @@ import Testing
         }
         var request = RunRequest(command: ["swift", "test", "--filter", "Cart"])
         request.project = "web-app"
-        let plain = try #require(runner(unattended: []).ticket(request))
+        func ticket(_ unattended: [String], folders: [String]) -> Ticket? { let r = runner(unattended: unattended); return r.ticket(request, .init(request, folders, r)) }
+        let plain = try #require(ticket([], folders: []))
         #expect(plain.tool == "swift test" && plain.project == "web-app" && plain.unattended == nil, "nobody works alone here: there is nothing to tell apart")
-        let alone = try #require(runner(unattended: ["/work/agents"]).ticket(request, .init(folders: ["/work/agents/web-app"])))
-        let typed = try #require(runner(unattended: ["/work/agents"]).ticket(request, .init(folders: [])))
+        let alone = try #require(ticket(["/work/agents"], folders: ["/work/agents/web-app"]))
+        let typed = try #require(ticket(["/work/agents"], folders: []))
         #expect(alone.unattended == true && typed.unattended == false)
     }
 }

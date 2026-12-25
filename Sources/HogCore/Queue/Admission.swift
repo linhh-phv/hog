@@ -24,6 +24,8 @@ public struct Ticket: Codable, Sendable, Equatable, Identifiable {
     public var since: Double?
     /// Since when it is first in line and still has to wait (see `Admission.passMs`).
     public var front: Double?
+    /// It waits for nobody to be at the machine (`QueuePolicy.awayHours`), and stands in nobody's way until then: it is in no line. Its own process sees when that is; for the others this is all there is to know.
+    public var untilAway: Bool?
     public var used: Double?
     public var peak: Double?
     /// What programs hold that it has set going, but that are not its own: a simulator's (`Simulators`). Stopping it gives none of that back, so it is no part of `used`.
@@ -62,7 +64,7 @@ public struct Ticket: Codable, Sendable, Equatable, Identifiable {
     public var unattended: Bool?
 
     enum CodingKeys: String, CodingKey {
-        case id, state, rank, lineOnly, dueAt, at, ram, alone, name, place = "where", beat, since, front, used, peak, elsewhere, why, frozen, soft, over, quiet, firm, calm, asksCalm, by, root, held, beside, orphans, leaving, project, tool, unattended
+        case id, state, rank, lineOnly, dueAt, at, ram, alone, name, place = "where", beat, since, front, untilAway, used, peak, elsewhere, why, frozen, soft, over, quiet, firm, calm, asksCalm, by, root, held, beside, orphans, leaving, project, tool, unattended
     }
 
     public init(id: Int32, state: State = .waiting, rank: Int = 1, at: Double, ram: Double, alone: Bool = false, name: String,
@@ -146,6 +148,9 @@ public enum WaitReason: Sendable, Equatable, Codable {
     /// `idle`: `nil` = another one has only just got in, and nobody knows yet what it leaves of the CPU.
     case calm(String, idle: Double?, needed: Double)
     case unmeasured
+    /// Somebody is at the machine, and would feel this one for minutes. `from`: when nobody is by the clock, so many days from now; `nil` = this is such an hour, and all it takes is that nobody touches
+    /// the machine for `idleMinutes`.
+    case present(from: String?, inDays: Int, idleMinutes: Double)
 
     /// The kind of reason: a waiting command speaks again only when this changes.
     public var kind: String {
@@ -160,6 +165,7 @@ public enum WaitReason: Sendable, Equatable, Codable {
         case .cpu: "cpu"
         case .calm: "calm"
         case .unmeasured: "unmeasured"
+        case .present: "present"
         }
     }
 
@@ -189,6 +195,11 @@ public enum WaitReason: Sendable, Equatable, Codable {
                 ?? (vi ? "vừa có lệnh vào, đợi vài giây xem CPU còn bao nhiêu" : "one has just got in, a few seconds will show what it leaves of the CPU")
             return (vi ? "\"\(name)\" cần máy êm (thử màn hình hoặc đo giờ), cạnh nó đã có lệnh khác: " : "\"\(name)\" needs a calm machine (it works a screen or measures time) and has company already: ") + left
         case .unmeasured: return vi ? "không đo được RAM trống nên chỉ chạy từng việc một" : "free memory could not be measured, so commands run one at a time"
+        case .present(let from, let days, let idle):
+            let minutes = QueueText.whole(idle)
+            guard let from else { return vi ? "để lúc không ai ngồi máy: tự chạy khi bàn phím và chuột im \(minutes) phút" : "kept for when nobody is at the machine: it starts by itself once keyboard and mouse have been still for \(minutes) min" }
+            let day = days == 0 ? "" : days == 1 ? (vi ? " ngày mai" : " tomorrow") : (vi ? " (\(days) ngày nữa)" : " in \(days) days")
+            return vi ? "để lúc không ai ngồi máy: tự chạy từ \(from)\(day), khi bàn phím và chuột im \(minutes) phút" : "kept for when nobody is at the machine: it starts by itself from \(from)\(day), once keyboard and mouse have been still for \(minutes) min"
         }
     }
 }
@@ -199,11 +210,19 @@ public enum Admission {
     static func before(_ a: Ticket, _ b: Ticket) -> Bool { (a.rank, a.at, Double(a.id)) < (b.rank, b.at, Double(b.id)) }
 
     /// Waiting commands in the order they get in: urgent first, then first come, first served.
-    public static func waiting(_ tickets: [Ticket]) -> [Ticket] { tickets.filter { $0.state == .waiting }.sorted(by: before) }
+    public static func waiting(_ tickets: [Ticket]) -> [Ticket] { tickets.filter { $0.state == .waiting && $0.untilAway != true }.sorted(by: before) }
+
+    /// Those that wait for nobody to be at the machine. They are in no line; when it is their time, they have the place in it that they came for.
+    public static func untilAway(_ tickets: [Ticket]) -> [Ticket] { tickets.filter { $0.state == .waiting && $0.untilAway == true }.sorted(by: before) }
 
     /// The rank of one that was put first at that moment: the later one stands before the other. The time says so by itself. Going by the lowest rank in the line, two that are pressed right after each other
-    /// each read the line before the other has written its new rank, and both get the same one.
-    static func rank(firstAt pressed: Double) -> Int { pressed.isFinite ? -max(1, Int(min(pressed, 1e15))) : -1 }
+    /// each read the line before the other has written its new rank, and both get the same one. One that a session put first stands behind all that a person did: it counts in seconds, the others in
+    /// milliseconds.
+    static func rank(firstAt pressed: Double, bySession: Bool = false) -> Int { pressed.isFinite ? -max(1, Int(min(pressed / (bySession ? 1000 : 1), 1e15))) : -1 }
+
+    /// Has it the place in the line that it has for a while only: its turn after it let others go first, or because a session put it first? That is over after `Courtesy.heldMs`, like any turn. Its rank
+    /// says since when (`rank(firstAt:)`).
+    static func isTurn(_ t: Ticket, now: Double) -> Bool { t.lineOnly == true && (t.rank >= 0 || now + Double(t.rank) * 1000 < Courtesy.heldMs) }
 
     /// The rank it stands in line with after it has waited for so long. One that lets others go first does so for a quarter of an hour, a good deal longer than ordinary ones wait: on a machine that always has
     /// more to do than it can none of them would ever get in otherwise. Once it runs it is what its caller said, and gives way first.
@@ -231,8 +250,9 @@ public enum Admission {
         return running.filter { needsOnlyRoom($0, limits) && (t.rank >= 0 || $0.rank < 0) }
     }
 
-    /// Does it wait for the CPU? An urgent one never does.
-    static func needsCPU(_ t: Ticket, _ limits: QueueLimits) -> Bool { !Ticket.isUrgent(t.rank) && !needsOnlyRoom(t, limits) }
+    /// Does it wait for the CPU? An urgent one never does. Nor does one whose turn it is (`Ticket.lineOnly`): where others come all the time the CPU is never idle, nobody has to wait behind it for that, and its
+    /// turn would be over each time before there is any for it. It takes little from them: it runs with the lowest priority there is (`QueuePolicy.niceness`).
+    static func needsCPU(_ t: Ticket, _ limits: QueueLimits) -> Bool { !Ticket.isUrgent(t.rank) && t.lineOnly != true && !needsOnlyRoom(t, limits) }
 
     /// What running commands have asked for and not taken yet.
     static func claimedGb(_ tickets: [Ticket], now: Double) -> Double { running(tickets).reduce(0) { $0 + max(0, $1.reservedGb(now: now) - ($1.used ?? 0) - ($1.elsewhere ?? 0)) } }
@@ -266,8 +286,8 @@ public enum Admission {
 
     /// What a command goes in with that hog only guesses at, when there is no room for that much; `nil` = it waits. As a rule after a minute, when nothing that runs is going to give enough back, and otherwise
     /// after as long as the line is held for one. Not whoever goes before the others: somebody waits for it, and most need far less than hog guesses. Of 34 real ones three out of four took less than three
-    /// quarters of it, and none that hog guessed at more than two gigabytes took more than five sixths. So it goes in when that much would still leave the machine above the brake; and what a person wants
-    /// now, at once: nobody else gets in until it does.
+    /// quarters of it, and none that hog guessed at more than two gigabytes took more than five sixths: the guess is a fifth more than what the last ones took. So it goes in when that much would still
+    /// leave the machine above the brake; and what a person wants now, at once: nobody else gets in until it does.
     static func instead(of t: Ticket, among others: [Ticket], machine: MachineState, limits: QueueLimits, afterMinutes minutes: Double, now: Double) -> Double? {
         guard let spare = spareGb(others, for: t, machine: machine, limits: limits, now: now) else { return nil }
         let isFirst = needsOnlyRoom(t, limits), likely = t.rank < 0 ? 0 : t.ram * likelyShare - (limits.keepFreePct - limits.brakePct) / 100 * machine.totalGb
@@ -278,7 +298,7 @@ public enum Admission {
         let less = max(leastGb, (spare * 0.8 * 10).rounded(.down) / 10)
         return less < t.ram ? less : nil
     }
-    static let likelyShare = 0.75
+    static let likelyShare = 1 / 1.2
     /// With less than this no guess goes in.
     static let leastGb = 1.0
 
@@ -365,8 +385,9 @@ public enum Admission {
             let isOvertaken = !later.isEmpty && fitsLater(t, among: tickets, machine: machine, limits: own, now: now) { later.contains($0.id) }
             // Whoever stands behind the others does not slip past them for three minutes either: each time it would take a part of what they wait for.
             let isGuest = me.rank >= Courtesy.behind && t.rank < Courtesy.behind
-            // And one of those whose turn has come after ten minutes keeps the others from it for as long as its turn lasts.
-            guard t.rank < 0 || (isGuest || t.lineOnly == true || holdsTheLine(afterMs: now - front, isOvertaken: isOvertaken)) && !leavesRoom(me, for: t, since: front, among: tickets, machine: machine, limits: own, now: now) else { return false }
+            // And one of those whose turn has come after ten minutes keeps the others from it for as long as its turn lasts; so does one that a session put first. What a person put first does for good.
+            let isTurn = isTurn(t, now: now)
+            guard t.rank < 0 && (isTurn || t.lineOnly != true) || (isGuest || isTurn || holdsTheLine(afterMs: now - front, isOvertaken: isOvertaken)) && !leavesRoom(me, for: t, since: front, among: tickets, machine: machine, limits: own, now: now) else { return false }
             return drainingHelps(t, among: tickets, machine: machine, limits: own, now: now)
         }
         return (kept ? .behind(ahead.count) : fits(me), ready)

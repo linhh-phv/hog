@@ -9,7 +9,8 @@
   "programs": [
     {
       "name": "emulator",
-      "args_match": "(^| )(-avd |@)"
+      "args_match": "(^| )(-avd |@)",
+      "disturbs": "^"
     }
   ]
 }

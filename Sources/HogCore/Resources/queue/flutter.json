@@ -2,6 +2,6 @@
   "id": "flutter",
   "ram_gb": 4,
   "programs": [
-    { "name": "flutter", "first": ["build", "test", "run", "drive"], "value_flags": ["-d", "--device-id"] }
+    { "name": "flutter", "first": ["build", "test", "run", "drive"], "value_flags": ["-d", "--device-id"], "disturbs": "(^| )(build|run|drive)( |$)" }
   ]
 }

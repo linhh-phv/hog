@@ -73,6 +73,8 @@ final class ShellWalk {
         var isChoosing = false
         /// It has its turn already: only what stops too much still counts.
         var queued = false
+        /// Its caller has said when that may run: at once, because the person at the machine asked for it, or when nobody is there.
+        var timed = false
         /// In a file that was read with `source`, or in a function from one.
         var library = false
         /// In a container: its files are not the ones here.
@@ -92,6 +94,8 @@ final class ShellWalk {
 
     let scan: HeavyScan
     private(set) var hits: [HeavyHit] = []
+    /// See `HeavyScan.Findings.disturbing`.
+    private(set) var disturbing: [HeavyHit] = []
     private(set) var kills: [KillRules.Reason] = []
     /// Numbers given to `kill`.
     private(set) var stopped: [Int32] = []
@@ -133,6 +137,7 @@ final class ShellWalk {
 
     func add(_ hit: HeavyHit, _ sh: Shell) {
         met += 1
+        if hit.disturbs, !sh.timed, sh.queued || hasTurn, disturbing.count < Self.maxHits { disturbing.append(hit) }
         guard !sh.queued, !hasTurn, hits.count < Self.maxHits else { return }
         var h = hit
         h.folder = h.folder ?? sh.cwd
@@ -180,11 +185,14 @@ final class ShellWalk {
         for n in k..<kills.count { kills[n] = .inside(script, kills[n].bare) }
     }
 
-    /// The caller says why what `body` finds is light.
-    func believing(_ light: String?, _ body: () -> Void) {
-        let h = hits.count
+    /// The caller says why what `body` finds is light, or that the person at the machine asked for it.
+    func believing(_ light: String?, asked: String? = nil, _ body: () -> Void) {
+        let h = hits.count, d = disturbing.count
         body()
         if let light { for n in h..<hits.count { hits[n].light = light } }
+        guard let asked else { return }
+        for n in h..<hits.count { hits[n].asked = asked }
+        disturbing.removeSubrange(d...)
     }
 
     // MARK: - Lines
@@ -443,12 +451,13 @@ final class ShellWalk {
         let a = isFed ? feed(Array(all[at...]), stdin, flags: t[..<at]) : Array(all[at...])
         let words = a.map(\.text), prog = ShellText.base(words[0]), args = Array(a.dropFirst())
 
-        if let inner = HeavyScan.queued(words) {
+        var isTimed = Self.reason("_ASKED", env) != nil || sh.vars["HOG_ASKED"] != nil
+        if let inner = HeavyScan.queued(words, flag: { if $0 == "--asked" || $0 == "--when-away" { isTimed = true } }) {
             if HeavyScan.entersQueue(words) { hasTurn = true }
             // The switch is for the person at the machine, in hog's menu. With a folder of its own it is a queue somebody tries out.
             if inner.isEmpty, words.contains("queue"), words.contains("off"), env["HOG_QUEUE_DIR"] == nil, sh.vars["HOG_QUEUE_DIR"] == nil { add([.hogItself("hog queue off")]) }
             var quiet = sh.inside()
-            (quiet.queued, quiet.depth) = (true, sh.depth + 1)
+            (quiet.queued, quiet.timed, quiet.depth) = (true, sh.timed || isTimed, sh.depth + 1)
             text(inner, &quiet)
             return .unknown
         }

@@ -40,6 +40,12 @@ import Testing
         #expect(p.answer(withinMs: 5000) == (3, true))
     }
 
+    /// Whoever watches a command has to run when nothing else does. That is for its own threads: those of whoever asks stay as they were.
+    @Test func whoWatchesGoesBeforeEverythingElse() {
+        func isOn(_ onTime: Bool) -> Bool? { Patient<Bool?>(nil, onTime: onTime) { OnTime.isOn }.answer(withinMs: 5000).value }
+        #expect(isOn(true) == true && isOn(false) == false && !OnTime.isOn)
+    }
+
     @Test func endsItsThread() {
         weak var gone: Source?
         do {

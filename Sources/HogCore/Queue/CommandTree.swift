@@ -33,7 +33,7 @@ public final class CommandTree {
     public init(_ tree: ProcessTree) {
         let box = Box(tree)
         self.box = box
-        reader = Patient(TreeLook()) { box.look() }
+        reader = Patient(TreeLook(), onTime: true) { box.look() }
     }
 
     /// Everything alive that belongs to the command, or what did a moment ago when macOS does not answer in time. Parents before their children.
@@ -186,7 +186,7 @@ public final class CommandTree {
     /// Asked on a thread of its own: macOS can take long to answer this one.
     private static func signals(_ pids: [Int32]) -> [Int32: ProcessReader.Signals] {
         guard !pids.isEmpty else { return [:] }
-        return Patient<[Int32: ProcessReader.Signals]>([:]) { Dictionary(pids.compactMap { pid in ProcessReader.signals(pid).map { (pid, $0) } }) { a, _ in a } }.answer(withinMs: 300).value
+        return Patient<[Int32: ProcessReader.Signals]>([:], onTime: true) { Dictionary(pids.compactMap { pid in ProcessReader.signals(pid).map { (pid, $0) } }) { a, _ in a } }.answer(withinMs: 300).value
     }
 }
 

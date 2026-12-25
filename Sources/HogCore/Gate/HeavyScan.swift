@@ -22,6 +22,9 @@ public struct HeavyHit: Sendable, Equatable {
     public var script: String?
     /// Why the caller says it is light (`HOG_LIGHT="…"`).
     public var light: String?
+    /// Whoever sits at the machine feels it (`HeavyFamily.Program.disturbs`), and what they said when they wanted it all the same (`HOG_ASKED="…"`).
+    public var disturbs = false
+    public var asked: String?
     /// Where it runs, after every `cd` before it.
     public var folder: String?
 
@@ -73,13 +76,15 @@ public struct HeavyScan: Sendable {
         var kills: [KillRules.Reason] = []
         /// Numbers given to `kill`.
         var stopped: [Int32] = []
+        /// What goes through the queue already and would be felt at the machine. Nothing has been said about when it may run.
+        var disturbing: [HeavyHit] = []
     }
 
     func look(at command: String, cwd: String) -> Findings {
         let walk = ShellWalk(self)
         var sh = ShellWalk.Shell(cwd: cwd, vars: ["HOME": .init(words: [home])], args: [])
         walk.text(command, &sh)
-        return Findings(hits: walk.hits.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }, kills: walk.kills.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }, stopped: walk.stopped)
+        return Findings(hits: walk.hits.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }, kills: walk.kills.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }, stopped: walk.stopped, disturbing: walk.disturbing)
     }
 
     public func hits(in command: String, cwd: String) -> [HeavyHit] { look(at: command, cwd: cwd).hits }
@@ -136,7 +141,9 @@ public struct HeavyScan: Sendable {
     /// The command inside `hog run …`, so every other check looks at what will run and not at the wrapper. Another tool that shares
     /// the queue is recognised by its shape: `<tool> heavy [the same flags] <command>`.
     /// `nil` = not a call to the queue; empty = one that runs nothing (`hog queue`, a flag it does not know).
-    public static func queued(_ words: [String]) -> String? {
+    public static func queued(_ words: [String]) -> String? { queued(words) { _ in } }
+
+    static func queued(_ words: [String], flag: (String) -> Void) -> String? {
         var i = program(words)
         guard i < words.count else { return nil }
         if ShellText.base(words[i]) == "node" || shells.contains(ShellText.base(words[i])) { i += 1 }
@@ -144,7 +151,7 @@ public struct HeavyScan: Sendable {
         let isHog = ShellText.base(words[i]) == "hog"
         if isHog, ["queue", "gate", "enter"].contains(words[i + 1]) { return "" }
         guard words[i + 1] == "heavy" || (isHog && words[i + 1] == "run") else { return nil }
-        guard let command = RunFlags.command(after: Array(words[(i + 2)...])) else { return "" }
+        guard let command = RunFlags.command(after: Array(words[(i + 2)...]), each: flag) else { return "" }
         return command.count == 1 ? command[0] : command.map(ShellText.quote).joined(separator: " ")
     }
 
@@ -209,8 +216,12 @@ extension ShellWalk {
     /// One program with its arguments, everything around it taken off.
     func inspect(_ all: [ShellArg], _ env: [String: String], _ stdin: ShellStream, _ sh: inout Shell) {
         // `HOG_LIGHT="why"`, or the same for another tool: `<NAME>_LIGHT`. The reason has to be a sentence.
-        let light = env.isEmpty ? nil : env.first { $0.key.hasSuffix("_LIGHT") && $0.key.dropLast(6).allSatisfy { $0.isASCII && $0.isUppercase } && $0.key.count > 6 && $0.value.count >= 8 }?.value
-        believing(light) { judge(all, stdin, &sh) }
+        believing(Self.reason("_LIGHT", env), asked: Self.reason("_ASKED", env)) { judge(all, stdin, &sh) }
+    }
+
+    /// Eight letters: a word like `yes` is no reason.
+    static func reason(_ end: String, _ env: [String: String]) -> String? {
+        env.isEmpty ? nil : env.first { $0.key.hasSuffix(end) && $0.key.dropLast(end.count).allSatisfy { $0.isASCII && $0.isUppercase } && $0.key.count > end.count && $0.value.count >= 8 }?.value
     }
 
     private func judge(_ all: [ShellArg], _ stdin: ShellStream, _ sh: inout Shell) {
@@ -235,8 +246,9 @@ extension ShellWalk {
             if let inner = m.program.inside(rest) { return container(m, prog, inner, sh) }
             if m.counts(args) {
                 let what = Self.label(prog, m.program.withoutValues(args))
-                if scan.tools.families[m.family]?.stays == true { return add(HeavyHit(family: m.family, stays: true, what: what), sh) }
-                return heavy(m.family, what, sh, Self.extent(m.program, args))
+                let disturbs = m.disturbs(args)
+                if scan.tools.families[m.family]?.stays == true { return add(HeavyHit(family: m.family, stays: true, what: what, disturbs: disturbs), sh) }
+                return add(HeavyHit(family: m.family, what: what, extent: Self.extent(m.program, args), disturbs: disturbs), sh)
             }
             // `node --test` belongs to a family, every other `node` is looked at below.
             guard prog == "node" else { return }
@@ -465,15 +477,16 @@ extension ShellWalk {
 
 /// The flags `hog run` and its relatives take, only to find where the command begins.
 enum RunFlags {
-    static let valued: Set<String> = ["--ram", "--name", "--wait", "--cancel", "--where", "--cap", "--for", "--lang", "--kind"]
-    static let plain: Set<String> = ["--urgent", "--yield", "--alone", "--calm", "--list", "--soft"]
+    static let valued: Set<String> = ["--ram", "--name", "--wait", "--cancel", "--where", "--cap", "--for", "--lang", "--kind", "--asked", "--project"]
+    static let plain: Set<String> = ["--urgent", "--yield", "--alone", "--calm", "--list", "--soft", "--when-away"]
 
-    /// `nil` = a flag nobody knows, or one that runs nothing.
-    static func command(after words: [String]) -> [String]? {
+    /// `nil` = a flag nobody knows, or one that runs nothing. `each` is told every flag on the way.
+    static func command(after words: [String], each: (String) -> Void = { _ in }) -> [String]? {
         var i = 0
         while i < words.count, words[i].hasPrefix("--") {
             if words[i] == "--" { return Array(words[(i + 1)...]) }
             let flag = words[i].split(separator: "=", maxSplits: 1).first.map(String.init) ?? words[i]
+            each(flag)
             if flag == "--list" || flag == "--cancel" { return nil }
             if valued.contains(flag) { i += words[i].contains("=") ? 1 : 2 } else if plain.contains(flag) { i += 1 } else { return nil }
         }

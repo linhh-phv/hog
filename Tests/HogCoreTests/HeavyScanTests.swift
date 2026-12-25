@@ -28,7 +28,7 @@ import Testing
         "F=($(git diff --name-only)); npx eslint $F", "npm ci", "yarn install", "yarn prettier --check .", "make status", "swift --version", "xcodebuild -version", "jest --version", "./box check",
         "bash -n scripts/run-tests.sh", "node tmp/eslint.mjs", "python3 - <<'E'\nimport json\nE", "cat > /tmp/missing/c.ts <<'E'\nconsole.log(1)\nE\ndeno run /tmp/missing/c.ts", "deno check a.ts", "deno fmt",
         "cat <<'E'\nyarn test\nE", "./box heavy --ram 2 -- yarn test", "H=/h; $H/box heavy --ram 2 'cd x && yarn test | tail'", "cd x && nice -n 5 ../box heavy yarn check", "node tools/cli.mjs heavy yarn check",
-        "hog run --ram 2 -- yarn test", "/opt/x/hog run 'cd x && yarn test | tail'", "hog queue", "hog enter --for $$ --ram 2",
+        "hog run --ram 2 -- yarn test", "hog run --project web-app --asked 'run it now' --when-away yarn test", "/opt/x/hog run 'cd x && yarn test | tail'", "hog queue", "hog enter --for $$ --ram 2",
     ]
 
     @Test(arguments: heavy) func finds(_ c: String) { #expect(!hits(c).isEmpty, "\(c)") }

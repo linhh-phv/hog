@@ -1451,7 +1451,7 @@ import Testing
             runner.afterSpawn = { usleep(300_000) }
             var me = Ticket(id: getpid(), state: .running, at: TicketStore.nowMs(), ram: 1, name: "true")
             let request = RunRequest(command: ["/bin/sh", "-c", "exit 6"])
-            code = runner.watch(&me, command: request.command, request)
+            code = runner.watch(&me, command: request.command, request, .init(request, [], runner))
             done.signal()
         }
         #expect(done.wait(timeout: .now() + 5) == .success, "hog hung on a command that had already ended")
@@ -1472,7 +1472,7 @@ import Testing
             var me = Ticket(id: getpid(), state: .running, at: TicketStore.nowMs(), ram: 3, name: "test", by: "hog")
             me.asksCalm = true
             let request = RunRequest(command: ["/bin/sleep", "3"])
-            _ = runner.watch(&me, command: request.command, request)
+            _ = runner.watch(&me, command: request.command, request, .init(request, [], runner))
             done.signal()
         }
         func ticket() -> Ticket? { store.all().first }

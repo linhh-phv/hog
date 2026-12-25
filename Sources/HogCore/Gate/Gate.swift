@@ -78,6 +78,7 @@ public struct Gate: Sendable {
     public var sessionGoesOn = true
     /// Where the session that asks was opened (`Courtesy.folders`).
     var folders: @Sendable () -> [String] = { Courtesy.folders(of: getpid(), ProcessInfo.processInfo.environment) }
+    var simulatorIsOn: @Sendable () -> Bool = Simulators.isOn
 
     /// A sub-agent waits in the foreground: as long as the tool allows, and a little less for hog, so the answer comes from hog.
     static let agentTimeoutMs = 600_000
@@ -113,6 +114,7 @@ public struct Gate: Sendable {
             return .deny(t("hog: chặn lệnh dừng tiến trình quá rộng.", "hog: refused, this stops too much.") + "\n- " + kills.map { $0.text(lang) }.joined(separator: "\n- ") + "\n" + KillRules.hint(lang))
         }
         let hits = found.hits
+        if let hold = hold(found, call, now: now) { return hold }
         guard !hits.isEmpty else { return .silent }
 
         var machine = probe.full()
@@ -132,12 +134,8 @@ public struct Gate: Sendable {
         }
 
         let kind = Self.kind(heavy), place = Self.place(heavy[0].folder ?? call.cwd)
-        let usual = heavy.map { scan.tools.ramGb($0.family, or: policy.defaultRamGb) }.max() ?? policy.defaultRamGb
-        let ram = log.usualPeak(kind: kind, place: place).map { peak in
-            let like = min(max((peak.gb * 1.2 * 10).rounded(.up) / 10, 0.5), max(usual * 2, 8))
-            return peak.ofSuchRuns ? like : max(like, usual)
-        } ?? usual
-        let named = (call.input["description"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? heavy[0].text(lang)
+        let ram = guess(heavy, kind: kind, place: place)
+        let named = title(call, heavy)
         guard call.tool != "Monitor" else {
             return .deny(t("hog: lệnh nặng (\(heavy[0].text(lang))) phải vào hàng của máy, mà lệnh của Monitor thì hog không tự thêm được. Gọi lại với lệnh nặng bọc bằng: \(hogPath) run --ram \(Self.number(ram)) -- <lệnh>",
                            "hog: a heavy command (\(heavy[0].text(lang))) needs a turn, and hog cannot add that to a Monitor command by itself. Call again with the heavy part wrapped in: \(hogPath) run --ram \(Self.number(ram)) -- <command>"))
@@ -178,13 +176,52 @@ public struct Gate: Sendable {
         return .enter(entry)
     }
 
+    /// An app that is built, a simulator that starts, while somebody sits at the machine, and the session works on its own: that is for when nobody is there. In the background the command waits for that by
+    /// itself, and the session hears it now, not hours later. Where it would wait in the foreground, or cannot be put in the queue, it is refused. `nil` = nothing of that kind.
+    private func hold(_ found: HeavyScan.Findings, _ call: GateCall, now: Date) -> GateAnswer? {
+        guard policy.awayHours != nil else { return nil }
+        let heavy = found.hits.filter { !$0.stays }, felt = found.hits + found.disturbing, isOn = felt.contains { $0.family == "ios-simulator" } && simulatorIsOn()
+        guard let what = felt.first(where: { $0.disturbs && $0.asked == nil && !($0.family == "ios-simulator" && isOn) }), let present = policy.presence(at: now, untouchedS: probe.untouchedS()),
+              policy.isUnattended(folders()) else { return nil }
+        // The rest of the line needs a turn of its own; the part that is in the queue already waits there by itself.
+        let isQueued = !found.hits.contains(what)
+        if isQueued, !heavy.isEmpty { return nil }
+        let name = scan.tools.families[what.family]?.what?.text(lang) ?? what.text(lang), why = present.text(lang), isApart = (call.input["run_in_background"] as? Bool) == true
+        let anyway = t("Người ngồi máy đã bảo chạy ngay thì đặt HOG_ASKED=\"<lời họ nói>\" ở đầu lệnh.", "If the person at the machine said to run it now, put HOG_ASKED=\"<what they said>\" in front of the command.")
+        guard isQueued || !heavy.isEmpty, isApart || call.agent == nil && sessionGoesOn, call.tool != "Monitor" else {
+            return .deny(t("hog: CHƯA chạy gì. Lệnh này (\(name)) làm máy ì, nên \(why). Làm việc khác trước. Muốn nó tự chạy lúc đó thì gọi lại ở chế độ nền, bọc trong: \(hogPath) run --when-away -- <lệnh>. \(anyway)",
+                           "hog: NOTHING was run. This one (\(name)) makes the machine hard to use, so it is \(why). Do something else first. To have it start by itself then, call again in the background, wrapped in: \(hogPath) run --when-away -- <command>. \(anyway)"))
+        }
+        let context = t("hog: lệnh này (\(name)) làm máy ì, nên \(why). Nó đang chờ ở nền, xong sẽ có thông báo. Làm việc khác, đừng ngồi chờ, đừng gọi lại. \(anyway)",
+                        "hog: this one (\(name)) makes the machine hard to use, so it is \(why). It waits in the background and you are told when it is done. Do something else; do not sit and wait, do not call it again. \(anyway)")
+        if isQueued { return .enter(.init(command: call.command, background: true, context: context)) }
+        let kind = Self.kind(heavy), place = Self.place(heavy[0].folder ?? call.cwd), named = title(call, heavy)
+        let line = entering(call.command, ram: guess(heavy, kind: kind, place: place), kind: kind, name: named, place: place, minutes: Self.sessionWaitMinutes, whenAway: true)
+        return .enter(.init(command: line, background: true, context: context))
+    }
+
+    /// What the session says it is for, or else what it is.
+    private func title(_ call: GateCall, _ heavy: [HeavyHit]) -> String {
+        let said = Privacy.scrubArgs((call.input["description"] as? String ?? "").split(whereSeparator: \.isWhitespace).map(String.init))
+        return said.isEmpty ? heavy[0].text(lang) : said
+    }
+
+    /// What the last ones like it took, or else what is usual for its family.
+    private func guess(_ heavy: [HeavyHit], kind: String, place: String) -> Double {
+        let usual = heavy.map { scan.tools.ramGb($0.family, or: policy.defaultRamGb) }.max() ?? policy.defaultRamGb
+        return log.usualPeak(kind: kind, place: place).map { peak in
+            let like = min(max((peak.gb * 1.2 * 10).rounded(.up) / 10, 0.5), max(usual * 2, 8))
+            return peak.ofSuchRuns ? like : max(like, usual)
+        } ?? usual
+    }
+
     /// The line that asks for a turn, then the command exactly as it was typed. It does not run without a turn (75), when it was
     /// cancelled (130), or when somebody killed the hog that was waiting (137, 143): then all that wait would start at once. If hog
     /// is not there or does not work, the command runs, unwatched. When hog has to stop it, it uses a signal the command has no trap for itself: the shell still cleans up,
     /// says 137 like everything hog stops, and does not go on with the next line (`CommandTree.farewell`).
-    func entering(_ command: String, ram: Double, kind: String, name: String, place: String, minutes: Double) -> String {
+    func entering(_ command: String, ram: Double, kind: String, name: String, place: String, minutes: Double, whenAway: Bool = false) -> String {
         let name = String(name.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(100))
-        let words = [hogPath, "enter", "--for", "$$", "--soft", "--ram", Self.number(ram), "--wait", Self.number(minutes), "--kind", kind, "--where", place, "--name", name]
+        let words = [hogPath, "enter", "--for", "$$", "--soft", "--ram", Self.number(ram), "--wait", Self.number(minutes), "--kind", kind, "--where", place] + (whenAway ? ["--when-away"] : []) + ["--name", name]
         return words.map { $0 == "$$" ? $0 : ShellText.quote($0) }.joined(separator: " ") + "; case $? in 75|130|137|143) exit;; esac; trap 'exit 137' XCPU\n" + command
     }
 
@@ -211,11 +248,11 @@ public struct Gate: Sendable {
         return families + ":" + most.rawValue
     }
 
-    /// For a command given to `hog run`; `nil` when hog does not know what it is.
-    public static func kind(of command: [String], cwd: String = FileManager.default.currentDirectoryPath, scan: HeavyScan? = nil) -> String? {
+    /// For a command given to `hog run`: its kind, `nil` when hog does not know what it is, and whether whoever sits at the machine would feel it.
+    public static func about(_ command: [String], cwd: String = FileManager.default.currentDirectoryPath, scan: HeavyScan? = nil, simulatorIsOn: (() -> Bool)? = nil) -> (kind: String?, disturbs: Bool) {
         let line = command.count == 1 ? command[0] : command.map(ShellText.quote).joined(separator: " ")
-        let hits = (scan ?? HeavyScan(tools: .load())).hits(in: line, cwd: cwd).filter { !$0.stays }
-        return hits.isEmpty ? nil : kind(hits)
+        let hits = (scan ?? HeavyScan(tools: .load())).hits(in: line, cwd: cwd), work = hits.filter { !$0.stays }, felt = hits.filter { $0.disturbs && $0.asked == nil }
+        return (work.isEmpty ? nil : kind(work), felt.contains { $0.family != "ios-simulator" } || !felt.isEmpty && !(simulatorIsOn ?? Simulators.isOn)())
     }
 
     /// What to call the place a command runs in: the project folder; for a checkout kept as `worktrees/<project>/<work>/…`, both.

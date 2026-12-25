@@ -34,6 +34,7 @@ public struct Keeper {
         init(_ work: @escaping () -> Void) {
             nonisolated(unsafe) let work = work  // nobody else touches the command from here on
             let thread = Thread { [over, done] in
+                OnTime.now()
                 work()
                 over.withLock { $0 = true }
                 done.signal()
@@ -63,7 +64,7 @@ public struct Keeper {
     /// Where the sessions were opened that a command is for (`Courtesy.folders`).
     var folders: (Int32) -> [String] = { Courtesy.folders(of: $0, ["CLAUDECODE": "1"]) }
     var wards: [Int32: Ward] = [:]
-    private let table = Patient<[ProcessTree.Row]>([]) { ProcessTree.table() }
+    private let table = Patient<[ProcessTree.Row]>([], onTime: true) { ProcessTree.table() }
     private var knownShells: [ProcessMark: Bool] = [:]
     /// Big, without a parent, and not a session's: until when that need not be asked again.
     private var strangers: [ProcessMark: Double] = [:]
@@ -71,7 +72,7 @@ public struct Keeper {
     private var searched = -Double.infinity
     static let searchMs = 2000.0
     /// It looks at all its wards in turn, and has other things to do: never more often than this.
-    static let leastMs = 100.0
+    public static let leastMs = 100.0
 
     public init(store: TicketStore, policy: QueuePolicy, probe: MachineProbe, log: QueueLog, sessions: @escaping () -> [Int32]) {
         self.store = store; self.policy = policy; self.probe = probe; self.log = log; self.sessions = sessions

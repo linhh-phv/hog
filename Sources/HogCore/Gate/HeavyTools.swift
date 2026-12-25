@@ -25,6 +25,9 @@ public struct HeavyFamily: Decodable, Sendable, Equatable {
         public var namesFiles: Bool?
         /// Flags that are followed by a value, which is neither a word of the program nor a file.
         public var valueFlags: [String]?
+        /// When the arguments, joined by spaces, match this pattern, whoever sits at the machine feels it for minutes: an app that is built, a simulator that starts and sets two hundred processes going
+        /// at once. A session that works on its own leaves that for when nobody is there (`QueuePolicy.awayHours`).
+        public var disturbs: String?
 
         /// Where its own first word is: after flags, their values, a toolchain (`cargo +nightly build`) and `groups`.
         func command(_ args: [String]) -> Int? {
@@ -69,7 +72,7 @@ public struct HeavyFamily: Decodable, Sendable, Equatable {
     public var pythonModules: [String]?
 
     static let keys: Set<String> = ["id", "ram_gb", "stays", "what", "programs", "script_words", "js_modules", "python_modules"]
-    static let programKeys: Set<String> = ["name", "first", "groups", "inside", "with", "unless", "args_match", "whole_tree", "names_files", "value_flags"]
+    static let programKeys: Set<String> = ["name", "first", "groups", "inside", "with", "unless", "args_match", "whole_tree", "names_files", "value_flags", "disturbs"]
 
     static func parse(_ data: Data) throws -> HeavyFamily {
         let object = try StrictJSON.object(data)
@@ -77,7 +80,9 @@ public struct HeavyFamily: Decodable, Sendable, Equatable {
         for p in object["programs"] as? [[String: Any]] ?? [] { try StrictJSON.check(p, allowed: programKeys, at: "programs") }
         let f = try StrictJSON.decoder().decode(HeavyFamily.self, from: data)
         guard (0.1...1024).contains(f.ramGb) else { throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "ram_gb must be between 0.1 and 1024")) }
-        for p in f.programs ?? [] { if let m = p.argsMatch, Rx(m).re == nil { throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "args_match does not compile: \(m)")) } }
+        for p in f.programs ?? [] {
+            for (key, m) in [("args_match", p.argsMatch), ("disturbs", p.disturbs)] { if let m, Rx(m).re == nil { throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "\(key) does not compile: \(m)")) } }
+        }
         return f
     }
 }
@@ -91,6 +96,9 @@ public struct HeavyTools: Sendable {
         var family: String
         var program: HeavyFamily.Program
         var args: Rx?
+        var disturbing: Rx?
+
+        func disturbs(_ args: [String]) -> Bool { disturbing?.test(args.joined(separator: " ")) ?? false }
 
         /// Does this call count, by the rules of the family?
         func counts(_ args: [String]) -> Bool {
@@ -131,7 +139,7 @@ public struct HeavyTools: Sendable {
 
     private mutating func index() {
         for (id, f) in families.sorted(by: { $0.key < $1.key }) {
-            for p in f.programs ?? [] { programs[p.name] = Match(family: id, program: p, args: p.argsMatch.map { Rx($0) }) }
+            for p in f.programs ?? [] { programs[p.name] = Match(family: id, program: p, args: p.argsMatch.map { Rx($0) }, disturbing: p.disturbs.map { Rx($0) }) }
             for w in f.scriptWords ?? [] { scriptWords[w.lowercased()] = id }
             let escape = NSRegularExpression.escapedPattern(for:)
             if let m = f.jsModules, !m.isEmpty {

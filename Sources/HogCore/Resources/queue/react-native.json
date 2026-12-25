@@ -2,9 +2,9 @@
   "id": "react-native",
   "ram_gb": 4,
   "programs": [
-    { "name": "expo", "first": ["export", "run:ios", "run:android"] },
-    { "name": "react-native", "first": ["bundle", "run-ios", "run-android"] },
-    { "name": "eas", "with": ["--local"] }
+    { "name": "expo", "first": ["export", "run:ios", "run:android"], "disturbs": "(^| )run:" },
+    { "name": "react-native", "first": ["bundle", "run-ios", "run-android"], "disturbs": "(^| )run-" },
+    { "name": "eas", "with": ["--local"], "disturbs": "^" }
   ],
   "script_words": ["bundle", "export"]
 }

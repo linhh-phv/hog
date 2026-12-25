@@ -41,10 +41,16 @@ import Testing
         let e = try box.entry(typed, input: ["command": typed, "description": "Run the cart's tests", "timeout": 300_000])
         let parts = e.command.split(separator: "\n", maxSplits: 1).map(String.init)
         #expect(parts.count == 2 && parts[1] == typed, "word for word: \(e.command)")
-        #expect(parts[0] == #"'/opt/hog tools/hog' enter --for $$ --soft --ram 3 --wait 1 --kind jest:part --where web-app --name 'Run the cart'\''s tests'; case $? in 75|130|137|143) exit;; esac; trap 'exit 137' XCPU"#, "\(parts[0])")
+        #expect(parts[0] == #"'/opt/hog tools/hog' enter --for $$ --soft --ram 3 --wait 2.5 --kind jest:part --where web-app --name 'Run the cart'\''s tests'; case $? in 75|130|137|143) exit;; esac; trap 'exit 137' XCPU"#, "\(parts[0])")
         #expect(!e.background && e.context == nil && e.timeoutMs == nil)
         #expect(box.gate().answer(GateCall(command: e.command, cwd: "/")) == .silent, "asked once is enough")
         #expect(!HeavyScanTests().hits("yarn jest && hog enter --for $$ --ram 2").isEmpty, "what comes before it has no turn")
+    }
+
+    /// What a session says a command is for is read by others: it stands in the menu, in the log, and in what another session is told that waits for it.
+    @Test func whatItIsCalledKeepsItsSecrets() throws {
+        let box = try Box(), e = try box.entry("yarn jest", input: ["command": "yarn jest", "description": "Test with --token abc123 against https://me:hunter2@example.com"])
+        #expect(e.command.contains("--name 'Test with --token *** against https://me:***@example.com'"), "\(e.command)")
     }
 
     @Test func theAnswerGivesEveryFieldBack() throws {
@@ -269,8 +275,8 @@ import Testing
 
     @Test func hogKnowsWhatItIsAskedToRun() {
         let scan = HeavyScan(tools: HeavyScanTests.tools, home: "/Users/me") { _ in nil }
-        #expect(Gate.kind(of: ["yarn", "jest", "a b"], cwd: "/", scan: scan) == "jest:part")
-        #expect(Gate.kind(of: ["cd x && yarn tsc && yarn eslint ."], cwd: "/", scan: scan) == "eslint+typescript:all")
-        #expect(Gate.kind(of: ["/bin/sleep", "1"], cwd: "/", scan: scan) == nil && Gate.kind(of: [], cwd: "/", scan: scan) == nil)
+        #expect(Gate.about(["yarn", "jest", "a b"], cwd: "/", scan: scan).kind == "jest:part")
+        #expect(Gate.about(["cd x && yarn tsc && yarn eslint ."], cwd: "/", scan: scan).kind == "eslint+typescript:all")
+        #expect(Gate.about(["/bin/sleep", "1"], cwd: "/", scan: scan).kind == nil && Gate.about([], cwd: "/", scan: scan).kind == nil)
     }
 }

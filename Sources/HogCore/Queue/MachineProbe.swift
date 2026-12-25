@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import IOKit
 
 /// Reads the numbers the queue decides on. No command is started, ever: when memory runs out, starting one is what hangs.
 public struct MachineProbe: Sendable {
@@ -16,6 +17,8 @@ public struct MachineProbe: Sendable {
         public var graceMs: Double?
         /// See `JobGuard.worthStoppingGb`: a test does not have to fill half a gigabyte.
         public var worthGb: Double?
+        /// For how long nobody has touched the machine.
+        public var untouchedS: Double?
     }
 
     let fakeSource: String?
@@ -55,6 +58,15 @@ public struct MachineProbe: Sendable {
         var fs = statfs()
         if statfs(NSHomeDirectory(), &fs) == 0 { m.diskFreeGb = Double(fs.f_bavail) * Double(fs.f_bsize) / Self.gib }
         return m
+    }
+
+    /// For how many seconds nobody has touched the keyboard, the mouse or the trackpad; `nil` = not known. A number the kernel keeps: it needs no permission, and nobody learns what was typed.
+    public func untouchedS() -> Double? {
+        guard fakeSource == nil else { return fake?.untouchedS }
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOHIDSystem"))
+        guard service != 0 else { return nil }
+        defer { IOObjectRelease(service) }
+        return (IORegistryEntryCreateCFProperty(service, "HIDIdleTime" as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue() as? NSNumber).map { $0.doubleValue / 1e9 }
     }
 
     /// The idle CPU over the last `ms` or a little more. What `window` does not know yet is waited for here. Load average is not used: macOS counts threads that wait for the disk, so
