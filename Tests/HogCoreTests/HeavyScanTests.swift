@@ -84,6 +84,125 @@ import Testing
     @Test(arguments: onceMissed) func findsWhatItOnceMissed(_ c: String) { #expect(hits(c).contains { !$0.stays }, "\(c)") }
     @Test(arguments: onceTakenForHeavy) func letsPassWhatOnlyNamesATool(_ c: String) { #expect(hits(c).isEmpty, "\(c): \(hits(c))") }
 
+    /// In front of the first letter bash takes `-norc` for `--norc`. For an `o` the name of the option is the next word, whatever letters stand behind it; only in zsh it sticks to it.
+    @Test func whatTheFlagsOfAShellSay() {
+        let files = ["/w/x.sh": "yarn jest\n"]
+        for c in ["bash -norc ./x.sh", "bash -noprofile -norc x.sh", "bash -login -c 'yarn jest'", "bash -rcfile rc x.sh", "bash -init-file rc -c 'yarn jest'", "bash -posix -e x.sh", "bash -norc -eo pipefail x.sh", "sh -norc x.sh", "bash -norc <<'E'\nyarn jest\nE", "bash -norc -s a <<'E'\nyarn jest\nE",
+                  "bash -oeux pipefail x.sh", "bash -oeu pipefail -c 'yarn jest'", "bash -oo pipefail errexit x.sh", "bash -Oe extglob x.sh", "sh -oe pipefail x.sh", "dash -oeu noglob x.sh", "zsh -oextendedglob x.sh", "zsh -oextendedglob -c 'yarn jest'", "zsh -foerrexit x.sh", "zsh -coerrexit 'yarn jest'", "zsh -o errexit x.sh", "zsh -Oe x.sh"] {
+            #expect(hits(c, cwd: "/w", files: files).map(\.what) == ["jest"], "\(c)")
+        }
+        for c in ["bash -norc none.sh -c 'yarn jest'", "bash -norc 'yarn jest'", "bash -rcfile x.sh -c 'ls'", "bash -norc -n x.sh", "bash -norc -c 'ls' 'yarn jest'", "bash -oeux pipefail none.sh", "bash -oeux x.sh", "zsh -oshwordsplit 'yarn jest'"] { #expect(hits(c, cwd: "/w", files: files).isEmpty, "\(c)") }
+        #expect(!KillRules.check("bash -norc -c 'pkill -f node'").isEmpty && KillRules.check("bash -norc none.sh -c 'pkill -f node'").isEmpty)
+    }
+
+    /// A shell in the line sees the functions of the line, and leaves none of its own.
+    @Test func whatAShellDefinesStaysInThere() {
+        let run = "run() { \"$@\"; }; ", t = "t() { yarn jest \"$@\"; }; ", lib = ["/w/s.sh": "#!/bin/bash\nrun() { echo; }\nrun\n"]
+        for c in [run + "bash -c 'run() { echo; }'; run yarn jest", run + "( run() { echo; } ); run yarn jest", run + "x=$(run() { echo; }; run a); run yarn jest", run + "cat <(run() { echo; }); run yarn jest", run + "cat <<E\n$(run() { echo; })\nE\nrun yarn jest", run + "bash s.sh; run yarn jest", run + "./s.sh; run yarn jest",
+                  t + "hog run -- t a; t a", t + "hog run --ram 3 -- bash -c 't a'; t a", "X=jest; t() { yarn $X; }; (X=foo; t); t", "bash -c 't() { yarn jest; }'", "( t() { yarn jest; } )", "x=$(t() { yarn jest; })", t + "bash -c 't a'", t + "echo $(t a)"] {
+            #expect(!hits(c, cwd: "/w", files: lib).isEmpty, "\(c)")
+        }
+        for c in ["bash -c 'run() { \"$@\"; }; run ls'; run yarn jest", "(run() { \"$@\"; }; run ls); run yarn jest", "echo $(run() { \"$@\"; }; run ls); run yarn jest", "hog run -- bash -c 'run() { \"$@\"; }'; run yarn jest", t + "hog run -- t a"] { #expect(hits(c).isEmpty, "\(c)") }
+        // The turn that is asked for in `$(…)` is this shell's: `$$` is.
+        #expect(hits("x=$(hog enter --for $$ --ram 1); yarn jest").isEmpty && !hits("hog run -- 'hog enter --for $$ --ram 1; ls'; yarn jest").isEmpty)
+    }
+
+    /// What nobody calls in `( … )` may still be called, and like all others it is looked at when the line is over: with the turn that was asked for behind the `)`.
+    @Test func whatNobodyCallsInAPartOfTheShellIsAGuess() {
+        let turn = "eval \"$(hog enter --for $$ --ram 1)\"", lib = ["/w/lib.sh": "foo() { ls; }\nheavy() { yarn jest; }\n"]
+        for c in ["(. ./lib.sh; foo); \(turn); yarn test", "x=$(. ./lib.sh; foo); \(turn); yarn test", "f() { ( t() { yarn jest; } ); }; f; \(turn); ls"] { #expect(hits(c, cwd: "/w", files: lib).isEmpty, "\(c)") }
+        for c in ["(. ./lib.sh; foo); ls", "( ( t() { yarn jest; } ) ); ls", "( . ./lib.sh ); bash -c '\(turn); ls'", "( t() { \(turn); } ); yarn jest", "g() { ls; }; ( g() { yarn jest; }; h() { g; } ); g", "g() { yarn jest; }; ( g() { ls; }; h() { g; } ); g",
+                  (0..<200).map { "( f\($0)() { ls; } ); " }.joined() + "( t() { yarn jest; } )"] {
+            #expect(hits(c, cwd: "/w", files: lib).map(\.what) == ["jest"], "\(c.prefix(200))")
+        }
+        // Each one that waits keeps all functions there were in there. That is done for fifty; the next is looked at where it stands, before the line has its turn.
+        for (n, found) in [(49, []), (50, ["jest"])] { #expect(hits((0..<n).map { "( f\($0)() { ls; } ); " }.joined() + "( t() { yarn jest; } ); \(turn); ls").map(\.what) == found, "\(n)") }
+    }
+
+    /// Libraries ask their functions in `$(…)`, and those ask others: what one has answered is not worked out again.
+    @Test func functionsThatAskEachOtherTakeNoTime() {
+        for call in ["a=$(f#); b=$(f#)", "(f#); (f#)", "f#; f#"] {
+            let line = "f0() { ls; }; " + (0..<40).map { n in "f\(n + 1)() { \(call.replacingOccurrences(of: "#", with: "\(n)")); }; " }.joined() + "f40; yarn jest", start = workedS()
+            #expect(!hits(line).isEmpty)
+            #expect(workedS() - start < 1.5, "\(call): \(workedS() - start) s, a debug build")
+        }
+    }
+
+    /// Only one branch of a `case` runs: what the one above it does is not there for it. Behind `esac` any of them may have run, as with `if` and `else`.
+    @Test func aBranchBeginsWithWhatWasThereBefore() {
+        let turn = "hog enter --for $$ --ram 1"
+        for c in ["case $1 in a) \(turn); yarn jest;; b) yarn test;; esac", "case $1 in a) eval \"$(\(turn))\";; b) yarn test;; esac", "case $1 in (a) \(turn);; (b) yarn test;; esac", "case $1 in a) \(turn);;\nb) yarn test\nesac", "f() { case $1 in a) \(turn);; b) yarn test;; esac; }; f b",
+                  "case $1 in a) case $2 in c) \(turn);; d) yarn test;; esac;; b) ls;; esac", "case $1 in a) case $2 in c) \(turn);; esac;; b) yarn test;; esac", "X=test; case $1 in a) X=foo;; b) yarn $X;; esac", "X=test; case $1 in a) unset X;; b) yarn $X;; esac",
+                  "case $1 in a) X=test;; b) Y=1;; esac; yarn $X", "t() { \"$@\"; }; case $1 in a) t() { echo; };; b) t yarn test;; esac", "case $1 in a) t() { \"$@\"; };; b) ls;; esac; t yarn test"] {
+            #expect(hits(c).map(\.what) == ["yarn test"], "\(c): \(hits(c))")
+        }
+        for c in ["\(turn); case $1 in a) yarn jest;; b) yarn test;; esac", "case $1 in a) \(turn);; b) ls;; esac; yarn jest", "case $1 in a) \(turn); yarn jest;; esac", "if a; then \(turn); else ls; fi; yarn jest", "case $1 in a) x=$(case y in b) ls;; esac);; esac"] { #expect(hits(c).isEmpty, "\(c): \(hits(c))") }
+        // Without its end, and with one too many.
+        for c in ["case $1 in a) \(turn);; b) yarn test", "esac; yarn test", "case x in esac; yarn test", "(case x in a) ls;; esac) && yarn test"] { #expect(!hits(c).isEmpty, "\(c)") }
+        // Flags that a script takes away one by one, as every one of them has it.
+        #expect(hits("bash x.sh a b yarn jest", cwd: "/w", files: ["/w/x.sh": "case $1 in a) shift;; esac\ncase $1 in b) shift;; esac\n\"$@\"\n"]).map(\.what) == ["jest"])
+    }
+
+    /// `;&`, `;;&` and zsh's `;|` go on with the next branch, and what this one has done is there.
+    @Test(arguments: [";&", ";;&", ";|"]) func aBranchMayGoOnWithTheNext(_ end: String) {
+        let turn = "hog enter --for $$ --ram 1"
+        for c in ["case $1 in a) eval \"$(\(turn))\"\(end) b) yarn test;; esac", "case $1 in a) \(turn)\(end)\n\n# both\n b) yarn test;; esac", "case $1 in a) \(turn)\(end) b) ls\(end) c) yarn test;; esac; yarn jest"] { #expect(hits(c).isEmpty, "\(c)") }
+        #expect(hits("case $1 in a) X=test\(end) b) yarn $X;; esac").map(\.what) == ["yarn test"])
+        #expect(hits("A=(yarn); case $1 in a) A+=(jest)\(end) b) A+=(--ci);; c) A+=(1);; esac; \"${A[@]}\"").contains { $0.what.hasPrefix("jest") })
+        // Only that one: the next is again on its own, and so is the first of another `case`.
+        for c in ["case $1 in a) ls\(end) b) \(turn);; c) yarn test;; esac", "case $1 in a) \(turn);; b) case $2 in c) ls\(end) esac;; d) yarn test;; esac"] { #expect(hits(c).map(\.what) == ["yarn test"], "\(c)") }
+        // In a branch that is gone on with, another `case` begins with a branch of its own: what that leaves counts.
+        #expect(hits("case $1 in a) ls\(end) b) case $2 in c) X=test;; esac; yarn $X;; esac").map(\.what) == ["yarn test"])
+    }
+
+    /// What several branches add to a list or a text is all there behind `esac`, as behind `if` and `else`.
+    @Test func whatEveryBranchAddsIsKept() {
+        for c in ["A=(yarn); case $1 in a) A+=(jest);; b) A+=(why);; esac; \"${A[@]}\"", "A=(yarn); case $1 in a) A+=(jest);; b) A+=(why);; *) ls;; esac; \"${A[@]}\"", "case $1 in a) A=(echo);; b) A=(yarn); A+=(jest);; esac; \"${A[@]}\"", "A=(yarn); case $1 in a) A=(echo);; b) A+=(jest);; esac; \"${A[@]}\"",
+                  "A=(yarn); case $1 in a) case $2 in c) A+=(jest);; d) A+=(--ci);; esac;; b) A+=(why);; esac; \"${A[@]}\"", "A=yarn; case $1 in a) A+=' jest';; b) A+=' why';; esac; $A", "A=(yarn); case $1 in a) A+=(jest); A+=(--ci);; b) case $2 in c) A+=(-w);; esac; A+=(1);; esac; \"${A[@]}\""] {
+            #expect(hits(c).contains { $0.what.hasPrefix("jest") }, "\(c): \(hits(c))")
+            #expect(hits("f() { \(c); }; f x").contains { $0.what.hasPrefix("jest") }, "\(c)")
+        }
+        #expect(hits("A=(yarn); case $1 in a) A+=(jest);; b) A+=(why);; esac; \"${A[@]}\"").map(\.what) == hits("A=(yarn); if a; then A+=(jest); else A+=(why); fi; \"${A[@]}\"").map(\.what))
+        for c in ["P=(-f); case $1 in a) P+=(node);; b) P+=(web-app/x.js);; esac; pkill \"${P[@]}\"", "P='-f'; case $1 in a) P+=' node';; b) P+=' web-app/x.js';; esac; pkill $P", "P=(kill); case $1 in a) P+=($(pgrep node));; b) P+=(123);; esac; \"${P[@]}\""] { #expect(!KillRules.check(c).isEmpty, "\(c)") }
+        // Nobody asked for it, in any branch.
+        for c in ["P=(-f); case $1 in a) P+=(web-app/x.js);; b) P+=(web-app/y.js);; esac; pkill \"${P[@]}\"", "P=(-f node); case $1 in a) P=(-f web-app/x.js);; esac; pkill \"${P[@]}\"",
+                  // Given anew and added to, in either order: nothing of what was there is left.
+                  "P=(-f node); case $1 in a) P=(-f); P+=(web-app/x.js);; esac; pkill \"${P[@]}\"", "P=(-f node); case $1 in a) P+=(x); P=(-f web-app/x.js);; esac; pkill \"${P[@]}\""] { #expect(KillRules.check(c).isEmpty, "\(c)") }
+    }
+
+    /// Nobody writes a hundred of them in each other: from some depth on they are only counted, so that every end still finds its beginning. With an end or without.
+    @Test(arguments: [("; esac", 25), ("; esac", 3_000), ("", 3_000)]) func casesInCasesTakeNoTime(_ end: String, _ n: Int) {
+        let start = workedS(), turn = "hog enter --for $$ --ram 1"
+        let inside = { (c: String) in (0..<n).map { "case $1 in a\($0)) v\($0)=1; " }.joined() + c + String(repeating: end, count: n) }
+        #expect(hits(inside("yarn jest")).map(\.what) == ["jest"])
+        #expect(hits("\(turn); " + inside("yarn jest")).isEmpty)
+        if !end.isEmpty {
+            #expect(hits("X=test; case $1 in a) \(inside("X=ls; \(turn)"));; b) yarn $X;; esac").map(\.what) == ["yarn test"], "the branch around them has ended, and no other")
+            #expect(hits(inside(turn) + "; yarn jest").isEmpty)
+        }
+        #expect(workedS() - start < 3, "\(n): \(workedS() - start) s, a debug build")
+    }
+
+    /// Every branch begins with a copy of all there was in front of it. Only so much is copied: from there on they are read as one, and what stands behind is still found.
+    @Test func manyBranchesTakeNoTime() {
+        func each(_ n: Int, _ part: (Int) -> String) -> String { (0..<n).map(part).joined() }
+        let vars = each(14_000) { "v\($0)=1;" }, list = "P=(" + String(repeating: "w ", count: 30_000) + ");"
+        for (name, line) in [("variables", vars + "case $x in " + each(14_000) { "a)v\($0)=2;;" } + "b)yarn jest;;esac"), ("one branch each", vars + each(8_000) { _ in "case $x in a)v1=2;;esac;" } + "yarn jest"),
+                             ("functions", each(10_000) { "f\($0)(){ :;};" } + "case $x in " + each(10_000) { "a)f\($0)(){ :;};;" } + "b)yarn jest;;esac"),
+                             ("a text behind a list", list + "case $x in " + each(8_000) { _ in "a)P+=x;;" } + "b)yarn jest;;esac"), ("words behind a list", list + "case $x in " + each(8_000) { _ in "a)P+=(x);;" } + "b)yarn jest;;esac"),
+                             ("no branch at all", list + each(8_000) { _ in "P+=(x);" } + "yarn jest")] {
+            let start = workedS()
+            #expect(hits(line).map(\.what) == ["jest"], "\(name)")
+            #expect(workedS() - start < 3, "\(name): \(workedS() - start) s, a debug build")
+        }
+    }
+
+    @Test func aLongWordTakesNoTime() {
+        let start = workedS()
+        #expect(hits("a=1; echo \"" + String(repeating: "$a and some more words ", count: 60_000) + "\"; yarn jest").map(\.what) == ["jest"])
+        #expect(workedS() - start < 3, "\(workedS() - start) s, a debug build")
+    }
+
     @Test func readsWhatAPackageScriptDoes() {
         let files = ["/w/package.json": #"{"scripts":{"ci":"tsc && jest","dev":"next dev","loop":"npm run loop","preship":"yarn jest","ship":"echo ok"}}"#, "/w/packages/ui/package.json": #"{"scripts":{"all":"jest"}}"#,
                      "/w/packages/ui/src/a.ts": ""]
@@ -267,14 +386,18 @@ import Testing
         "osascript -e 'tell app \"System Events\" to shut down'", "killall HogBar", "pkill hog", "launchctl bootout gui/501/io.example.hog.daemon", "bash -c 'pkill -f node'", "hog run -- pkill -f node", "./box heavy -- killall Code",
         "hog run --ram 1 -- bash <<'E'\npkill -f node\nE", "./box heavy --ram 1 -- /bin/bash -s <<'E'\ncd /w\npkill -f node\nE", "hog run -- python3 - <<'E'\nos.system('pkill -f node')\nE",
         "bash -euo pipefail <<'E'\npkill -f node\nE", "hog run -- bash -euo pipefail <<'E'\npkill -f node\nE", "f() { pkill -f node; }\nhog run -- bash <<'E'\nf() { echo; }\nE\nf",
-        "f() { pkill -f node; }\nhog run -- bash <<'E'\nf() { echo; }\nf\nE\nf",
+        "f() { pkill -f node; }\nhog run -- bash <<'E'\nf() { echo; }\nf\nE\nf", "f() { pkill -f node; }; bash -c 'f() { echo; }; f'; f", "f() { pkill -f node; }; (f() { echo; }; f); f",
+        "case $1 in a) ls;; b) pkill -f node;; esac", "case $1 in a) P=node;; b) ls;; esac; pkill -f \"$P\"", "case $1 in a) pgrep node;; b) ls;; esac | xargs kill",
+        // Another one of the same name was called, not this one: only the trap calls it.
+        "f() { pkill -f node; }\ntrap \"$STOP\" EXIT\nbash <<'E'\nf() { echo; }\nf\nE", "f() { pkill -f node; }\ntrap \"$STOP\" EXIT\nhog run -- bash <<'E'\nf() { echo; }\nf\nE", "f() { pkill -f node; }; trap \"$STOP\" EXIT; bash -c 'f() { echo; }; f'",
     ]) func refused(_ c: String) { #expect(!KillRules.check(c).isEmpty, "\(c)") }
 
     @Test(arguments: [
         "pkill -u \"$(id -u)\" -f 'tmp/work/x.sh' 2>/dev/null", "pkill -P $pid", "kill \"$pid\"", "pgrep -fl 'pattern' -u 501", "for p in $(pgrep -f 'tmp/work/do.sh'); do kill $p; done",
         "grep -rn \"pkill -f node\" docs", "git commit -m \"docs: never pkill -f node -9\"", "cat <<'EOF'\npkill -f node\nEOF",
         "kill 123", "kill -9 123 456", "kill -1 123", "kill -0 123", "kill -l", "xcrun simctl shutdown X", "osascript -e 'display notification \"x\"'", "launchctl list", "./box heavy --cancel 123", "hog queue cancel 123",
-        "echo shutdown", "git log --grep reboot",
+        "echo shutdown", "git log --grep reboot", "(stop() { \"$@\"; }; stop ls); stop pkill -f node", "bash -c 'stop() { \"$@\"; }; stop ls'; stop pkill -f node",
+        "case $1 in a) P=node; echo \"$P\";; b) pkill -f \"$P\";; esac", "P=web-app/x.js; case $1 in a) P=node;; b) pkill -f \"$P\";; esac", "case $1 in a) pgrep -fl node;; esac; kill 123",
     ]) func allowed(_ c: String) { #expect(KillRules.check(c).isEmpty, "\(c): \(KillRules.check(c))") }
 
     /// What an independent look at the gate got past it, as it was typed there.
@@ -313,7 +436,7 @@ import Testing
         "docker stop $(docker ps -q -f name=.)", "docker stop $(docker ps -q --filter name=supabase_)", "docker volume rm $(docker volume ls -q)", "docker volume rm $(docker volume ls -qf dangling=true)",
         // Flags in front of the verb.
         "docker --context x system prune -af", "docker -H unix:///x volume prune -af", "adb -s X kill-server", "supabase --workdir w stop --all", "supabase --debug stop --all", "supabase stop --all=true", "supabase stop --no-backup --project-id=", "yarn supabase stop --all",
-        "podman system reset -f", "podman stop -a", "podman rm -af",
+        "podman system reset -f", "podman stop -a", "podman rm -af", "podman rm -fa", "podman rm -fav", "podman container rm -fa", "podman stop -at 5",
     ]) func refusedForTakingAllOfThem(_ c: String) { #expect(!KillRules.check(c).isEmpty, "\(c)") }
 
     @Test(arguments: [
@@ -330,7 +453,7 @@ import Testing
         #"pkill -f "/Users/me/proj/node_modules/.bin/jest""#, #"pkill -u $(id -u) -f "my-unique-server""#, "pkill -USR1 -f my-server.js", "pkill -f 'node .*my-unique-proj'", "killall -9 my-server", "pkill my-server", #"cd /w/my-app && pkill -f "$PWD""#,
         "docker stop db", "docker stop $(docker ps -q --filter name=my-app)", "docker compose down -v", "docker compose restart", "docker ps -a --format '{{.Names}}' | grep my-app | xargs docker rm", "docker image prune -f", "orbctl stop my-machine",
         "docker container prune -f --filter label=web-app", "docker system prune -f --filter=label=web-app", "docker volume prune -af --filter label=com.docker.compose.project=web-app", "docker rm -f $(docker ps -aqf name=web-app)", "docker rm -f $(docker ps -qfid=abc)",
-        "docker stop $(docker ps -lq)", "docker rm $(docker ps -qn 2)", "docker --context x stop db", "podman rm -f web-app", "supabase --workdir w/mine stop --no-backup", "supabase stop --no-backup --project-id \"$P\"", "adb -s X shell ls", "yarn supabase stop", "supabase stop --project-id web-app --no-backup", "supabase stop", "xcrun simctl shutdown ABC-1", "xcrun simctl erase ABC-1", "adb -s X shell pkill -f com.example.app", "adb disconnect 10.0.0.2:5555", "tmux kill-session -t mine", "launchctl bootout gui/501/com.example.myagent",
+        "docker stop $(docker ps -lq)", "docker rm $(docker ps -qn 2)", "docker --context x stop db", "podman rm -f web-app", "podman rm -ft 5 web-app", "podman rm -fv web-app", "podman stop -fname=web-app", "podman stop -t 5 web-app", "supabase --workdir w/mine stop --no-backup", "supabase stop --no-backup --project-id \"$P\"", "adb -s X shell ls", "yarn supabase stop", "supabase stop --project-id web-app --no-backup", "supabase stop", "xcrun simctl shutdown ABC-1", "xcrun simctl erase ABC-1", "adb -s X shell pkill -f com.example.app", "adb disconnect 10.0.0.2:5555", "tmux kill-session -t mine", "launchctl bootout gui/501/com.example.myagent",
         #"python3 -c "print('never pkill -f node')""#, "python3 - <<'E'\ntext = text.replace('pkill -f node', 'kill \"$pid\"')\nE", #"node -e "console.log('kill -9 -1')""#, "python3 -c 'import os, signal; os.kill(123, signal.SIGTERM)'",
         "xcrun simctl spawn booted pkill -f MyApp", "kubectl exec pod -- pkill node", "ssh devbox 'pkill -f node'", "npm run reboot", "yarn shutdown",
     ]) func onesOwnMayBeStopped(_ c: String) { #expect(KillRules.check(c).isEmpty, "\(c): \(KillRules.check(c))") }

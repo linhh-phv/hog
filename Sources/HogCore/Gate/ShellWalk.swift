@@ -54,11 +54,29 @@ final class ShellWalk {
         /// The words of a `for`: one of them at a time.
         var choices = false
         var pids = PidList()
+
+        /// What another branch has put behind `old`, put behind this one too.
+        mutating func add(_ longer: Value, behind old: [String], _ change: Change) {
+            (choices, pids) = (false, pids + longer.pids)
+            if change == .words {
+                // In place: a `case` may have thousands of branches.
+                if words == nil { words = [] }
+                words?.append(contentsOf: (longer.words ?? []).dropFirst(old.count))
+                return
+            }
+            if words?.count != 1 { words = [words?.joined() ?? ""] }
+            words?[0] += Substring((longer.words?.first ?? "").utf8.dropFirst(old.reduce(0) { $0 + $1.utf8.count }))
+        }
     }
+
+    /// What was done to a variable: only `x+=(…)`, only `x+=…`, or anything else.
+    enum Change { case words, text, any }
 
     struct Shell {
         var cwd: String
-        var vars: [String: Value]
+        private(set) var vars: [String: Value]
+        /// Set or unset since the branch of a `case` began. `nil` = in none.
+        private(set) var touched: [String: Change]?
         /// `nil` = a function nobody called.
         var args: [ShellArg]?
         /// `$0`
@@ -88,6 +106,50 @@ final class ShellWalk {
         /// `( … )`, `$(…)`, `bash x.sh`: sees everything, and what it changes stays inside.
         func inside() -> Shell { self }
 
+        init(cwd: String, vars: [String: Value], args: [ShellArg]?) { (self.cwd, self.vars, self.args) = (cwd, vars, args) }
+
+        mutating func set(_ name: String, _ value: Value?, _ change: Change = .any) {
+            vars[name] = value
+            touch(name, change)
+        }
+
+        /// `x+=…`, `x+=(…)`. In place: a list may have thousands of words, and a line may add to it as often.
+        mutating func add(_ name: String, _ value: Value, _ change: Change) {
+            vars[name, default: Value(words: [])].add(value, behind: [], change)
+            touch(name, change)
+        }
+
+        private mutating func touch(_ name: String, _ change: Change) {
+            guard touched != nil else { return }
+            let before = touched?[name] ?? change
+            touched?[name] = before == change ? change : .any
+        }
+
+        /// The same shell where a branch begins.
+        func atBranch() -> Shell {
+            var s = self
+            s.touched = [:]
+            return s
+        }
+
+        /// What a branch that began as `start` has left counts from here on. `replaced`: what the ones before it have given another value.
+        mutating func take(_ branch: Shell, since start: Shell, _ replaced: inout Set<String>) {
+            for (name, change) in branch.touched ?? [:] {
+                if change == .any { replaced.insert(name) }
+                // `x+=(…)` in several of them: what each has added, one after the other.
+                guard change != .any, !replaced.contains(name), let value = branch.vars[name] else {
+                    set(name, branch.vars[name])
+                    continue
+                }
+                vars[name, default: Value(words: [])].add(value, behind: start.vars[name]?.words ?? [], change)
+                touch(name, change)
+            }
+            if branch.cwd != start.cwd { cwd = branch.cwd }
+            // What a `shift` took away. Of `if` and `else` both take, too.
+            if let before = start.args, let left = branch.args, left.count < before.count { args = args.map { Array($0.dropFirst(before.count - left.count)) } }
+            if branch.leave != start.leave || branch.isExported != start.isExported { (leave, isExported) = (.first([branch.leave, leave].compactMap { $0 }), branch.isExported) }
+        }
+
         func inside(args: [ShellArg], name: String?) -> Shell {
             var s = self
             (s.args, s.name, s.depth) = (args, name, depth + 1)
@@ -95,7 +157,17 @@ final class ShellWalk {
         }
     }
 
-    struct Function { var body: [ShellNode]; var shell: Shell; var called = false }
+    /// `id`: another one of the same name is another function.
+    struct Function { var id: Int; var body: [ShellNode]; var shell: Shell }
+
+    /// A `case` that is open: what there was before it, and what its branches have left so far.
+    private struct Fork {
+        let shell: Shell, turn: (Bool, Bool), functions: [String: Function], answers: [String: ShellStream], settings: Int, definitions: Int
+        var isInBranch = false, mark: Int, replaced: Set<String> = []
+        var after: (shell: Shell, turn: (Bool, Bool), functions: [String: Function])
+    }
+    /// `deeper`: how many more are open in there than anybody writes. These are only counted: each one that is remembered keeps all there is a second time.
+    private struct Forks { var open: [Fork] = [], deeper = 0 }
 
     let scan: HeavyScan
     private(set) var hits: [HeavyHit] = []
@@ -130,7 +202,13 @@ final class ShellWalk {
     private var answers: [String: ShellStream] = [:]
     /// Goes up with every variable set outside a function: the same call may do something else now.
     private var settings = 0
-    private var defined: [String] = []
+    /// How many functions were defined so far, and those that somebody called.
+    private var definitions = 0, called: Set<Int> = []
+    /// `known`: it was defined in `( … )`, and these are the functions there were in there.
+    private var defined: [(name: String, id: Int, known: [String: Function]?)] = []
+    private var kept = 0
+    /// What the branches so far had to copy: each begins with everything there was in front of its `case`.
+    private var copied = 0
     /// The line has asked for its turn (`hog enter`); `isSettled`: and when it may run has been said there.
     var hasTurn = false, isSettled = false
     private var killsWhatIsRead = false
@@ -139,7 +217,7 @@ final class ShellWalk {
     /// Enough for any script people write; one made to be endless stops here. The line itself is always read to its end. Libraries
     /// have a share of their own: a version manager that `~/.zprofile` loads must not use up what comes after it needs.
     private var steps = 0, librarySteps = 0, bytes = 0, filled = 0
-    private static let maxSteps = 12_000, maxLibrarySteps = 3_000, maxBytes = 4_000_000, maxDepth = 5, maxCalls = 12, maxChoices = 8, maxHits = 200
+    private static let maxSteps = 12_000, maxLibrarySteps = 3_000, maxBytes = 4_000_000, maxDepth = 5, maxCalls = 12, maxChoices = 8, maxForks = 20, maxKept = 50, maxCopied = 2_000_000, maxHits = 200
     static let maxNest = 8, maxSearched = 400
 
     init(_ scan: HeavyScan) { self.scan = scan }
@@ -185,10 +263,50 @@ final class ShellWalk {
         return `is`
     }
 
-    /// A turn that was asked for in there does not count out here. What a function answered in there says nothing either: called again out here, it asks for the turn of this shell.
-    func goBack(to turn: (Bool, Bool)) {
-        guard turn != (hasTurn, isSettled) else { return }
-        ((hasTurn, isSettled), answers) = (turn, [:])
+    /// `bash -c '…'`, `( … )`, `$(…)`: sees what there is out here, and leaves nothing: no function it defined, and no answer of one, which was for in there. `isShell`: it is a program of its own, and so is the turn
+    /// that it asks for; the others are parts of this shell, `$$` too.
+    @discardableResult
+    func apart<T>(isShell: Bool = true, _ body: () -> T) -> T {
+        let known = (functions, answers), turn = (hasTurn, isSettled), before = (settings, definitions), mark = defined.count
+        let out = body()
+        if defined.count > mark {
+            if isShell || kept >= Self.maxKept {
+                guess(from: mark)
+                defined.removeLast(defined.count - mark)
+            } else {
+                // What nobody has called in a part of this shell is guessed with all others, at the end: by then the line may have asked for its turn.
+                kept += 1
+                for n in mark..<defined.count where defined[n].known == nil { defined[n].known = functions }
+            }
+        }
+        // When nothing was set or defined in there, what the functions answered is as true out here. A library that asks its functions in `$(…)` would take for ever otherwise.
+        if isShell || before != (settings, definitions) || turn != (hasTurn, isSettled) { ((functions, answers), settings) = (known, before.0) }
+        if isShell { (hasTurn, isSettled) = turn }
+        return out
+    }
+
+    /// `( … )`, `$(…)`, `<(…)`. A function of its own: these stand in each other, and a stack has an end.
+    private func aside(_ nodes: [ShellNode], _ sh: Shell, _ input: ShellStream) -> ShellStream {
+        var inner = sh.inside()
+        return apart(isShell: false) { run(nodes, &inner, input) }
+    }
+
+    /// A function nobody called may still be called in a way hog does not see.
+    private func guess(from mark: Int) {
+        guard defined.count > mark else { return }
+        let known = answers, turn = (hasTurn, isSettled)
+        for (name, id, inside) in defined[mark...] {
+            guard let f = (inside ?? functions)[name], f.id == id, called.insert(id).inserted else { continue }
+            let outside = functions
+            if let inside { (functions, answers) = (inside, [:]) }
+            defer { if inside != nil { (functions, answers) = (outside, [:]) } }
+            var inner = f.shell
+            (inner.args, inner.isGuess) = (nil, true)
+            _ = run(f.body, &inner, .unknown)
+            // Nor has the line a turn because of it.
+            if turn != (hasTurn, isSettled) { ((hasTurn, isSettled), answers) = (turn, [:]) }
+        }
+        answers = known
     }
 
     /// A file on disk.
@@ -240,22 +358,16 @@ final class ShellWalk {
         sh.library = outer || isLibrary
         let out = run(nodes(path, line), &sh, input)
         sh.library = outer
-        // A function nobody called may still be called in a way hog does not see.
-        for name in defined[mark...] where !isLibrary {
-            guard let f = functions[name], !f.called else { continue }
-            functions[name]?.called = true
-            var inner = f.shell
-            (inner.args, inner.isGuess) = (nil, true)
-            // Nor has the line a turn because of it.
-            let turn = (hasTurn, isSettled)
-            _ = run(f.body, &inner, .unknown)
-            goBack(to: turn)
-        }
+        if !isLibrary { guess(from: mark) }
         return out
     }
 
     private func run(_ nodes: [ShellNode], _ sh: inout Shell, _ input: ShellStream) -> ShellStream {
-        var out = ShellStream.nothing, last = ShellStream.nothing
+        var out = ShellStream.nothing, last = ShellStream.nothing, forks = Forks()
+        defer {
+            forks.deeper = 0
+            while !forks.open.isEmpty { follow(.end, &forks, &sh) }
+        }
         for (n, node) in nodes.enumerated() {
             if sh.library {
                 librarySteps += 1
@@ -268,16 +380,16 @@ final class ShellWalk {
             switch node {
             case .group(let g):
                 if case .function(let name) = g.kind {
-                    functions[name] = Function(body: g.body, shell: sh)
+                    definitions += 1
+                    functions[name] = Function(id: definitions, body: g.body, shell: sh)
                     answers = [:]
-                    defined.append(name)
+                    defined.append((name, definitions, nil))
                     last = .nothing
                     continue
                 }
                 let (stdin, target) = redirects(g.redirects, &sh, fed)
                 if g.kind == .subshell {
-                    var inner = sh.inside()
-                    last = run(g.body, &inner, stdin)
+                    last = aside(g.body, sh, stdin)
                 } else { last = run(g.body, &sh, stdin) }
                 last = write(last, to: target, sh)
             case .command(let c) where c.words.isEmpty:
@@ -287,10 +399,47 @@ final class ShellWalk {
                 // `done | xargs kill`: everything the loop wrote.
                 last = feeds ? out : .nothing
             case .command(let c): last = command(c, &sh, fed)
+            case .fork(let f):
+                follow(f, &forks, &sh)
+                continue
             }
             if !feeds { out += last }
         }
         return out
+    }
+
+    /// `case`: every branch begins with what there was in front of it, whatever the one above has done, a turn it asked for too. Behind `esac` counts what any of them has left, as behind an `if` with its `else`.
+    private func follow(_ f: ShellFork, _ forks: inout Forks, _ sh: inout Shell) {
+        if f == .begin {
+            guard forks.open.count < Self.maxForks, copied <= Self.maxCopied else { forks.deeper += 1; return }
+            forks.open.append(Fork(shell: sh, turn: (hasTurn, isSettled), functions: functions, answers: answers, settings: settings, definitions: definitions, mark: defined.count, after: (sh, (hasTurn, isSettled), functions)))
+            return
+        }
+        guard forks.deeper == 0 else {
+            if f == .end { forks.deeper -= 1 }
+            return
+        }
+        if f == .branch, let fork = forks.open.last {
+            // Too much for the time there is: from here on they are read as one, as if all of them went on with the next.
+            if fork.isInBranch, copied > Self.maxCopied { return }
+            copied += fork.shell.vars.count + fork.functions.count + fork.answers.count + (fork.shell.args?.count ?? 0) + 1
+        }
+        guard var fork = forks.open.popLast() else { return }
+        if fork.isInBranch {
+            fork.after.shell.take(sh, since: fork.shell, &fork.replaced)
+            fork.after.turn = (fork.after.turn.0 || hasTurn, fork.after.turn.1 || isSettled)
+            for (name, id, _) in defined[min(fork.mark, defined.count)...] { if let f = functions[name], f.id == id { fork.after.functions[name] = f } }
+        }
+        // What the functions answered in one branch may be something else in the next.
+        if (fork.settings, fork.definitions) != (settings, definitions) || fork.turn != (hasTurn, isSettled) { answers = fork.answers }
+        if f == .end {
+            (sh, (hasTurn, isSettled), functions) = fork.after
+            if fork.definitions != definitions { answers = [:] }
+            return
+        }
+        (sh, (hasTurn, isSettled), functions) = (fork.shell.atBranch(), fork.turn, fork.functions)
+        (fork.isInBranch, fork.mark) = (true, defined.count)
+        forks.open.append(fork)
     }
 
     // MARK: - One command
@@ -302,10 +451,7 @@ final class ShellWalk {
         var stdin = fed, target: Target?
         for r in all {
             if case .here(let here) = r.kind {
-                for nodes in here.runs {
-                    var inner = sh.inside()
-                    _ = run(nodes, &inner, .nothing)
-                }
+                for nodes in here.runs { _ = aside(nodes, sh, .nothing) }
                 if r.standard { stdin = ShellStream(text: here.text) }
                 continue
             }
@@ -370,7 +516,7 @@ final class ShellWalk {
     }
 
     private func assign(_ a: (name: String, adds: Bool, value: ShellWord), _ sh: inout Shell, isExported: Bool = false) {
-        var value: Value
+        let value: Value
         if case .array(let items)? = a.value.parts.first {
             let words = items.flatMap { evaluate($0, &sh) }
             value = Value(words: words.map(\.text), pids: words.reduce(PidList()) { $0 + $1.pids })
@@ -378,12 +524,14 @@ final class ShellWalk {
             let arg = evaluate(a.value, &sh, split: false).first ?? ShellArg(text: "")
             value = Value(words: [arg.text], pids: arg.pids)
         }
-        if a.adds, let old = sh.vars[a.name] {
-            let joined = a.value.parts.contains { if case .array = $0 { true } else { false } }
-            value = Value(words: joined ? (old.words ?? []) + (value.words ?? []) : [((old.words ?? []) + (value.words ?? [])).joined()], pids: old.pids + value.pids)
-        }
-        sh.vars[a.name] = value
-        if let words = value.words, words.count == 1 { hear(a.name, words[0], isExported: isExported, &sh) }
+        let joined = a.adds && a.value.parts.contains { if case .array = $0 { true } else { false } }
+        let change = !a.adds ? ShellWalk.Change.any : joined ? .words : .text
+        if a.adds, sh.vars[a.name] != nil {
+            // Every branch begins with the list as it was, and has one of its own once it adds to it.
+            if sh.touched != nil { copied += sh.vars[a.name]?.words?.count ?? 0 }
+            sh.add(a.name, value, change)
+        } else { sh.set(a.name, value, change) }
+        if let words = sh.vars[a.name]?.words, words.count == 1 { hear(a.name, words[0], isExported: isExported, &sh) }
         if sh.calls == 0 { settings += 1 }
     }
 
@@ -408,6 +556,8 @@ final class ShellWalk {
         var out: [ShellArg] = [], cur: ShellArg?
         func glue(_ s: String, _ pids: PidList = PidList()) {
             var a = cur ?? ShellArg(text: "")
+            // Else all of it is copied for every piece that is added.
+            cur = nil
             a.text += s
             a.pids = a.pids + pids
             cur = a
@@ -436,8 +586,7 @@ final class ShellWalk {
                     if w.parts.count == 1, words.count == 1, let s = cur?.text, ShellArg.lone.test(s) { cur?.maybeNothing = true }
                 }
             case .run(let nodes, let quoted):
-                var inner = sh.inside()
-                let s = run(nodes, &inner, .unknown)
+                let s = aside(nodes, sh, .unknown)
                 if var text = s.text, hasRoom(for: text) {
                     while text.last?.isNewline == true { text.removeLast() }
                     if quoted || !split { glue(text, s.pids) } else { glue(words: pieces(text), s.pids) }
@@ -446,8 +595,7 @@ final class ShellWalk {
                     cur?.maybeNothing = !quoted && w.parts.count == 1
                 }
             case .file(let nodes):
-                var inner = sh.inside()
-                let s = run(nodes, &inner, .unknown), path = "/dev/fd/\(100 + pipes)"
+                let s = aside(nodes, sh, .unknown), path = "/dev/fd/\(100 + pipes)"
                 pipes += 1
                 files[path] = s.text
                 glue(path, s.pids)
@@ -497,7 +645,7 @@ final class ShellWalk {
         guard at < t.count else { return isFed ? stdin : .unknown }
         var env = given
         for w in t[..<at] { if let a = ShellText.assignment(w) { env[a.name] = a.value } }
-        if isFed, !stdin.pids.isEmpty { sh.vars["XARGS"] = Value(words: nil, pids: stdin.pids) }
+        if isFed, !stdin.pids.isEmpty { sh.set("XARGS", Value(words: nil, pids: stdin.pids)) }
         let a = isFed ? feed(Array(all[at...]), stdin, flags: t[..<at]) : Array(all[at...])
         let words = a.map(\.text), prog = ShellText.base(words[0]), args = Array(a.dropFirst())
 
@@ -508,23 +656,7 @@ final class ShellWalk {
             guard let value, Leave.says(value) else { return }
             if flag == "--asked" { (leave, isHeard) = (.asked(value), true) } else if flag == "--no-build" { (leave, isHeard) = (leave?.isAsked == true ? leave : .noBuild(value), true) }
         }) {
-            if let leave, !isHeard { unheard = leave }
-            if HeavyScan.entersQueue(words) { (hasTurn, isSettled) = (true, isSettled || isLater || leave != nil) } else if isLater, leave?.isAsked != true, later == nil, !sh.isGuess { later = String(inner.prefix(60)) }
-            // The switch is for the person at the machine, in hog's menu. With a folder of its own it is a queue somebody tries out.
-            if inner.isEmpty, words.contains("queue"), words.contains("off"), env["HOG_QUEUE_DIR"] == nil, sh.vars["HOG_QUEUE_DIR"] == nil { add([.hogItself("hog queue off")]) }
-            var quiet = sh.inside()
-            (quiet.queued, quiet.leave, quiet.depth) = (true, leave, sh.depth + 1)
-            text(inner, &quiet)
-            // `hog run -- bash <<'E'`: what it is fed is run too. Only for what that stops: `hog run` has its turn, and does not see itself what it is fed.
-            if stdin.text != nil {
-                let found = (hits, disturbing, later), turn = (hasTurn, isSettled), said = (asked, mumbled, unheard, contradictsItself), known = (functions, killsWhatIsRead)
-                text(inner, &quiet, stdin)
-                let called = functions.filter(\.value.called).keys
-                ((hits, disturbing, later), (hasTurn, isSettled), (asked, mumbled, unheard, contradictsItself), (functions, killsWhatIsRead)) = (found, turn, said, known)
-                // Its functions are not those of this line, and what these answered in there was for there. But one that was called is not one that nobody calls.
-                for name in called { functions[name]?.called = true }
-                answers = [:]
-            }
+            queue(inner, words, env, stdin, leave, isHeard: isHeard, isLater: isLater, sh)
             return .unknown
         }
         // A function named like a tool mostly calls that tool, in a way hog may not see: both count.
@@ -548,6 +680,23 @@ final class ShellWalk {
             add(HeavyHit(family: "js-in-memory", what: prog, note: .bigHeap), sh)
         }
         return own ?? output(prog, args, stdin, sh)
+    }
+
+    /// `hog run …`, `hog enter`, `hog queue`: what is in there has its turn. Apart from `call`, which stands in itself many times over: the stack has an end.
+    private func queue(_ inner: String, _ words: [String], _ env: [String: String], _ stdin: ShellStream, _ leave: Leave?, isHeard: Bool, isLater: Bool, _ sh: Shell) {
+        if let leave, !isHeard { unheard = leave }
+        if HeavyScan.entersQueue(words) { (hasTurn, isSettled) = (true, isSettled || isLater || leave != nil) } else if isLater, leave?.isAsked != true, later == nil, !sh.isGuess { later = String(inner.prefix(60)) }
+        // The switch is for the person at the machine, in hog's menu. With a folder of its own it is a queue somebody tries out.
+        if inner.isEmpty, words.contains("queue"), words.contains("off"), env["HOG_QUEUE_DIR"] == nil, sh.vars["HOG_QUEUE_DIR"] == nil { add([.hogItself("hog queue off")]) }
+        var quiet = sh.inside()
+        (quiet.queued, quiet.leave, quiet.depth) = (true, leave, sh.depth + 1)
+        apart { text(inner, &quiet) }
+        // `hog run -- bash <<'E'`: what it is fed is run too. Only for what that stops: `hog run` has its turn, and does not see itself what it is fed.
+        if stdin.text != nil {
+            let found = (hits, disturbing, later), said = (asked, mumbled, unheard, contradictsItself), reads = killsWhatIsRead
+            apart { text(inner, &quiet, stdin) }
+            ((hits, disturbing, later), (asked, mumbled, unheard, contradictsItself), killsWhatIsRead) = (found, said, reads)
+        }
     }
 
     /// Commands given to a program as its arguments: `find … -exec x {} \;`, `perl -e 'alarm shift; exec @ARGV' 600 x`: macOS has no
@@ -577,8 +726,9 @@ final class ShellWalk {
     }
 
     private func function(_ name: String, _ args: [ShellArg], _ stdin: ShellStream, _ sh: inout Shell) -> ShellStream {
-        functions[name]?.called = true
-        guard sh.calls < Self.maxCalls, let f = functions[name] else { return .unknown }
+        guard let f = functions[name] else { return .unknown }
+        called.insert(f.id)
+        guard sh.calls < Self.maxCalls else { return .unknown }
         let key = ([name, sh.cwd, stdin.pids.isEmpty ? "" : "|", "\(settings) \(sh.choice)"] + args.map(\.text)).joined(separator: "\0")
         if let known = answers[key] { return known }
         answers[key] = .unknown
@@ -601,18 +751,18 @@ final class ShellWalk {
             guard let name = t.first, ShellText.isName(name) else { return .nothing }
             let items = t.count > 1 && t[1] == "in" ? Array(args.dropFirst(2)) : sh.args ?? []
             let unknown = items.isEmpty || items.allSatisfy { $0.text == "$_" }
-            sh.vars[name] = Value(words: unknown ? nil : items.map(\.text), choices: true, pids: items.reduce(PidList()) { $0 + $1.pids })
+            sh.set(name, Value(words: unknown ? nil : items.map(\.text), choices: true, pids: items.reduce(PidList()) { $0 + $1.pids }))
             if sh.calls == 0 { settings += 1 }
             return .nothing
         case "read", "mapfile", "readarray":
             for name in plain where ShellText.isName(name) {
                 var pids = stdin.pids
                 pids.readLater = true
-                sh.vars[name] = Value(words: nil, pids: pids)
+                sh.set(name, Value(words: nil, pids: pids))
             }
             return .nothing
         case "unset":
-            for name in plain { sh.vars[name] = nil }
+            for name in plain { sh.set(name, nil) }
             return .nothing
         case "shift":
             if let a = sh.args { sh.args = Array(a.dropFirst(plain.first.flatMap { Int($0) }.map { max(0, $0) } ?? 1)) }

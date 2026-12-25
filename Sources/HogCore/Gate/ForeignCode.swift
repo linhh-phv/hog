@@ -27,77 +27,104 @@ struct ForeignCode {
             guard prog.hasPrefix("python") else { return nil }
             language = .python
         }
-        var code: [String] = [], first: String?, isAfterFlag = false, k = 0
-        while k < args.count {
-            let a = args[k]
-            k += 1
-            if let given = Self.codeInFlag(a, prog) {
-                code.append(given)
-                if language == .python { break }
-            } else if Self.announcesCode(a, prog) {
-                // `-p -e …`: the first one only says to print it. `deno eval --ext=ts …`.
-                if prog == "deno" { while k < args.count, args[k].hasPrefix("-") { k += args[k] == "--ext" ? 2 : 1 } }
-                guard k < args.count, !Self.announcesCode(args[k], prog) else { continue }
-                code.append(args[k])
-                k += 1
-                // The rest is given to the code.
-                if language == .python { break }
-            } else if Self.takesValue(a, language) {
-                k += 1
-            } else if prog == "deno" || prog == "bun", a == "run", first == nil {
-                continue
-            } else if a == "-" || a == "-m" || !a.hasPrefix("-") {
-                first = first ?? a
-                // Behind a flag it may be what that one takes, `--env-file .env -e …`. Then it is no file with code, and code may still come.
-                guard isAfterFlag, a != "-", a != "-m", !Self.script.test(a) else { break }
-                isAfterFlag = false
-                continue
-            }
-            isAfterFlag = a.hasPrefix("-") && !a.contains("=")
-        }
-        guard let all = code.isEmpty ? (first == nil || first == "-" ? stdin : nil) : code.joined(separator: "\n") else { return nil }
+        let known = Self.letters[prog.hasPrefix("python") ? "python" : prog], (code, file) = known.map { Self.given(args, $0) } ?? Self.given(toJavaScript: args, prog)
+        guard let all = code.isEmpty ? (file == nil || file == "-" ? stdin : nil) : code.joined(separator: "\n") else { return nil }
         text = all
     }
 
+    /// The flags of a program whose letters stand together, `-lne '…'`.
+    private struct Letters: Sendable {
+        /// Behind it comes the code: stuck to it, or as the next word.
+        var code: Set<Character>
+        /// The same, with something else.
+        var valued: Set<Character> = []
+        /// Only what is stuck to it belongs to it, `-i.bak`, `-Mstrict`. So does what stands behind a colon, `-d:X`.
+        var holds: Set<Character> = []
+        /// A long one that takes the next word.
+        var long: Set<String> = []
+    }
+    private static let letters: [String: Letters] = [
+        "python": Letters(code: ["c"], valued: ["W", "X"], long: ["--check-hash-based-pycs"]), "osascript": Letters(code: ["e"], valued: ["l", "s"]),
+        "perl": Letters(code: ["e", "E"], valued: ["I"], holds: ["C", "D", "F", "M", "V", "i", "m", "x"]),
+        "ruby": Letters(code: ["e"], valued: ["C", "E", "I", "X", "r"], holds: ["F", "K", "i", "x"], long: ["--backtrace-limit", "--disable", "--enable", "--encoding", "--external-encoding", "--internal-encoding"]),
+    ]
+
+    /// The code among the arguments, and the file: the first word that is no flag, or `-`. Whatever stands behind that one is given to it, `tool -c …`.
+    private static func given(_ args: [String], _ known: Letters) -> (code: [String], file: String?) {
+        let isPython = known.code.contains("c")
+        var code: [String] = [], k = 0
+        while k < args.count {
+            let a = args[k]
+            k += 1
+            if a == "--" { return (code, k < args.count ? args[k] : nil) }
+            guard a.hasPrefix("-"), a != "-" else { return (code, a) }
+            if a.hasPrefix("--") {
+                if known.long.contains(a) { k += 1 }
+                continue
+            }
+            var rest = a.dropFirst()
+            while let c = rest.popFirst(), c != ":", !known.holds.contains(c) {
+                // `-m json.tool`: the rest is for that.
+                if isPython, c == "m" { return (code, "-m") }
+                guard known.code.contains(c) || known.valued.contains(c) else { continue }
+                if rest.isEmpty { k += 1 }
+                if known.code.contains(c), !rest.isEmpty || k <= args.count { code.append(rest.isEmpty ? args[k - 1] : String(rest)) }
+                if isPython, c == "c" { return (code, nil) }
+                break
+            }
+        }
+        return (code, nil)
+    }
+
+    /// The same for `node`, `bun` and `deno`. Their flags are long ones, and hundreds: hog does not know of each whether it takes a word.
+    private static func given(toJavaScript args: [String], _ prog: String) -> (code: [String], file: String?) {
+        var code: [String] = [], first: String?, isAfterFlag = false, runs = false, k = 0
+        while k < args.count {
+            let a = args[k]
+            k += 1
+            if prog != "deno", let flag = ["--eval=", "--print="].first(where: a.hasPrefix) {
+                code.append(String(a.dropFirst(flag.count)))
+            } else if prog == "deno" ? a == "eval" && !runs : announceCode.contains(a) {
+                // `-p -e …`: the first one only says to print it. `deno eval --ext=ts …`.
+                if prog == "deno" { while k < args.count, args[k].hasPrefix("-") { k += args[k] == "--ext" ? 2 : 1 } }
+                guard k < args.count, !announceCode.contains(args[k]) else { continue }
+                code.append(args[k])
+                k += 1
+            } else if takeWord.contains(a) {
+                k += 1
+                isAfterFlag = false
+                continue
+            } else if prog != "node", a == "run", first == nil {
+                runs = true
+                continue
+            } else if a == "-" || !a.hasPrefix("-") {
+                first = first ?? a
+                // Behind a flag it may be what that one takes, `--title x -e …`. Then it is no file with code, and code may still come.
+                guard isAfterFlag, a != "-", code.isEmpty, !script.test(a) else { break }
+                isAfterFlag = false
+                continue
+            }
+            isAfterFlag = a.hasPrefix("-") && !a.contains("=") && !takeNothing.contains(a)
+        }
+        return (code, first)
+    }
+
+    private static let announceCode: Set<String> = ["-e", "-p", "-pe", "--eval", "--print"]
+    private static let takeWord: Set<String> = ["-r", "--require", "--import", "--loader", "-l", "-C", "--conditions", "--env-file", "--input-type"]
+    private static let takeNothing: Set<String> = [
+        "--inspect", "--inspect-brk", "--inspect-wait", "--trace-warnings", "--trace-deprecation", "--trace-uncaught", "--no-warnings", "--no-deprecation", "--throw-deprecation", "--watch", "--test", "--check", "-c", "-i", "--interactive",
+        "--expose-gc", "--enable-source-maps", "--preserve-symlinks", "--experimental-strip-types", "--experimental-transform-types", "--experimental-vm-modules", "--hot", "--smol", "--bun", "-b", "-A", "--allow-all", "-q", "--quiet",
+        "--allow-read", "--allow-write", "--allow-net", "--allow-env", "--allow-run", "--allow-ffi", "--allow-sys", "--cached-only", "--no-check", "--no-lock", "--unstable",
+    ]
     /// A file with code: what follows are its own flags.
-    private static let script = Rx(#"\.(py|js|mjs|cjs|ts|mts|rb|pl)$"#)
-    /// `--eval=…`, and `python3 -c'…'`, where the code sticks to the letter.
-    private static let sticks = Rx(#"(?s)^-[nplaws0-9]{0,6}([ceE])(.*[^A-Za-z0-9].*)$"#)
-    private static func codeInFlag(_ a: String, _ prog: String) -> String? {
-        if prog == "node" || prog == "bun" { return ["--eval=", "--print="].first(where: a.hasPrefix).map { String(a.dropFirst($0.count)) } }
-        guard a.hasPrefix("-"), !a.hasPrefix("--"), prog != "deno", let g = sticks.groups(a), let letter = g[1], let rest = g[2] else { return nil }
-        return (prog == "perl" ? "eE" : prog == "ruby" || prog == "osascript" ? "e" : "c").contains(letter) ? rest : nil
-    }
-
-    private static func announcesCode(_ a: String, _ prog: String) -> Bool {
-        switch prog {
-        case "deno": return a == "eval"
-        case "node", "bun": return ["-e", "-p", "-pe", "--eval", "--print"].contains(a)
-        case "osascript": return a == "-e"
-        default:
-            // Letters may stand together, `-ne`, `-Ic`; behind some of them stands a name, `-rdate`.
-            let named = prog == "perl" ? "MmIixFCD" : prog == "ruby" ? "rIEKWxCFiT" : "WXm"
-            guard a.hasPrefix("-"), let last = a.last, let second = a.dropFirst().first, a.dropFirst().allSatisfy({ $0.isLetter || $0.isNumber }), !named.contains(second) else { return false }
-            return (prog == "perl" ? "eE" : prog == "ruby" ? "e" : "c").contains(last)
-        }
-    }
-
-    private static func takesValue(_ a: String, _ language: Language) -> Bool {
-        switch language {
-        case .python: ["-W", "-X"].contains(a)
-        case .js: ["-r", "--require", "--import", "--loader", "-l", "-C", "--conditions", "--env-file", "--input-type"].contains(a)
-        case .perl: a == "-I"
-        case .ruby: ["-I", "-r"].contains(a)
-        case .apple: ["-l", "-s"].contains(a)
-        }
-    }
+    private static let script = Rx(#"\.(js|mjs|cjs|ts|mts)$"#)
 
     // MARK: - What it starts
 
     private static let python: Set<String> = ["system", "popen", "run", "call", "Popen", "check_output", "check_call", "getoutput", "getstatusoutput", "create_subprocess_shell", "create_subprocess_exec", "spawn", "spawnl", "spawnlp", "spawnv", "spawnvp",
                                               "posix_spawn", "posix_spawnp", "execl", "execlp", "execv", "execve", "execvp", "execvpe", "sh", "shell", "bash"]
     private static let js: Set<String> = ["exec", "execSync", "execFile", "execFileSync", "spawn", "spawnSync", "run", "Command", "execa", "execaSync", "execaCommand", "execaCommandSync", "doShellScript", "$", "sh", "shell", "bash"]
-    private static let perl: Set<String> = ["system", "exec", "qx"]
+    private static let perl: Set<String> = ["system", "exec", "qx", "open"]
     private static let ruby: Set<String> = ["system", "exec", "spawn", "popen", "popen2", "popen2e", "popen3", "capture2", "capture2e", "capture3"]
     /// `do shell script "…"`, `do script "…"`.
     private static let apple: Set<String> = ["script"]
@@ -118,20 +145,27 @@ struct ForeignCode {
     func starts() -> Starts {
         let s = Array(text.utf8), names = names
         var found = Starts(), read = Tokens(reader: Reader(s, language))
-        go(through: &read, names, &found)
+        let constants = read.constants(language), own = read.declared(among: names, language)
+        var room = 300_000
+        go(through: &read, names, own, constants, &room, &found)
         guard read.reader.isSure, !read.reader.isDoubtful else { return guess(s, names) }
         // What a text puts together: `${execSync("…")}`.
         for gap in read.reader.gaps {
             var inside = Tokens(gap, language)
-            go(through: &inside, names, &found)
+            go(through: &inside, names, own, constants, &room, &found)
         }
         return found
     }
 
-    private func go(through read: inout Tokens, _ names: Set<String>, _ found: inout Starts) {
+    /// `own`: functions of the code itself. What such a one does with a text it is given nobody knows from its name, so only a text that stands right there counts.
+    private func go(through read: inout Tokens, _ names: Set<String>, _ own: Set<String>, _ constants: [String: [Constant]], _ room: inout Int, _ found: inout Starts) {
         var k = 0
         while let t = read[k] {
-            if case .word(let name) = t, name == "kill" || names.contains(name) { look(name, &read, k, &found) }
+            if case .word(let name) = t, name == "kill" || names.contains(name) {
+                // `subprocess.run(c)` is still that one, whatever else is called `run`.
+                let isOwn = own.contains(name) && (k == 0 || read[k - 1] != .mark(Mark.dot) || k > 1 && [.word("self"), .word("this")].contains(read[k - 2]))
+                look(name, &read, k, isOwn ? [:] : constants, &room, &found)
+            }
             k += 1
         }
     }
@@ -155,11 +189,11 @@ struct ForeignCode {
 
     /// Every place with one of the names, read from there on. No place reads far, and all of them together only so much: the session waits.
     private func guess(_ s: [UInt8], _ names: Set<String>) -> Starts {
-        var found = Starts(), k = 0, left = 4_000_000
+        var found = Starts(), k = 0, left = 4_000_000, room = 0
         func look(from at: Int) -> Int {
             let far = min(s.count, at + 20_000)
             var read = Tokens(reader: Reader(s, language, from: at, to: far))
-            if case .word(let name)? = read[0] { self.look(name, &read, 0, &found) }
+            if case .word(let name)? = read[0] { self.look(name, &read, 0, [:], &room, &found) }
             // A text without an end was looked for up to there.
             left -= (read.reader.isSure ? read.reader.i : far) - at
             return read.reader.i
@@ -182,7 +216,7 @@ struct ForeignCode {
         return found
     }
 
-    private func look(_ name: String, _ read: inout Tokens, _ k: Int, _ found: inout Starts) {
+    private func look(_ name: String, _ read: inout Tokens, _ k: Int, _ constants: [String: [Constant]], _ room: inout Int, _ found: inout Starts) {
         if name == "kill" {
             guard let given = read.given(from: k + 1, language, isLoose: isLikePerl) else { return }
             // Perl and Ruby name the signal first: `kill 9, -1`.
@@ -190,32 +224,93 @@ struct ForeignCode {
             return
         }
         let before = k > 0 ? read[k - 1] : nil
+        var constants = constants
         switch language {
-        case .python where before == .word("def"), .js where before == .word("function"): return
+        case .python where before == .word("def"), .js where before == .word("function"), .perl where before == .word("sub"): return
         // A pattern that is tried on a text.
         case .js where name == "exec" && before == .mark(Mark.dot) && k > 1 && read[k - 2] == .pattern: return
+        // `child_process.exec(c)` starts something, `pattern.exec(s)` and `statement.run(s)` do not, and which of them it is only the name in front can say.
+        case .js where (name == "exec" || name == "run") && before == .mark(Mark.dot):
+            let isOther: Bool = switch k > 1 ? read[k - 2] : nil {
+            case .word(let w)?: !["cp", "child_process", "childProcess", "child"].contains(w)
+            case .mark(Mark.closing[0])?: k < 3 || ![.text("child_process"), .text("node:child_process")].contains(read[k - 3])
+            default: true
+            }
+            if isOther { constants = [:] }
         case .js where name == "$":
             if case .text(let line)? = read[k + 1] { found.lines.append(line) }
             return
         case .apple where before != nil && before != .word("shell") && before != .word("do"): return
         default: break
         }
-        guard let given = read.given(from: k + 1, language, isLoose: language == .apple), let line = line(given) else { return }
-        found.lines.append(line)
+        guard let given = read.given(from: k + 1, language, isLoose: language == .apple || name == "open", constants) else { return }
+        for one in filled(given, constants, &room) { if let line = name == "open" ? pipe(one) : line(one) { found.lines.append(line) } }
     }
+
+    /// Perl: `open(P, "ps aux |")`, `open(P, "| sort")`.
+    private func pipe(_ given: [[Token]]) -> String? {
+        guard given.count == 2, !given[0].isEmpty, let what = text(of: given[1][...])?.trimmingCharacters(in: .whitespacesAndNewlines), what.count > 2 else { return nil }
+        return (what.hasPrefix("|") ? String(what.dropFirst()) : what.hasSuffix("|") ? String(what.dropLast()) : nil)?.trimmingCharacters(in: .whitespaces)
+    }
+
+    /// A text or a list of texts that a name stands for.
+    private struct Constant {
+        var tokens: [Token]
+        var size: Int
+    }
+
+    /// The arguments with what stands behind their names: once for every text that a name is given somewhere, whichever of them it has by then. Only a name that is all of the argument counts.
+    private func filled(_ given: [[Token]], _ constants: [String: [Constant]], _ room: inout Int) -> [[[Token]]] {
+        guard !constants.isEmpty else { return [given] }
+        var values: [(at: Int, front: ArraySlice<Token>, all: [Constant])] = []
+        for (n, a) in given.enumerated() {
+            var k = keyword(a[...]) != nil ? 2 : 0
+            if k < a.count, a[k] == .mark(Mark.star) { k += 1 }
+            let start = k
+            if language == .perl || language == .ruby, k < a.count, case .mark(let c) = a[k], Mark.sigils.contains(c) { k += 1 }
+            guard k < a.count, case .word = a[k], let key = Self.key(a[k], k > start ? a[k - 1] : nil), let all = constants[key] else { continue }
+            // `system $c or die`
+            if k + 1 < a.count { guard language == .perl || language == .ruby, case .word(let w) = a[k + 1], Self.joins.contains(w) else { continue } }
+            values.append((n, a[..<start], all))
+        }
+        guard room > 0, let most = values.map(\.all.count).max() else { return [given] }
+        return (0..<min(most, 50)).map { i in
+            var out = given
+            for v in values {
+                let one = v.all[min(i, v.all.count - 1)]
+                room -= one.size + 16
+                out[v.at] = v.front + one.tokens
+            }
+            return out
+        }
+    }
+
+    /// `$c` and `@c` are two names in Perl.
+    private static func key(_ word: Token, _ before: Token?) -> String? {
+        guard case .word(let name) = word else { return nil }
+        if case .mark(let c)? = before, Mark.sigils.contains(c), name.hasPrefix("$") { return String(UnicodeScalar(c)) + name }
+        return name
+    }
+    /// What may follow a statement of Perl or Ruby.
+    private static let joins: Set<String> = ["or", "and", "if", "unless", "while", "until", "for", "foreach", "rescue"]
 
     /// What only the running program knows.
     private static let unknown = "$value"
 
     /// The line a call comes to: the one it is given, or the program and its arguments one by one.
     private func line(_ given: [[Token]]) -> String? {
-        var words: [String] = [], listed: [String] = []
+        var words: [String] = [], listed: [String] = [], program: String?
         for argument in given {
             var a = argument[...]
             if let name = keyword(a) {
                 // Where it runs, with which environment: no part of the line.
                 guard words.isEmpty, ["args", "cmd", "command"].contains(name) else { continue }
                 a = a.dropFirst(2)
+            }
+            if language == .perl, words.isEmpty, a.first == .mark(Mark.brace), let end = a.firstIndex(of: .mark(Mark.closing[2])) {
+                // `exec {"pkill"} "x", "-f"`: that is the program, whatever it is told that its name is.
+                program = text(of: a[(a.startIndex + 1)..<end])
+                a = a[(end + 1)...]
             }
             if a.first == .mark(Mark.brace) {
                 // In Ruby that is the environment.
@@ -229,11 +324,12 @@ struct ForeignCode {
                 words.append(text(of: a) ?? Self.unknown)
             }
         }
+        if let program { words = [program] + words.dropFirst() }
         words = Array(words.drop { $0 == Self.unknown })
         guard let first = words.first else { return nil }
         // `execvp("x", ["x", "-f"])`: the name once more.
         if words.count > 1, words[1] == first { words.remove(at: 1) }
-        return first.contains(where: \.isWhitespace) ? ([first] + listed).joined(separator: " ") : words.map { $0 == Self.unknown ? $0 : ShellText.quote($0) }.joined(separator: " ")
+        return program == nil && first.contains(where: \.isWhitespace) ? ([first] + listed).joined(separator: " ") : words.map { $0 == Self.unknown ? $0 : ShellText.quote($0) }.joined(separator: " ")
     }
 
     /// `cwd="/"`, `chdir: "/"`.
@@ -345,13 +441,167 @@ struct ForeignCode {
             }
         }
 
+        /// `c = "pkill -f node"`, `cmd = ["pkill", "-f", "node"]`: every text and every list of texts that a name is given, and nothing that has to be worked out. A name that anything adds to or takes from is none of
+        /// them, wherever that stands: `cmd += ["--filter", x]` may be what makes it harmless.
+        mutating func constants(_ language: Language) -> [String: [Constant]] {
+            guard language != .apple else { return [:] }
+            var out: [String: [Constant]] = [:], changed: Set<String> = [], open: [(mark: UInt8, of: String?)] = [], k = 0
+            // The name in front of a mark, and the one that is given something that has to be worked out.
+            var last: String?, worked: (name: String, depth: Int)?
+            while let t = self[k] {
+                k += 1
+                switch t {
+                case .mark(let c):
+                    if Mark.opening.contains(c) { open.append((c, c == Mark.bracket ? last : nil)) } else if Mark.closing.contains(c) {
+                        // `c[0] = "x"`, `$c[2] =~ s/…/…/`
+                        if let name = open.popLast()?.of, isSet(k) || language == .perl && isMatched(k) { changed.insert(name) }
+                    }
+                    if let w = worked, open.count < w.depth || open.count == w.depth && (c == Mark.line || c == Mark.semicolon) { worked = nil }
+                    last = nil
+                case .text(let s):
+                    // `c = f"{c} --filter x"`: what stands between the braces is not at hand here.
+                    if let w = worked, s.contains(ForeignCode.unknown) { changed.insert(w.name) }
+                    last = nil
+                case .pattern: last = nil
+                case .word(let word):
+                    let before = k > 1 ? self[k - 2] : nil
+                    last = nil
+                    // Behind a dot it belongs to something; behind three of them it is all that is in a list, `c = [...c, x]`.
+                    let isSpread = k > 3 && self[k - 3] == .mark(Mark.dot) && self[k - 4] == .mark(Mark.dot)
+                    guard before != .mark(Mark.dot) || isSpread, let key = ForeignCode.key(t, before) else { continue }
+                    // `$c[0]` is one of `@c`.
+                    last = language == .perl && word.hasPrefix("$") ? "@" + word : key
+                    if key == worked?.name || isChanged(k, language) { changed.insert(key) }
+                    // Between parentheses it is the name of an argument, `f(c="…")`.
+                    guard self[k] == .mark(Mark.equals), isSet(k), open.last == nil || open.last?.mark == Mark.brace else { continue }
+                    guard let value = constant(from: k + 1, language, isList: language == .perl ? before == .mark(UInt8(ascii: "@")) : nil) else {
+                        worked = (key, open.count)
+                        continue
+                    }
+                    // `"$c --filter x"`, `"${c} --filter x"`
+                    if language == .perl, value.tokens.contains(where: { if case .text(let s) = $0 { s.contains(word) || s.contains("${\(word.dropFirst())}") } else { false } }) { changed.insert(key) }
+                    out[key, default: []].append(value)
+                }
+            }
+            for name in changed { out[name] = nil }
+            return out
+        }
+
+        /// Which of the names the code gives to a function of its own: `def run(c):`, `function run(c) {`, `const run = async (c) => …`. Not in Perl: `system(…)` stays what it is there, `sub system` or not.
+        mutating func declared(among names: Set<String>, _ language: Language) -> Set<String> {
+            guard language != .apple, language != .perl else { return [] }
+            // For every parenthesis that is open: the name that a function with these arguments would have.
+            var out: Set<String> = [], open: [String?] = [], start: (at: Int, name: String)?, k = 0
+            while let t = self[k] {
+                k += 1
+                switch t {
+                case .mark(Mark.parenthesis):
+                    open.append(start?.at == k - 1 ? start?.name : nil)
+                case .mark(Mark.closing[0]):
+                    // `(c): void => …`
+                    if let name = open.popLast() ?? nil, isArrow(k) || self[k] == .mark(Mark.colon) { out.insert(name) }
+                case .word(let name) where names.contains(name):
+                    let before = k > 1 ? self[k - 2] : nil
+                    guard language == .js else {
+                        if before == .word("def") { out.insert(name) }
+                        continue
+                    }
+                    if before == .word("function") { out.insert(name) }
+                    guard before != .mark(Mark.dot), self[k] == .mark(Mark.equals) else { continue }
+                    let at = self[k + 1] == .word("async") ? k + 2 : k + 1
+                    switch self[at] {
+                    case .word(let w)?: if w == "function" || isArrow(at + 1) { out.insert(name) }
+                    case .mark(Mark.parenthesis)?: start = (at, name)
+                    default: break
+                    }
+                default: break
+                }
+            }
+            return out
+        }
+
+        private mutating func isArrow(_ k: Int) -> Bool { self[k] == .mark(Mark.equals) && self[k + 1] == .mark(Mark.greater) }
+
+        private static let sums = Array("+-*/.|&^%?".utf8)
+        private static let changes: Set<String> = ["append", "extend", "insert", "push", "unshift", "prepend", "concat", "splice", "pop", "shift", "remove", "clear"]
+
+        /// `= x`, `+= x`, `||= x`, but not `== x`, `=> x`, `=~ x`.
+        private mutating func isSet(_ start: Int) -> Bool {
+            var k = start
+            while k < start + 3, case .mark(let c)? = self[k], Self.sums.contains(c) { k += 1 }
+            guard self[k] == .mark(Mark.equals) else { return false }
+            return ![.mark(Mark.equals), .mark(Mark.greater), .mark(UInt8(ascii: "~"))].contains(self[k + 1])
+        }
+
+        /// `=~ s/…/…/`
+        private mutating func isMatched(_ k: Int) -> Bool { self[k] == .mark(Mark.equals) && self[k + 1] == .mark(UInt8(ascii: "~")) }
+
+        /// Whether the name in front of `k` is given more there, or less: `c += …`, `c.push(…)`, `c << …`, `push @c, …`, `$c =~ s/…/…/`.
+        private mutating func isChanged(_ k: Int, _ language: Language) -> Bool {
+            switch self[k] {
+            case .mark(Mark.equals)?: if isMatched(k) { return true }
+            case .mark(Mark.dot)?:
+                if case .word(let w)? = self[k + 1], Self.changes.contains(w) || language == .ruby && self[k + 2] == .mark(UInt8(ascii: "!")) && self[k + 3] != .mark(Mark.equals) { return true }
+                if isSet(k) { return true }
+            case .mark(UInt8(ascii: "<"))?: if self[k + 1] == self[k] { return true }
+            case .mark?: if isSet(k) { return true }
+            // `c <<~E`
+            case .text? where language == .ruby: return true
+            default: break
+            }
+            guard language == .perl, k > 2, self[k - 2] == .mark(UInt8(ascii: "@")) else { return false }
+            if case .word(let w)? = self[k - 3] == .mark(Mark.parenthesis) && k > 3 ? self[k - 4] : self[k - 3] { return Self.changes.contains(w) }
+            return false
+        }
+
+        /// A text or a list of texts, and then the statement is over. `isList`: it has to be one, or must not.
+        private mutating func constant(from start: Int, _ language: Language, isList: Bool?) -> Constant? {
+            var k = start, out: [Token] = [], size = 0, commas = 0, close: UInt8?
+            if case .mark(let c)? = self[k], c == Mark.bracket || c == Mark.parenthesis && language != .js, let n = Mark.opening.firstIndex(of: c) { (close, k) = (Mark.closing[n], k + 1) }
+            read: while let t = self[k] {
+                switch t {
+                case .text(let s) where !s.contains(ForeignCode.unknown):
+                    out.append(t)
+                    size += s.utf8.count + 1
+                case .mark(Mark.comma) where close != nil:
+                    out.append(t)
+                    commas += 1
+                case .mark(Mark.line) where close != nil: break
+                case .mark(let c) where c == close:
+                    k += 1
+                    break read
+                default:
+                    guard close == nil else { return nil }
+                    break read
+                }
+                k += 1
+            }
+            guard size > 0 else { return nil }
+            switch self[k] {
+            case nil, .mark(Mark.line)?, .mark(Mark.semicolon)?: break
+            case .mark(Mark.closing[2])? where language != .python: break
+            case .mark(Mark.comma)? where language == .js: break
+            case .word(let w)? where language == .perl || language == .ruby: guard ForeignCode.joins.contains(w) else { return nil }
+            default: return nil
+            }
+            // `("a")` is a text in Python, `("a", "b")` a list.
+            let isOne = close == nil || close == Mark.closing[0] && language == .python && commas == 0
+            guard isList == nil || isList != isOne else { return nil }
+            return Constant(tokens: isOne ? out : [.mark(Mark.bracket)] + out + [.mark(Mark.closing[1])], size: size)
+        }
+
         /// What stands behind a name as the arguments of a call. `nil` = it is not called. `isLoose`: it may be given anything without parentheses, `kill 9, -1`; else only Perl and Ruby may leave them out, before a text.
-        mutating func given(from start: Int, _ language: Language, isLoose: Bool) -> [[Token]]? {
+        mutating func given(from start: Int, _ language: Language, isLoose: Bool, _ constants: [String: [Constant]] = [:]) -> [[Token]]? {
             let isOpen = self[start] == .mark(Mark.parenthesis), isLikePerl = language == .perl || language == .ruby
             if !isOpen, !isLoose {
                 guard isLikePerl else { return nil }
                 switch self[start] {
                 case .text?, .mark(Mark.bracket)?, .mark(Mark.star)?: break
+                case .mark(Mark.brace)? where language == .perl: break
+                // `system $c`, `system cmd`
+                case .word(let w)? where language == .ruby && constants[w] != nil: break
+                case .mark(let c)? where Mark.sigils.contains(c):
+                    guard let word = self[start + 1], let key = ForeignCode.key(word, self[start]), constants[key] != nil else { return nil }
                 default: return nil
                 }
             }

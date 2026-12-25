@@ -10,6 +10,7 @@ enum ShellText {
             switch node {
             case .command(let c): c.words.map { spelled($0.parts) }
             case .group(let g): words(g.body)
+            case .fork: []
             }
         }
     }
