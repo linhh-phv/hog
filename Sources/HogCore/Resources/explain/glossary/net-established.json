@@ -14,8 +14,8 @@
     "en": "0 = nothing is talking to it right now.\nMeasured at one moment, not over the day."
   },
   "act": {
-    "vi": "0 kết nối + chạy lâu + gần như không dùng CPU → có thể là thứ bị quên.",
-    "en": "0 connections + running for long + almost no CPU → maybe forgotten."
+    "vi": "0 kết nối chưa có nghĩa là không ai cần: tab vừa đóng hay điện thoại đang ngủ cũng là 0.",
+    "en": "0 connections does not mean that nobody needs it: a tab just closed or a phone asleep is 0 as well."
   },
   "provenance": {
     "added": "2026-10-26",

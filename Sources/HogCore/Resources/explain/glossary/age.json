@@ -10,8 +10,8 @@
     "en": "How long the program has been running since it started."
   },
   "how_to_read": {
-    "vi": "Chạy lâu mà gần như không dùng CPU và không ai kết nối → thường là thứ bị quên.",
-    "en": "Running for long with almost no CPU and no connections → often something forgotten."
+    "vi": "Chạy lâu mà gần như không dùng CPU và không ai kết nối → nên xem còn ai cần không.",
+    "en": "Running for long with almost no CPU and no connections → see whether anybody still needs it."
   },
   "act": {
     "vi": "Chỉ là một dấu hiệu: hog không kết luận \"không dùng\" chỉ vì chạy lâu.",

@@ -53,7 +53,7 @@ import Testing
     @Test func aJobSomebodyWaitsForSaysWhatItIsShortOfAndWhatWouldHelp() throws {
         let first = try #require(scene(.yoursFirst).queue.waiting.first)
         guard case .short(let card)? = first.slot else { Issue.record("\(String(describing: first.slot))"); return }
-        #expect(first.owner == .you && card.shortGb == 0.6 && card.roomGb == 0.9 && card.text.plain == "Có 0,9 GB / cần 1,5 GB · đủ là tự chạy." && card.text.filter(\.bold).map(\.text) == ["900 MB", "1,5 GB"])
+        #expect(first.owner == .you && card.shortGb == 0.6 && card.roomGb == 0.9 && card.text.plain == "Có 0,9 GB / cần 1,5 GB · đủ là tự chạy." && card.text.filter(\.bold).map(\.text) == ["0,9 GB", "1,5 GB"])
         #expect(card.fix?.cleanupId == "watchman" && card.fix?.isEnough == true && card.fix?.text.plain == "Dọn watchman (1,8 GB) là đủ." && card.fix?.text.filter(\.bold) == [MenuRun("watchman", bold: true)])
         #expect(first.explain.map(\.text) == ["khả dụng 4,9 GB − chừa 4 GB cho macOS và app = còn nhận được 0,9 GB", "· thiếu 0,6 GB."])
         #expect(first.notes == ["Chừa 4 GB thay vì 4,8 GB vì job số 1 đã chờ hơn 1 phút.", "Job của bạn chỉ trừ phần job của chính bạn đã đặt trước."])

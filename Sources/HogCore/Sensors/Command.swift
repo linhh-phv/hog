@@ -89,7 +89,7 @@ public enum Command {
             // One that macOS itself holds up (state `U`: listing all processes while a simulator opens an app) is gone only when macOS lets go of it, a minute later perhaps. Nobody waits for that.
             if !polite, !ended(pid, within: 1, &status) {
                 status = SIGKILL
-                Thread.detachNewThread { var s: Int32 = 0; while waitpid(pid, &s, 0) == -1, errno == EINTR {} }
+                Thread.detachNewThread { var s: Int32 = 0; while waitpid(childGroup, &s, 0) == -1, errno == EINTR {} }
             }
         }
         // Readers finish once every writer in the group is gone; a stray holder in another group may keep the pipe

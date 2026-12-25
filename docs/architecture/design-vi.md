@@ -346,7 +346,7 @@ của Apple và hiểu biết chung, **chưa đối chiếu bằng mắt trên m
 | `temperature` (2026-10-27) | Nhiệt độ | — | °C trung bình các nhân CPU, từ cảm biến SMC **không chính thức** (Apple không công bố mã, hog dùng bảng theo đời chip). Chữ đi kèm là **quạt đang quay bao nhiêu % sức** (số đo, không có ngưỡng °C tự đặt); macOS báo nóng/rất nóng thì là chữ của macOS (khớp với số), giải nghĩa nói "có thể giảm tốc". Ô "Nhiệt" của app mở mục này kèm CPU trung bình/nóng nhất, GPU, từng quạt (vòng/phút, % sức) và nguồn số liệu. |
 | `fans` (2026-10-27) | Quạt | — | Vòng/phút từ SMC và % so với mức cao nhất của chính quạt đó (`F<n>Mx`); Apple Silicon thường để quạt đứng (0) khi mát, MacBook Air không có quạt. hog chỉ đọc, không điều khiển quạt. |
 | `cpu-avg` | CPU trung bình từ lúc chạy | (không có; gần với CPU Time / tuổi) | Thấp suốt nhiều giờ = chương trình gần như không làm gì. |
-| `orphan` | Mồ côi | (không có) | Chương trình mà thứ đã mở nó (terminal, editor) đã tắt, nhưng nó vẫn chạy — hay là dev server bị bỏ quên. |
+| `orphan` | Mồ côi | (không có) | Chương trình mà thứ đã mở nó (terminal, editor) đã tắt, nhưng nó vẫn chạy. Chưa có nghĩa là bỏ quên. |
 | `idle-session` | Phiên Claude rảnh | (không có) | Phiên không làm gì từ {time}. Phiên rảnh lâu vẫn giữ RAM. |
 | `real-private-shared` | — | Real Mem, Private Mem, Shared Mem, Purgeable | Các cột chi tiết của Activity Monitor; hog **không dùng** để quyết định và giải thích vì sao dùng `footprint` thay vào. |
 

@@ -26,9 +26,9 @@ Mở menu ra là trả lời được, theo thứ tự từ trên xuống:
    phần mở ra hoặc tooltip, không chen vào con số.
 4. **Một thước đo RAM.** Ô RAM ghi số queue dùng để quyết ("RAM khả dụng 6,2 / 16 GB"); mọi chỗ khác dùng cùng từ "khả dụng" và cùng số đó.
    "Memory Used" của Activity Monitor chỉ có trong phần giải thích.
-5. **Số cộng ra đúng, và chỉ có một cách viết.** Mọi dung lượng qua một hàm (`Format.gb`): "600 MB", "1,5 GB", tròn thì "8 GB" chứ không "8,0 GB". Dưới 1 GB là phần nghìn của GB, nên 900 MB và thiếu
-   600 MB cộng lại đúng 1,5 GB; vì vậy lệch với Activity Monitor (1 GB = 1024 MB) khoảng 2 % ở các số dưới 1 GB. Cột CPU cộng lại bằng ô CPU của lúc quét; sau đó ô CPU đi theo từng giây như queue, cột đứng yên tới lần quét sau; "thiếu X" = cần − còn nhận được, tính bằng đúng số đang hiện. Phép tính do HogCore làm
-   (`MenuModel`, `MenuRoom`), giao diện chỉ vẽ.
+5. **Số cộng ra đúng, mỗi loại số một cách viết.** Số **đo được** (một process, một dự án, swap) viết như Activity Monitor: 1 GB = 1024 MB, "717 MB", "1,5 GB", tròn thì "8 GB" chứ không "8,0 GB", nhiều nhất ba chữ số
+   (`Format.gb`, `Format.bytes`). Số **của queue** (xin, còn nhận được, thiếu, hạn mức) luôn là phần mười GB: "0,6 GB" (`MenuText.gb`), nên có 0,9 GB và thiếu 0,6 GB cộng lại đúng 1,5 GB đang xin. Cột CPU cộng lại bằng ô CPU của
+   lúc quét; sau đó ô CPU đi theo từng giây như queue, cột đứng yên tới lần quét sau; "thiếu X" = cần − có, làm tròn một chỗ duy nhất (`MenuRoom.shown`). HogCore tính (`MenuModel`, `MenuRoom`), giao diện chỉ vẽ.
 6. **Cam và tam giác cảnh báo chỉ khi có việc nên làm.** Máy chạy hết công suất vì chủ máy muốn vậy thì vẽ trung tính (`MenuStatus.Tone.working`
    ⇒ `calm`): biểu tượng đồng hồ, chữ thường, thanh và nhãn màu xám. Cam khi có thứ nên dọn giúp được việc đang chờ; đỏ khi RAM dưới mức an toàn.
 7. **Job của người ngồi máy thấy ngay bằng mắt.** Cả dòng trên nền màu nhấn, số thứ tự tô đặc, nhãn "Của bạn"; dòng "Session của bạn" cho biết
@@ -159,7 +159,7 @@ Chưa nằm trong bảng: kính thật đổi màu theo hình nền phía sau, n
 Số đổi mỗi giây; bố cục thì không.
 
 - **Chiều cao dòng cố định** (`rowOne` / `rowTwo` / `rowSoft`). Chữ dài cắt `…`, không xuống dòng. Dòng phụ của câu trạng thái luôn chiếm một dòng.
-- **Câu có số thì cao bằng chính nó lúc các số rộng nhất** (`Rich`, `Banner`, đo theo `MenuText.widest`): "900 MB" thành "12,3 GB" không làm câu rớt thêm một dòng.
+- **Câu có số thì cao bằng chính nó lúc các số rộng nhất** (`Rich`, `Banner`, đo theo `MenuText.widest`): "0,9 GB" thành "12,3 GB" không làm câu rớt thêm một dòng.
 - **Số nằm trong khung rộng cố định**, căn phải, `monospacedDigit`. Thanh đổi độ dài bằng hoạt hình 0,2 s, không đổi kích thước dòng.
 - **Thứ tự "Đang chạy" đứng yên khi menu đang mở** (`UsageOrder`): xếp theo số đang có lúc mở menu, xếp lại **đúng một lần** khi lượt quét của lần mở đó về (Quét lại cũng
   vậy), và khi bấm đầu cột. Số trong dòng vẫn chạy.
@@ -178,7 +178,7 @@ Số đổi mỗi giây; bố cục thì không.
 
 ## VoiceOver
 
-Mỗi dòng đọc thành một câu trọn ý (`MenuText.spoken`): "Jest · web-app, của bạn, đứng thứ 2, cần 1,5 GB, chờ 3 phút, thiếu 600 MB." Không đọc giây: câu đổi mỗi giây thì không bao giờ đọc hết. Dòng mở được
+Mỗi dòng đọc thành một câu trọn ý (`MenuText.spoken`): "Jest · web-app, của bạn, đứng thứ 2, cần 1,5 GB, chờ 3 phút, thiếu 0,6 GB." Không đọc giây: câu đổi mỗi giây thì không bao giờ đọc hết. Dòng mở được
 thì kèm "đang mở" / "đang đóng". Nút đọc là chữ trên nút rồi tới thứ nó tác động ("Chạy trước: Jest · web-app"), kèm gợi ý bấm thì được gì (chính là tooltip). Nút chỉ có hình luôn có cả tooltip lẫn nhãn.
 
 ## Luật dùng
