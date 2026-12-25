@@ -421,7 +421,8 @@ public struct Analyzer: Sendable {
             strategy = .manual  // it may hold something that is not saved: whoever opened it quits it
         } else if item.facts["launchd.label"].map({ !$0.isNull }) == true, item.facts["launchd.restarts_after_stop"] != .bool(false) {
             strategy = .manual
-            effect += lang == .vi ? "\nNếu chỉ dừng, macOS sẽ tự bật lại nó." : "\nIf it is only stopped, macOS starts it again."
+            effect += item.facts["launchd.restarts_after_stop"] == .bool(true) ? (lang == .vi ? "\nNếu chỉ dừng, macOS sẽ tự bật lại nó." : "\nIf it is only stopped, macOS starts it again.")
+                : (lang == .vi ? "\nhog chưa biết macOS có tự bật lại nó không." : "\nhog cannot say whether macOS starts it again.")
         }
         return Finding(itemId: item.id, verdict: verdict, confidence: outcome.confidence, rules: outcome.fired.map(\.id),
                        reason: reason, evidence: evidence, unmeasured: outcome.unmeasured,

@@ -52,7 +52,7 @@ public struct MenuLayout: Sendable, Equatable {
         self.chosen = chosen
         above.lines = ["\(m.usage == nil ? shown : top.count)"]
         above.detail = (chosen.meter.map { m.meters.points($0) } ?? []).map(Self.shape)
-        if let row = top.first(where: { $0.id == chosen.usage }) { above.detail += [row.id, row.summary.isEmpty ? "" : "summary", "\(row.lines.count)", row.advice.map(Self.shape) ?? "", row.cleanupId ?? ""] }
+        if let row = top.first(where: { $0.id == chosen.usage }) { above.detail += [row.id, row.summary.isEmpty ? "" : "summary", "\(row.brief(MenuUsage.briefLines, by: chosen.sort, .en).count)", row.advice.map(Self.shape) ?? "", row.cleanupId ?? ""] }
 
         let q = m.queue
         queue.lines = [q.trouble.map(Self.shape) ?? "", q.yours == nil ? "" : "yours", q.isEmpty ? Self.shape(q.emptyText ?? "") : ""]

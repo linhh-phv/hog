@@ -52,7 +52,7 @@ struct MeterTile: View {
         Button(action: press) {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 2) {
-                    Text(label).foregroundStyle(.secondary).lineLimit(1).layoutPriority(1)
+                    Text(label).foregroundStyle(Theme.quietText).lineLimit(1).layoutPriority(1)
                     Spacer(minLength: 0)
                     if let word { Text(word).fontWeight(.semibold).foregroundStyle(Theme.color(level, calm: calm)).lineLimit(1) }
                 }
@@ -60,7 +60,7 @@ struct MeterTile: View {
                 HStack(alignment: .firstTextBaseline, spacing: 3) {
                     // "8" keeps the place that ",0" would take, so what stands after it does not move.
                     Text(isWhole ? "\(Text(value))\(Text(",0").foregroundStyle(.clear))" : "\(Text(value))").font(.title3.weight(.semibold)).monospacedDigit()
-                    if let unit { Text(unit).font(.subheadline.weight(.medium)).foregroundStyle(.secondary) }
+                    if let unit { Text(unit).font(.subheadline.weight(.medium)).foregroundStyle(Theme.quietText) }
                 }
                 .lineLimit(1).padding(.top, 1)
                 MiniBar(fraction: fraction, level: level).padding(.top, 4)
@@ -95,10 +95,10 @@ struct JumpBar: View {
                 Button { jump(item.id) } label: {
                     HStack(spacing: 4) {
                         // As wide as when it is the one that is on, and the count as wide as two digits: neither a press nor another job in the queue moves the words.
-                        Text(item.title).fontWeight(.semibold).hidden().overlay { Text(item.title).fontWeight(on ? .semibold : .regular).foregroundStyle(on ? .primary : .secondary) }
+                        Text(item.title).fontWeight(.semibold).hidden().overlay { Text(item.title).fontWeight(on ? .semibold : .regular).foregroundStyle(on ? Color.primary : Theme.quietText) }
                         if let n = item.count {
                             Text("\(n)").font(.subheadline.weight(.semibold)).monospacedDigit()
-                                .foregroundStyle(item.isHot ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
+                                .foregroundStyle(item.isHot ? AnyShapeStyle(.white) : AnyShapeStyle(Theme.quietText))
                                 .padding(.horizontal, 4).frame(minWidth: 23, minHeight: 15)
                                 .background(item.isHot ? AnyShapeStyle(Theme.accentFill) : AnyShapeStyle(.primary.opacity(0.1)), in: Capsule())
                         }
@@ -128,9 +128,19 @@ struct Tag: View {
     var body: some View {
         let quiet = kind == .plain || kind == .warn && calm
         Text(text).font(.caption.weight(.semibold)).lineLimit(1).fixedSize()
-            .foregroundStyle(kind == .yours ? AnyShapeStyle(.white) : quiet ? AnyShapeStyle(.secondary) : AnyShapeStyle(kind == .crit ? Theme.crit : Theme.warn))
+            .foregroundStyle(kind == .yours ? AnyShapeStyle(.white) : quiet ? AnyShapeStyle(Theme.quietText) : AnyShapeStyle(kind == .crit ? Theme.crit : Theme.warn))
             .padding(.horizontal, 6).padding(.vertical, 1)
             .background(kind == .yours ? AnyShapeStyle(Theme.accentFill) : quiet ? AnyShapeStyle(.primary.opacity(0.1)) : AnyShapeStyle((kind == .crit ? Color.red : Color.orange).opacity(0.16)), in: Capsule())
+    }
+}
+
+/// A `Tag` where there is no room for its words.
+struct Dot: View {
+    @Environment(\.calm) private var calm
+    let kind: Tag.Kind
+
+    var body: some View {
+        Circle().fill(kind == .plain || kind == .warn && calm ? AnyShapeStyle(Theme.quietText) : AnyShapeStyle(kind == .crit ? Theme.crit : kind == .yours ? Theme.accentFill : Theme.warn)).frame(width: 7, height: 7)
     }
 }
 
@@ -141,7 +151,7 @@ struct NumberCell: View {
     var isStrong = true
 
     var body: some View {
-        Text(text).monospacedDigit().lineLimit(1).fontWeight(isStrong ? .medium : .regular).foregroundStyle(isStrong ? .primary : .secondary)
+        Text(text).monospacedDigit().lineLimit(1).fontWeight(isStrong ? .medium : .regular).foregroundStyle(isStrong ? Color.primary : Theme.quietText)
             .frame(width: width, alignment: .trailing)
     }
 }
@@ -153,7 +163,7 @@ struct PlaceBadge: View {
 
     var body: some View {
         Text(place <= 99 ? "\(place)" : "…").font(.subheadline.weight(.semibold)).monospacedDigit()
-            .foregroundStyle(isYours ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
+            .foregroundStyle(isYours ? AnyShapeStyle(.white) : AnyShapeStyle(Theme.quietText))
             .frame(width: 20, height: 20)
             .background { if isYours { Circle().fill(Theme.accentFill) } else { Circle().strokeBorder(.tertiary, lineWidth: 1.2) } }
     }
@@ -162,7 +172,7 @@ struct PlaceBadge: View {
 /// Instead of a place in the line, for a job that stands in none: it waits until nobody is at the machine.
 struct ApartBadge: View {
     var body: some View {
-        Image(systemName: "moon.fill").font(.system(size: 9, weight: .bold)).foregroundStyle(.secondary)
+        Image(systemName: "moon.fill").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.quietText)
             .frame(width: 20, height: 20)
             .background { Circle().strokeBorder(.tertiary, lineWidth: 1.2) }
             .accessibilityHidden(true)
@@ -190,7 +200,7 @@ struct ModuleHead<Trailing: View>: View {
         HStack(alignment: .firstTextBaseline) {
             Text(title).font(.headline).accessibilityAddTraits(.isHeader)
             Spacer(minLength: 4)
-            trailing.font(.subheadline).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
+            trailing.font(.subheadline).foregroundStyle(Theme.quietText).monospacedDigit().lineLimit(1)
         }
         .padding(.horizontal, 6).padding(.top, 1).padding(.bottom, 4)
     }
@@ -203,9 +213,9 @@ struct SubHead: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
-            Text(title).fontWeight(.semibold).foregroundStyle(.secondary)
+            Text(title).fontWeight(.semibold).foregroundStyle(Theme.quietText)
             Spacer(minLength: 4)
-            if let trailing { Text(trailing).fontWeight(.medium).foregroundStyle(.secondary).monospacedDigit() }
+            if let trailing { Text(trailing).fontWeight(.medium).foregroundStyle(Theme.quietText).monospacedDigit() }
         }
         .font(.subheadline).lineLimit(1)
         .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
@@ -218,7 +228,7 @@ struct DetailBox<Content: View>: View {
     @ViewBuilder let content: Content
     var body: some View {
         VStack(alignment: .leading, spacing: 6) { content }
-            .font(.callout).foregroundStyle(.secondary)
+            .font(.callout)
             .padding(.horizontal, 10).padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -235,7 +245,7 @@ struct KeyValues: View {
         Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 8, verticalSpacing: 2) {
             ForEach(pairs) { p in
                 GridRow {
-                    Text(p.key).foregroundStyle(.secondary).gridColumnAlignment(.leading)
+                    Text(p.key).foregroundStyle(Theme.quietText).gridColumnAlignment(.leading)
                     Text(p.value).font(p.isCode ? .caption.monospaced() : .callout).foregroundStyle(.primary).monospacedDigit()
                         .lineLimit(p.isCode ? 3 : 1).truncationMode(.middle).textSelection(.enabled)
                 }
@@ -254,7 +264,7 @@ struct Banner: View {
     var body: some View {
         let quiet = calm && level == .warn
         // As `Rich`: as high as with its numbers at their widest.
-        words(MenuText.widest(lead), MenuText.widest(rest), quiet).hidden().overlay(alignment: .topLeading) { words(lead, rest, quiet) }
+        words(Rich.tied(MenuText.widest(lead)), Rich.tied(MenuText.widest(rest)), quiet).hidden().overlay(alignment: .topLeading) { words(Rich.tied(lead), Rich.tied(rest), quiet) }
             .font(.callout).monospacedDigit()
             .padding(.horizontal, 8).padding(.vertical, 6)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -272,7 +282,7 @@ struct Banner: View {
 struct EmptyLine: View {
     let text: String
     var body: some View {
-        Text(text).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        Text(text).font(.callout).foregroundStyle(Theme.quietText).fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 6).padding(.top, 8).padding(.bottom, 6)
     }
@@ -351,7 +361,7 @@ struct StatusLine: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).font(.title2.weight(.semibold)).foregroundStyle(tone == .working ? AnyShapeStyle(.primary) : AnyShapeStyle(ink)).lineLimit(1).minimumScaleFactor(0.8)
                 // One line, always there: a longer or a missing sentence moves nothing under it.
-                Text(detail.isEmpty ? " " : detail).font(.callout).foregroundStyle(.secondary).monospacedDigit().lineLimit(1).truncationMode(.tail)
+                Text(detail.isEmpty ? " " : detail).font(.callout).foregroundStyle(Theme.quietText).monospacedDigit().lineLimit(1).truncationMode(.tail)
             }
             Spacer(minLength: 0)
         }
@@ -389,7 +399,7 @@ struct MenuFoot: View {
                 .help(MenuText.label(.settings, model.lang)).accessibilityLabel(MenuText.label(.settings, model.lang))
         }
         .glassButton().buttonBorderShape(.circle).controlSize(.small)
-        .font(.subheadline).foregroundStyle(.secondary)
+        .font(.subheadline).foregroundStyle(Theme.quietText)
         .padding(.leading, Theme.s3).padding(.trailing, Theme.s3).padding(.vertical, 7)
     }
 }
@@ -404,7 +414,7 @@ struct SettingRow<Control: View>: View {
         HStack(alignment: .center, spacing: 6) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).fontWeight(.medium)
-                if let detail { Text(detail).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+                if let detail { Text(detail).font(.subheadline).foregroundStyle(Theme.quietText).fixedSize(horizontal: false, vertical: true) }
             }
             Spacer(minLength: 4)
             // The small switch: the big one takes a third of the line from the sentence next to it.

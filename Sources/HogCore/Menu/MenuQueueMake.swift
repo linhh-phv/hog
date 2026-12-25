@@ -27,17 +27,12 @@ public enum MenuAdvice {
     /// Not worth a line: stopping it gives next to nothing back.
     static let leastBytes: Int64 = 100_000_000
 
-    /// One thing to clean up that makes room for `asked`, the first of them in the order they are listed; when none does, the biggest one, and that it is not enough.
+    /// One thing to clean up that makes room for `asked`, the first of them in the order they are listed; when none does, the one that gives most, and that it is not enough. By what becomes available
+    /// (`MenuCleanup.gainBytes`), never by what it holds: that is more, and the job would still wait after the press. Rounded down for the same reason.
     public static func fix(_ room: MenuRoom, asked: Double, cleanups: [MenuCleanup], _ lang: Lang) -> MenuQueue.Fix? {
-        func after(_ c: MenuCleanup) -> Double {
-            MenuRoom(availableGb: room.availableGb + Double(c.bytes ?? 0) / 1_073_741_824, keptGb: room.keptGb, claimedGb: room.claimedGb, floorGb: room.floorGb).roomGb
-        }
-        // What only a person can close is not something the button next to this could clean up.
-        let cleanups = cleanups.offered.filter { !$0.manual }
-        let needed = MenuRoom.shown(asked), biggest = cleanups.filter { ($0.bytes ?? 0) >= leastBytes }.max { ($0.bytes ?? 0, $1.id) < ($1.bytes ?? 0, $0.id) }
-        guard let fit = cleanups.first(where: { ($0.bytes ?? 0) > 0 && after($0) >= needed }) ?? biggest, let bytes = fit.bytes else { return nil }
-        let isEnough = after(fit) >= needed
-        return MenuQueue.Fix(cleanupId: fit.id, text: MenuText.fix(name: fit.name, bytes: bytes, isEnough: isEnough, lang), isEnough: isEnough)
+        let short = room.shortGb(asked: asked), all = cleanups.stoppable.compactMap { c in c.gainBytes.map { (c, gb: (Double($0) / 1_073_741_824 * 10 + 1e-6).rounded(.down) / 10) } }.filter { $0.gb >= 0.1 }
+        guard short > 0, let fit = all.first(where: { $0.gb >= short }) ?? all.max(by: { ($0.gb, $1.0.id) < ($1.gb, $0.0.id) }) else { return nil }
+        return MenuQueue.Fix(cleanupId: fit.0.id, text: MenuText.fix(name: fit.0.name, gainGb: fit.gb, isEnough: fit.gb >= short, lang), isEnough: fit.gb >= short)
     }
 
     /// The card of a job somebody waits for: what is missing, and one thing to clean up, or who holds the most and gives it back when done.
@@ -66,8 +61,8 @@ extension MenuQueue {
         var m = MenuQueue(running: running, paused: paused, waiting: waiting, summary: MenuText.queueSummary(running: running.count, paused: paused.count, waiting: q.inLine.count, later: waiting.count - q.inLine.count, isOff: q.offUntil != nil, lang),
                           offUntil: q.offUntil)
         if q.hasUnattended {
-            let mine = (running: (running + paused).filter { $0.owner == .you }.count, waiting: waiting.filter { $0.owner == .you }.count)
-            m.yours = Yours(running: mine.running, waiting: mine.waiting, text: MenuText.yours(running: mine.running, waiting: mine.waiting, lang))
+            func mine(_ jobs: [Job]) -> Int { jobs.filter { $0.owner == .you }.count }
+            m.yours = Yours(running: mine(running), paused: mine(paused), waiting: mine(waiting), text: MenuText.yours(running: mine(running), paused: mine(paused), waiting: mine(waiting), lang))
         }
         if m.isEmpty { m.emptyText = MenuText.queueEmpty(sessions: sessions?.all, unattended: sessions?.unattended, lang) }
         func held(_ jobs: [Job]) -> Double? { jobs.contains { $0.usedGb != nil } ? jobs.reduce(0) { $0 + ($1.usedGb ?? 0) } : nil }
@@ -139,7 +134,9 @@ extension MenuQueue {
                 m.overLimit = MenuText.overLimitShort(asked: asked, budget: budget, lang)
                 m.explain = MenuText.overLimit(held: held, asked: asked, budget: budget, busy: busy, button: MenuText.button(.first, position: position, losesWork: false, lang), lang)
             } else if let room {
-                m.explain = MenuText.waitsForRoom(room, asked: c.askedGb, yoursOnly: c.sum?.ownOnly == true && owner == .you && !c.isWanted, lang)
+                // "Enough RAM" next to "waiting for RAM" explains nothing: here macOS itself says that memory is tight.
+                m.explain = c.reason?.kind == "pressure" && room.shortGb(asked: c.askedGb) <= 0 ? [MenuText.pressureAlone(lang)]
+                    : MenuText.waitsForRoom(room, asked: c.askedGb, yoursOnly: c.sum?.ownOnly == true && owner == .you && !c.isWanted, lang)
             }
             if let sum = c.sum, c.reason?.kind != "budget" {
                 if sum.patientGb >= 0.05 { m.notes.append(MenuText.keptLess(now: sum.usualKeptGb - sum.patientGb, usual: sum.usualKeptGb, lang)) }
@@ -154,11 +151,9 @@ extension MenuQueue {
             }
             guard let reason = c.reason else { m.slot = .starting; return m }
             // Paused ones first, or macOS says memory is critical: that is waiting for memory too, and the sum says how much.
-            if let first { m.slot = .button(first) } else if ["room", "paused", "pressure"].contains(reason.kind), let room, room.shortGb(asked: c.askedGb) > 0 {
-                m.slot = .short(MenuAdvice.card(room, asked: c.askedGb, cleanups: cleanups, running: running, lang))
-            } else {
-                m.slot = .held(MenuText.waitsFor(reason, lang))
-            }
+            let card = ["room", "paused", "pressure"].contains(reason.kind) ? room.flatMap { $0.shortGb(asked: c.askedGb) > 0 ? MenuAdvice.card($0, asked: c.askedGb, cleanups: cleanups, running: running, lang) : nil } : nil
+            if position == 1 { m.shortOf = card }
+            m.slot = first.map(Slot.button) ?? card.map(Slot.short) ?? .held(MenuText.waitsFor(reason, lang))
         }
         return m
     }

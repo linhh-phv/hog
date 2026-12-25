@@ -406,12 +406,12 @@ final class HogModel: ObservableObject {
         showScan(at: Date())
         blocks.scanning(true, at: Date())
         applyLocks(at: Date())
-        let analyzer = self.analyzer, catalog = self.catalog, notices = self.notices, queue = self.queue
+        let analyzer = self.analyzer, catalog = self.catalog, notices = self.notices, queue = self.queue, before = menuScan
         Task.detached(priority: .userInitiated) {
             let scan = Scanner().scan()
             let snapshot = analyzer.analyze(scan), overview = Overview.make(snapshot, catalog: catalog)
             // Here, not on the main thread: it walks through every process of the scan, and asks the disk where the sessions' folders are.
-            let menuScan = MenuScan.make(snapshot, overview: overview, catalog: catalog, notices: notices, queue: queue, policy: QueuePolicy.load().policy)
+            let menuScan = MenuScan.make(snapshot, overview: overview, catalog: catalog, notices: notices, queue: queue, policy: QueuePolicy.load().policy, before: before)
             await MainActor.run {
                 let now = Date(), counts = self.scans.end(turn)
                 self.showScan(at: now)

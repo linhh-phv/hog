@@ -66,10 +66,30 @@ extension MenuCleanup {
     /// An orphan below this is listed with the other small ones, as one line.
     public static let smallBytes: Int64 = 50 << 20
 
+    /// How much more is available (`MachineState.freePct`) once these are gone, about: what they take in macOS's compressor, by how much smaller things are in there on the whole. What still lies in RAM
+    /// changes nothing: macOS could compress it, so it counts as available as it is. Measured on 2026-12-25: 0,9 GB that lay in RAM was stopped, and the level stayed where it was; of 0,9 GB half
+    /// compressed, it went up by about what the compressor gave back. `nil` = not measured.
+    static func gain(_ pids: [Int32], in s: Snapshot) -> Int64? {
+        guard let taken = s.memory.compressorBytes.value, let stored = s.memory.compressedStoredBytes.value, taken >= 0, stored > 0 else { return nil }
+        let wanted = Set(pids), squeezed = s.processes.lazy.filter { wanted.contains($0.pid) }.compactMap { p in p.footprintBytes.value.flatMap { f in p.residentRatio.value.map { Double(f) * (1 - min(1, max(0, $0))) } } }
+        return squeezed.isEmpty ? nil : Int64(squeezed.reduce(0, +) * min(1, Double(taken) / Double(stored)))
+    }
+
+    /// These with everything they have started.
+    private static func trees(_ roots: [Int32], _ children: [Int32: [Int32]]) -> [Int32] {
+        var found = roots, seen = Set(roots), at = 0
+        while at < found.count, found.count < 4096 {
+            for child in children[found[at]] ?? [] where seen.insert(child).inserted { found.append(child) }
+            at += 1
+        }
+        return found
+    }
+
     /// "Nên dọn", from what the analyzer concluded (`Overview.cleanups`) and what the catalog says about each thing. Made once for each scan.
     public static func make(_ s: Snapshot, overview o: Overview, catalog: Catalog, lang: Lang) -> [MenuCleanup] {
         let items = Dictionary(s.items.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }), findings = Dictionary(s.findings.map { ($0.itemId, $0) }, uniquingKeysWith: { a, _ in a })
         let processes = Dictionary(s.processes.compactMap { p in p.itemId.value.map { ($0, p) } }, uniquingKeysWith: { a, _ in a })
+        let children = Dictionary(grouping: s.processes.filter { $0.ppid.value != nil }, by: { $0.ppid.value ?? 0 }).mapValues { $0.map(\.pid) }
         var out: [MenuCleanup] = [], small: [(cleanup: MenuCleanup, why: String)] = []
         for c in o.cleanups {
             let item = items[c.itemId], finding = findings[c.itemId], process = processes[c.itemId]
@@ -90,7 +110,8 @@ extension MenuCleanup {
             let sheet = losesNothing || isUnsure ? nil : c.manual ? MenuText.closeYourself(name: name, steps: item.map { closing($0, catalog, lang) } ?? [], effect: effect, lang)
                 : MenuText.stopCleanup(name: name, loses: entry?.loses?.text(lang), keeps: entry?.keeps?.text(lang), effect: effect, lang)
             let m = MenuCleanup(id: c.itemId, name: name, title: c.project == nil ? nil : c.name, tag: tag, tagText: MenuText.tag(tag, lang), detail: [(c.project ?? MenuText.family(entry?.family)).map { $0 + port }, c.why].compactMap { $0 }.joined(separator: " · "),
-                                bytes: c.bytes, pids: item?.pids ?? [], what: what, loses: loses, losesNothing: losesNothing, sheet: sheet, manual: c.manual, unsure: isUnsure ? MenuText.label(.unsure, lang) : nil)
+                                bytes: c.bytes, pids: item?.pids ?? [], what: what, loses: loses, losesNothing: losesNothing, sheet: sheet, manual: c.manual, unsure: isUnsure ? MenuText.label(.unsure, lang) : nil,
+                                project: c.project, gainBytes: gain(trees(item?.pids ?? [], children), in: s))
             if case .orphan = tag, !c.manual, !isUnsure, let bytes = c.bytes, bytes < smallBytes { small.append((m, c.why)) } else { out.append(m) }
         }
         guard small.count > 1 else { return out + small.map { var m = $0.cleanup; m.isSmall = true; return m } }

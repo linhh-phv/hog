@@ -96,6 +96,7 @@ import Testing
     @Test func somethingWorthCleaningUpGetsALineOfItsOwn() throws {
         let u = usage(cleanups: [watchman]).usage
         let tool = try #require(row(u, "cleanup:watchman"))
+        #expect(tool.project == nil)
         #expect(tool.kind == .tool && tool.flag == .cleanable && tool.cleanupId == "watchman" && tool.bytes == 1_800_000_000 && tool.summary == "file watcher · rảnh 3 giờ" && tool.advice?.lead == "watchman")
         #expect(tool.lines.first?.entry?.pids == [500], "its page of one process is still reachable")
         let other = try #require(u.rows.first { $0.kind == .other })
@@ -106,6 +107,35 @@ import Testing
         var gone = watchman
         gone.pids = [4242]
         #expect(row(usage(cleanups: [gone]).usage, "cleanup:watchman") == nil)
+    }
+
+    /// Two language servers of closed windows were two rows "TypeScri… [nên dọn]", and nobody could tell which was which.
+    @Test func twoOfAKindAreOneRow() throws {
+        func server(_ pid: Int32, _ project: String) -> MenuCleanup {
+            MenuCleanup(id: "proc:\(pid)", name: "TypeScript server · \(project)", title: "TypeScript server", tag: .orphan(count: 1), tagText: "orphan", detail: "\(project) · chạy 5 giờ", bytes: 400_000_000, pids: [pid],
+                        what: MenuPoint("Orphan process", "·"), loses: MenuPoint(nil, ""), losesNothing: false, project: project)
+        }
+        let one = try #require(row(usage(cleanups: [server(400, "web-app")]).usage, "cleanup:TypeScript server"))
+        #expect(one.name == "TypeScript server" && one.project == "web-app" && one.cleanupId == "proc:400" && one.summary == "web-app · chạy 5 giờ")
+        let u = usage(cleanups: [server(400, "web-app"), server(302, "design-kit")]).usage, two = try #require(row(u, "cleanup:TypeScript server"))
+        #expect(two.name == "TypeScript server ×2" && two.lines.map(\.name) == ["TypeScript server · design-kit", "TypeScript server · web-app"] && two.bytes == 900_000_000 && two.flag == .cleanable)
+        #expect(two.cleanupId == nil && two.project == nil && two.summary.isEmpty && two.advice?.text == "Mỗi cái có nút Dọn riêng ở mục Nên dọn.", "no button that would stop only one of them")
+        #expect(u.place(of: server(302, "design-kit"))?.row == "cleanup:TypeScript server")
+    }
+
+    /// At 5,2 % it had a row, at 4,8 % it had none, and everything below jumped.
+    @Test func whatHasARowKeepsItDownToALittleLess() throws {
+        func shot(cpu: Double) -> MenuUsage {
+            var s = snapshot()
+            s.processes += [proc(711, "spinner", mb: 3, cpu: cpu), proc(710, "loginwindow", mb: 150)]
+            return MenuUsage.make(s, overview: Overview.make(s, catalog: catalog), queue: queue([]), before: last, lang: .vi)
+        }
+        var last: MenuUsage?
+        func has(_ u: MenuUsage) -> Bool { u.rows.contains { $0.name == "spinner" } }
+        #expect(!has(shot(cpu: 38)), "4,75 % and new: one of the small ones")
+        let big = shot(cpu: 42)
+        last = big
+        #expect(has(big) && has(shot(cpu: 38)) && !has(shot(cpu: 20)), "it stays until it is clearly small")
     }
 
     @Test func macOSAndWhatBelongsToNobodyStandBelowTheOthers() throws {
@@ -179,17 +209,24 @@ import Testing
 
     @Test func anOpenedRowShowsWhatIsWorthReading() {
         let lines: [MenuUsage.Line] = (1...27).map { (i: Int) -> MenuUsage.Line in
-            let pids: [Int32] = i == 27 ? [1, 2] : [Int32(i)], mb = Int64(1000 - i * 10)
+            let pids: [Int32] = i == 27 ? [1, 2] : [Int32(i)], mb = Int64(400 - i * 10)
             return MenuUsage.Line(id: "\(i)", name: "p\(i)", bytes: mb << 20, cpuPct: 1, pids: pids)
         }
         var row = MenuUsage.Row(id: "r", kind: .project, name: "web-app", bytes: nil, cpuPct: nil, lines: lines)
-        let brief = row.brief(6, .vi)
+        let brief = row.brief(6, by: .ram, .vi)
         let rest: Int64 = lines.dropFirst(6).compactMap(\.bytes).reduce(0, +)
         #expect(brief.count == 7 && brief.prefix(6).map(\.id) == lines.prefix(6).map(\.id))
         #expect(brief.last?.name == "22 process khác" && brief.last?.bytes == rest && brief.last?.entry == nil)
         #expect(close(brief.last?.cpuPct, 21))
         row.lines = Array(lines.prefix(7))
-        #expect(row.brief(6, .en) == row.lines, "one more is no longer than the line that would stand for it")
+        #expect(row.brief(6, by: .ram, .en) == row.lines, "one more is no longer than the line that would stand for it")
+        // The one that used most of the CPU stood 20th by memory, and was one of "191 process khác".
+        row.lines = lines
+        row.lines[19].cpuPct = 9.8
+        let seen = row.brief(6, by: .ram, .vi), byCPU = row.brief(6, by: .cpu, .vi)
+        #expect(seen.count == 8 && seen[6].id == "20" && seen.last?.name == "21 process khác", "what is not small is told by its name: \(seen.map(\.name))")
+        #expect(byCPU.first?.id == "20" && byCPU.count == 7 && byCPU.last?.name == "22 process khác", "and stands first in the column the list is sorted by")
+        for b in [seen, byCPU] { #expect(b.compactMap(\.bytes).reduce(0, +) == row.lines.compactMap(\.bytes).reduce(0, +) && close(b.compactMap(\.cpuPct).reduce(0, +), 35.8)) }
         #expect(MenuText.others(1, .en) == "1 other process" && MenuText.others(2, .en) == "2 other processes")
     }
 
@@ -217,20 +254,25 @@ import Testing
         #expect(status(idle, cpu: 96).title == "Máy chạy hết công suất" && status(idle, cpu: 96).tone == .working)
         #expect(status(idle, available: 2.9) == MenuStatus(tone: .critical, title: "Máy thiếu RAM", detail: "RAM khả dụng 2,9 GB, dưới mức an toàn 3,2 GB."))
         #expect(status(idle, available: nil, pressure: .critical).detail == "macOS báo memory pressure cao.")
-        #expect(status(idle, cleanups: [watchman]).detail == "Dọn được 1,7 GB." && status(idle, cleanups: [watchman]).title == "Máy ổn")
+        #expect(status(idle, cleanups: [watchman]).detail == "Nên dọn 1,7 GB." && status(idle, cleanups: [watchman]).title == "Máy ổn")
         #expect(status(busy, usage: false).detail == "Queue chờ RAM. Không cần làm gì.", "the queue needs no scan")
-        #expect(status(busy, cleanups: [watchman]).detail == "Queue chờ RAM · dọn được 1,7 GB.")
+        #expect(status(busy, cleanups: [watchman]).detail == "Queue chờ RAM · nên dọn 1,7 GB.")
+        // What only a person can close is not for hog to clean up.
+        var session = watchman
+        (session.id, session.manual, session.losesNothing) = ("claude", true, false)
+        #expect(status(idle, cleanups: [session]).detail == "Không cần làm gì." && status(idle, cleanups: [session, watchman]).detail == "Nên dọn 1,7 GB.")
         // A session's job is first, and one press lets it in: that is what the line says, whoever's job it is.
         var helped = busy.queue
         helped.waiting[0].owner = .unattended
-        helped.waiting[0].slot = .short(.init(shortGb: 1.6, roomGb: 0, askedGb: 2, text: [], fix: .init(cleanupId: "watchman", text: [], isEnough: true)))
+        helped.waiting[0].shortOf = .init(shortGb: 1.6, roomGb: 0, askedGb: 2, text: [], fix: .init(cleanupId: "watchman", text: [], isEnough: true))
         #expect(status(busy, queue: helped, cleanups: [watchman]) == MenuStatus(tone: .act, title: "Queue chờ RAM", detail: "Thiếu 1,6 GB · dọn watchman là đủ."))
         // The memory is back, and hog waits a moment to see whether it stays.
         let tight = MenuModel.sample(.tight, at: now)
         #expect(status(tight, available: 9.5) == MenuStatus(tone: .working, title: "hog đang cho 1 job nghỉ", detail: "Đủ RAM là tự chạy tiếp.") && status(tight, available: 2.9).tone == .critical)
+        #expect(status(tight, available: 9.5, cleanups: [watchman]).detail == "Đủ RAM là tự chạy tiếp · nên dọn 1,7 GB.", "and what would help it")
         var later = fourth.queue
         later.waiting.removeFirst()
-        later.waiting[0].slot = .button(QueueButton(ask: .first, losesWork: false))
+        (later.waiting[0].slot, later.waiting[0].shortOf) = (.button(QueueButton(ask: .first, losesWork: false)), nil)
         later.yours = .init(running: 1, waiting: 3, text: "")
         #expect(status(fourth, cpu: 74, queue: later).detail == "3 job của bạn đang chờ · 1 đang chạy.", "none of them is first and short: how many wait")
         later.waiting.removeAll { $0.owner == .you }

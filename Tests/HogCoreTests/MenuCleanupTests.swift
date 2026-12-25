@@ -71,10 +71,12 @@ import Testing
         let all = cleanups([watchman, server], [finding("proc:500:1", ["watchman-no-subscribers"], .mayStop, stop(.watchmanShutdown, .onDemand)), found]), c = try #require(all.last)
         #expect(all.map(\.id) == ["proc:500:1", "proc:900:1"] && all.offered.map(\.id) == ["proc:500:1"], "the sure ones first")
         #expect(c.unsure == "chưa chắc" && c.sheet == nil && !c.losesNothing && !c.isSmall && c.tagText == "orphan" && c.loses == MenuText.stopYourself(.vi) && c.what == MenuPoint("Orphan process", "· hog chưa biết nó là gì."))
-        #expect(!c.stopsAtOnce([]) && MenuText.spoken(c, .vi).contains("chưa chắc") && !MenuText.spoken(c, .vi).contains("lấy lại"))
+        #expect(!c.stopsAtOnce([]) && MenuText.spoken(c, .vi).contains("chưa chắc") && !MenuText.spoken(c, .vi).contains("giữ"))
         // It is no help to a job that waits for memory either: nobody says that it may be stopped.
         let room = MenuRoom(availableGb: 4, keptGb: 3.2, claimedGb: 0, floorGb: 2.4)
-        #expect(MenuAdvice.fix(room, asked: 1, cleanups: [c], .vi) == nil && MenuAdvice.fix(room, asked: 1, cleanups: all, .vi)?.cleanupId == "proc:500:1")
+        var (mine, sure) = (c, all[0])
+        (mine.gainBytes, sure.gainBytes) = (1 << 30, 1 << 30)
+        #expect(MenuAdvice.fix(room, asked: 1, cleanups: [mine], .vi) == nil && MenuAdvice.fix(room, asked: 1, cleanups: [sure, mine], .vi)?.cleanupId == "proc:500:1")
         #expect(cleanups([server], [found], .en).first?.unsure == "not sure")
     }
 
@@ -87,7 +89,7 @@ import Testing
         let all = cleanups(s), usage = MenuUsage.make(s, overview: Overview.make(s, catalog: catalog), queue: QueueOverview(), cleanups: all, lang: .vi)
         #expect(all.map(\.id) == ["proc:500:1", "proc:900:1", "ctr:abc"])
         let at = try #require(usage.place(of: all[1])), line = usage.rows.first { $0.id == at.row }?.lines.first { $0.id == at.line }
-        #expect(line?.pids == [900] && line?.entry?.itemId == "proc:900:1" && usage.place(of: all[0])?.row == "cleanup:proc:500:1")
+        #expect(line?.pids == [900] && line?.entry?.itemId == "proc:900:1" && usage.place(of: all[0])?.row == "cleanup:Watchman")
         #expect(usage.place(of: all[2]) == nil && all[2].name == "web-app-db" && all[2].loses.text == "chạy docker stop web-app-db.", "no page of the menu shows a container")
         #expect(all[2].what == MenuPoint("Docker container", "Container chạy đã 3 ngày. Không ai kết nối."), "one line, whatever the rules wrote")
     }
@@ -104,7 +106,35 @@ import Testing
         var (record, job) = thing(810, "daemon", mb: 900)
         (record.orphan, job.facts["launchd.label"]) = (Measured(false), .string("com.vendor.daemon"))
         let how = try #require(cleanups([(record, job)], [finding("proc:810:1", ["watchman-no-subscribers"], .mayStop, stop(.manual))]).first?.sheet)
-        #expect(how.points.first?.lead == "Cách tắt:" && how.points.first?.text.contains("launchctl bootout") == true && how.confirm.isEmpty)
+        #expect(how.points.first?.lead == "Cách tắt:" && how.points.first?.text.hasSuffix("hog không tự làm):") == true && how.command?.hasPrefix("launchctl bootout gui/") == true && how.command?.hasSuffix("com.vendor.daemon") == true && how.confirm.isEmpty)
+        // launchd did not say whether it starts it again: then neither does hog, and the card does not say both.
+        #expect(how.points.first?.text.contains("hog chưa biết nó có tự bật lại không") == true && !how.points.dropFirst().contains { $0.text.contains("bật lại") }, "\(how.points)")
+        job.facts["launchd.restarts_after_stop"] = .bool(true)
+        let sure = try #require(cleanups([(record, job)], [finding("proc:810:1", ["watchman-no-subscribers"], .mayStop, stop(.manual))]).first?.sheet)
+        #expect(sure.points.first?.text.hasPrefix("launchd sẽ bật lại nó nếu chỉ dừng.") == true)
+    }
+
+    /// What still lies in RAM macOS could compress: it counts as available, so stopping it adds nothing. What is compressed gives back what it takes in the compressor.
+    @Test func whatStoppingItGivesIsWhatItTakesInTheCompressor() throws {
+        func gain(resident: Double?, compressor: Int64? = 4 << 30, stored: Int64? = 10 << 30, child: (mb: Int64, resident: Double)? = nil) -> Int64? {
+            var (record, item) = watchman
+            record.residentRatio = Measured(resident)
+            var things = [(record, item)]
+            if let child {
+                var (p, i) = thing(501, "helper", mb: child.mb)
+                (p.ppid, p.residentRatio) = (Measured(500), Measured(child.resident))
+                things.append((p, i))
+            }
+            var s = snapshot(things, [finding("proc:500:1", ["watchman-no-subscribers"], .mayStop, stop(.watchmanShutdown, .onDemand))])
+            (s.memory.compressorBytes, s.memory.compressedStoredBytes) = (Measured(compressor), Measured(stored))
+            return cleanups(s).first?.gainBytes
+        }
+        #expect(gain(resident: 1) == 0 && gain(resident: 0) == Int64(Double(1843 << 20) * 0.4), "0,4 of what is stored is what it takes")
+        #expect(gain(resident: 0.5) == Int64(Double(1843 << 20) * 0.5 * 0.4))
+        #expect(gain(resident: 1, child: (1000, 0)) == Int64(Double(1000 << 20) * 0.4), "with what it has started")
+        #expect(gain(resident: nil) == nil && gain(resident: 0, compressor: nil) == nil && gain(resident: 0, stored: 0) == nil, "not measured is not 0")
+        #expect(MenuText.gain(bytes: 1843 << 20, gainBytes: 819 << 20, isUnsure: false, .vi) == MenuPoint("Giữ 1,8 GB", "tính cả phần đã nén hoặc ở swap. Dọn nó thì RAM khả dụng thêm chừng 819 MB."))
+        #expect(MenuText.gain(bytes: 900 << 20, gainBytes: 0, isUnsure: true, .vi) == MenuPoint("Giữ 900 MB", "mà macOS vốn nén lại được khi cần, nên dừng nó thì RAM khả dụng gần như không đổi."))
     }
 
     @Test func onePressNeverSkipsASafetyGate() throws {
@@ -168,7 +198,7 @@ import Testing
     }
 
     @Test func whatTheMenuSaysAfterwards() {
-        #expect(MenuText.cleaned("watchman", bytes: 1843 << 20, .vi) == "Đã dọn watchman · lấy lại 1,8 GB." && MenuText.cleaned("watchman", bytes: nil, .en) == "Cleaned watchman.")
+        #expect(MenuText.cleaned("watchman", bytes: 1843 << 20, .vi) == "Đã dọn watchman · trả lại 1,8 GB." && MenuText.cleaned("watchman", bytes: nil, .en) == "Cleaned watchman.")
         #expect(MenuText.removed("Jest · web-app", .vi) == "Jest · web-app không còn trong queue." && MenuText.isRunning("Jest · web-app", .en) == "Jest · web-app is running.")
         #expect(MenuText.movedFirst("Jest · web-app", shortGb: 0.6, .vi) == "Jest · web-app lên đầu queue. Còn thiếu 0,6 GB RAM." && MenuText.movedFirst("Jest · web-app", shortGb: 0, .vi) == "Jest · web-app lên đầu queue.")
         #expect(MenuText.resumed("swift build · web-app", .vi) == "swift build · web-app chạy tiếp. Máy có thể khựng vì RAM còn thiếu." && MenuText.stopped("Jest · web-app", usedGb: 1.1, .vi) == "Đã dừng Jest · web-app · trả 1,1 GB.")

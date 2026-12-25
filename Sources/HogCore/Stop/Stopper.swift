@@ -229,8 +229,10 @@ public struct Stopper: Sendable {
                       "Quit it like any app: bring it up and press ⌘Q. hog does not stop an app you have open, because work that is not saved may be lost.")]
         }
         if let label = item?.facts["launchd.label"], case .string(let l) = label {
-            return [t("launchd sẽ bật lại nó nếu chỉ dừng. Gỡ job (thay đổi cấu hình máy, hog không tự làm): `launchctl bootout gui/\(getuid())/\(l)`.",
-                      "launchd would restart it if only stopped. Remove the job (a machine config change hog does not make): `launchctl bootout gui/\(getuid())/\(l)`.")]
+            let restarts = item?.facts["launchd.restarts_after_stop"] == .bool(true)  // otherwise launchd did not say
+            return [(restarts ? t("launchd sẽ bật lại nó nếu chỉ dừng.", "launchd would restart it if only stopped.") : t("launchd không trả lời nên hog chưa biết nó có tự bật lại không.", "launchd did not answer, so hog cannot say whether it starts it again."))
+                    + t(" Muốn tắt hẳn thì gỡ job (thay đổi cấu hình máy, hog không tự làm): `launchctl bootout gui/\(getuid())/\(l)`.",
+                        " To stop it for good remove the job (a machine config change hog does not make): `launchctl bootout gui/\(getuid())/\(l)`.")]
         }
         return [t("hog không tự dừng thứ này. Xem \"tắt thì sao\" ở trên để biết cách làm đúng.",
                   "hog does not stop this itself. See the effect above for the right way to do it.")]

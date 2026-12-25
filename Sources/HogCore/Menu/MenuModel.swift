@@ -12,7 +12,7 @@ public struct MenuModel: Sendable, Equatable, Codable {
     public var cleanups: [MenuCleanup]
     /// What uses a lot and cannot be stopped, with what does help (Spotlight).
     public var notices: [MenuNotice]
-    /// What all of `cleanups` give back together, without those that hog is not sure about.
+    /// What all of `cleanups` hold together, without those that hog is not sure about.
     public var reclaimableBytes: Int64?
     public var processCount: Int?
     /// hog's own footprint, for the settings page.
@@ -79,8 +79,10 @@ extension Array where Element == MenuRun {
 public struct MenuSheet: Sendable, Equatable, Codable {
     public var title: String
     public var points: [MenuPoint]
+    /// A command to copy, on a line of its own under them.
+    public var command: String?
     public var confirm: String
-    public init(title: String, points: [MenuPoint], confirm: String) { self.title = title; self.points = points; self.confirm = confirm }
+    public init(title: String, points: [MenuPoint], command: String? = nil, confirm: String) { self.title = title; self.points = points; self.command = command; self.confirm = confirm }
 }
 
 public struct MenuStatus: Sendable, Equatable, Codable {
@@ -179,16 +181,23 @@ public struct MenuUsage: Sendable, Equatable, Codable {
         public var appPath: String?
         /// What a pointer resting on it is told: the two rows that cannot be opened.
         public var hint: String?
+        /// Whose it is, where the name does not say so.
+        public var project: String?
 
-        /// The first `n` lines, and the others as one: a project had 27, most of them next to nothing, and they pushed the queue out of sight. The page of all processes has every one.
-        public func brief(_ n: Int, _ lang: Lang) -> [Line] {
-            guard lines.count > n + 1 else { return lines }
-            let rest = lines.dropFirst(n), bytes = rest.compactMap(\.bytes), cpu = rest.compactMap(\.cpuPct)
-            return Array(lines.prefix(n)) + [Line(id: "rest", name: MenuText.others(rest.reduce(0) { $0 + max(1, $1.pids.count) }, lang), bytes: bytes.isEmpty ? nil : bytes.reduce(0, +), cpuPct: cpu.isEmpty ? nil : cpu.reduce(0, +))]
+        /// The first `n` lines by the column the list is sorted by, any other that is not small, and the rest as one: a project had 27, most of them next to nothing, and they pushed the queue out of
+        /// sight. The page of all processes has every one.
+        public func brief(_ n: Int, by sort: Sort, _ lang: Lang) -> [Line] {
+            let order = sort == .ram ? lines : lines.sorted { ($0.cpuPct ?? 0, $0.bytes ?? 0, $1.id) > ($1.cpuPct ?? 0, $1.bytes ?? 0, $0.id) }
+            let small = order.dropFirst(n).filter { !MenuUsage.isBig($0) }
+            guard small.count > 1 else { return order }
+            let told = Set(small.map(\.id)), bytes = small.compactMap(\.bytes), cpu = small.compactMap(\.cpuPct)
+            return order.filter { !told.contains($0.id) } + [Line(id: "rest", name: MenuText.others(small.reduce(0) { $0 + max(1, $1.pids.count) }, lang), bytes: bytes.isEmpty ? nil : bytes.reduce(0, +),
+                                                                  cpuPct: cpu.isEmpty ? nil : cpu.reduce(0, +))]
         }
 
         public init(id: String, kind: Kind, name: String, bytes: Int64?, cpuPct: Double?, flag: Flag? = nil, summary: String = "", lines: [Line] = [], advice: MenuPoint? = nil,
-                    cleanupId: String? = nil, appPath: String? = nil, hint: String? = nil) {
+                    cleanupId: String? = nil, appPath: String? = nil, hint: String? = nil, project: String? = nil) {
+            self.project = project
             self.id = id; self.kind = kind; self.name = name; self.bytes = bytes; self.cpuPct = cpuPct; self.flag = flag; self.summary = summary; self.lines = lines
             self.advice = advice; self.cleanupId = cleanupId; self.appPath = appPath; self.hint = hint
         }
@@ -250,7 +259,7 @@ public struct MenuQueue: Sendable, Equatable, Codable {
     /// One thing to clean up that helps a job that is short.
     public struct Fix: Sendable, Equatable, Codable {
         public var cleanupId: String
-        /// "Dọn **watchman** (1,8 GB) là đủ."
+        /// "Dọn **watchman** là đủ (thêm chừng 800 MB)."
         public var text: [MenuRun]
         public var isEnough: Bool
         public init(cleanupId: String, text: [MenuRun], isEnough: Bool) { self.cleanupId = cleanupId; self.text = text; self.isEnough = isEnough }
@@ -306,6 +315,8 @@ public struct MenuQueue: Sendable, Equatable, Codable {
         public var untilAway = false
         /// hog is stopping it: "Đang dừng…" stands where its numbers were, and there is nothing left to press.
         public var isLeaving = false
+        /// The first in line, while memory is what it waits for: the line at the top says what would help, also where a button stands at the end of its own.
+        public var shortOf: Short?
 
         public init(id: Int32, title: String, tool: String? = nil, project: String? = nil, note: String? = nil, owner: JobOwner? = nil, state: QueueOverview.Command.State, askedGb: Double,
                     usedGb: Double? = nil, since: Date, wait: WaitReason? = nil, isWanted: Bool = false, overLimit: String? = nil, slot: Slot? = nil, buttons: [QueueButton] = [],
@@ -318,10 +329,10 @@ public struct MenuQueue: Sendable, Equatable, Codable {
 
     /// The person's own jobs, for the line "Session của bạn".
     public struct Yours: Sendable, Equatable, Codable {
-        public var running: Int, waiting: Int
+        public var running: Int, paused: Int, waiting: Int
         /// "1 đang chạy · 4 đang chờ", "chưa có job nào".
         public var text: String
-        public init(running: Int, waiting: Int, text: String) { self.running = running; self.waiting = waiting; self.text = text }
+        public init(running: Int, paused: Int = 0, waiting: Int, text: String) { self.running = running; self.paused = paused; self.waiting = waiting; self.text = text }
     }
 
     public var running: [Job], paused: [Job], waiting: [Job]
@@ -370,7 +381,11 @@ public struct MenuCleanup: Sendable, Equatable, Codable, Identifiable {
     public var tagText: String
     /// "design-kit :5173 · chạy 3 giờ", or what kind of thing it is where there is no project.
     public var detail: String
+    public var project: String?
+    /// What it holds, compressed and swapped out or not.
     public var bytes: Int64?
+    /// How much more is available once it is gone, about (`MenuCleanup.gain`): less than it holds. `nil` = not known, and then nothing is promised.
+    public var gainBytes: Int64?
     public var pids: [Int32]
     public var what: MenuPoint
     /// "Dọn: không mất gì." or "Dọn thì mất: …".
@@ -387,8 +402,8 @@ public struct MenuCleanup: Sendable, Equatable, Codable, Identifiable {
     public var unsure: String?
 
     public init(id: String, itemIds: [String]? = nil, name: String, title: String? = nil, tag: Tag, tagText: String, detail: String, bytes: Int64?, pids: [Int32], what: MenuPoint, loses: MenuPoint, losesNothing: Bool,
-                sheet: MenuSheet? = nil, manual: Bool = false, isSmall: Bool = false, unsure: String? = nil) {
-        (self.unsure, self.title) = (unsure, title)
+                sheet: MenuSheet? = nil, manual: Bool = false, isSmall: Bool = false, unsure: String? = nil, project: String? = nil, gainBytes: Int64? = nil) {
+        (self.unsure, self.title, self.project, self.gainBytes) = (unsure, title, project, gainBytes)
         self.id = id; self.itemIds = itemIds ?? [id]; self.name = name; self.tag = tag; self.tagText = tagText; self.detail = detail; self.bytes = bytes; self.pids = pids; self.what = what
         self.loses = loses; self.losesNothing = losesNothing; self.sheet = sheet; self.manual = manual; self.isSmall = isSmall
     }
@@ -398,8 +413,10 @@ public struct MenuCleanup: Sendable, Equatable, Codable, Identifiable {
 }
 
 extension [MenuCleanup] {
-    /// Those with something to press: hog is sure enough of them, and only they count in what could be freed.
+    /// Those with something to press: hog is sure enough of them, and only they are counted.
     public var offered: [MenuCleanup] { filter { $0.unsure == nil } }
+    /// Those that hog itself can stop.
+    var stoppable: [MenuCleanup] { offered.filter { !$0.manual } }
 }
 
 public struct MenuNotice: Sendable, Equatable, Codable, Identifiable {

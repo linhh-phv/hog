@@ -418,6 +418,9 @@ public struct Overview: Sendable, Equatable {
 extension String {
     /// A name that is written its own way ("macOS") stays as it is.
     public var capitalizedFirst: String { prefix { !$0.isWhitespace }.dropFirst().contains(where: \.isUppercase) ? self : prefix(1).uppercased() + dropFirst() }
-    /// To go on with a sentence. A short form ("CPU") stays as it is.
-    public var uncapitalizedFirst: String { dropFirst().first?.isUppercase == true ? self : prefix(1).lowercased() + dropFirst() }
+    /// To go on with a sentence. A short form ("CPU") and a name ("Claude") stay as they are.
+    public var uncapitalizedFirst: String {
+        dropFirst().first?.isUppercase == true || Self.names.contains(String(prefix { $0.isLetter })) ? self : prefix(1).lowercased() + dropFirst()
+    }
+    private static let names: Set<String> = ["Claude", "Docker", "Gradle", "Metro", "Spotlight", "Vite", "Watchman", "Xcode"]
 }

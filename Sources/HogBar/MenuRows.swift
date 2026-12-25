@@ -14,13 +14,16 @@ struct Rich: View {
     var body: some View {
         Text(Self.parse(MenuText.widest(text))).fixedSize(horizontal: false, vertical: true).hidden()
             .overlay(alignment: .topLeading) { Text(Self.parse(text)).fixedSize(horizontal: false, vertical: true) }
-            .monospacedDigit()
+            // Here and not on what it stands in: buttons and values in there would take the colour over.
+            .monospacedDigit().foregroundStyle(Theme.quietText)
     }
 
     /// A number and its unit stay together when the sentence breaks.
+    static func tied(_ text: String) -> String { text.replacing(/(\d) (GB|MB|%|°C|cores?\b|jobs?\b|process)/, with: { "\($0.1)\u{00A0}\($0.2)" }) }
+
     static func parse(_ text: String) -> AttributedString {
         var out = AttributedString()
-        for (i, part) in text.replacing(/(\d) (GB|MB|%|°C|cores?\b|jobs?\b|process)/, with: { "\($0.1)\u{00A0}\($0.2)" }).components(separatedBy: "**").enumerated() where !part.isEmpty {
+        for (i, part) in tied(text).components(separatedBy: "**").enumerated() where !part.isEmpty {
             var piece = AttributedString(part)
             if i % 2 == 1 {
                 piece.inlinePresentationIntent = .stronglyEmphasized
@@ -60,8 +63,11 @@ struct UsageLine: View {
             HStack(spacing: Theme.s2) {
                 Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary).rotationEffect(.degrees(isOpen ? 90 : 0)).frame(width: 10)
                 LineIcon(symbol: symbol, appPath: appPath)
-                Text(name).fontWeight(.medium).lineLimit(1).truncationMode(.tail)
-                if let flag { Tag(text: flag.text, kind: flag.kind) }
+                // What it is has to be readable: where the tag would cut the name short, a dot in its colour stands for it.
+                ViewThatFits(in: .horizontal) {
+                    if let flag { HStack(spacing: Theme.s2) { title; Tag(text: flag.text, kind: flag.kind) } }
+                    HStack(spacing: Theme.s2) { title; if let flag { Dot(kind: flag.kind).help(flag.text) } }
+                }
                 Spacer(minLength: 4)
                 VStack(alignment: .trailing, spacing: 3) {
                     NumberCell(text: ram, width: Theme.colRam)
@@ -74,6 +80,8 @@ struct UsageLine: View {
         .buttonStyle(.plain)
         .spoken(spoken, isOpen: isOpen)
     }
+
+    private var title: some View { Text(name).fontWeight(.medium).lineLimit(1).truncationMode(.tail) }
 }
 
 /// What nobody can open or stop (macOS itself, what could not be told apart): lighter, and not a button.
@@ -89,7 +97,7 @@ struct SoftLine: View {
         HStack(spacing: Theme.s2) {
             Color.clear.frame(width: 10)
             LineIcon(symbol: symbol)
-            Text(name).foregroundStyle(.secondary).lineLimit(1)
+            Text(name).foregroundStyle(Theme.quietText).lineLimit(1)
             Spacer(minLength: 4)
             NumberCell(text: ram, width: Theme.colRam, isStrong: false)
             NumberCell(text: cpu, width: Theme.colCpu, isStrong: false)
@@ -121,7 +129,7 @@ struct LineIcon: View {
             if let icon = appPath.flatMap(Self.icon) {
                 Image(nsImage: icon).resizable()
             } else {
-                Image(systemName: symbol).font(.system(size: 14)).foregroundStyle(.secondary)
+                Image(systemName: symbol).font(.system(size: 14)).foregroundStyle(Theme.quietText)
             }
         }
         .frame(width: 20, height: 20)
@@ -160,7 +168,7 @@ struct MoreLine: View {
             HStack {
                 Text(title).fontWeight(.medium).foregroundStyle(Theme.accentInk)
                 Spacer(minLength: 4)
-                Text(rest).foregroundStyle(.secondary).monospacedDigit()
+                Text(rest).foregroundStyle(Theme.quietText).monospacedDigit()
             }
             .font(.callout).lineLimit(1)
             .line(30)
@@ -189,7 +197,7 @@ struct ColumnHeads: View {
                 if on { Image(systemName: "arrowtriangle.down.fill").font(.system(size: 5)) }
                 Text(title).fontWeight(on ? .semibold : .regular)
             }
-            .foregroundStyle(on ? .primary : .secondary)
+            .foregroundStyle(on ? Color.primary : Theme.quietText)
             .frame(width: width, alignment: .trailing).contentShape(Rectangle())
         }
         .buttonStyle(.plain).help(help)
@@ -210,7 +218,7 @@ struct YoursLine: View {
             Image(systemName: "person.fill").font(.system(size: 11)).foregroundStyle(Theme.accentInk).frame(width: 14)
             Text(title).fontWeight(.semibold)
             Spacer(minLength: 4)
-            Text(state).foregroundStyle(.secondary).monospacedDigit()
+            Text(state).foregroundStyle(Theme.quietText).monospacedDigit()
         }
         .font(.callout).lineLimit(1)
         .padding(.horizontal, 8).frame(height: 28)
@@ -270,7 +278,7 @@ struct JobLine: View {
                         if subtitle != nil || note != nil {
                             Text("\(Text(subtitle ?? ""))\(Text(note.map { (subtitle == nil ? "" : " · ") + $0 } ?? "").foregroundStyle(Theme.color(.warn, calm: calm)))")
                                 // A touch tighter: "cần 1,5 GB · chờ 0:53 · …" is the longest line of the menu, and the slot next to it does not give.
-                                .font(.subheadline).tracking(-0.2).foregroundStyle(.secondary).monospacedDigit().lineLimit(1).truncationMode(.tail)
+                                .font(.subheadline).tracking(-0.2).foregroundStyle(Theme.quietText).monospacedDigit().lineLimit(1).truncationMode(.tail)
                         }
                     }
                     Spacer(minLength: 2)
@@ -303,7 +311,7 @@ struct JobLine: View {
                 // The line's own sentence says it, and so for what it waits for.
                 .accessibilityHidden(true)
         case .held(let words):
-            Text(words).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).multilineTextAlignment(.trailing).lineLimit(2).accessibilityHidden(true)
+            Text(words).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.quietText).multilineTextAlignment(.trailing).lineLimit(2).accessibilityHidden(true)
         case .starting(let word): WorkingWords(words: word, isGood: true)
         case .asked(let word): WorkingWords(words: word)
         case .none: EmptyView()
@@ -319,7 +327,7 @@ struct WorkingWords: View {
     var body: some View {
         HStack(spacing: 5) {
             ProgressView().controlSize(.mini)
-            Text(words).font(.subheadline.weight(.semibold)).foregroundStyle(isGood ? AnyShapeStyle(Theme.ok) : AnyShapeStyle(.secondary)).lineLimit(1).minimumScaleFactor(0.85)
+            Text(words).font(.subheadline.weight(.semibold)).foregroundStyle(isGood ? AnyShapeStyle(Theme.ok) : AnyShapeStyle(Theme.quietText)).lineLimit(1).minimumScaleFactor(0.85)
         }
     }
 }
@@ -354,7 +362,7 @@ struct ShortCard: View {
                 .frame(minHeight: 24)
             }
         }
-        .font(.callout).foregroundStyle(.secondary)
+        .font(.callout)
         .padding(.leading, Theme.indent + 6).padding(.trailing, 6).padding(.bottom, 8)
     }
 }
@@ -411,7 +419,7 @@ struct CleanLine: View {
             .spoken(spoken, isOpen: isOpen)
             // Under the words it keeps its place, so nothing else on the line moves.
             if let unsure {
-                Text(unsure).font(.callout).foregroundStyle(.secondary).lineLimit(1).accessibilityHidden(true)  // the line says it
+                Text(unsure).font(.callout).foregroundStyle(Theme.quietText).lineLimit(1).accessibilityHidden(true)  // the line says it
             } else {
                 CleanButton(id: id, isManual: isManual).opacity(working == nil ? 1 : 0)
             }
@@ -471,7 +479,7 @@ struct TwoTexts: View {
             HStack(spacing: 5) {
                 if let tag, !tagAbove { Tag(text: tag.text, kind: tag.kind) }
                 // Its length decides nothing: it may be cut.
-                Text(detail).font(.subheadline).tracking(-0.2).foregroundStyle(.secondary).monospacedDigit().lineLimit(1).truncationMode(.tail).frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity, alignment: .leading)
+                Text(detail).font(.subheadline).tracking(-0.2).foregroundStyle(Theme.quietText).monospacedDigit().lineLimit(1).truncationMode(.tail).frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity, alignment: .leading)
             }
         }
     }
@@ -483,6 +491,8 @@ struct TwoTexts: View {
 struct AskCard: View {
     let title: String
     let points: [String]
+    /// To be copied.
+    var command: String? = nil
     let cancel: String
     /// `nil`: there is nothing to agree to, only something to read.
     let confirm: String?
@@ -496,12 +506,17 @@ struct AskCard: View {
             VStack(alignment: .leading, spacing: 3) {
                 ForEach(Array(points.enumerated()), id: \.offset) { _, p in
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text("•").accessibilityHidden(true)
+                        Text("•").foregroundStyle(Theme.quietText).accessibilityHidden(true)
                         Rich(p)
                     }
                 }
             }
-            .font(.body).foregroundStyle(.secondary).monospacedDigit()
+            .font(.body)
+            if let command {
+                Text(command).font(.caption.monospaced()).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 8).padding(.vertical, 6).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: Theme.rRow, style: .continuous))
+            }
             HStack(spacing: Theme.s2) {
                 Spacer()
                 if isBusy { ProgressView().controlSize(.small) }

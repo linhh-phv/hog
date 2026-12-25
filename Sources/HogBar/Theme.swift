@@ -106,12 +106,14 @@ enum Theme {
     static let accentInk = accent { readable($0, dark: $1) }
     /// For what white text or a white sign stands on (the "Của bạn" tag, a place in the line, the count on the jump bar, the button that does the main thing).
     static let accentFill = accent { c, _ in fill(c) }
+    /// For text that is second in line, instead of `.secondary`: that is 3,6 : 1 on a light module, below the 4,5 : 1 every text here has to have, and lighter still inside something that is secondary itself.
+    static let quietText = Color.primary.opacity(0.68)
     /// The pause sign is white on this (a sign needs 3 : 1), and the button that stops something has white text on that (5.7 : 1).
     static let pausedFill = Color.orange.mix(with: .black, by: 0.2), stopFill = Color(nsColor: NSColor(srgbRed: 0.769, green: 0.157, blue: 0.110, alpha: 1))
 
     /// `calm`: nothing on the page asks for anything to be done, so what would be orange is plain.
     static func color(_ l: Level, calm: Bool = false) -> Color {
-        switch l { case .ok: ok; case .mid: .secondary; case .warn: calm ? .secondary : warn; case .crit: crit }
+        switch l { case .ok: ok; case .mid: quietText; case .warn: calm ? quietText : warn; case .crit: crit }
     }
 
     static func thermal(_ t: ThermalState?) -> Color {

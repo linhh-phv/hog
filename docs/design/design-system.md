@@ -64,7 +64,7 @@ Mở menu ra là trả lời được, theo thứ tự từ trên xuống:
 | `JumpBar` | Đang chạy · Queue *n* · Nên dọn *n*; số của Queue tô màu nhấn khi có job của bạn đang chờ | cuộn tới khối đó. Chữ luôn chiếm chỗ của kiểu đậm, số luôn chiếm chỗ hai chữ số: bấm hay thêm job đều không làm chữ xê |
 | `ModuleHead`, `SubHead` | tên khối + một điều về cả khối ("3 chạy · 7 chờ", "còn nhận được 1,2 GB") | — |
 | `ColumnHeads` | đầu cột RAM / CPU, cột đang xếp có ▾ | xếp danh sách theo cột đó |
-| `UsageLine` (32) | ▸ · icon · tên · nhãn · RAM + thanh tỉ lệ so với cả máy · CPU | mở: gồm những gì (`PartLine`), nên hiểu sao, nút "Dọn" khi dọn được |
+| `UsageLine` (32) | ▸ · icon · tên · nhãn (không đủ chỗ thì một chấm cùng màu: tên không bao giờ bị nhãn làm cắt) · RAM + thanh tỉ lệ so với cả máy · CPU | mở: gồm những gì (`PartLine`), nên hiểu sao, nút "Dọn" khi dọn được |
 | `SoftLine` (24) | "macOS và hệ thống", "Chưa gán được": chữ nhạt, không mở được | tooltip nói đó là gì |
 | `MoreLine` | "Tất cả N process" · "N nhóm khác · RAM · CPU" | trang Tất cả |
 | `YoursLine` | "Session của bạn" + đang có gì trong queue | — |
@@ -72,7 +72,7 @@ Mở menu ra là trả lời được, theo thứ tự từ trên xuống:
 | `WaitSlot` | mỗi lúc đúng một thứ, cùng một chỗ rộng 80: nút ("Chạy ngay", "Chạy trước", "Chạy tiếp") · "Thiếu X" · "Chờ CPU" / "Chờ lượt" · "Đang vào" · đang gửi yêu cầu. Job đang bị dừng, do vừa bấm hay do hog tự dừng: "Đang dừng…" ở đúng chỗ hai con số, không còn nút nào, và nó vẫn nằm trong "Đang chạy" chứ không phải "Đang nghỉ" | |
 | `ShortCard` | dưới job chỉ chờ RAM: thanh còn nhận được / cần, một câu, và thứ dọn một lần là đủ kèm nút "Dọn" | dọn |
 | `Banner` | lý do chung của cả hàng chờ, chữ đầu đậm; ngay dưới đầu khối Queue: queue không đọc được, số đứng yên, hoặc hog keeper không chạy (`QueueTrouble`) | — |
-| `CleanLine` (44) | tên · nhãn ("0 client", "orphan") / vì sao · lấy lại bao nhiêu · nút "Dọn" | dòng: mở ra là gì, dọn thì mất gì, PID. Nút (`CleanButton`): dọn; đang dọn thì "Đang dọn…" thế chỗ con số và nút. Thứ hog không tự đóng được (Claude session, cửa sổ): nút "Cách đóng" |
+| `CleanLine` (44) | tên · nhãn ("0 client", "orphan") / vì sao · đang giữ bao nhiêu · nút "Dọn" | dòng: mở ra là gì, dọn thì mất gì, PID. Nút (`CleanButton`): dọn; đang dọn thì "Đang dọn…" thế chỗ con số và nút. Thứ hog không tự đóng được (Claude session, cửa sổ): nút "Cách đóng" |
 | `NoticeLine` (44) | thứ chiếm máy mà không dọn được (Spotlight): tên · nhãn / dòng phụ · số đo | mở: là gì, vì sao không dọn được, cách bớt, "Mở Settings" |
 | `DetailBox`, `KeyValues`, `Rich` | phần mở ra dưới dòng; tên–giá trị; câu có phần in đậm (`MenuPoint.lead`) | chữ chọn được để chép |
 | `AskCard` trong `Sheet` | hộp hỏi: tiêu đề, các ý "**Mất:** …", "Thôi" / nút đỏ. Thứ chỉ người dùng đóng được: chỉ có "Đóng" | nút đỏ chỉ có ở đây; bấm ra ngoài thẻ là đóng, không bao giờ là đồng ý |
@@ -151,8 +151,10 @@ Màu mức (không theo màu nhấn), trên khối và trên nền nhãn của c
 
 Nút đỏ của hộp hỏi `#C4281C`: chữ trắng 5,7 : 1. Vòng ⏸ `#CC7700`: dấu trắng 3,4 : 1 (là icon, cần 3 : 1).
 
-Chưa nằm trong bảng: kính thật đổi màu theo hình nền phía sau, nên nền thật có thể tối hoặc sáng hơn nền để tính; và chữ `.secondary` /
-`.tertiary` của hệ thống (do macOS quyết).
+Chữ phụ là `Theme.quietText` (68 % màu chữ chính): 4,9 : 1 ở giao diện sáng, 5,0 : 1 ở tối. Không dùng `.secondary` cho chữ: của macOS chỉ 3,6 : 1 trên khối sáng, và lồng trong thứ đã phụ sẵn thì còn nhạt nữa.
+`.tertiary` chỉ cho vạch, viền, mũi tên. Đặt màu ở chính câu chữ (`Rich`), không đặt ở khung chứa: nút và giá trị nằm trong khung sẽ nhạt theo.
+
+Chưa nằm trong bảng: kính thật đổi màu theo hình nền phía sau, nên nền thật có thể tối hoặc sáng hơn nền để tính.
 
 ## Không giật
 
@@ -194,12 +196,17 @@ thì kèm "đang mở" / "đang đóng". Nút đọc là chữ trên nút rồi 
 - Danh sách tự đổi mỗi giây, kể cả đúng lúc người dùng bấm: trạng thái hoặc thứ tự của dòng vừa đổi thì mọi nút của dòng khoá 1 giây.
 - **"Dọn"**: thứ danh mục ghi `losesNothing` thì một chạm; thứ khác hỏi lại bằng `AskCard`. Cả hai đều qua đủ cổng an toàn của `Stopper`; cổng nào
   không qua, hoặc cần một tiếng "có", thì mở `StopSheet` kèm lý do. Dòng gộp nhiều thứ nhỏ là bấy nhiêu plan (`CleanPlans`): cái nào qua cổng thì dọn, cái bị giữ thì hỏi riêng. Đóng menu là bỏ hộp đang mở. Buộc tắt (SIGKILL) luôn là một hộp riêng.
-- **Thứ "chưa chắc"** (có dấu hiệu không ai dùng mà hog không dám kết luận) nằm cuối "Nên dọn", không có nút dọn, không tính vào "lấy lại …". Mở dòng ra thì nói hog thấy gì, và nút "Xem process" dẫn tới trang của nó:
+- **Thứ "chưa chắc"** (có dấu hiệu không ai dùng mà hog không dám kết luận) nằm cuối "Nên dọn", không có nút dọn, không tính vào "giữ …" ở đầu khối. Mở dòng ra thì nói hog thấy gì, và nút "Xem process" dẫn tới trang của nó:
   ai chắc là không cần thì dừng ở đó, sau một hộp hỏi nói rõ là hog chưa chắc.
 - Tắt Queue lúc còn job chờ hoặc đang nghỉ cũng hỏi lại, nói rõ mấy job sẽ chạy ngay.
 - "Đang chạy" ở trang chính: 5 dòng đầu theo cột đang xếp, rồi hai dòng hệ thống, rồi "Tất cả N process" kèm tổng phần không hiện. Thứ từ 500 MB hoặc 5 % CPU trở lên có dòng riêng dù nó thuộc "Khác": "Khác" luôn đứng cuối.
-  Mở một dòng ra thì thấy 6 thứ đầu và một dòng gộp phần còn lại; đủ từng process ở trang Tất cả.
-- "Thiếu X" là số phải có thêm thì job mới vào được, kể cả khi phép trừ ra số âm (`MenuRoom.shortGb`). Dọn một thứ là đủ thì dòng đầu menu nói đúng điều đó, dù job là của ai.
+  Đã có dòng riêng thì giữ tới khi xuống dưới 60 % mức đó, để không hiện rồi mất theo từng lượt quét. Mở một dòng ra thì thấy 6 thứ đầu **theo cột đang xếp**, cộng mọi thứ từ 500 MB hoặc 5 % CPU, và một dòng gộp
+  phần còn lại; đủ từng process ở trang Tất cả. Hai thứ nên dọn cùng loại là một dòng ("TypeScript server ×2"): không đủ chỗ cho tên dự án, mà hai dòng giống hệt nhau thì không ai phân biệt được.
+- "Thiếu X" là số phải có thêm thì job mới vào được, kể cả khi phép trừ ra số âm (`MenuRoom.shortGb`). Phép trừ viết đủ các số, kể cả khi ra số âm ("= −1,9 GB, chưa còn chỗ"), để cộng lại được. Dọn một thứ là đủ thì
+  dòng đầu menu nói đúng điều đó, dù job là của ai và dù cuối dòng của nó là nút hay thẻ (`Job.shortOf`). Hết hạn mức job nặng thì nói "chờ lượt", không nói "chờ RAM": dọn không giúp gì.
+- **Đang giữ khác với trả lại.** Con số ở mỗi dòng là footprint: thứ đó **giữ** bao nhiêu, kể cả phần đã nén hoặc ở swap. Dọn nó thì "RAM khả dụng" chỉ thêm phần nó chiếm trong bộ nén của macOS
+  (`MenuCleanup.gain`: phần không còn nằm trong RAM × tỉ lệ chiếm / chứa của bộ nén, thường khoảng 0,45); phần còn nằm trong RAM thì macOS vốn đã tính là khả dụng. Đo 25/12: tắt một process 0,9 GB còn trọn trong RAM,
+  mức khả dụng không đổi. Nên "là đủ" / "chưa đủ" xét theo số trả lại, làm tròn xuống, và không đo được thì không hứa gì; phần mở ra của dòng nói cả hai số.
 - Dòng của "Nên dọn": tên là **thứ gì**, dòng dưới bắt đầu bằng **dự án** ("design-kit · chạy 15 giờ") vì đó là chỗ phân biệt hai thứ cùng tên. Tên phải đọc được trọn: nhãn ("orphan") mà làm nó bị cắt thì nhãn xuống đứng đầu dòng dưới.
 - CPU ở mọi dòng là **% của cả máy** (cộng lại ra ô CPU), không phải % một nhân như Activity Monitor. RAM là footprint.
 - Đọc và ghi queue đều ngoài luồng chính, không liệt kê process (macOS có lúc treo việc đó cả phút khi máy nghẽn).

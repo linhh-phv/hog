@@ -65,7 +65,7 @@ struct MenuView: View {
         case .clean(let id)?:
             if let c = model.menu?.cleanups.first(where: { $0.id == id }) {
                 Sheet(close: ask) {
-                    AskCard(title: c.sheet?.title ?? model.t("Dừng \(c.name)?", "Stop \(c.name)?"), points: (c.sheet?.points ?? [c.loses]).map(\.rich),
+                    AskCard(title: c.sheet?.title ?? model.t("Dừng \(c.name)?", "Stop \(c.name)?"), points: (c.sheet?.points ?? [c.loses]).map(\.rich), command: c.sheet?.command,
                             cancel: c.manual ? MenuText.label(.close, model.lang) : cancel, confirm: c.manual ? nil : c.sheet?.confirm ?? model.t("Dừng", "Stop"), onCancel: ask, onConfirm: { model.runClean(id) })
                 }
             }
@@ -217,7 +217,7 @@ struct EntryPage: View {
                         Text(e.name).font(.title3.weight(.semibold))
                         if e.unknown { Image(systemName: "questionmark.circle").foregroundStyle(.orange) }
                     }
-                    Text(subtitle(g, e)).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    Text(subtitle(g, e)).font(.callout).foregroundStyle(Theme.quietText).fixedSize(horizontal: false, vertical: true)
                 }
                 if let what = e.summary { Points(text: what).font(.callout) }
                 Grid(alignment: .leading, horizontalSpacing: Theme.s3, verticalSpacing: 4) {
@@ -228,7 +228,7 @@ struct EntryPage: View {
                     if !e.detail.isEmpty { row(model.t("Mạng", "Network"), e.detail) }
                     if let command {
                         GridRow(alignment: .firstTextBaseline) {
-                            Text(model.t("Lệnh", "Runs")).foregroundStyle(.secondary)
+                            Text(model.t("Lệnh", "Runs")).foregroundStyle(Theme.quietText)
                             Text(command).font(.caption.monospaced()).lineLimit(3).truncationMode(.tail).textSelection(.enabled)
                         }
                     }
@@ -248,7 +248,7 @@ struct EntryPage: View {
                         if let s = e.safety {
                             HStack(alignment: .firstTextBaseline, spacing: 6) {
                                 SafetyTag(s: s)
-                                Text(Format.safetyMeaning(s, model.lang)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                                Text(Format.safetyMeaning(s, model.lang)).foregroundStyle(Theme.quietText).fixedSize(horizontal: false, vertical: true)
                             }
                         }
                         Points(text: f?.stop.effect ?? e.stopEffect
@@ -259,7 +259,7 @@ struct EntryPage: View {
                 actions(e)
             } else {
                 Text(model.t("Không còn thấy thứ này ở lần quét mới nhất — có thể nó đã thoát.", "Not seen in the latest scan — it may have exited."))
-                    .font(.callout).foregroundStyle(.secondary)
+                    .font(.callout).foregroundStyle(Theme.quietText)
             }
             Spacer(minLength: 0)
           }
@@ -269,7 +269,7 @@ struct EntryPage: View {
     }
 
     func subtitle(_ g: MenuUsage.Row, _ e: Overview.Entry) -> String {
-        let part = g.kind == .project ? model.t("Thuộc dự án \(g.name)", "Part of project \(g.name)") : g.name
+        let project = g.kind == .project ? g.name : g.project, part = project.map { model.t("Thuộc dự án \($0)", "Part of project \($0)") } ?? g.name
         guard e.unknown else { return part }
         return part + model.t(" · hog chưa biết thứ này là gì", " · hog does not know what this is yet")
     }
@@ -280,7 +280,7 @@ struct EntryPage: View {
     }
 
     @ViewBuilder func row(_ k: String, _ v: String) -> some View {
-        GridRow { Text(k).foregroundStyle(.secondary); Text(v).monospacedDigit() }
+        GridRow { Text(k).foregroundStyle(Theme.quietText); Text(v).monospacedDigit() }
     }
 
     @ViewBuilder func actions(_ e: Overview.Entry) -> some View {
@@ -288,7 +288,7 @@ struct EntryPage: View {
             if e.unknown {
                 Text(model.t("Muốn biết nó là gì? Chép thông tin (đã bỏ tên thư mục, mật khẩu) rồi dán vào chat hỏi Claude. hog không gửi gì đi.",
                              "Want to know what it is? Copy the info (directories, secrets removed) and paste it into a chat with Claude. hog sends nothing."))
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .font(.caption).foregroundStyle(Theme.quietText).fixedSize(horizontal: false, vertical: true)
             }
             HStack {
                 Spacer()
@@ -323,7 +323,7 @@ struct AllPage: View {
         let m = model.menu, usage = m?.usage
         PageHead(title: m?.processCount.map { MenuText.all(processes: $0, model.lang) } ?? MenuText.label(.running, model.lang))
         HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass").font(.callout).foregroundStyle(.secondary)
+            Image(systemName: "magnifyingglass").font(.callout).foregroundStyle(Theme.quietText)
             TextField(model.t("Tìm theo tên process, app, project", "Search processes, apps, projects"), text: $model.search).textFieldStyle(.plain)
             if !model.search.isEmpty {
                 Button { model.search = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary) }.buttonStyle(.plain)
@@ -405,7 +405,7 @@ struct SettingsPage: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text("hog " + Hog.version).fontWeight(.medium)
                         Text((model.menu?.selfBytes.map { model.t("Tự dùng \(Format.bytes($0, model.lang)) RAM", "Uses \(Format.bytes($0, model.lang)) of RAM") + " · " } ?? "") + "PID \(getpid())")
-                            .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
+                            .font(.subheadline).foregroundStyle(Theme.quietText).monospacedDigit()
                     }
                     Spacer()
                     LineButton(title: model.t("Thoát", "Quit")) { NSApp.terminate(nil) }
@@ -417,7 +417,7 @@ struct SettingsPage: View {
                         Text(model.t("Chưa đo được: ", "Not measured: ") + notes.joined(separator: " · ")).fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                .font(.caption).foregroundStyle(.secondary).padding(.horizontal, 6)
+                .font(.caption).foregroundStyle(Theme.quietText).padding(.horizontal, 6)
             }
             .padding(.horizontal, 10).padding(.bottom, Theme.s3)
             Spacer(minLength: 0)

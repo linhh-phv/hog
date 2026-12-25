@@ -33,6 +33,9 @@ import Testing
             proc(400, "tsserver", mb: 400, project: "web-app"),
             proc(500, "watchman", mb: 1843, item: "proc:500:1", catalogId: "watchman"),
         ]
+        // A tenth of it lies in RAM, and what is compressed takes four tenths of its size there: 663 MB more once it is gone.
+        s.processes[s.processes.count - 1].residentRatio = Measured(0.1)
+        (s.memory.compressorBytes, s.memory.compressedStoredBytes) = (Measured(4 << 30), Measured(10 << 30))
         s.items = [Item(id: "claude:200", kind: .claudeSession, label: "Claude", pids: [200]), Item(id: "claude:210", kind: .claudeSession, label: "Claude", pids: [210]),
                    Item(id: "proc:500:1", kind: .process, label: "watchman", catalogId: "watchman", pids: [500], footprintBytes: Measured(1843 << 20), facts: ["age_s": .int(10_800)])]
         s.findings = [Finding(itemId: "proc:500:1", verdict: .mayStop, confidence: .high, rules: ["watchman-no-subscribers"], reason: "Watchman đã chạy 3 giờ mà không công cụ nào dùng tới nó.", evidence: [:], unmeasured: [],
@@ -73,7 +76,7 @@ import Testing
         #expect(usage.rows.contains { $0.cleanupId == "proc:500:1" && $0.flag == .cleanable } && usage.rows.contains { $0.id == "notice:spotlight" } && usage.rows.allSatisfy { $0.id != "project:workspace" })
         #expect(m.cleanups.map(\.id) == ["proc:500:1"] && m.cleanups[0].losesNothing && m.reclaimableBytes == 1843 << 20 && m.notices.map(\.id) == ["spotlight"])
         guard case .short(let card)? = m.queue.waiting.first?.slot else { Issue.record("\(String(describing: m.queue.waiting.first?.slot))"); return }
-        #expect(card.fix?.cleanupId == "proc:500:1" && card.fix?.isEnough == true && card.fix?.text.plain == "Dọn Watchman (1,8 GB) là đủ.")
+        #expect(card.fix?.cleanupId == "proc:500:1" && card.fix?.isEnough == true && card.fix?.text.plain == "Dọn Watchman là đủ (thêm chừng 0,6 GB).")
         #expect(m.queue.yours == .init(running: 0, waiting: 1, text: "1 đang chờ") && m.queue.running.first?.owner == .unattended && !m.isPending && m.takenAt == now.addingTimeInterval(-3))
         #expect(m.processCount != nil && m.selfBytes != nil)
     }
@@ -106,7 +109,7 @@ import Testing
         let m = MenuModel.make(scan: old, queue: q, at: now, lang: .vi)
         #expect(m.meters.pressure == .normal && m.status.tone != .critical, "\(m.status)")
         (old.overview.pressure, q.machine.pressure) = (.normal, 4)
-        #expect(MenuModel.make(scan: old, queue: q, at: now, lang: .vi).status == MenuStatus(tone: .critical, title: "Máy thiếu RAM", detail: "Dọn được 1,8 GB."))
+        #expect(MenuModel.make(scan: old, queue: q, at: now, lang: .vi).status == MenuStatus(tone: .critical, title: "Máy thiếu RAM", detail: "Nên dọn 1,8 GB."))
         q.machine.pressure = nil
         old.overview.pressure = .warn
         #expect(MenuModel.make(scan: old, queue: q, at: now, lang: .vi).meters.pressure == .warn, "not measured just now: what the scan said")

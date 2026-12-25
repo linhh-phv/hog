@@ -111,7 +111,7 @@ import Testing
         let c = cleanup(["adb", "python3"])
         var both = CleanTally()
         both.add(plan("adb"), .done("a")); both.add(plan("python3"), .done("b"))
-        #expect(both.words(c, .vi)?.text == "Đã dọn adb + python3 · lấy lại 24 MB." && both.words(c, .vi)?.failed == false && both.next == nil && both.done == 2)
+        #expect(both.words(c, .vi)?.text == "Đã dọn adb + python3 · trả lại 24 MB." && both.words(c, .vi)?.failed == false && both.next == nil && both.done == 2)
         var one = CleanTally()
         one.add(plan("adb"), .done("a")); one.add(plan("python3"), .needsNewPlan(plan("kill python3", action: .sigkill)))
         #expect(one.words(c, .vi)?.text == "Đã dọn 1 / 2 process." && one.next?.action == .sigkill, "forcing it is a question of its own")
@@ -155,7 +155,7 @@ import Testing
     @Test func whatOnlyAPersonCanCloseIsNoAdviceForAJobThatIsShort() {
         let room = MenuRoom(availableGb: 4.9, keptGb: 4.0, claimedGb: 0, floorGb: 3.2)
         var session = cleanup(["claude"], manual: true), watchman = cleanup(["watchman"])
-        (session.bytes, watchman.bytes) = (3 << 30, 1 << 30)
+        (session.gainBytes, watchman.gainBytes) = (3 << 30, 1 << 30)
         #expect(MenuAdvice.fix(room, asked: 1.5, cleanups: [session, watchman], .vi)?.cleanupId == "watchman" && MenuAdvice.fix(room, asked: 1.5, cleanups: [session], .vi) == nil)
     }
 
@@ -248,7 +248,7 @@ import Testing
         #expect(MenuText.spoken(wait, at: at(180), .en) == "Jest · web-app, yours, number 2 in line, needs 2 GB, waiting for 3 minutes, 0.6 GB short.")
         wait.untilAway = true
         #expect(!MenuText.spoken(wait, at: at(5), .vi).contains("đứng thứ"))
-        #expect(MenuText.spoken(cleanup(["adb", "python3"]), .vi) == "adb + python3, orphan, lấy lại 24 MB.")
+        #expect(MenuText.spoken(cleanup(["adb", "python3"]), .vi) == "adb + python3, orphan, giữ 24 MB.")
     }
 
     @Test func aButtonSaysWhatItIsFor() {

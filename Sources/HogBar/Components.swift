@@ -16,7 +16,7 @@ struct Points: View {
             VStack(alignment: .leading, spacing: 3) {
                 ForEach(Array(points.enumerated()), id: \.offset) { _, p in
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text("•").foregroundStyle(.secondary)
+                        Text("•").foregroundStyle(Theme.quietText)
                         Text(p).fixedSize(horizontal: false, vertical: true)
                     }
                 }

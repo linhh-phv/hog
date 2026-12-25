@@ -8,20 +8,30 @@ public struct MenuSessions: Sendable, Equatable {
 }
 
 extension MenuUsage {
-    /// From here on something is worth a row, whatever it is.
+    /// From here on something is worth a line, whatever it is.
     static let bigBytes: Int64 = 500 << 20, bigCPUPct = 5.0
+    /// `share`: of that. What has a line keeps it down to a little less, or it would come and go with every scan.
+    static func isBig(_ line: Line, share: Double = 1) -> Bool { Double(line.bytes ?? 0) >= Double(bigBytes) * share || (line.cpuPct ?? 0) >= bigCPUPct * share }
+    static let keepsShare = 0.6
+    /// So many lines an opened row shows on the main page (`Row.brief`).
+    public static let briefLines = 6
 
     /// What runs, as the menu lists it: `Overview`'s groups, with three things moved to where a person looks for them. A job of the queue goes to the project it works for, with
     /// everything it started, wherever it was called from; the Claude sessions become one line; and something worth cleaning up gets a line of its own. Whatever moves takes its
-    /// numbers along, so all lines still add up to what the machine uses. Made once for each scan: it reads every process of it.
-    public static func make(_ s: Snapshot, overview o: Overview, queue q: QueueOverview, sessions: MenuSessions? = nil, cleanups: [MenuCleanup] = [], notices: [MenuNotice] = [], lang: Lang) -> MenuUsage {
+    /// numbers along, so all lines still add up to what the machine uses. Made once for each scan: it reads every process of it. `before`: what the last one gave.
+    public static func make(_ s: Snapshot, overview o: Overview, queue q: QueueOverview, sessions: MenuSessions? = nil, cleanups: [MenuCleanup] = [], notices: [MenuNotice] = [], before: MenuUsage? = nil,
+                            lang: Lang) -> MenuUsage {
         var b = Builder(s, o, lang)
 
         for c in cleanups.offered where (c.bytes ?? 0) >= MenuAdvice.leastBytes {
-            let entry = c.pids.lazy.compactMap { b.entry(of: $0) }.first, taken = b.take(c.pids)
+            let entry = c.pids.lazy.compactMap { b.entry(of: $0) }.first, taken = b.take(c.pids), kind = c.title ?? c.name, id = "cleanup:" + kind
             guard !taken.pids.isEmpty else { continue }
             b.add(MenuUsage.Line(id: c.id, name: c.name, bytes: taken.bytes, cpuPct: taken.cpuPct, pids: taken.pids, entry: entry),
-                  to: "cleanup:" + c.id, Row(id: "cleanup:" + c.id, kind: .tool, name: c.title ?? c.name, bytes: nil, cpuPct: nil, flag: .cleanable, summary: c.detail, advice: c.what, cleanupId: c.id))
+                  to: id, Row(id: id, kind: .tool, name: kind, bytes: nil, cpuPct: nil, flag: .cleanable, summary: c.detail, advice: c.what, cleanupId: c.id, project: c.project))
+            // Two of a kind are one row: there is no room for their projects, and two rows with the same words tell nobody which is which.
+            guard var row = b.rows[id], row.lines.count > 1 else { continue }
+            (row.name, row.summary, row.advice, row.cleanupId, row.project) = ("\(kind) ×\(row.lines.count)", "", MenuText.severalToCleanUp(lang), nil, nil)
+            b.rows[id] = row
         }
 
         let isTight = o.pressure == .critical || (q.sum.map { $0.freeGb < $0.floorGb } ?? false)
@@ -55,8 +65,11 @@ extension MenuUsage {
         }
 
         // The small things together are one row, and it stands last. What is not small gets a row of its own: a simulator with its 236 processes used a fifth of the machine in there, and nobody saw it.
-        for line in b.rows.values.filter({ $0.kind == .other }).flatMap(\.lines) where (line.bytes ?? 0) >= Self.bigBytes || (line.cpuPct ?? 0) >= Self.bigCPUPct {
-            let taken = b.take(line.pids), id = "big:" + line.id
+        let had = Set((before?.rows ?? []).map(\.id))
+        for line in b.rows.values.filter({ $0.kind == .other }).flatMap(\.lines) {
+            let id = "big:" + line.id
+            guard isBig(line, share: had.contains(id) ? keepsShare : 1) else { continue }
+            let taken = b.take(line.pids)
             guard !taken.pids.isEmpty else { continue }
             b.add(MenuUsage.Line(id: line.id, name: line.name, bytes: taken.bytes, cpuPct: taken.cpuPct, pids: taken.pids, entry: line.entry), to: id,
                   Row(id: id, kind: .app, name: line.entry?.name ?? line.name, bytes: nil, cpuPct: nil))

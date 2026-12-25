@@ -160,7 +160,7 @@ private struct SampleScene {
     }
     func languageServerRow() -> Group {
         let c = languageServer()
-        return Group(kind: .tool, name: c.title ?? c.name, ram: 0.41, cpu: 0, summary: c.detail, advice: c.what, lines: [("node · tsserver", 0.41, 0)], flag: .cleanable, cleanupId: c.id)
+        return Group(kind: .tool, name: c.title ?? c.name, ram: 0.41, cpu: 0, summary: c.detail, advice: c.what, lines: [(c.name, 0.41, 0)], flag: .cleanable, cleanupId: c.id)
     }
 
     // MARK: what to clean up
@@ -169,7 +169,7 @@ private struct SampleScene {
         MenuCleanup(id: "watchman", name: "watchman", tag: .noClients, tagText: MenuText.tag(.noClients, lang), detail: t("file watcher · chạy 3 giờ", "file watcher · up 3 hours"), bytes: Self.bytes(1.8), pids: [33182],
                     what: MenuPoint("watchman", t("là file watcher dùng chung của Jest và Metro. Một lượt Jest đã đăng ký nhầm cả thư mục gốc nên footprint (RAM process thật sự chiếm) phình lên 1,8 GB.",
                                                   "is the file watcher that Jest and Metro share. One run of Jest has made it watch the whole root folder, so its footprint (the RAM it really takes) has grown to 1.8 GB.")),
-                    loses: MenuPoint(MenuText.losesNothing(lang), t("Tự bật lại khi có tool cần.", "It starts again when a tool needs it.")), losesNothing: true)
+                    loses: MenuPoint(MenuText.losesNothing(lang), t("Tự bật lại khi có tool cần.", "It starts again when a tool needs it.")), losesNothing: true, gainBytes: Self.bytes(0.8))
     }
     func languageServer() -> MenuCleanup {
         let effect = [t("Không mất gì: cửa sổ hay app đã mở nó đã đóng, tắt nó chỉ để lấy lại RAM.", "Nothing is lost: the window or app that started it has closed, so stopping it only gives its memory back."),
@@ -178,14 +178,14 @@ private struct SampleScene {
                            bytes: Self.bytes(0.41), pids: [71204],
                            what: MenuText.orphan(t("Cửa sổ hay app đã mở nó đã tắt, nên không còn ai dùng được nó nữa. Nó chạy đã 15 giờ.",
                                                    "The window or app that started it has closed, so nobody can use it any more. It has run for 15 hours."), lang),
-                           loses: MenuPoint(nil, effect[0]), losesNothing: false, sheet: MenuText.stopCleanup(name: name, loses: nil, keeps: nil, effect: effect, lang))
+                           loses: MenuPoint(nil, effect[0]), losesNothing: false, sheet: MenuText.stopCleanup(name: name, loses: nil, keeps: nil, effect: effect, lang), project: "design-kit", gainBytes: Self.bytes(0.16))
     }
     func devServer() -> MenuCleanup {
         MenuCleanup(id: "dev-server", name: "Vite dev server · web-admin", title: "Vite dev server", tag: .orphan(count: 1), tagText: MenuText.tag(.orphan(count: 1), lang), detail: t("web-admin :5173 · chạy 5 giờ", "web-admin :5173 · up 5 hours"),
                     bytes: Self.bytes(0.6), pids: [66120],
                     what: MenuText.orphan(t("Thứ đã mở nó (terminal, editor) đã tắt. Nó chạy đã 5 giờ, lúc này không ai kết nối. Bạn hay một session có thể còn cần nó, nên hog không gợi ý dọn.",
                                             "Whatever started it (terminal, editor) has closed. It has run for 5 hours, and nobody is connected right now. You or a session may still need it, so hog does not suggest stopping it."), lang),
-                    loses: MenuText.stopYourself(lang), losesNothing: false, unsure: MenuText.label(.unsure, lang))
+                    loses: MenuText.stopYourself(lang), losesNothing: false, unsure: MenuText.label(.unsure, lang), project: "web-admin", gainBytes: Self.bytes(0.03))
     }
     func small() -> MenuCleanup {
         MenuCleanup(id: "small-orphans", name: "TypeScript + Pylance", tag: .orphan(count: 2), tagText: MenuText.tag(.orphan(count: 2), lang), detail: t("chạy 15 giờ · rất nhẹ", "up 15 hours · very light"), bytes: Self.bytes(0.024),
@@ -244,15 +244,9 @@ private struct SampleScene {
                 if pressureHigh, !j.yours { m.notes.append(MenuText.keptMore(1.6, lang)) }
                 if j.yours { m.notes.append(MenuText.yoursOnly(lang)) }
                 if position > 1 { m.notes.append(MenuText.behind(position - 1, lang)) }
+                if position == 1, short > 0 { m.shortOf = MenuAdvice.card(room, asked: j.ram, cleanups: cleanups, running: running.map { job($0, .running) }, lang) }
                 // The person's own job at the head of the line gets in by itself as soon as the memory is there: no button would change that.
-                guard j.yours, position == 1 else { m.slot = .button(first); return m }
-                guard short > 0 else { m.slot = .starting; return m }
-                var card = MenuQueue.Short(shortGb: short, roomGb: room.roomGb, askedGb: j.ram, text: MenuText.shortCard(room, asked: j.ram, lang))
-                card.fix = MenuAdvice.fix(room, asked: j.ram, cleanups: cleanups, lang)
-                if card.fix == nil, let holder = running.max(by: { ($0.used ?? 0) < ($1.used ?? 0) }), let used = holder.used {
-                    card.holder = MenuText.holder(title: title(holder), usedGb: used, lang)
-                }
-                m.slot = .short(card)
+                m.slot = j.yours && position == 1 ? m.shortOf.map(MenuQueue.Slot.short) ?? .starting : .button(first)
             }
             return m
         }
@@ -260,8 +254,8 @@ private struct SampleScene {
         let front = waiting.first.map(room(for:)), all = MenuRoom(availableGb: availableGb, keptGb: keptGb, claimedGb: claimedGb(yoursOnly: false), floorGb: Self.floorGb)
         var queue = MenuQueue(running: running.map { job($0, .running) }, paused: paused.map { job($0, .paused) }, waiting: waiting.enumerated().map { job($1, .waiting(position: $0 + 1)) },
                               summary: MenuText.queueSummary(running: running.count, paused: paused.count, waiting: waiting.count, isOff: false, lang))
-        let mine = (running: (running + paused).filter(\.yours).count, waiting: waiting.filter(\.yours).count)
-        queue.yours = MenuQueue.Yours(running: mine.running, waiting: mine.waiting, text: MenuText.yours(running: mine.running, waiting: mine.waiting, lang))
+        func mine(_ jobs: [Job]) -> Int { jobs.filter(\.yours).count }
+        queue.yours = MenuQueue.Yours(running: mine(running), paused: mine(paused), waiting: mine(waiting), text: MenuText.yours(running: mine(running), paused: mine(paused), waiting: mine(waiting), lang))
         if queue.isEmpty { queue.emptyText = MenuText.queueEmpty(sessions: sessions, unattended: sessions - 1, lang) }
         if !running.isEmpty { queue.runningHeldGb = running.reduce(0) { $0 + ($1.used ?? 0) } }
         if !paused.isEmpty { queue.pausedHeldGb = paused.reduce(0) { $0 + ($1.used ?? 0) } }
