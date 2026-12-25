@@ -313,7 +313,7 @@ struct AllPage: View {
         .padding(.horizontal, 14).padding(.bottom, Theme.s2)
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                ModuleHead(title: model.sort == .cpu ? model.t("Theo CPU", "By CPU") : model.t("Theo RAM", "By RAM")) {
+                ModuleHead(title: model.t("Mọi thứ đang chạy", "Everything that runs")) {
                     ColumnHeads(isByCPU: model.sort == .cpu, ramHelp: "", cpuHelp: "") { model.sort(by: $0 ? .cpu : .ram) }
                 }
                 let rows = usage.map(rows) ?? []
@@ -326,7 +326,7 @@ struct AllPage: View {
                     }
                 }
             }
-            .padding(.horizontal, 2).padding(.top, Theme.s2).padding(.bottom, 4)
+            .padding(.horizontal, Theme.s2).padding(.top, Theme.s2).padding(.bottom, 4)
             .module()
             .padding(.horizontal, 10).padding(.bottom, Theme.s3)
         }
@@ -362,7 +362,7 @@ struct SettingsPage: View {
                         Toggle("", isOn: $model.showsSmall).toggleStyle(.switch)
                     }
                 }
-                .padding(.horizontal, 2).module()
+                .padding(.horizontal, Theme.s2).module()
                 VStack(spacing: 0) {
                     SettingRow(title: model.t("Ngôn ngữ", "Language")) {
                         Picker("", selection: $model.langSetting) {
@@ -378,7 +378,7 @@ struct SettingsPage: View {
                     SettingRow(title: model.t("Mèo chạy theo tải máy", "The cat runs with the load")) { Toggle("", isOn: $model.catRuns).toggleStyle(.switch) }
                     SettingRow(title: model.t("Mèo đổi màu khi máy đầy hoặc nóng", "Colour the cat when full or hot")) { Toggle("", isOn: $model.coloredIcon).toggleStyle(.switch) }
                 }
-                .padding(.horizontal, 2).module()
+                .padding(.horizontal, Theme.s2).module()
                 HStack(alignment: .center, spacing: 10) {
                     VStack(alignment: .leading, spacing: 1) {
                         Text("hog " + Hog.version).fontWeight(.medium)
@@ -388,7 +388,7 @@ struct SettingsPage: View {
                     Spacer()
                     LineButton(title: model.t("Thoát", "Quit")) { NSApp.terminate(nil) }
                 }
-                .padding(.horizontal, Theme.s2).padding(.vertical, Theme.s2).module()
+                .padding(.horizontal, 14).padding(.vertical, Theme.s2).module()
                 VStack(alignment: .leading, spacing: 2) {
                     Text(model.t("hog không gửi dữ liệu đi đâu. Nhật ký dừng: ~/.local/state/hog/actions.jsonl", "hog sends nothing anywhere. Stop log: ~/.local/state/hog/actions.jsonl"))
                     if let notes = model.overview?.notes, !notes.isEmpty {

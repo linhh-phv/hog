@@ -16,7 +16,7 @@ enum Theme {
     // Every line has one of these heights and every number one of these widths, whatever stands in it: numbers change every second,
     // and nothing may move because of that (docs/design/design-system.md, "Không giật").
     static let rowOne: CGFloat = 32, rowTwo: CGFloat = 44, rowSoft: CGFloat = 24
-    static let colRam: CGFloat = 62, colCpu: CGFloat = 46, colTime: CGFloat = 46, slot: CGFloat = 88
+    static let colRam: CGFloat = 62, colCpu: CGFloat = 46, colUsed: CGFloat = 54, colTime: CGFloat = 42, slot: CGFloat = 80
     /// Where the text of a line starts: its details stand under the text, not under the icon.
     static let indent: CGFloat = 28
 

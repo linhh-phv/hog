@@ -130,7 +130,7 @@ extension MenuUsage.Row {
         case .app, .sessions: "app"
         case .tool, .unassigned: "circle.dashed"
         case .other: "square.grid.2x2"
-        case .system: "desktopcomputer"
+        case .system: "display"
         }
     }
 }
@@ -165,11 +165,11 @@ struct UsageModule: View {
                 // The scan is not back yet: the lines it will fill stand there already, so nothing below them moves when it is.
                 ForEach(0..<Self.shown, id: \.self) { _ in UsageLine(symbol: "app", name: "Visual Studio Code", ram: "0,0 GB", ramShare: 0.2, cpu: "0 %", isOpen: false) {} }
                     .redacted(reason: .placeholder).disabled(true)
-                SoftLine(symbol: "desktopcomputer", name: MenuText.systemName(lang), ram: "–", cpu: "–")
+                SoftLine(symbol: "display", name: MenuText.systemName(lang), ram: "–", cpu: "–")
                 MoreLine(title: model.t("Đang xem máy…", "Looking at the machine…"), rest: "") {}.disabled(true)
             }
         }
-        .padding(.horizontal, 2).padding(.top, Theme.s2).padding(.bottom, 2)
+        .padding(.horizontal, Theme.s2).padding(.top, Theme.s2).padding(.bottom, 2)
         .module()
     }
 
@@ -242,7 +242,7 @@ struct QueueModule: View {
                 YoursLine(title: model.t("Session của bạn", "Your session"), state: yours.text,
                           help: model.t("hog nhận ra session bạn đang gõ. Job của session này đi trước job của các session tự chạy.",
                                         "hog knows the session you type in. Its jobs go before those of unattended sessions."))
-                    .padding(.horizontal, 6).track("queue:yours")
+                    .track("queue:yours")
             }
             if q.isEmpty, let text = q.emptyText { EmptyLine(text: text) }
             if !q.paused.isEmpty {
@@ -255,11 +255,11 @@ struct QueueModule: View {
             }
             if !q.waiting.isEmpty {
                 SubHead(title: model.t("Đang chờ", "Waiting"), trailing: q.roomGb.map { model.t("còn nhận được ", "room for ") + MenuText.gb($0, lang) })
-                if let why = q.commonReason { Banner(lead: why.lead ?? "", rest: why.text, level: isCritical ? .crit : .warn).padding(.horizontal, 6) }
+                if let why = q.commonReason { Banner(lead: why.lead ?? "", rest: why.text) }
                 ForEach(q.waiting) { JobBlock(job: $0) }
             }
         }
-        .padding(.horizontal, 2).padding(.top, Theme.s2).padding(.bottom, 6)
+        .padding(.horizontal, Theme.s2).padding(.top, Theme.s2).padding(.bottom, 6)
         .module()
         .environment(\.yoursWord, model.t("Của bạn", "Yours"))
         .animation(.snappy(duration: 0.25), value: q.waiting.map(\.id))
@@ -285,7 +285,7 @@ struct JobBlock: View {
             switch job.slot {
             case .short(let s)?:
                 ShortCard(share: s.askedGb > 0 ? s.roomGb / s.askedGb : 0, text: s.text,
-                          fix: s.fix.map { .init(text: $0.text, button: model.t("Dọn", "Clean"), isEnough: $0.isEnough) } ?? s.holder.map { .init(text: $0.rich) },
+                          fix: s.fix.map { .init(text: named($0), button: model.t("Dọn", "Clean"), isEnough: $0.isEnough) } ?? s.holder.map { .init(text: $0.rich) },
                           press: { if let id = s.fix?.cleanupId { model.clean(id) } })
             case .held(let words)?:
                 Text(words).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -296,6 +296,12 @@ struct JobBlock: View {
         }
         .yours(yours)
         .padding(.top, 2)
+    }
+
+    /// The sentence about what to clean up, with the name of that thing set off: it is what the button next to it stops.
+    private func named(_ fix: MenuQueue.Fix) -> String {
+        guard let name = model.menu?.cleanups.first(where: { $0.id == fix.cleanupId })?.name, let found = fix.text.range(of: name) else { return fix.text }
+        return fix.text.replacingCharacters(in: found, with: "**\(name)**")
     }
 
     private var lead: JobLine.Lead {
@@ -414,7 +420,7 @@ struct CleanModule: View {
                 }
             }
         }
-        .padding(.horizontal, 2).padding(.top, Theme.s2).padding(.bottom, 4)
+        .padding(.horizontal, Theme.s2).padding(.top, Theme.s2).padding(.bottom, 4)
         .module()
     }
 

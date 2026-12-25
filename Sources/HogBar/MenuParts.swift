@@ -61,9 +61,9 @@ struct MeterTile: View {
                     if let unit { Text(unit).font(.subheadline.weight(.medium)).foregroundStyle(.secondary) }
                 }
                 .lineLimit(1).padding(.top, 1)
-                MiniBar(fraction: fraction, level: level).padding(.top, 5)
+                MiniBar(fraction: fraction, level: level).padding(.top, 4)
             }
-            .padding(.horizontal, 9).padding(.top, 7).padding(.bottom, 8)
+            .padding(.horizontal, 9).padding(.top, 6).padding(.bottom, 7)
             .frame(maxWidth: .infinity, alignment: .leading)
             .tile()
             .overlay { if isOpen { RoundedRectangle(cornerRadius: Theme.rTile, style: .continuous).strokeBorder(.tint, lineWidth: 1.5) } }
@@ -224,7 +224,7 @@ struct KeyValues: View {
     }
 }
 
-/// One sentence for the whole line of waiting commands, with its first words set off.
+/// One sentence for the whole line of waiting commands, with its first words set off (`MenuPoint`: the text brings its own "·").
 struct Banner: View {
     @Environment(\.calm) private var calm
     let lead: String
@@ -233,7 +233,7 @@ struct Banner: View {
 
     var body: some View {
         let quiet = calm && level == .warn
-        Text("\(Text(lead).fontWeight(.semibold).foregroundStyle(quiet ? AnyShapeStyle(.primary) : AnyShapeStyle(Theme.color(level)))) · \(rest)")
+        Text("\(Text(lead).fontWeight(.semibold).foregroundStyle(quiet ? AnyShapeStyle(.primary) : AnyShapeStyle(Theme.color(level)))) \(rest)")
             .font(.callout).monospacedDigit().fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, 8).padding(.vertical, 6)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -317,8 +317,11 @@ struct StatusLine: View {
     }
 
     private var symbol: String {
-        switch tone { case .idle: "checkmark"; case .working: "gauge.with.needle"; case .act, .critical: "exclamationmark.triangle.fill" }
+        switch tone { case .idle: "checkmark"; case .working: Self.gauge; case .act, .critical: "exclamationmark.triangle.fill" }
     }
+    /// A dial open at the bottom; the closed ones read as a clock at this size.
+    private static let gauge = "speedometer"
+
     private var ink: Color {
         switch tone { case .idle: Theme.ok; case .working: .secondary; case .act: Theme.warn; case .critical: Theme.crit }
     }
@@ -356,13 +359,14 @@ struct SettingRow<Control: View>: View {
     @ViewBuilder let control: Control
 
     var body: some View {
-        HStack(alignment: .center, spacing: 10) {
+        HStack(alignment: .center, spacing: 6) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).fontWeight(.medium)
                 if let detail { Text(detail).font(.subheadline).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
             }
             Spacer(minLength: 4)
-            control.labelsHidden()
+            // The small switch: the big one takes a third of the line from the sentence next to it.
+            control.labelsHidden().controlSize(.small)
         }
         .padding(.horizontal, 6).padding(.vertical, 8)
     }

@@ -221,7 +221,7 @@ struct JobLine: View {
     var press: () -> Void = {}
 
     var body: some View {
-        HStack(spacing: Theme.s2) {
+        HStack(spacing: 6) {
             Button(action: open) {
                 HStack(spacing: Theme.s2) {
                     switch lead {
@@ -236,11 +236,12 @@ struct JobLine: View {
                         }
                         if subtitle != nil || note != nil {
                             Text("\(Text(subtitle ?? ""))\(Text(note.map { (subtitle == nil ? "" : " · ") + $0 } ?? "").foregroundStyle(Theme.color(.warn, calm: calm)))")
-                                .font(.subheadline).foregroundStyle(.secondary).monospacedDigit().lineLimit(1).truncationMode(.tail)
+                                // A touch tighter: "cần 1,5 GB · chờ 0:53 · …" is the longest line of the menu, and the slot next to it does not give.
+                                .font(.subheadline).tracking(-0.2).foregroundStyle(.secondary).monospacedDigit().lineLimit(1).truncationMode(.tail)
                         }
                     }
-                    Spacer(minLength: 4)
-                    if let memory { NumberCell(text: memory, width: 58) }
+                    Spacer(minLength: 2)
+                    if let memory { NumberCell(text: memory, width: Theme.colUsed) }
                     if let time { NumberCell(text: time, width: Theme.colTime, isStrong: false) }
                 }
                 .frame(maxHeight: .infinity).contentShape(Rectangle())
@@ -321,13 +322,13 @@ struct CleanLine: View {
     let clean: () -> Void
 
     var body: some View {
-        HStack(spacing: Theme.s2) {
+        HStack(spacing: 6) {
             Button(action: open) {
-                HStack(spacing: Theme.s2) {
+                HStack(spacing: 6) {
                     LineIcon(symbol: "circle.dashed")
                     TwoTexts(title: name, tag: tag, detail: detail)
-                    Spacer(minLength: 4)
-                    NumberCell(text: amount, width: 56)
+                    Spacer(minLength: 2)
+                    NumberCell(text: amount, width: 50)
                 }
                 .frame(maxHeight: .infinity).contentShape(Rectangle())
             }
@@ -375,7 +376,7 @@ struct TwoTexts: View {
                 Text(title).fontWeight(.medium).lineLimit(1).truncationMode(.tail)
                 if let tag { Tag(text: tag.text, kind: tag.kind) }
             }
-            Text(detail).font(.subheadline).foregroundStyle(.secondary).monospacedDigit().lineLimit(1).truncationMode(.tail)
+            Text(detail).font(.subheadline).tracking(-0.2).foregroundStyle(.secondary).monospacedDigit().lineLimit(1).truncationMode(.tail)
         }
     }
 }
