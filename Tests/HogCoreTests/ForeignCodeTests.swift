@@ -135,6 +135,15 @@ import Testing
     @Test(arguments: ["subprocess.run(['pkill', '-f', 'node'])", "subprocess.run(['sudo', 'pkill', '-f', 'node'])", "subprocess.check_output(['bash', '-lc', 'pkill -f node'])", "subprocess.run(['kill', '-9', '-1'])", "os.system('tmux kill-server')", "os.system('sudo shutdown -h now')", "os.system('docker system prune -af')"])
     func mayNotBeDone(_ code: String) { #expect(Self.refused("python3", code)) }
 
+    /// What only wraps another program is taken off by the rules for the shell, whichever language calls it.
+    @Test(arguments: [["nohup"], ["env", "A=b"], ["env", "-u", "X"], ["/usr/bin/nice", "-n", "5"], ["sudo", "-u", "me"], ["time", "-l"], ["caffeinate", "-t", "5"], ["timeout", "5"], ["nohup", "nice"]]) func whatWrapsIt(_ wrapper: [String]) {
+        func list(_ words: [String]) -> String { "[" + words.map { "'\($0)'" }.joined(separator: ", ") + "]" }
+        for (end, isRefused) in [(["pkill", "-f", "node"], true), (["bash", "-c", "kill -9 -1"], true), (["pkill", "-f", "web-app/server.js"], false), (["echo", "pkill -f node"], false)] {
+            #expect(Self.refused("node", "spawn('\(wrapper[0])', \(list(wrapper.dropFirst() + end)), { detached: true })") == isRefused, "\(wrapper) \(end)")
+            #expect(Self.refused("python3", "subprocess.Popen(\(list(wrapper + end)))") == isRefused && Self.refused("ruby", "system(*\(list(wrapper + end)))") == isRefused, "\(wrapper) \(end)")
+        }
+    }
+
     /// `osascript` tells apps what to do in words of its own.
     @Test(arguments: [
         ("tell application \"Safari\" to quit", true), ("quit app \"Code\"", true), ("-- it's 5\" high\ntell application \"Safari\"\n  quit\nend tell", true), ("tell application \"System Events\" to restart", true),
