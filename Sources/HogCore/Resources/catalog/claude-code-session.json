@@ -1,7 +1,7 @@
 {
   "id": "claude-code-session",
   "name": {
-    "vi": "Phiên Claude Code",
+    "vi": "Claude Code session",
     "en": "Claude Code session"
   },
   "family": "ai-session",

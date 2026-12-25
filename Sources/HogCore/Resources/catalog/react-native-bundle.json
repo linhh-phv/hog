@@ -1,8 +1,8 @@
 {
   "id": "react-native-bundle",
   "name": {
-    "vi": "Đóng gói JS React Native (một lần)",
-    "en": "React Native JS bundle (one-shot)"
+    "vi": "React Native bundle (một lần)",
+    "en": "React Native bundle (one-shot)"
   },
   "family": "bundler",
   "summary": {

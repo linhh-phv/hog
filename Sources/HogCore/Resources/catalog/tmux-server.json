@@ -1,7 +1,7 @@
 {
   "id": "tmux-server",
   "name": {
-    "vi": "Máy chủ tmux",
+    "vi": "tmux server",
     "en": "tmux server"
   },
   "family": "terminal-multiplexer",

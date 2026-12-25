@@ -1,7 +1,7 @@
 {
   "id": "docker-container",
   "name": {
-    "vi": "Container Docker",
+    "vi": "Docker container",
     "en": "Docker container"
   },
   "family": "container",

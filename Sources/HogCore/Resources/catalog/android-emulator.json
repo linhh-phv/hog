@@ -1,8 +1,8 @@
 {
   "id": "android-emulator",
   "name": {
-    "vi": "Emulator Android",
-    "en": "Android emulator"
+    "vi": "Android Emulator",
+    "en": "Android Emulator"
   },
   "family": "mobile-tooling",
   "summary": {

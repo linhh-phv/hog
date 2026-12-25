@@ -1,7 +1,7 @@
 {
   "id": "ios-simulator",
   "name": {
-    "vi": "Simulator iOS",
+    "vi": "iOS Simulator",
     "en": "iOS Simulator"
   },
   "family": "mobile-tooling",

@@ -1,7 +1,7 @@
 {
   "id": "vscode-gpu",
   "name": {
-    "vi": "Tiến trình GPU của VS Code",
+    "vi": "VS Code GPU process",
     "en": "VS Code GPU process"
   },
   "family": "editor",

@@ -1,7 +1,7 @@
 {
   "id": "vscode-file-watcher",
   "name": {
-    "vi": "Theo dõi file của VS Code",
+    "vi": "VS Code file watcher",
     "en": "VS Code file watcher"
   },
   "family": "editor",

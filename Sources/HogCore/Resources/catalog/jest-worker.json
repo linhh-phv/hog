@@ -1,8 +1,8 @@
 {
   "id": "jest-worker",
   "name": {
-    "vi": "Tiến trình phụ chạy test (Jest)",
-    "en": "Test worker (Jest)"
+    "vi": "Jest worker",
+    "en": "Jest worker"
   },
   "family": "test-runner",
   "summary": {

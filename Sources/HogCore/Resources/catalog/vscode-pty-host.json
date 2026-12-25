@@ -1,7 +1,7 @@
 {
   "id": "vscode-pty-host",
   "name": {
-    "vi": "Terminal tích hợp của VS Code",
+    "vi": "VS Code terminal host",
     "en": "VS Code terminal host"
   },
   "family": "editor",

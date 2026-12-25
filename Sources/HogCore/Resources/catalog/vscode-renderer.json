@@ -1,7 +1,7 @@
 {
   "id": "vscode-renderer",
   "name": {
-    "vi": "Cửa sổ VS Code (phần vẽ)",
+    "vi": "VS Code window (renderer)",
     "en": "VS Code window (renderer)"
   },
   "family": "editor",

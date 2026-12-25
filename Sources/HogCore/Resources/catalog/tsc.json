@@ -1,8 +1,8 @@
 {
   "id": "tsc",
   "name": {
-    "vi": "Kiểm tra TypeScript (tsc)",
-    "en": "TypeScript check (tsc)"
+    "vi": "tsc (kiểm tra TypeScript)",
+    "en": "tsc (TypeScript check)"
   },
   "family": "compiler",
   "summary": {

@@ -1,7 +1,7 @@
 {
   "id": "vscode-extension-host",
   "name": {
-    "vi": "Nơi chạy extension của VS Code",
+    "vi": "VS Code extension host",
     "en": "VS Code extension host"
   },
   "family": "editor",
