@@ -119,12 +119,12 @@ import Testing
     }
 
     /// Nor does it count when somebody asks whether waiting helps: one of theirs that wants to run alone, or has a lot more to take, is nothing that has to end first. 39 and 45 % free are 1.4 and 2.4 GB above
-    /// what is kept back, and three more come back.
+    /// what is kept back, 2.2 and 3.2 for one that has been first for a minute (`limits(for:)`), and three more come back.
     @Test func whatTheirsWantIsNoReasonToThinkThatWaitingIsInVain() {
         let ends = t(1, ago: 300, ram: 3, uses: 3), alone = t(3, ago: 7200, ram: 0.5, rank: 4, uses: 0.5) { $0.alone = true }, wantsMore = t(3, ago: 7200, ram: 3, rank: 4, uses: 0.5) { $0.by = nil }
         func first(_ ram: Double, lineOnly: Bool? = nil) -> Ticket { t(2, ago: 400, ram: ram) { ($0.front, $0.lineOnly) = (Self.now - 240_000, lineOnly) } }
-        #expect(ask(t(9, ago: 1, ram: 1), first(3.5), ends, alone, free: 39) == "behind1" && ask(t(9, ago: 1, ram: 1), first(3.5, lineOnly: true), ends, alone, free: 39) == "go")
-        #expect(ask(t(9, ago: 1, ram: 1.6), first(4), ends, wantsMore, free: 45) == "behind1" && ask(t(9, ago: 1, ram: 1.6), first(4, lineOnly: true), ends, wantsMore, free: 45) == "go")
+        #expect(ask(t(9, ago: 1, ram: 1.4), first(4), ends, alone, free: 39) == "behind1" && ask(t(9, ago: 1, ram: 1.4), first(4, lineOnly: true), ends, alone, free: 39) == "go")
+        #expect(ask(t(9, ago: 1, ram: 2.3), first(4), ends, wantsMore, free: 45) == "behind1" && ask(t(9, ago: 1, ram: 2.3), first(4, lineOnly: true), ends, wantsMore, free: 45) == "go")
     }
 
     /// A screen is being tested, or the CPU is gone.

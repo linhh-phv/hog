@@ -18,14 +18,14 @@ public enum OnTime {
         return done
     }
 
-    /// How much the calling thread has said that it needs, in milliseconds; `nil` = it is an ordinary one.
-    static var needsMs: Double? {
+    /// Is the calling thread one of them? Not how much it asked for: macOS keeps numbers of its own (10 ms for one that asked for 5).
+    static var isOn: Bool {
         var policy = thread_time_constraint_policy(), isDefault: boolean_t = 0
         var count = mach_msg_type_number_t(MemoryLayout<thread_time_constraint_policy>.size / MemoryLayout<integer_t>.size)
         let told = withUnsafeMutablePointer(to: &policy) {
             $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { thread_policy_get(pthread_mach_thread_np(pthread_self()), thread_policy_flavor_t(THREAD_TIME_CONSTRAINT_POLICY), $0, &count, &isDefault) }
         } == KERN_SUCCESS
-        return told && isDefault == 0 ? Double(policy.computation) / Double(ticks(1)) : nil
+        return told && isDefault == 0
     }
 
     private static func ticks(_ ms: Double) -> UInt32 {
