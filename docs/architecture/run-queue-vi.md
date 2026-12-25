@@ -229,9 +229,12 @@ Tìm theo ống chứ không theo nhóm tiến trình: một script có chung m�
 
 - nó **nhường sau cùng**, kể cả sau những lệnh đang nghỉ;
 - nó **không bị cho nghỉ lâu**: chỉ khi máy sắp cạn hẳn liền 1 giây mà không còn ai khác để nhường (hoặc chính nó đang phình nhanh), từ 1 tới 3 giây (tối đa 6 khi RAM đang được trả lại), rồi chạy tiếp hoặc dừng hẳn;
-- phình như điên thì cũng phải đứng. Để chạy tiếp, máy phải chịu được cả hai: phần nó lấy tới lúc hog nhìn đúng giờ, như với mọi lệnh khác; và nếu nhịp kế tới trễ (0,3 giây tính cả nhịp nhìn và tín hiệu, tức trễ chừng 0,18 giây) thì vẫn còn ít nhất một nửa mức sắp cạn, vì thứ còn phần chưa lấy thì chắc chắn sẽ lấy tiếp. Tốc độ tính theo lần nhanh nhất trong phút vừa rồi; lần này
-  chậm hơn thì đủ chỗ cho một cú như cú lớn nhất đó cũng được. Bùng nữa thì lại đứng.
-  Sau 3 giây vẫn không đủ thì bị dừng hẳn: máy sập thì chẳng giữ được giao dịch nào. Mức trống còn đang tăng, tức là có thứ đang trả RAM lại, hay lệnh khác phải nhường trước nó, thì đợi thêm tối đa 3 giây; còn rơi đều qua cả ba giây thì không đợi ai. Mức trống vừa tụt trong giây cuối thì chưa cho chạy tiếp;
+- phình như điên thì cũng phải đứng. Để chạy tiếp thì phải đủ chỗ cho phần nó lấy tới lúc hog nhìn đúng giờ, như với mọi lệnh khác, và thêm một điều:
+  - còn trong phần đã khai thì chắc chắn nó sẽ lấy tiếp. Nhịp kế có tới trễ (0,3 giây tính cả nhịp nhìn và tín hiệu, tức trễ chừng 0,18 giây) thì máy vẫn phải còn ít nhất một nửa mức sắp cạn, tính theo tốc độ nhanh nhất trong phút vừa rồi. Lần này chậm hơn lần đó thì đủ chỗ cho cả cú lớn nhất cũng được;
+  - đã quá phần khai thì phải đủ chỗ cho cả cú lớn nhất đã thấy trong phút đó, ít nhất 1,5 GB: không ai hứa là nó sẽ thôi.
+
+  Bùng nữa thì lại đứng, và trong một phút hog nhìn nó mỗi 50 ms.
+  Sau 3 giây vẫn không đủ thì bị dừng hẳn: máy sập thì chẳng giữ được giao dịch nào. Mức trống còn đang tăng, tức là có thứ đang trả RAM lại, hay lệnh khác phải nhường trước nó, thì đợi thêm tối đa 3 giây; rơi đều qua cả ba giây (hơn 1,25 điểm mỗi giây) thì không đợi ai. Mức trống vừa tụt trong giây cuối thì chưa cho chạy tiếp;
 - chờ máy chủ mà không dùng CPU thì không phải là đứng yên.
 
 Thứ không giữ khoá của ai (`git push`, `npm publish`, đẩy bản web…) **không** nằm trong danh sách: đứt giữa chừng thì phần đã gửi vẫn đúng, chạy lại là xong, còn chúng hay kéo theo cả bộ test hay bản dựng ngay bên dưới. Nhận

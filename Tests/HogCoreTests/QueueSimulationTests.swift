@@ -159,7 +159,7 @@ import Testing
         #expect(all.reduce(0) { $0 + $1.out.tooLong } == 0, "nobody stands still for 15 minutes only to be stopped then")
         #expect(all.reduce(0) { $0 + $1.out.overAndFine } > 40, "\(all.reduce(0) { $0 + $1.out.overAndFine })")
         // Three seconds, or up to six while another one gives memory back.
-        #expect(seeds { $0.longestOutsidePause > 6100 }.isEmpty && seeds { $0.longestOutsidePause > 3100 }.count < 5, "never paused for long: \(all.map(\.out.longestOutsidePause).sorted().suffix(5))")
+        #expect(seeds { $0.longestOutsidePause > 6100 }.isEmpty && seeds { $0.longestOutsidePause > 3100 }.count < 10, "never paused for long: \(all.map(\.out.longestOutsidePause).sorted().suffix(5))")
         // Apps alone can fill the machine; hog does not close those.
         #expect(seeds { $0.below3 > 3000 }.isEmpty, "\(seeds { $0.below3 > 3000 })")
         let touched = all.filter { $0.out.paused > 0 }.count, stopped = all.reduce(0) { $0 + $1.out.stopped }

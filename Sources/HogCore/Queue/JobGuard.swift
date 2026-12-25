@@ -446,8 +446,8 @@ public struct JobGuard: Sendable {
         let still = isWithin ? ownGb - i.usedGb : .infinity
         guard room >= max(takesInTimeGb, i.usedGb > ownGb ? Self.leastLeapGb : 0), last >= min(takesIfChokedGb, rest), !isWithin || last >= min(takesAtMostGb(at: burst.perSecond), still) else { return false }
         // It may have been faster a moment ago than it was this time. Then there has to be room for a look that comes late at that speed, or for all it took in one go then. For one that has
-        // more than it was said to need the first of these goes only while looks do come in time: nobody promised that it ends.
-        return last >= min(takesAtMostGb(at: leapPerSecond), still) && (isWithin || late(i, withinMs: Self.calmMs) < 0.05) || room >= leapGb
+        // more than it was said to need nothing but the second will do: nobody promised that it ends.
+        return isWithin && last >= min(takesAtMostGb(at: leapPerSecond), still) || room >= leapGb
     }
 
     /// Big enough to be worth it, see `worthGb`. Whoever uses more than its caller said counts from half of that on: many such together would take the machine down with
@@ -533,8 +533,9 @@ public struct JobGuard: Sendable {
                 // may be enough in a moment.
                 let level = averagePct(i, third: 0), before = averagePct(i, third: 1)
                 if !need.falling, canLeapAtLast(i, at: min(level, now)) { return resume(i) }
-                // One step down is not a fall, the level is a whole number, nor is one that is over: another one ran away a moment ago, and is about to give way.
-                let isFalling = need.falling && level < before - 1.25 && before < averagePct(i, third: 2) - 0.25
+                // One step down is not a fall, the level is a whole number, nor is one that is over: another one ran away a moment ago, and is about to give way. The first level after a pause is
+                // a little higher than the next ones: it still took some until the signal got there.
+                let isFalling = need.falling && level < before - 1.25 && before < averagePct(i, third: 2) - 1.25
                 // The moment the others have given way: the average is still that of the second before.
                 let lowest = recent.filter { i.ms - $0.ms <= brakeMs / 3 }.map(\.free).min() ?? now, isBack = now >= lowest + 2
                 let mayWait = level > before + 0.25 || isBack || othersGoFirst && !isFalling
@@ -631,8 +632,8 @@ public struct JobGuard: Sendable {
     /// take memory as fast as it can is seen before a third of what the machine has left is gone.
     public func nextDelayMs(at ms: Double) -> Double {
         if isPaused { return min(tickMs, 250) }
-        // What ran away before may do so again the moment it goes on, whoever watches it (`onTimeS` is about looks that come so often).
-        if leapGb > 0, ms - resumedMs < 2000 { return min(tickMs, Self.soonestMs) }
+        // What ran away in the last minute may do so again at any moment, whoever watches it (`onTimeS` is about looks that come so often).
+        if leapGb > 0 { return min(tickMs, Self.soonestMs) }
         if ms - startedMs < 2000 || ms - resumedMs < 2000 || growthPerSecond > Self.fastGb || near { return min(tickMs, leastMs) }
         return min(tickMs, max(leastMs, (leftGb ?? 0) / Self.fastestGb / 3 * 1000))
     }

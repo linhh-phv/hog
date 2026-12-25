@@ -324,13 +324,13 @@ import Testing
     /// free without it, at that moment. `late`: by how much the first look after it went on comes later than planned, `everyLate`: every one, `lateOnce`: the first one from that moment on, `hiccup`: one every so often.
     /// `guess`: what hog had guessed when it had to be let in with less.
     func load(_ blocks: [Double], speeds: [Double] = [], asked: Double, guessed: Bool = false, guess: Double? = nil, base: Double = 0.4, at start: Double = 70_000, apart: Double = 15_000, perSecond: Double = 13,
-              worksOutside: Bool = false, leastMs: Double = JobGuard.soonestMs, late: Double = 0, everyLate: Double = 0, lateOnce: [(at: Double, ms: Double)] = [], hiccup: (every: Double, ms: Double)? = nil, others: (Double) -> [Ticket] = { _ in [] }, level: (Double) -> Double)
+              worksOutside: Bool = false, leastMs: Double = JobGuard.soonestMs, late: Double = 0, everyLate: Double = 0, lateOnce: [(at: Double, ms: Double)] = [], hiccup: (every: Double, ms: Double)? = nil, tail: Double = 200_000, others: (Double) -> [Ticket] = { _ in [] }, level: (Double) -> Double)
         -> (stopped: StopReason?, lowest: Double, pauses: Int, stood: Double, most: Double) {
         var g = JobGuard(me: 1, askedGb: asked, soft: guessed, guessedGb: guess, fromNothing: true, startedMs: 0, leastMs: leastMs)
         var ms = 0.0, ran = 0.0, isPaused = false, lowest = 100.0, pauses = 0, stood = 0.0, longest = 0.0, wentOn = false, lateOnce = lateOnce, hiccupAt = 0.0
         func speed(_ n: Int) -> Double { n < speeds.count ? speeds[n] : perSecond }
         func holds() -> Double { blocks.enumerated().reduce(min(base, ran / 5000)) { $0 + min($1.element, max(0, ran - start - Double($1.offset) * apart) / 1000 * speed($1.offset)) } }
-        while ran < start + Double(blocks.count) * apart + 200_000 {
+        while ran < start + Double(blocks.count) * apart + tail {
             var wait = g.nextDelayMs(at: ms) + (wentOn ? late : 0) + everyLate
             if let next = lateOnce.first, ms + wait >= next.at { wait += next.ms; lateOnce.removeFirst() }
             if let hiccup, ms >= hiccupAt { (wait, hiccupAt) = (wait + hiccup.ms, ms + hiccup.every) }
@@ -507,10 +507,17 @@ import Testing
             let r = load([1.7, 3.5], speeds: [13, 1.6], asked: 9, base: 0.7, apart: 2000, worksOutside: true) { _ in level }
             #expect(r.stopped == nil && r.stood < 6100, "\(level) %: \(r)")
         }
-        // More than its caller said, all of it loaded, and three tenths of the machine left.
+        // More than its caller said, all of it loaded: with a third of the machine left there is room for as much again.
         for phase in stride(from: 0.0, to: 200, by: 20) {
-            let r = load([4.1], asked: 4.2, base: 3, at: 70_000 + phase, worksOutside: true) { _ in 75.5 }
+            let r = load([4.1], asked: 4.2, base: 3, at: 70_000 + phase, worksOutside: true) { _ in 79.5 }
             #expect(r.stopped == nil && r.stood < 4000, "\(phase): \(r)")
+        }
+        // With less it does not go on: it does that again, and the very look that would see it, the first one in a minute, comes late.
+        for level in [70.0, 72, 74] {
+            for at in stride(from: 31_500.0, through: 32_600, by: 50) {
+                let r = load([4.1, 6], asked: 4.2, base: 3, at: 22_000, apart: 6000, worksOutside: true, lateOnce: [(at, 180)], tail: 3000) { _ in level }
+                #expect(r.lowest > 4, "\(level) %, a late look at \(at) ms: \(r)")
+            }
         }
         // One block more than its caller said, on a machine with a quarter of its memory left: like any other command it goes on.
         for (block, perSecond) in [(0.7, 8.75), (0.8, 13)] {
@@ -552,8 +559,11 @@ import Testing
         #expect(low.action == .stop(.machineLow(freePct: 8)) && low.after > 5000, "\(low): the other one has had its time, and is still there")
         // The other one ran away only after it did: that fall is over, and it is going to give way.
         for later in stride(from: 1300.0, through: 2800, by: 250) {
-            let waits = stand(from: 20, others: [big]) { $0 < later ? 20 : $0 <= 4000 ? 9 : 35 }
-            #expect(waits.action == .resume && waits.after < 6000, "\(later): \(waits)")
+            // It took a little more until the signal got there: the first level is higher than the next ones.
+            for first in [20.0, 22, 24] {
+                let waits = stand(from: first, others: [big]) { $0 < later ? 20 : $0 <= 4000 ? 9 : 35 }
+                #expect(waits.action == .resume && waits.after < 6000, "\(later), \(first): \(waits)")
+            }
         }
         // Its watcher hangs, and the level goes on falling: nobody waits for that one then.
         let falls = stand(others: [big]) { $0 < 600 ? 46 : max(0, 9 - ($0 - 600) / 1000 * 1.5) }
