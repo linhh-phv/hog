@@ -2,7 +2,7 @@ import Foundation
 
 /// What a person can press on a command's line. Pure. The list changes by itself every second, also in the moment of a click, so
 /// where a button stands and when it works is a rule and not a matter of layout.
-public struct QueueButton: Sendable, Equatable {
+public struct QueueButton: Sendable, Equatable, Codable {
     public enum Side: Sendable, Equatable { case leading, trailing }
     public var ask: QueueControl.Ask
     /// It ends work that is half done, so one more question comes first.

@@ -1,0 +1,297 @@
+import Foundation
+
+/// The sum the queue does for one job, in the numbers as the menu shows them: whoever reads it adds them up, so what is left and what is missing are counted with the
+/// rounded numbers and not with the measured ones (as `WaitReason.text` does). One of these is behind the RAM tile, the line above the waiting jobs and every job's own sum.
+public struct MenuRoom: Sendable, Equatable, Codable {
+    public var availableGb: Double
+    /// Kept back for macOS and the apps.
+    public var keptGb: Double
+    /// What running jobs have asked for and not taken yet.
+    public var claimedGb: Double
+    /// Below this nothing gets in, whatever the sum says (`QueueLimits.brakePct`).
+    public var floorGb: Double
+
+    public init(availableGb: Double, keptGb: Double, claimedGb: Double, floorGb: Double) {
+        self.availableGb = Self.shown(availableGb); self.keptGb = Self.shown(keptGb); self.claimedGb = Self.shown(claimedGb); self.floorGb = Self.shown(floorGb)
+    }
+
+    /// A tenth of a GB is all the menu shows.
+    public static func shown(_ v: Double) -> Double { v.isFinite ? (v * 10).rounded() / 10 : 0 }
+
+    public var isBelowFloor: Bool { availableGb < floorGb }
+    /// What the sum leaves, which may be less than nothing.
+    public var leftGb: Double { Self.shown(availableGb - keptGb - claimedGb) }
+    public var roomGb: Double { isBelowFloor ? 0 : max(0, leftGb) }
+    public func shortGb(asked: Double) -> Double { max(0, Self.shown(Self.shown(asked) - roomGb)) }
+}
+
+/// The menu's words. A sentence with numbers in it is put together here, once for each language: the plural and the decimal sign differ, and the app only draws.
+public enum MenuText {
+    static func t(_ lang: Lang, _ vi: String, _ en: String) -> String { lang == .vi ? vi : en }
+
+    /// An amount of the queue: "600 MB", "1,5 GB". Never traps: a measurement may be NaN.
+    public static func gb(_ v: Double, _ lang: Lang) -> String {
+        guard v.isFinite else { return "–" }
+        let mb = (min(max(v, 0), 1e6) * 1000).rounded()
+        if mb < 1 { return "0 GB" }
+        return mb < 995 ? "\(Int(mb)) MB" : Format.number(v, 1, lang) + " GB"
+    }
+
+    /// "8:12", for how long a job has run or waited.
+    public static func clock(_ seconds: TimeInterval) -> String {
+        let s = seconds.isFinite ? Int(min(max(seconds, 0), 359_999)) : 0
+        return "\(s / 60):" + String(format: "%02d", s % 60)
+    }
+
+    /// Whole from 10 on, one decimal below, and no "0,0".
+    public static func percent(_ p: Double, _ lang: Lang) -> String {
+        guard p.isFinite else { return "–" }
+        return p >= 9.95 || abs(p) < 0.05 ? "\(Int(p.rounded())) %" : Format.number(p, 1, lang) + " %"
+    }
+
+    static func jobs(_ n: Int, _ lang: Lang) -> String { lang == .vi ? "\(n) job" : "\(n) job\(n == 1 ? "" : "s")" }
+
+    // MARK: the three numbers
+
+    public static func cpuWord(busyPct: Double, _ lang: Lang) -> String { busyPct >= MenuMeters.busyCPUPct ? t(lang, "bận", "busy") : t(lang, "rảnh", "idle") }
+
+    public static func swapWord(_ level: MenuMeters.Level, _ lang: Lang) -> String {
+        switch level {
+        case .ok: t(lang, "ít", "low")
+        case .mid, .warn: t(lang, "vừa", "medium")
+        case .critical: t(lang, "cao", "high")
+        }
+    }
+
+    /// `memoryUsedBytes` is told only where the two do add up to more than the machine has.
+    public static func ramPoints(_ room: MenuRoom, totalGb: Double, memoryUsedBytes: Int64?, _ lang: Lang) -> [MenuPoint] {
+        let vi = lang == .vi, total = Format.number(totalGb, 0, lang)
+        func g(_ v: Double) -> String { gb(v, lang) }
+        let claims = room.claimedGb > 0 ? (vi ? ", \(g(room.claimedGb)) job đang chạy đặt trước" : ", \(g(room.claimedGb)) reserved by running jobs") : ""
+        var points = [
+            vi ? MenuPoint("Khả dụng \(g(room.availableGb))", "· RAM trống, file cache, và RAM app đang giữ mà macOS nén lại được khi cần.")
+                : MenuPoint("\(g(room.availableGb)) available", "· free memory, file cache, and memory of apps that macOS can compress when it has to."),
+            vi ? MenuPoint("hog quyết theo số này:", "trừ \(g(room.keptGb)) chừa cho máy\(claims), còn nhận được \(g(room.roomGb)).")
+                : MenuPoint("hog decides on this number:", "minus \(g(room.keptGb)) kept for the machine\(claims), \(g(room.roomGb)) left to give."),
+        ]
+        if let used = memoryUsedBytes, Double(used) / 1_073_741_824 + room.availableGb > totalGb {
+            points.append(vi ? MenuPoint("Memory Used \(Format.bytes(used, lang))", "ở Activity Monitor cũng tính RAM app đang giữ, nên hai số cộng lại hơn \(total).")
+                : MenuPoint("Memory Used \(Format.bytes(used, lang))", "in Activity Monitor counts the memory of apps too, so the two add up to more than \(total)."))
+        }
+        points.append(vi ? MenuPoint("Cột RAM", "là footprint: tính cả phần đã nén và phần đẩy xuống swap, nên cộng các dòng có thể hơn \(total) GB.")
+            : MenuPoint("The RAM column", "is footprint: compressed and swapped memory included, so the lines may add up to more than \(total) GB."))
+        return points
+    }
+
+    /// `isThrottled`: `nil` = macOS does not say.
+    public static func cpuPoints(busyPct: Double, cores: Int, tempC: Double?, fanPct: Double?, isThrottled: Bool?, _ lang: Lang) -> [MenuPoint] {
+        let vi = lang == .vi, idle = percent(max(0, 100 - busyPct), lang)
+        var text = vi ? "· phần sức của \(cores) core còn rảnh. " : "· the share of \(cores) cores still free. "
+        text += busyPct >= 85
+            ? (vi ? "Gần 0 là cả máy đang bận: bình thường khi chạy test, build. Kéo dài mà không có job nào thì xem process ăn CPU ở dưới."
+                : "Near 0 means the whole machine is busy: normal while tests and builds run. If it lasts with no job running, look at what uses the CPU below.")
+            : (vi ? "Còn nhiều: máy đáp ứng nhanh." : "Plenty left: the machine answers quickly.")
+        var heat = [tempC.map { vi ? "Nhiệt \(QueueText.whole($0)) °C" : "\(QueueText.whole($0)) °C" }, fanPct.map { vi ? "quạt \(QueueText.whole($0)) %" : "fans \(QueueText.whole($0)) %" }].compactMap { $0 }
+        if isThrottled == false, (tempC ?? 0) >= 90 { heat.append(vi ? "macOS chưa phải giảm tốc" : "macOS has not slowed it down") }
+        if !heat.isEmpty { text += " " + heat.joined(separator: " · ") + "." }
+        return [MenuPoint("CPU idle \(idle)", text)]
+    }
+
+    public static func swapPoints(bytes: Int64, _ lang: Lang) -> [MenuPoint] {
+        let vi = lang == .vi
+        guard bytes >= 50 << 20 else { return [MenuPoint("Swap 0 GB", vi ? "· macOS chưa phải đẩy RAM xuống ổ đĩa." : "· macOS has not had to move memory to disk.")] }
+        return [MenuPoint("Swap \(Format.bytes(bytes, lang))", vi
+            ? "· phần RAM macOS đã đẩy xuống ổ đĩa. App bị đẩy thì lúc mở lại chậm hơn. Dưới 1 GB là bình thường. Số này giảm chậm, nên cao chưa chắc là đang thiếu: xem kèm RAM khả dụng."
+            : "· memory macOS has moved to disk; those apps come back more slowly. Below 1 GB is normal. It goes down slowly, so a high number does not mean that memory is short now: look at RAM available, too.")]
+    }
+
+    // MARK: what runs
+
+    public static func flag(_ flag: MenuUsage.Flag, _ lang: Lang) -> String {
+        switch flag {
+        case .cleanable: t(lang, "nên dọn", "clean up")
+        case .ramHigh: t(lang, "RAM cao", "High RAM")
+        case .cpuHigh: t(lang, "CPU cao", "High CPU")
+        }
+    }
+
+    public static func systemName(_ lang: Lang) -> String { t(lang, "macOS và hệ thống", "macOS and system") }
+    public static func unassignedName(_ lang: Lang) -> String { t(lang, "Chưa gán được", "Unassigned") }
+    public static func unassignedHint(_ lang: Lang) -> String {
+        t(lang, "Nhân macOS (kernel_task, hog không được đọc) và process xong trước khi hog kịp nhìn.", "The macOS kernel (kernel_task, hog may not read it) and processes that were over before hog could look.")
+    }
+
+    // MARK: the queue
+
+    /// "3 chạy · 7 chờ".
+    public static func queueSummary(running: Int, paused: Int, waiting: Int, isOff: Bool, _ lang: Lang) -> String {
+        if isOff { return t(lang, "đang tắt", "off") }
+        let parts = [(running, t(lang, "chạy", "running")), (paused, t(lang, "nghỉ", "paused")), (waiting, t(lang, "chờ", "waiting"))].filter { $0.0 > 0 }.map { "\($0.0) \($0.1)" }
+        return parts.isEmpty ? t(lang, "trống", "empty") : parts.joined(separator: " · ")
+    }
+
+    public static func yours(running: Int, waiting: Int, _ lang: Lang) -> String {
+        let parts = [(running, t(lang, "đang chạy", "running")), (waiting, t(lang, "đang chờ", "waiting"))].filter { $0.0 > 0 }.map { "\($0.0) \($0.1)" }
+        return parts.isEmpty ? t(lang, "chưa có job nào", "no jobs") : parts.joined(separator: " · ")
+    }
+
+    /// `sessions`: all Claude sessions hog sees, the person's own among them; `nil` = not known.
+    public static func queueEmpty(sessions: Int?, unattended: Int?, _ lang: Lang) -> String {
+        let vi = lang == .vi, none = vi ? "Không có job nặng nào." : "No heavy jobs."
+        guard let sessions, sessions > 0 else { return none }
+        let watching = vi ? " hog đang theo dõi \(sessions) Claude session" : " hog is watching \(sessions) Claude session\(sessions == 1 ? "" : "s")"
+        guard let unattended, unattended > 0, unattended < sessions else { return none + watching + "." }
+        return none + watching + (vi ? ": bạn và \(unattended) session tự chạy." : ": yours and \(unattended) unattended.")
+    }
+
+    /// Above the waiting jobs, when the first of them waits for what all of them wait for.
+    public static func commonReason(_ room: MenuRoom, paused: Int, _ lang: Lang) -> MenuPoint {
+        let vi = lang == .vi
+        func g(_ v: Double) -> String { gb(v, lang) }
+        if room.isBelowFloor {
+            return vi ? MenuPoint("RAM khả dụng \(g(room.availableGb)), dưới mức an toàn \(g(room.floorGb))", "· hog cho \(paused) job nghỉ, chưa nhận thêm job.")
+                : MenuPoint("\(g(room.availableGb)) available, below the \(g(room.floorGb)) safety floor", "· hog paused \(jobs(paused, lang)) and takes no new ones.")
+        }
+        let claims = room.claimedGb > 0 ? (vi ? " − job đang chạy đặt trước \(g(room.claimedGb))" : " − \(g(room.claimedGb)) reserved by running jobs") : ""
+        return vi ? MenuPoint("Chưa còn chỗ", "· khả dụng \(g(room.availableGb)) − chừa cho máy \(g(room.keptGb))\(claims).")
+            : MenuPoint("No room yet", "· \(g(room.availableGb)) available − \(g(room.keptGb)) kept for the machine\(claims).")
+    }
+
+    /// The whole sum, for the opened line of a job. `yoursOnly`: it is the person's job, and only the person's own jobs count against it.
+    public static func roomSum(_ room: MenuRoom, yoursOnly: Bool, _ lang: Lang) -> String {
+        let vi = lang == .vi
+        func g(_ v: Double) -> String { gb(v, lang) }
+        if room.isBelowFloor {
+            return vi ? "khả dụng \(g(room.availableGb)), dưới mức an toàn \(g(room.floorGb)) = chưa nhận job nào" : "\(g(room.availableGb)) available, below the \(g(room.floorGb)) safety floor = no jobs taken"
+        }
+        let claims = room.claimedGb <= 0 ? "" : vi ? " − \(g(room.claimedGb)) \(yoursOnly ? "job của bạn" : "job") đang chạy đã đặt trước"
+            : " − \(g(room.claimedGb)) reserved by \(yoursOnly ? "your" : "") running jobs".replacingOccurrences(of: "  ", with: " ")
+        let left = room.leftGb > 0 ? (vi ? "còn nhận được \(g(room.leftGb))" : "room for \(g(room.leftGb))") : (vi ? "chưa còn chỗ" : "no room yet")
+        return (vi ? "khả dụng \(g(room.availableGb)) − chừa \(g(room.keptGb)) cho macOS và app" : "\(g(room.availableGb)) available − \(g(room.keptGb)) kept for macOS and apps") + claims + " = " + left
+    }
+
+    /// The two lines of a job that waits for memory.
+    public static func waitsForRoom(_ room: MenuRoom, asked: Double, yoursOnly: Bool, _ lang: Lang) -> [MenuPoint] {
+        let vi = lang == .vi, short = room.shortGb(asked: asked)
+        return [MenuPoint(vi ? "Chờ RAM." : "Waiting for RAM.", roomSum(room, yoursOnly: yoursOnly, lang)),
+                MenuPoint(vi ? "Cần \(gb(asked, lang))" : "Needs \(gb(asked, lang))", short > 0 ? (vi ? "· thiếu \(gb(short, lang))." : "· \(gb(short, lang)) short.") : (vi ? "· đủ." : "· enough."))]
+    }
+
+    /// `button`: what pressing it is called on this job's line.
+    public static func overLimit(held: Double, asked: Double, budget: Double, busy: Bool, button: String, _ lang: Lang) -> [MenuPoint] {
+        let vi = lang == .vi
+        func g(_ v: Double) -> String { gb(v, lang) }
+        let sum = vi ? "đang chạy \(g(held)) + job này \(g(asked)) = \(g(held + asked)) > \(g(budget))" : "\(g(held)) running + \(g(asked)) for this job = \(g(held + asked)) > \(g(budget))"
+        let when = busy ? (vi ? "lúc có người ngồi máy" : "while someone is at the machine") : (vi ? "lúc máy rảnh" : "while the machine is free")
+        return [MenuPoint(vi ? "Vượt hạn mức job nặng." : "Over the heavy-job limit.", sum),
+                MenuPoint(nil, vi ? "\(g(budget)) là phần hog dành cho job nặng \(when). Bấm \(button) thì bỏ hạn mức này." : "\(g(budget)) is what hog gives to heavy jobs \(when). \(button) skips this limit.")]
+    }
+
+    public static func overLimitShort(budget: Double, _ lang: Lang) -> String { t(lang, "vượt hạn mức \(gb(budget, lang))", "over the \(gb(budget, lang)) limit") }
+
+    public static func runs(usedGb: Double?, askedGb: Double, _ lang: Lang) -> MenuPoint {
+        let vi = lang == .vi
+        guard let usedGb else { return MenuPoint(vi ? "Đang chạy" : "Running", vi ? "(xin \(gb(askedGb, lang))). Xong là trả RAM cho queue." : "(asked for \(gb(askedGb, lang))). It frees its RAM for the queue when done.") }
+        return vi ? MenuPoint("Đang giữ \(gb(usedGb, lang))", "(xin \(gb(askedGb, lang))). Xong là trả RAM cho queue.")
+            : MenuPoint("Holding \(gb(usedGb, lang))", "(asked for \(gb(askedGb, lang))). It frees its RAM for the queue when done.")
+    }
+
+    public static func isPaused(usedGb: Double?, floorGb: Double, _ lang: Lang) -> MenuPoint {
+        let vi = lang == .vi, held = usedGb.map { vi ? " RAM nó giữ (\(gb($0, lang))) macOS nén lại được." : " macOS can compress the RAM it holds (\(gb($0, lang)))." } ?? ""
+        return vi ? MenuPoint("hog cho nghỉ (SIGSTOP)", "vì RAM khả dụng xuống dưới mức an toàn \(gb(floorGb, lang)). Không mất gì: tự chạy tiếp từ đúng chỗ dừng khi RAM khả dụng lên lại." + held)
+            : MenuPoint("Paused by hog (SIGSTOP)", "because RAM available fell below the \(gb(floorGb, lang)) safety floor. Nothing is lost: it goes on where it stopped once RAM available is back." + held)
+    }
+
+    public static func needsCalm(_ lang: Lang) -> String { t(lang, "Job này cần máy yên nên hog cho job khác vào chậm hơn.", "This job needs a calm machine, so hog lets other jobs in more slowly.") }
+    public static func keptLess(now: Double, usual: Double, _ lang: Lang) -> String {
+        t(lang, "Chừa \(gb(now, lang)) thay vì \(gb(usual, lang)) vì job số 1 đã chờ hơn 1 phút.", "\(gb(now, lang)) kept instead of \(gb(usual, lang)): the first job has waited over a minute.")
+    }
+    public static func keptMore(_ extra: Double, _ lang: Lang) -> String {
+        t(lang, "Memory pressure cao: session tự chạy chừa thêm \(gb(extra, lang)).", "High memory pressure: unattended sessions keep \(gb(extra, lang)) more.")
+    }
+    public static func yoursOnly(_ lang: Lang) -> String { t(lang, "Job của bạn chỉ trừ phần job của chính bạn đã đặt trước.", "Your job only counts what your own running jobs reserved.") }
+    public static func wasPressed(_ lang: Lang) -> String { t(lang, "Đã bấm chạy: bỏ hạn mức, CPU và phần đặt trước.", "Asked to run: limit, CPU and reservations are skipped.") }
+    public static func behind(_ n: Int, _ lang: Lang) -> String { t(lang, "Đứng sau \(n) job.", "Behind \(jobs(n, lang)).") }
+
+    public static func shortCard(_ room: MenuRoom, asked: Double, _ lang: Lang) -> String {
+        t(lang, "Còn nhận được \(gb(room.roomGb, lang)) / cần \(gb(asked, lang)). Đủ là tự chạy.", "Room for \(gb(room.roomGb, lang)) / needs \(gb(asked, lang)). Starts as soon as there is enough.")
+    }
+
+    public static func fix(name: String, bytes: Int64, isEnough: Bool, _ lang: Lang) -> String {
+        let size = Format.bytes(bytes, lang)
+        return isEnough ? t(lang, "Dọn \(name) (\(size)) là đủ.", "Stopping \(name) (\(size)) is enough.") : t(lang, "Dọn \(name) lấy lại \(size), chưa đủ.", "Stopping \(name) frees \(size), not enough yet.")
+    }
+
+    public static func holder(title: String, usedGb: Double, _ lang: Lang) -> MenuPoint {
+        MenuPoint(title, t(lang, "đang dùng \(gb(usedGb, lang)), xong là trả.", "is using \(gb(usedGb, lang)) and frees it when done."))
+    }
+
+    public static func owner(_ owner: JobOwner, _ lang: Lang) -> String {
+        switch owner {
+        case .you: t(lang, "session của bạn", "your session")
+        case .unattended: t(lang, "session tự chạy", "unattended session")
+        }
+    }
+
+    public static func button(_ ask: QueueControl.Ask, position: Int?, losesWork: Bool, _ lang: Lang) -> String {
+        switch ask {
+        case .first, .ahead: position == 1 ? t(lang, "Chạy ngay", "Run now") : t(lang, "Chạy trước", "Run first")
+        case .resume: t(lang, "Chạy tiếp", "Resume")
+        case .cancel: losesWork ? t(lang, "Dừng…", "Stop…") : t(lang, "Bỏ khỏi queue", "Remove from queue")
+        }
+    }
+
+    /// The question before a job that has begun is stopped.
+    public static func stopJob(title: String, ranFor seconds: TimeInterval, usedGb: Double?, owner: JobOwner?, _ lang: Lang) -> MenuSheet {
+        let vi = lang == .vi
+        var points = [vi ? MenuPoint("Mất:", "\(clock(seconds)) đã chạy. Phải chạy lại từ đầu.") : MenuPoint("Lost:", "\(clock(seconds)) of work; it starts over.")]
+        if let usedGb { points.append(vi ? MenuPoint("Được:", "trả \(gb(usedGb, lang)) RAM cho queue.") : MenuPoint("Gained:", "\(gb(usedGb, lang)) of RAM back to the queue.")) }
+        switch owner {
+        case .you?: points.append(MenuPoint(nil, vi ? "Đây là job của bạn." : "This is your job."))
+        case .unattended?: points.append(MenuPoint(nil, vi ? "Đây là job của một session tự chạy: session đó nhận lỗi và có thể chạy lại." : "This job belongs to an unattended session: it gets an error and may retry."))
+        case nil: break
+        }
+        return MenuSheet(title: vi ? "Dừng \(title)?" : "Stop \(title)?", points: points, confirm: vi ? "Dừng" : "Stop")
+    }
+
+    // MARK: what to clean up
+
+    public static func tag(_ tag: MenuCleanup.Tag, _ lang: Lang) -> String {
+        switch tag {
+        case .orphan(let n): n > 1 ? "orphan ×\(n)" : "orphan"
+        case .noClients: t(lang, "0 client", "0 clients")
+        case .idle: t(lang, "để không", "idle")
+        }
+    }
+
+    public static func losesNothing(_ lang: Lang) -> String { t(lang, "Dọn: không mất gì.", "Cleaning loses nothing.") }
+    public static func losesLead(_ lang: Lang) -> String { t(lang, "Dọn thì mất:", "Cleaning loses:") }
+    public static func cannotLead(_ lang: Lang) -> String { t(lang, "Không dọn được:", "Cannot be cleaned:") }
+    public static func tipLead(_ lang: Lang) -> String { t(lang, "Cách bớt hẳn:", "To stop it for good:") }
+    public static func frees(_ bytes: Int64, _ lang: Lang) -> String { t(lang, "lấy lại \(Format.bytes(bytes, lang))", "frees \(Format.bytes(bytes, lang))") }
+
+    // MARK: the line at the top
+
+    public static func idle(_ lang: Lang) -> MenuStatus { MenuStatus(tone: .ok, title: t(lang, "Máy rảnh", "Machine is idle"), detail: t(lang, "Không cần làm gì.", "Nothing to do.")) }
+    public static func fullCapacity(_ lang: Lang) -> String { t(lang, "Máy chạy hết công suất", "Running at full capacity") }
+    public static func jobsRunning(_ lang: Lang) -> String { t(lang, "Máy đang chạy job", "Jobs are running") }
+    public static func queueWaitsForRAM(_ lang: Lang) -> String { t(lang, "Queue chờ RAM. Không cần làm gì.", "Queue is waiting for RAM. Nothing to do.") }
+    public static func fine(_ lang: Lang) -> String { t(lang, "Máy ổn", "Machine is fine") }
+    public static func outOfRAM(_ lang: Lang) -> String { t(lang, "Máy thiếu RAM", "Out of RAM") }
+    public static func yourJobWaits(_ lang: Lang) -> String { t(lang, "Job của bạn chờ RAM", "Your job is waiting for RAM") }
+    public static func canBeFreed(_ bytes: Int64, _ lang: Lang) -> String { t(lang, "dọn được \(Format.bytes(bytes, lang))", "\(Format.bytes(bytes, lang)) can be freed") }
+    public static func usesCPU(_ name: String, _ lang: Lang) -> String { t(lang, "\(name) đang ăn CPU", "\(name) is using CPU") }
+    public static func pausedByHog(_ n: Int, _ lang: Lang) -> String { t(lang, "hog đang cho \(n) job nghỉ", "hog paused \(jobs(n, lang))") }
+    public static func shortAndFix(shortGb: Double, name: String, _ lang: Lang) -> String {
+        t(lang, "Thiếu \(gb(shortGb, lang)) · dọn \(name) là đủ.", "\(gb(shortGb, lang)) short · stopping \(name) is enough.")
+    }
+    public static func yourJobShort(_ shortGb: Double, _ lang: Lang) -> String { t(lang, "Job của bạn chờ RAM · thiếu \(gb(shortGb, lang)).", "Your job is waiting for RAM · \(gb(shortGb, lang)) short.") }
+    public static func yoursWaiting(_ waiting: Int, running: Int, _ lang: Lang) -> String {
+        let tail = running > 0 ? t(lang, " · \(running) đang chạy", " · \(running) running") : ""
+        return t(lang, "\(waiting) job của bạn đang chờ", "\(waiting) of your jobs waiting") + tail + "."
+    }
+    public static func yourJobRuns(_ lang: Lang) -> String { t(lang, "Job của bạn đang chạy.", "Your job is running.") }
+
+    /// A sentence that begins a line.
+    static func sentence(_ parts: [String]) -> String { parts.joined(separator: " · ").capitalizedFirst + "." }
+}

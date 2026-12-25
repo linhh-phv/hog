@@ -4,7 +4,7 @@ import Foundation
 /// measurements in, words and numbers out; the menu bar app only draws it.
 public struct QueueOverview: Sendable, Equatable {
     public struct Command: Sendable, Equatable, Identifiable {
-        public enum State: Sendable, Equatable { case running, paused, waiting(position: Int) }
+        public enum State: Sendable, Equatable, Codable { case running, paused, waiting(position: Int) }
         public var id: Int32
         /// What it does, in plain words ("Chạy test"), when hog can tell.
         public var kind: String?
