@@ -11,6 +11,8 @@
       "name": "emulator",
       "args_match": "(^| )(-avd |@)",
       "disturbs": "^"
-    }
+    },
+    { "name": "expo", "args_match": "^(?=start|-)(.* )?(--android|-a)( |$)", "disturbs": "^" },
+    { "name": "maestro", "first": ["start-device"], "value_flags": ["-p", "--platform", "--device", "--udid", "--host", "--port"], "args_match": "(^| )(-p|--platform)[ =]android( |$)", "disturbs": "^" }
   ]
 }

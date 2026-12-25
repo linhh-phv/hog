@@ -53,6 +53,24 @@ import Testing
         if how == "asked" { #expect((try? String(contentsOfFile: box.log, encoding: .utf8))?.contains("asked: build it now") == true) }
     }
 
+    /// A program that hog does not read builds an app in the middle of a command that has its turn. Nobody has asked whether somebody is there, and it cannot wait in the middle of that: nothing is built, and it hears why.
+    @Test func whatNobodySawComingIsNotBuiltInTheMiddle() throws {
+        let (box, own, _) = try sandbox(untouched: 1), said = box.dir + "/said", program = box.dir + "/all.pl"
+        try Data("system('\(RunTests.Sandbox.binary)', 'run', '--ram', '1', '--', 'xcodebuild', 'build'); exit($? >> 8);\n".utf8).write(to: URL(fileURLWithPath: program))
+        func all(_ before: String = "") throws -> Int32? {
+            let p = try live.start(box, session: own, "PATH='\(box.dir)':$PATH \(before)\(hog) run --ram 1 --name all -- /usr/bin/perl '\(program)' 2> '\(said)'; exit $?")
+            let ended = live.eventually { !p.isRunning }
+            if p.isRunning { p.terminate() }
+            return ended ? p.terminationStatus : nil
+        }
+        #expect(try all() == QueueCode.notYet && builds(box) == 0)
+        let words = (try? String(contentsOfFile: said, encoding: .utf8)) ?? ""
+        #expect(words.contains("NOTHING was run") && words.contains("Call that one again, with --when-away"), "\(words)")
+        #expect(try all("HOG_ASKED='build it now' ") == 0 && builds(box) == 1, "they said so")
+        try touch(box, 400)
+        #expect(try all() == 0 && builds(box) == 2, "nobody is there")
+    }
+
     /// Whoever sits there builds when they like. Anything can be left for later, by anybody.
     @Test func theirOwnDoNotWait() throws {
         let (box, _, other) = try sandbox(untouched: 1)

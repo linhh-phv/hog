@@ -8,6 +8,10 @@
   "stays": true,
   "programs": [
     { "name": "simctl", "first": ["boot"], "disturbs": "^" },
+    { "name": "simctl", "first": ["bootstatus"], "with": ["-b"], "disturbs": "^" },
+    { "name": "expo", "args_match": "^(?=start|-)(.* )?(--ios|-i)( |$)", "disturbs": "^" },
+    { "name": "maestro", "first": ["start-device"], "value_flags": ["-p", "--platform", "--device", "--udid", "--host", "--port"], "args_match": "(^| )(-p|--platform)[ =]ios( |$)", "disturbs": "^" },
+    { "name": "osascript", "args_match": "(\"Simulator\"|com\\.apple\\.iphonesimulator\")[\\s\\S]*\\b(activate|launch|reopen)\\b", "disturbs": "^" },
     {
       "name": "open",
       "args_match": "(^| )-[A-Za-z]*a (\\S*/)?Simulator(\\.app)?/?( |$)|(^|/)Simulator\\.app/?( |$)|(^| )-[A-Za-z]*b com\\.apple\\.iphonesimulator( |$)",

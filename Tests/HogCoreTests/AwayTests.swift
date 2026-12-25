@@ -36,13 +36,22 @@ import Testing
         #expect(from("14:00", 0) == .present(from: "11:20", inDays: 1, idleMinutes: 5) && from("14:00", 0)?.text(.vi).contains("từ 11:20 ngày mai") == true)
         #expect(from("14:00", 4) == .present(from: "00:00", inDays: 1, idleMinutes: 5), "a Saturday has no such hours: it is one from its beginning")
         p.awayHours = .init(days: Array(0...6), ranges: [])
-        #expect(from("14:00", 0) == .present(from: nil, inDays: 0, idleMinutes: 5), "never, by the clock")
+        #expect(from("14:00", 0) == .present(from: nil, inDays: nil, idleMinutes: 5) && from("14:00", 0)?.text(.en) == "kept for when nobody is at the machine, and the settings have no such hour (awayHours)", "never, by the clock: and says so")
+        #expect(from("14:00", 0)?.text(.vi).contains("không có giờ nào như vậy") == true)
     }
 
     @Test func theSettingsMayLeaveMostOfItOut() throws {
         let p = QueuePolicy.load(environment: ["HOG_QUEUE_POLICY": #"{"awayHours":{"days":[1],"ranges":[["19:15","07:45"]]}}"#])
         #expect(p.warning == nil && p.policy.awayHours == .init(days: [1], ranges: [["19:15", "07:45"]], idleMinutes: 5))
         #expect(QueuePolicy.load(environment: ["HOG_QUEUE_POLICY": "{}"]).policy.awayHours == nil)
+        for (written, read) in [("7:45", "07:45"), ("09:05", "09:05"), ("0:00", "00:00"), ("24:00", "24:00")] {
+            let p = QueuePolicy.load(environment: ["HOG_QUEUE_POLICY": #"{"awayHours":{"ranges":[["\#(written)","23:00"]]},"busyHours":{"days":[1],"ranges":[["\#(written)","23:00"]]}}"#])
+            #expect(p.warning == nil && p.policy.awayHours?.ranges == [[read, "23:00"]] && p.policy.busyHours.ranges == [[read, "23:00"]], "\(written): they are compared as text")
+        }
+        for bad in [#"["19:15"]"#, #"["7h45","23:00"]"#, #"["7:5","23:00"]"#, #"["24:01","23:00"]"#, #"["-1:00","23:00"]"#, #"["19:60","23:00"]"#, "[]"] {
+            let p = QueuePolicy.load(environment: ["HOG_QUEUE_POLICY": #"{"awayHours":{"ranges":[\#(bad)]}}"#])
+            #expect(p.policy.awayHours == nil && p.warning?.contains("not a pair of times") == true, "\(bad): \(p.warning ?? "")")
+        }
         for bad in [[["x", "y"]], [["19:15"]], [[]]] { #expect({ var p = Self.policy; p.awayHours?.ranges = bad; return p.presence(at: Self.at("14:00"), untouchedS: 9999, calendar: Self.utc) }() != nil) }
     }
 
@@ -63,37 +72,90 @@ import Testing
 
     // MARK: which commands
 
-    static let felt = ["xcodebuild -workspace a.xcworkspace -scheme A build", "xcodebuild", "xcrun simctl boot 'iPhone 17'", "open -a Simulator", "emulator -avd Pixel", "./gradlew assembleRelease", "cd android && ./gradlew :app:bundleRelease",
-                       "gradle build", "npx expo run:ios --device", "yarn react-native run-android", "eas build -p ios --local", "flutter build ios", "flutter -d x run",
+    static let felt = ["xcodebuild -workspace a.xcworkspace -scheme A build", "xcodebuild", "xcodebuild clean build", "xcodebuild -scheme A clean test", "xcrun simctl boot 'iPhone 17'", "xcrun simctl bootstatus ABC -b", "open -a Simulator",
+                       "osascript -e 'tell application \"Simulator\" to activate'", "emulator -avd Pixel", "maestro start-device --platform ios", "maestro start-device --platform=android", "./gradlew assembleRelease",
+                       "cd android && ./gradlew :app:bundleRelease", "gradle build", "npx expo run:ios --device", "yarn expo start --ios", "npx expo start -c -a", "npx expo --ios", "yarn react-native run-android", "npx react-native build-ios --mode Release",
+                       "npx detox build -c ios.sim", "bundle exec fastlane beta", "eas build -p ios --local", "npx --yes eas-cli@latest build --local -p ios", "node /x/node_modules/eas-cli/bin/run build --local",
+                       "node node_modules/expo/bin/cli run:ios", "node node_modules/@expo/cli/build/bin/cli run:android", "node node_modules/react-native/cli.js run-ios", "flutter build ios", "flutter -d x run",
                        "cat > b.sh <<'E'\nboot() { xcrun simctl boot \"$1\"; }\nboot x\nE\nbash b.sh"]
-    static let notFelt = ["yarn jest", "swift build", "swift test", "npx expo export", "npx react-native bundle", "flutter test", "./gradlew lint", "gradle test", "xcrun simctl list", "xcodebuild -version", "eas build -p ios", "yarn tsc"]
+    static let notFelt = ["yarn jest", "swift build", "swift test", "npx expo export", "npx expo export --platform ios", "npx expo start", "npx expo start -c", "npx react-native bundle", "flutter test", "./gradlew lint", "./gradlew clean", "gradle test",
+                          "xcrun simctl list", "xcrun simctl bootstatus ABC", "xcrun simctl shutdown all", "xcodebuild -version", "xcodebuild clean", "xcodebuild -scheme A clean", "xcodebuild -resolvePackageDependencies -scheme A",
+                          "xcodebuild -exportArchive -archivePath a.xcarchive", "xcrun --find xcodebuild", "xcrun -f xcodebuild", "eas build -p ios", "npx eas-cli update --branch preview", "fastlane match", "maestro --device X test a.yaml",
+                          "osascript -e 'display notification \"Simulator\"'", "yarn tsc"]
 
-    @Test(arguments: felt) func anAppThatIsBuiltAndASimulatorAreFelt(_ c: String) { #expect(HeavyScanTests().hits(c).contains { $0.disturbs }, "\(c)") }
-    @Test(arguments: notFelt) func testsAndBundlesAreNot(_ c: String) { #expect(!HeavyScanTests().hits(c).contains { $0.disturbs }, "\(c)") }
+    /// What whoever sits at the machine would feel of a line, by family.
+    private func feels(_ c: String, files: [String: String] = [:], isOn: Bool = false) -> [String] { HeavyScanTests().scan(files: files).look(at: c, cwd: "/w").felt { isOn }.map(\.family) }
+
+    @Test(arguments: felt) func anAppThatIsBuiltAndASimulatorAreFelt(_ c: String) { #expect(!feels(c).isEmpty, "\(c)") }
+    @Test(arguments: notFelt) func testsAndBundlesAreNot(_ c: String) { #expect(feels(c).isEmpty, "\(c): \(feels(c))") }
+
+    /// `build:ios` counts as a build of web pages by its name, and once. What it does is still what decides here.
+    @Test(arguments: ["yarn build:ios", "npm run build:ios", "node --run build:ios", "yarn e2e:ios", "yarn ios", "yarn check"]) func aPackageScriptIsWhatItDoes(_ c: String) {
+        let files = ["/w/package.json": #"{"scripts":{"build:ios":"xcodebuild -scheme A","e2e:ios":"xcrun simctl boot x && maestro test e2e","ios":"expo start --ios","check":"tsc && yarn build:ios","build":"vite build"}}"#]
+        #expect(!feels(c, files: files).isEmpty, "\(c)")
+        #expect(feels("yarn build", files: files).isEmpty && HeavyScanTests().hits("yarn build:ios", cwd: "/w", files: files).map(\.what) == ["yarn build:ios"], "one command, counted once")
+        #expect(feels("yarn e2e:ios", files: files, isOn: true).isEmpty, "it is on already: nothing starts")
+    }
+
+    /// A library of functions, one of which starts a simulator, is read by many that never call that one. They need a turn at the most; nobody is refused, or sent away for hours, on a guess.
+    @Test func aFunctionThatNobodyCallsIsNoReasonToWait() {
+        let files = ["/w/lib.sh": "boot() { xcrun simctl boot x; }\nmake_app() { xcodebuild build; }\ntidy() { ls films; }\n"]
+        for c in [". ./lib.sh; tidy", "source ./lib.sh && ls", "bash lib.sh"] {
+            let found = HeavyScanTests().scan(files: files).look(at: c, cwd: "/w")
+            #expect(found.felt { false }.isEmpty && !found.hits.contains(where: \.stays), "\(c): \(found.hits)")
+        }
+        #expect(feels(". ./lib.sh; boot", files: files) == ["ios-simulator"] && feels(". ./lib.sh; make_app", files: files) == ["xcode"])
+    }
 
     @Test func whatIsInTheQueueAlreadyIsFoundToo() {
-        func felt(_ c: String) -> [String] { HeavyScanTests().scan().look(at: c, cwd: "/").disturbing.map(\.family) }
-        #expect(felt("./box heavy --ram 3 -- xcodebuild build") == ["xcode"] && felt("hog run --ram 3 -- yarn jest").isEmpty)
-        #expect(felt("cd app && nice ./box heavy --name 'a b' 'cd x && xcrun simctl boot y && yarn e2e'") == ["ios-simulator"])
-        for said in ["./box heavy --asked 'build it now, please' -- xcodebuild build", "hog run --when-away -- xcodebuild build", "HOG_ASKED='build it now' hog run -- xcodebuild build", "export HOG_ASKED='build it now'\nhog run -- xcodebuild build"] {
-            #expect(felt(said).isEmpty, "\(said)")
+        #expect(feels("./box heavy --ram 3 -- xcodebuild build") == ["xcode"] && feels("hog run --ram 3 -- yarn jest").isEmpty)
+        #expect(feels("cd app && nice ./box heavy --name 'a b' 'cd x && xcrun simctl boot y && yarn e2e'") == ["ios-simulator"])
+        let found = HeavyScanTests().scan().look(at: "yarn jest; hog run -- xcodebuild build", cwd: "/w")
+        #expect(found.hits.map(\.isQueued) == [false] && found.disturbing.map(\.isQueued) == [true])
+    }
+
+    /// Said in front of any command of the line, it goes for the rest of it.
+    @Test func whatWasSaidIsHeard() {
+        let now = Leave.asked("build it now")
+        for said in ["./box heavy --asked 'build it now' -- xcodebuild build", "./box heavy --asked='build it now' -- xcodebuild build", "HOG_ASKED='build it now' hog run -- xcodebuild build", "export HOG_ASKED='build it now'\nhog run -- xcodebuild build",
+                     "HOG_ASKED='build it now' xcodebuild build", "HOG_ASKED='build it now' cd ios && xcodebuild build", "export HOG_ASKED='build it now'; xcodebuild build", "env BOX_ASKED='build it now' xcodebuild build"] {
+            let found = HeavyScanTests().scan().look(at: said, cwd: "/w")
+            #expect(found.felt { false }.isEmpty && found.leave == now, "\(said): \(String(describing: found.leave))")
         }
-        #expect(felt("HOG_ASKED=yes hog run -- xcodebuild build") == ["xcode"], "a word like that says nothing")
-        #expect(HeavyScanTests().hits("HOG_ASKED='build it now' xcodebuild build").first?.asked == "build it now")
+        for nothing in ["HOG_ASKED=yes xcodebuild build", "HOG_ASKED=12345678 xcodebuild build", "HOG_ASKED='<what they said>' xcodebuild build", "HOG_ASKED=\"$THEIR_WORDS\" xcodebuild build", "(HOG_ASKED='build it now' cd ios) && xcodebuild build"] {
+            #expect(feels(nothing) == ["xcode"], "\(nothing)")
+        }
+    }
+
+    /// A script that could build, but does not this time. Not for a build that the line itself names.
+    @Test func whatBuildsNothingThisTimeSaysSo() {
+        let files = ["/w/app.sh": "if [ \"$1\" = build ]; then xcodebuild build; fi\nls films\n"]
+        #expect(feels("bash app.sh films", files: files) == ["xcode"], "hog cannot tell")
+        for c in ["HOG_NO_BUILD='only lists the films' bash app.sh films", "export HOG_NO_BUILD='only lists the films'; ./box heavy -- bash app.sh films", "./box heavy --no-build 'only lists the films' -- bash app.sh films"] {
+            let found = HeavyScanTests().scan(files: files).look(at: c, cwd: "/w")
+            #expect(found.felt { false }.isEmpty && found.leave == .noBuild("only lists the films"), "\(c)")
+        }
+        #expect(feels("HOG_NO_BUILD='only lists the films' xcodebuild build") == ["xcode"])
     }
 
     @Test func whatHogRunIsGiven() {
-        func about(_ c: [String], isOn: Bool = false) -> [String] { let a = Gate.about(c, cwd: "/", scan: HeavyScanTests().scan(), simulatorIsOn: { isOn }); return [a.kind ?? "-", a.disturbs ? "felt" : "-"] }
+        func about(_ c: [String], files: [String: String] = [:], isOn: Bool = false) -> [String] {
+            let a = Gate.about(c, cwd: "/w", scan: HeavyScanTests().scan(files: files), simulatorIsOn: { isOn })
+            return [a.kind ?? "-", a.disturbs ? "felt" : "-"] + (a.isForLater ? ["later"] : [])
+        }
         #expect(about(["xcodebuild", "build"]) == ["xcode:all", "felt"] && about(["yarn", "jest"]) == ["jest:all", "-"])
         #expect(about(["xcrun simctl boot x && yarn jest"]) == ["jest:all", "felt"] && about(["xcrun simctl boot x"]) == ["-", "felt"], "a simulator has no share of its own in the queue, but it is one of these")
         #expect(about(["xcrun simctl boot x && yarn jest"], isOn: true) == ["jest:all", "-"] && about(["xcrun simctl boot x && xcodebuild test"], isOn: true) == ["xcode:all", "felt"], "it is on already: nothing starts")
+        // What asks for its turn itself gets none in there: the whole command has one, and runs through.
+        let files = ["/w/all.sh": "yarn jest\n./box heavy --ram 6 -- xcodebuild build\n", "/w/later.sh": "yarn jest\nhog run --when-away -- yarn e2e\n"]
+        #expect(about(["bash", "all.sh"], files: files) == ["jest:all", "felt"] && about(["bash", "later.sh"], files: files) == ["jest:all", "-", "later"])
     }
 
     // MARK: what a session hears
 
     /// At an hour when somebody is there (`isAway`: when nobody is), to a session opened in `folder`.
-    private func answer(_ command: String, from folder: String = "/work/box/a", isAway: Bool = false, agent: String? = nil, input: [String: Any] = [:], isOn: Bool = false) throws -> GateAnswer {
-        var gate = try GateTests.Box().gate()
+    private func answer(_ command: String, from folder: String = "/work/box/a", isAway: Bool = false, agent: String? = nil, input: [String: Any] = [:], isOn: Bool = false, box: GateTests.Box? = nil, files: [String: String] = [:]) throws -> GateAnswer {
+        var gate = try (box ?? GateTests.Box()).gate(files: files)
         gate.policy.awayHours = .init(days: Array(0...6), ranges: isAway ? [["00:00", "24:00"]] : [], idleMinutes: 5)
         gate.policy.unattended = ["/work/box"]
         (gate.folders, gate.simulatorIsOn) = ({ [folder] }, { isOn })
@@ -109,12 +171,51 @@ import Testing
         }
         guard case .enter(let queued) = try answer("./box heavy --ram 3 -- xcodebuild build") else { Issue.record("not held"); return }
         #expect(queued.background && queued.command == "./box heavy --ram 3 -- xcodebuild build" && queued.context?.contains("do not sit and wait") == true, "it is in the queue already, and waits there by itself")
+        #expect(queued.context?.contains("or it runs twice. If that changes, stop this background task first") == true)
+    }
+
+    /// One turn is for the whole line, and nothing in it asks again: with the tests let in at once, the build next to them would run at once as well, whatever it says itself.
+    @Test func aBuildNextToAnotherCommandTakesTheWholeLineWithIt() throws {
+        let files = ["/w/package.json": #"{"scripts":{"build:ios":"xcodebuild -scheme A"}}"#]
+        for (command, folder) in [("yarn jest && ./box heavy --ram 1 -- xcodebuild build", "/work/box/a"), ("yarn jest; hog run --when-away -- xcodebuild build", "/work/box/a"), ("yarn jest; hog run --when-away -- yarn e2e", "/work/app"),
+                                  ("yarn build:ios", "/work/box/a")] {
+            guard case .enter(let e) = try answer(command, from: folder, files: files) else { Issue.record("not held: \(command)"); continue }
+            #expect(e.background && e.command.contains(" --when-away ") && e.command.hasSuffix("\n" + command) && e.context != nil, "\(e.command)")
+        }
+    }
+
+    /// Whoever leaves something for later hears when that is, and does not sit in front of it, whoever it is.
+    @Test func whatIsLeftForLaterWaitsInTheBackground() throws {
+        guard case .enter(let e) = try answer("hog run --when-away -- yarn e2e", from: "/work/app") else { Issue.record("not held"); return }
+        #expect(e.background && e.command == "hog run --when-away -- yarn e2e" && e.context?.contains("(yarn e2e)") == true, "\(e)")
+        #expect(try answer("hog run --when-away -- yarn e2e", from: "/work/app", isAway: true) == .silent)
+    }
+
+    /// `cd` does not pass it on, so the gate does.
+    @Test func whatWasSaidReachesACommandThatAsksItself() throws {
+        guard case .enter(let e) = try answer("HOG_ASKED='build it now' cd ios && ./box heavy -- xcodebuild build") else { Issue.record("not passed on"); return }
+        #expect(!e.background && e.context == nil && e.command == "export HOG_ASKED='build it now'\nHOG_ASKED='build it now' cd ios && ./box heavy -- xcodebuild build", "\(e.command)")
+        #expect(try answer("HOG_ASKED='build it now' ./box heavy -- xcodebuild build") == .silent && answer("export HOG_ASKED='build it now'; ./box heavy -- xcodebuild build") == .silent, "these hear it themselves")
+        #expect(try answer("HOG_ASKED='build it now' cd ios && ./box heavy -- yarn jest") == .silent, "nobody would feel that")
+    }
+
+    /// The only way around the rule leaves a trace that the person at the machine reads.
+    @Test func whatWasSaidIsWrittenDown() throws {
+        guard case .enter(let e) = try answer("cd ios && HOG_ASKED='build it now' xcodebuild build") else { Issue.record("held"); return }
+        #expect(e.command.contains(" --asked 'build it now' ") && !e.command.contains("--when-away"), "\(e.command)")
+        let box = try GateTests.Box()
+        func lines() -> [Substring] { ((try? String(contentsOfFile: box.log.file, encoding: .utf8)) ?? "").split(separator: "\n") }
+        #expect(try answer("HOG_ASKED='show it to me' xcrun simctl boot x", box: box) == .silent, "a simulator that starts has no ticket")
+        #expect(lines().count == 1 && lines()[0].contains(#""event":"leave""#) && lines()[0].contains(#""note":"asked: show it to me""#) && lines()[0].contains(#""why":"leave""#), "\(lines())")
+        #expect(try answer("HOG_ASKED='show it to me' xcrun simctl boot x", isAway: true, box: box) == .silent && lines().count == 1, "nobody there: it would have started anyway")
     }
 
     @Test func whereItWouldKeepTheSessionWaitingItIsRefused() throws {
-        for (command, agent) in [("xcodebuild build", "a1"), ("./box heavy --ram 3 -- xcodebuild build", "a1"), ("xcrun simctl boot x", nil), ("bash -c 'xcrun simctl boot x; sleep 1'", nil)] as [(String, String?)] {
+        for (command, agent) in [("xcodebuild build", "a1"), ("./box heavy --ram 3 -- xcodebuild build", "a1"), ("hog run --when-away -- yarn e2e", "a1"), ("xcrun simctl boot x", nil), ("bash -c 'xcrun simctl boot x; sleep 1'", nil),
+                                 ("xcrun simctl boot x; ./box heavy -- xcodebuild build", nil)] as [(String, String?)] {
             guard case .deny(let why) = try answer(command, agent: agent) else { Issue.record("not refused: \(command)"); continue }
-            #expect(why.contains("NOTHING was run") && why.contains("run --when-away -- <command>") && why.contains("HOG_ASKED="), "\(why)")
+            #expect(why.contains("NOTHING was run") && why.contains("run --when-away -- <command>") && why.contains("export HOG_ASKED=") && why.contains("export HOG_NO_BUILD="), "\(why)")
+            #expect(why.contains("tell the main session") == (agent != nil), "\(why)")
         }
         guard case .enter(let e) = try answer("xcodebuild build", agent: "a1", input: ["run_in_background": true]) else { Issue.record("not held"); return }
         #expect(e.background && e.command.contains(" --when-away "))

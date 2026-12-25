@@ -62,6 +62,9 @@ import Testing
         #expect(try box.start(shell: "/no/such/hog enter --for $$; case $? in 75|130|137|143) exit;; esac\necho ran").out(when: 0) == "ran\n")
         #expect(try start(box, "--no-such-flag", "echo ran").out(when: 0) == "ran\n")
         #expect(try box.start(["enter", "--for", "1"]).code() == QueueCode.usage)
+        #expect(try box.start(["enter", "--for", "\(getpid())"]).code() == QueueCode.usage, "what called it is no shell: `$PPID` for `$$` would have hog watch, and pause, the session itself")
+        let me = try #require(ProcessMark(living: getpid()))
+        #expect(try box.start(["guard", "--for", "\(me.pid).\(me.sec).\(me.usec)"]).code(within: 3) != 0, "nor does it watch what it is told by hand")
     }
 
     @Test func aGuessGrowsInsteadOfStoppingTheCommand() throws {

@@ -168,12 +168,16 @@ import Testing
         #expect(box.gate().answer(GateCall(command: "xcrun simctl boot ABC", cwd: "/")) == .silent)
         guard case .deny(let why) = box.gate(freePct: 30, lang: .vi).answer(GateCall(command: "xcrun simctl boot ABC", cwd: "/")) else { Issue.record("passed"); return }
         #expect(why.contains("bật máy ảo iOS"), "\(why)")
+        var on = box.gate(freePct: 30)
+        on.simulatorIsOn = { true }
+        #expect(on.answer(GateCall(command: "xcrun simctl boot ABC", cwd: "/")) == .silent, "it is on already, and takes nothing more")
     }
 
     @Test func switchedOffItSaysNothing() throws {
         let box = try Box()
         #expect(QueueControl(store: box.store).turnOff())
-        for c in ["yarn test", "pkill -f node"] { #expect(box.gate(freePct: 5).answer(GateCall(command: c, cwd: "/")) == .silent) }
+        for c in ["yarn test", "xcrun simctl boot x"] { #expect(box.gate(freePct: 5).answer(GateCall(command: c, cwd: "/")) == .silent) }
+        guard case .deny = box.gate().answer(GateCall(command: "pkill -f node", cwd: "/")) else { Issue.record("whoever switches the queue off does not want everybody's programs stopped"); return }
     }
 
     @Test func theShareComesFromWhatSuchCommandsReallyTook() throws {

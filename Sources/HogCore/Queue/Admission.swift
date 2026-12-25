@@ -26,6 +26,8 @@ public struct Ticket: Codable, Sendable, Equatable, Identifiable {
     public var front: Double?
     /// It waits for nobody to be at the machine (`QueuePolicy.awayHours`), and stands in nobody's way until then: it is in no line. Its own process sees when that is; for the others this is all there is to know.
     public var untilAway: Bool?
+    /// Whoever sits at the machine may feel what it does: nobody was there when it got in, or it was said why it may (`Leave`). Then nothing in it has to ask again.
+    public var mayBeFelt: Bool?
     public var used: Double?
     public var peak: Double?
     /// What programs hold that it has set going, but that are not its own: a simulator's (`Simulators`). Stopping it gives none of that back, so it is no part of `used`.
@@ -59,7 +61,7 @@ public struct Ticket: Codable, Sendable, Equatable, Identifiable {
     public var leaving: Double?
 
     enum CodingKeys: String, CodingKey {
-        case id, state, rank, lineOnly, dueAt, at, ram, alone, name, place = "where", beat, since, front, untilAway, used, peak, elsewhere, why, frozen, soft, over, quiet, firm, calm, asksCalm, by, root, held, beside, orphans, leaving
+        case id, state, rank, lineOnly, dueAt, at, ram, alone, name, place = "where", beat, since, front, untilAway, mayBeFelt, used, peak, elsewhere, why, frozen, soft, over, quiet, firm, calm, asksCalm, by, root, held, beside, orphans, leaving
     }
 
     public init(id: Int32, state: State = .waiting, rank: Int = 1, at: Double, ram: Double, alone: Bool = false, name: String,
@@ -144,8 +146,8 @@ public enum WaitReason: Sendable, Equatable {
     case calm(String, idle: Double?, needed: Double)
     case unmeasured
     /// Somebody is at the machine, and would feel this one for minutes. `from`: when nobody is by the clock, so many days from now; `nil` = this is such an hour, and all it takes is that nobody touches
-    /// the machine for `idleMinutes`.
-    case present(from: String?, inDays: Int, idleMinutes: Double)
+    /// the machine for `idleMinutes`. With no day either there is no such hour in the settings.
+    case present(from: String?, inDays: Int?, idleMinutes: Double)
 
     /// The kind of reason: a waiting command speaks again only when this changes.
     public var kind: String {
@@ -192,6 +194,7 @@ public enum WaitReason: Sendable, Equatable {
         case .unmeasured: return vi ? "không đo được RAM trống nên chỉ chạy từng việc một" : "free memory could not be measured, so commands run one at a time"
         case .present(let from, let days, let idle):
             let minutes = QueueText.whole(idle)
+            guard let days else { return vi ? "để lúc không ai ngồi máy, mà cài đặt không có giờ nào như vậy (awayHours)" : "kept for when nobody is at the machine, and the settings have no such hour (awayHours)" }
             guard let from else { return vi ? "để lúc không ai ngồi máy: tự chạy khi bàn phím và chuột im \(minutes) phút" : "kept for when nobody is at the machine: it starts by itself once keyboard and mouse have been still for \(minutes) min" }
             let day = days == 0 ? "" : days == 1 ? (vi ? " ngày mai" : " tomorrow") : (vi ? " (\(days) ngày nữa)" : " in \(days) days")
             return vi ? "để lúc không ai ngồi máy: tự chạy từ \(from)\(day), khi bàn phím và chuột im \(minutes) phút" : "kept for when nobody is at the machine: it starts by itself from \(from)\(day), once keyboard and mouse have been still for \(minutes) min"

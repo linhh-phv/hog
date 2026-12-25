@@ -161,7 +161,7 @@ public struct QueueLog: Sendable {
 
     public struct Entry: Codable, Sendable, Equatable {
         public var at = Date()
-        /// `start` · `end` · `timeout` · `pause` · `resume` · `idle` · `adopt`, and from the gate `light` · `blocked`
+        /// `start` · `end` · `timeout` · `pause` · `resume` · `idle` · `adopt`, and from the gate `light` · `blocked` · `leave`
         public var event: String
         public var id: Int32
         public var place: String
@@ -178,8 +178,10 @@ public struct QueueLog: Sendable {
         public var note: String?
         /// Which family of tools (`HeavyFamily`), when hog knows: what the next one like it will need is read from these.
         public var kind: String?
-        /// Why hog stopped or paused it (`StopReason.key`, `signal`). `note` says it in words, for the one who called.
+        /// Why hog stopped or paused it (`StopReason.key`, `signal`), or let it in although whoever sits at the machine feels it (`leave`). `note` says it in words, for the one who called.
         public var why: String?
+        /// It went on for what was said, and would have waited otherwise (`Leave`).
+        static let leave = "leave"
 
         public init(event: String, ticket: Ticket, waited: Double? = nil, waits: [String: Double]? = nil, idle: Double? = nil, peak: Double? = nil, seconds: Double? = nil, code: Int32? = nil,
                     note: String? = nil, kind: String? = nil, why: String? = nil) {

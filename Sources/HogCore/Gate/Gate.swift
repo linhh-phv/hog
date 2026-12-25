@@ -103,7 +103,6 @@ public struct Gate: Sendable {
     func gb(_ v: Double) -> String { QueueText.gb(v, lang) }
 
     public func answer(_ call: GateCall, now: Date = Date()) -> GateAnswer {
-        if QueueControl(store: store).offUntil(now: now) != nil { return .silent }
         let found = scan.look(at: call.command, cwd: call.cwd)
         // `kill 123` is fine, unless 123 is what keeps the machine alive.
         let kills = found.kills + found.stopped.filter(Self.keepsWatch).map { .hogItself("kill \($0)") }
@@ -113,14 +112,24 @@ public struct Gate: Sendable {
             log.append(.init(event: "blocked", ticket: ticket(ram: 0, name: typed, place: Self.place(call.cwd), now: now), note: Privacy.scrubArgs(why.split(separator: " ").map(String.init))))
             return .deny(t("hog: chặn lệnh dừng tiến trình quá rộng.", "hog: refused, this stops too much.") + "\n- " + kills.map { $0.text(lang) }.joined(separator: "\n- ") + "\n" + KillRules.hint(lang))
         }
-        let hits = found.hits
+        // It is the queue that is switched off, not what keeps a session from stopping everybody's programs.
+        if QueueControl(store: store).offUntil(now: now) != nil { return .silent }
         if let hold = hold(found, call, now: now) { return hold }
-        guard !hits.isEmpty else { return .silent }
+        let hits = found.hits
+        // It never gets a ticket, so this is the only place where it can be written down.
+        for h in hits where h.stays {
+            guard let leave = h.leave, policy.presence(at: now, untouchedS: probe.untouchedS()) != nil, policy.isUnattended(folders()) else { continue }
+            log.append(.init(event: QueueLog.Entry.leave, ticket: ticket(ram: 0, name: h.text(lang), place: Self.place(h.folder ?? call.cwd), now: now), note: leave.note, kind: h.family, why: QueueLog.Entry.leave))
+        }
+        // As it was typed. What was said counts for the whole line, though, and what asks for its turn itself may not have heard of it: `HOG_ASKED="…" cd ios && hog run -- xcodebuild`.
+        var asIs = GateAnswer.silent
+        if let leave = found.unheard, found.disturbing.contains(where: { $0.isQueued && $0.leave == leave }) { asIs = .enter(.init(command: "export \(leave.variable)=\(ShellText.quote(leave.words))\n" + call.command)) }
+        guard !hits.isEmpty else { return asIs }
 
         var machine = probe.full()
         let mode = policy.mode(at: now)
         let free = machine.freePct.map { $0 / 100 * machine.totalGb }, keep = mode.limits.keepFreePct / 100 * machine.totalGb
-        for h in hits where h.stays {
+        for h in hits where h.stays && !(h.family == "ios-simulator" && simulatorIsOn()) {
             guard let family = scan.tools.families[h.family], let free, free - family.ramGb < keep else { continue }
             let what = family.what?.text(lang) ?? h.what
             return .deny(t("hog: máy không còn đủ RAM để \(what) (cần khoảng \(gb(family.ramGb)), đang trống \(gb(free)), phải chừa \(gb(keep))). Chờ lệnh nặng đang chạy xong (`hog queue`), hoặc tắt thứ chính phiên này đã bật mà không còn dùng, rồi gọi lại.",
@@ -130,7 +139,7 @@ public struct Gate: Sendable {
         let heavy = hits.filter { h in !h.stays && !(h.light != nil && (free.map { $0 > keep } ?? false)) }
         guard !heavy.isEmpty else {
             for h in hits { if let why = h.light { log.append(.init(event: "light", ticket: ticket(ram: 0, name: h.text(lang), place: Self.place(h.folder ?? call.cwd), now: now), note: why, kind: h.family)) } }
-            return .silent
+            return asIs
         }
 
         let kind = Self.kind(heavy), place = Self.place(heavy[0].folder ?? call.cwd)
@@ -172,31 +181,37 @@ public struct Gate: Sendable {
                                   "hog: no room for a heavy command now (\(heavy[0].text(lang))\(last)): \(why). It is number \(line) in line, in the background: it starts by itself and you are told when it is done. Do something else or stop here; do not sleep to wait for it, and do not call it again. See: hog queue.")
             }
         }
-        entry.command = entering(call.command, ram: ram, kind: kind, name: named, place: place, minutes: minutes)
+        entry.command = entering(call.command, ram: ram, kind: kind, name: named, place: place, minutes: minutes, flags: found.leave?.flag ?? [])
         return .enter(entry)
     }
 
-    /// An app that is built, a simulator that starts, while somebody sits at the machine, and the session works on its own: that is for when nobody is there. In the background the command waits for that by
-    /// itself, and the session hears it now, not hours later. Where it would wait in the foreground, or cannot be put in the queue, it is refused. `nil` = nothing of that kind.
+    /// An app that is built, a simulator that starts, while somebody sits at the machine, and the session works on its own: that is for when nobody is there. So is what its caller leaves for then
+    /// (`--when-away`), whoever that is. In the background the command waits for it by itself, and the session hears it now, not hours later. Where it would wait in the foreground, or cannot be put in the
+    /// queue, it is refused. `nil` = nothing of that kind.
     private func hold(_ found: HeavyScan.Findings, _ call: GateCall, now: Date) -> GateAnswer? {
         guard policy.awayHours != nil else { return nil }
-        let heavy = found.hits.filter { !$0.stays }, felt = found.hits + found.disturbing, isOn = felt.contains { $0.family == "ios-simulator" } && simulatorIsOn()
-        guard let what = felt.first(where: { $0.disturbs && $0.asked == nil && !($0.family == "ios-simulator" && isOn) }), let present = policy.presence(at: now, untouchedS: probe.untouchedS()),
-              policy.isUnattended(folders()) else { return nil }
-        // The rest of the line needs a turn of its own; the part that is in the queue already waits there by itself.
-        let isQueued = !found.hits.contains(what)
-        if isQueued, !heavy.isEmpty { return nil }
-        let name = scan.tools.families[what.family]?.what?.text(lang) ?? what.text(lang), why = present.text(lang), isApart = (call.input["run_in_background"] as? Bool) == true
-        let anyway = t("Người ngồi máy đã bảo chạy ngay thì đặt HOG_ASKED=\"<lời họ nói>\" ở đầu lệnh.", "If the person at the machine said to run it now, put HOG_ASKED=\"<what they said>\" in front of the command.")
-        guard isQueued || !heavy.isEmpty, isApart || call.agent == nil && sessionGoesOn, call.tool != "Monitor" else {
-            return .deny(t("hog: CHƯA chạy gì. Lệnh này (\(name)) làm máy ì, nên \(why). Làm việc khác trước. Muốn nó tự chạy lúc đó thì gọi lại ở chế độ nền, bọc trong: \(hogPath) run --when-away -- <lệnh>. \(anyway)",
-                           "hog: NOTHING was run. This one (\(name)) makes the machine hard to use, so it is \(why). Do something else first. To have it start by itself then, call again in the background, wrapped in: \(hogPath) run --when-away -- <command>. \(anyway)"))
+        let felt = found.felt(simulatorIsOn)
+        guard found.later != nil || !felt.isEmpty, let present = policy.presence(at: now, untouchedS: probe.untouchedS()), found.later != nil || policy.isUnattended(folders()) else { return nil }
+        let heavy = found.hits.filter { !$0.stays }, isApart = (call.input["run_in_background"] as? Bool) == true
+        let name = felt.first.map { scan.tools.families[$0.family]?.what?.text(lang) ?? $0.text(lang) } ?? found.later ?? ""
+        let why = t("(\(name)) làm máy ì, nên \(present.text(lang))", "(\(name)) makes the machine hard to use, so it is \(present.text(lang))")
+        let anyway = t("Người ngồi máy đã bảo chạy ngay thì thêm dòng đầu: export HOG_ASKED=\"<lời họ nói>\". Script này có đoạn dựng app mà lượt này không chạy tới thì: export HOG_NO_BUILD=\"<vì sao>\". Cả hai đều vào sổ cho họ xem.",
+                       "If the person at the machine said to run it now, add a first line: export HOG_ASKED=\"<what they said>\". If this script can build but does not this time: export HOG_NO_BUILD=\"<why>\". Both are written down for them to see.")
+        // Everything in the line that would be felt waits by itself, or the line as a whole does. A simulator that starts cannot be put in the queue.
+        let waits = !heavy.isEmpty || felt.allSatisfy(\.isQueued)
+        guard waits, isApart || call.agent == nil && sessionGoesOn, call.tool != "Monitor" else {
+            let wrapped = "\(hogPath) run --when-away -- <\(t("lệnh", "command"))>"
+            // What a sub-agent leaves in the background may be gone when it ends, or keeps whoever waits for the sub-agent waiting until the evening.
+            let then = call.agent != nil ? t("Bạn là agent phụ: báo phiên chính để phiên đó xếp lệnh này ở nền, bọc trong: \(wrapped).", "You are a sub-agent: tell the main session, so that it leaves this command in its background, wrapped in: \(wrapped).")
+                : t("Muốn nó tự chạy lúc đó thì gọi lại ở chế độ nền, bọc cả lệnh trong: \(wrapped).", "To have it start by itself then, call again in the background, with all of it wrapped in: \(wrapped).")
+            return .deny(t("hog: CHƯA chạy gì. Lệnh này \(why). Làm việc khác trước. \(then) \(anyway)", "hog: NOTHING was run. This one \(why). Do something else first. \(then) \(anyway)"))
         }
-        let context = t("hog: lệnh này (\(name)) làm máy ì, nên \(why). Nó đang chờ ở nền, xong sẽ có thông báo. Làm việc khác, đừng ngồi chờ, đừng gọi lại. \(anyway)",
-                        "hog: this one (\(name)) makes the machine hard to use, so it is \(why). It waits in the background and you are told when it is done. Do something else; do not sit and wait, do not call it again. \(anyway)")
-        if isQueued { return .enter(.init(command: call.command, background: true, context: context)) }
+        let context = t("hog: CHƯA chạy, lệnh này \(why). Nó đang chờ ở nền, xong sẽ có thông báo. Làm việc khác, đừng ngồi chờ, đừng gọi lại: gọi lại là chạy hai lần. Đổi ý thì dừng tác vụ nền này trước. \(anyway)",
+                        "hog: NOT running yet, this one \(why). It waits in the background and you are told when it is done. Do something else; do not sit and wait, and do not call it again, or it runs twice. If that changes, stop this background task first. \(anyway)")
+        // The part that asks for its turn itself waits there. Next to another heavy one it would not: the whole line gets one turn, and nothing in it asks again.
+        guard !heavy.isEmpty else { return .enter(.init(command: call.command, background: true, context: context)) }
         let kind = Self.kind(heavy), place = Self.place(heavy[0].folder ?? call.cwd), named = title(call, heavy)
-        let line = entering(call.command, ram: guess(heavy, kind: kind, place: place), kind: kind, name: named, place: place, minutes: Self.sessionWaitMinutes, whenAway: true)
+        let line = entering(call.command, ram: guess(heavy, kind: kind, place: place), kind: kind, name: named, place: place, minutes: Self.sessionWaitMinutes, flags: ["--when-away"])
         return .enter(.init(command: line, background: true, context: context))
     }
 
@@ -219,9 +234,9 @@ public struct Gate: Sendable {
     /// cancelled (130), or when somebody killed the hog that was waiting (137, 143): then all that wait would start at once. If hog
     /// is not there or does not work, the command runs, unwatched. When hog has to stop it, it uses a signal the command has no trap for itself: the shell still cleans up,
     /// says 137 like everything hog stops, and does not go on with the next line (`CommandTree.farewell`).
-    func entering(_ command: String, ram: Double, kind: String, name: String, place: String, minutes: Double, whenAway: Bool = false) -> String {
+    func entering(_ command: String, ram: Double, kind: String, name: String, place: String, minutes: Double, flags: [String] = []) -> String {
         let name = String(name.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(100))
-        let words = [hogPath, "enter", "--for", "$$", "--soft", "--ram", Self.number(ram), "--wait", Self.number(minutes), "--kind", kind, "--where", place] + (whenAway ? ["--when-away"] : []) + ["--name", name]
+        let words = [hogPath, "enter", "--for", "$$", "--soft", "--ram", Self.number(ram), "--wait", Self.number(minutes), "--kind", kind, "--where", place] + flags + ["--name", name]
         return words.map { $0 == "$$" ? $0 : ShellText.quote($0) }.joined(separator: " ") + "; case $? in 75|130|137|143) exit;; esac; trap 'exit 137' XCPU\n" + command
     }
 
@@ -248,11 +263,21 @@ public struct Gate: Sendable {
         return families + ":" + most.rawValue
     }
 
-    /// For a command given to `hog run`: its kind, `nil` when hog does not know what it is, and whether whoever sits at the machine would feel it.
-    public static func about(_ command: [String], cwd: String = FileManager.default.currentDirectoryPath, scan: HeavyScan? = nil, simulatorIsOn: (() -> Bool)? = nil) -> (kind: String?, disturbs: Bool) {
+    /// What a command given to `hog run` is.
+    public struct About: Sendable, Equatable {
+        /// `nil` = hog does not know it.
+        public var kind: String?
+        /// Whoever sits at the machine would feel it. What asks for a turn of its own in there counts too: it gets none, the whole command has one.
+        public var disturbs = false
+        /// Something in it is for when nobody is there: then all of it is.
+        public var isForLater = false
+        public var leave: Leave?
+    }
+
+    public static func about(_ command: [String], cwd: String = FileManager.default.currentDirectoryPath, scan: HeavyScan? = nil, simulatorIsOn: (() -> Bool)? = nil) -> About {
         let line = command.count == 1 ? command[0] : command.map(ShellText.quote).joined(separator: " ")
-        let hits = (scan ?? HeavyScan(tools: .load())).hits(in: line, cwd: cwd), work = hits.filter { !$0.stays }, felt = hits.filter { $0.disturbs && $0.asked == nil }
-        return (work.isEmpty ? nil : kind(work), felt.contains { $0.family != "ios-simulator" } || !felt.isEmpty && !(simulatorIsOn ?? Simulators.isOn)())
+        let found = (scan ?? HeavyScan(tools: .load())).look(at: line, cwd: cwd), work = found.hits.filter { !$0.stays }
+        return About(kind: work.isEmpty ? nil : kind(work), disturbs: !found.felt(simulatorIsOn ?? Simulators.isOn).isEmpty, isForLater: found.later != nil, leave: found.leave)
     }
 
     /// What to call the place a command runs in: the project folder; for a checkout kept as `worktrees/<project>/<work>/…`, both.

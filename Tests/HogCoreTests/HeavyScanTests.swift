@@ -162,6 +162,8 @@ import Testing
         #expect(HeavyScan.queued(["hog", "run", "--ram", "2", "--", "git", "commit", "-m", "a'b c"]) == #"git commit -m 'a'\''b c'"#)
         #expect(HeavyScan.queued(["./box", "heavy", "--ram=2", "yarn", "test"]) == "yarn test")
         #expect(HeavyScan.queued(["./box", "heavy", "--list"]) == "" && HeavyScan.queued(["hog", "queue", "cancel", "12"]) == "")
+        var flags: [String] = []
+        #expect(HeavyScan.queued(["hog", "run", "--ram", "2", "--asked=build it", "--soft", "--name", "x", "--", "ls"]) { flags.append($0 + "=" + ($1 ?? "-")) } == "ls" && flags == ["--ram=2", "--asked=build it", "--soft=-", "--name=x"], "\(flags)")
         #expect(HeavyScan.queued(["./box", "check"]) == nil && HeavyScan.queued(["hog", "--json"]) == nil && HeavyScan.queued([]) == nil)
     }
 
