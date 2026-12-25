@@ -432,7 +432,7 @@ struct StopSheet: View {
                     let unsure = plan.gates.contains { $0.result == .confirm && ($0.gate == "G2" || $0.gate == "G4") }
                     Button(plan.action == .sigkill ? model.t("Buộc tắt", "Force stop")
                            : (unsure ? model.t("Vẫn dừng", "Stop anyway") : model.t("Dừng", "Stop"))) { model.confirmStop() }
-                        .glassButton(prominent: true).tint(.red).disabled(model.stopRunning)
+                        .glassButton(prominent: true, tint: Theme.stopFill).disabled(model.stopRunning)
                 }
             }
             .padding(.top, 4)

@@ -51,7 +51,7 @@ Mở menu ra là trả lời được, theo thứ tự từ trên xuống:
 | `colRam` · `colCpu` · `colUsed` · `colTime` · `slot` | 62 · 46 · 54 · 42 · 80 pt | khung rộng cố định của số và của nút cuối dòng, căn phải |
 | `indent` | 28 pt | phần mở ra thụt vào dưới chữ của dòng |
 | Mức (`Theme.Level`) | `ok` xanh · `mid` xám · `warn` cam · `crit` đỏ | chữ nhãn, thanh. Xanh / cam / đỏ là màu **chữ**, đậm hơn màu hệ thống ở nền sáng để đủ tương phản trên kính. `calm` biến `warn` thành xám |
-| Màu nhấn | `.tint` của máy | "Của bạn", nút chính, đường dẫn, ô đang mở |
+| Màu nhấn | của máy, đã chỉnh cho đọc được: `Theme.accentInk` (chữ, icon, viền), `Theme.accentFill` (nền dưới chữ trắng); màu gốc chỉ còn ở nền dòng "Của bạn" (13 %) | "Tất cả … process", "‹ Quay lại", icon của "Session của bạn", ô số đang mở · nhãn "Của bạn", số thứ tự, số trên thanh nhảy, nút chính |
 | Chữ | `.title2.semibold` câu trạng thái · `.title3.semibold` số ở ô · `.headline` đầu khối · `.body.medium` tên dòng · `.callout` thân · `.subheadline` dòng phụ · `.caption.semibold` nhãn; mọi số `monospacedDigit` | |
 
 ## Component
@@ -109,6 +109,48 @@ thêm tiến trình mới, phía trên đầu của mèo sẽ có badge theo s�
   sau không cho nữa thì còn mèo đứng yên đúng màu + số, và bấm thông báo không mở menu; mọi thứ khác vẫn chạy.
 - Màn hình phụ hiện ảnh chụp của nút nên mèo ở đó đứng yên, số và màu vẫn đúng.
 - "Giảm chuyển động" bật, màn hình tắt hoặc khoá: mèo đứng yên. Tắt / bật chạy và đổi màu trong Cài đặt.
+
+## Tương phản
+
+Chữ thường phải đạt **4,5 : 1**, icon và viền **3 : 1** (WCAG), ở cả hai giao diện và với **cả tám màu nhấn** macOS cho chọn. Màu nhấn gốc
+không đạt: làm chữ trên khối sáng thì lục chỉ 1,9 : 1, vàng 1,2 : 1; làm nền cho chữ trắng cũng vậy. Nên `Theme` không dùng thẳng màu nhấn mà
+**tính** ra màu gần nó nhất còn đọc được: pha dần với đen (giao diện tối: với trắng), mỗi bước 2 %, tới khi đạt 4,5 : 1 (`Theme.readable`,
+`Theme.fill`). Tính lúc vẽ từ `NSColor.controlAccentColor`, nên màu Apple thêm sau này cũng đạt.
+
+Nền để tính: khối ở giao diện sáng `#E4E4E4`, tối `#3A3A3C` (đều lấy gần màu chữ hơn nền thật một chút), và nền dòng "Của bạn" = nền khối
+phủ 13 % màu nhấn. Số trong bảng là tỉ lệ tương phản; màu gốc lấy theo giá trị accent của macOS.
+
+| Màu nhấn | Giao diện | Màu gốc | gốc trên khối | Chữ / icon (`accentInk`) | trên khối | trên nền "Của bạn" | Nền dưới chữ trắng (`accentFill`) | chữ trắng trên đó |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Xanh dương | sáng | `#007AFF` | 3,2 | `#0058B8` | 5,4 | 4,6 | `#0070EB` | 4,6 |
+| Xanh dương | tối | `#0A84FF` | 3,1 | `#67B3FF` | 5,1 | 4,5 | `#0974E0` | 4,6 |
+| Tím | sáng | `#953D96` | 4,9 | `#89388A` | 5,5 | 4,6 | `#953D96` | 6,2 |
+| Tím | tối | `#A550A7` | 2,3 | `#CD9DCE` | 5,0 | 4,6 | `#A550A7` | 4,9 |
+| Hồng | sáng | `#F74F9E` | 2,5 | `#9E3365` | 5,3 | 4,7 | `#CB4182` | 4,6 |
+| Hồng | tối | `#F74F9E` | 3,5 | `#FA8EC1` | 5,3 | 4,6 | `#CB4182` | 4,6 |
+| Đỏ | sáng | `#E0383E` | 3,4 | `#AA2B2F` | 5,3 | 4,5 | `#DC373D` | 4,5 |
+| Đỏ | tối | `#FF5257` | 3,6 | `#FF9093` | 5,2 | 4,6 | `#D14347` | 4,6 |
+| Cam | sáng | `#F7821B` | 2,0 | `#8F4B10` | 5,2 | 4,7 | `#B25E13` | 4,7 |
+| Cam | tối | `#F7821B` | 4,4 | `#F9A052` | 5,5 | 4,6 | `#B25E13` | 4,7 |
+| Vàng | sáng | `#FFC600` | 1,2 | `#7A5F00` | 4,8 | 4,6 | `#8F6F00` | 4,7 |
+| Vàng | tối | `#FFC600` | 7,2 | `#FFC600` | 7,2 | 5,4 | `#8F6F00` | 4,7 |
+| Lục | sáng | `#62BA46` | 1,9 | `#396C29` | 4,9 | 4,5 | `#458231` | 4,7 |
+| Lục | tối | `#62BA46` | 4,7 | `#81C86B` | 5,6 | 4,6 | `#458231` | 4,7 |
+| Xám | sáng | `#989898` | 2,3 | `#5E5E5E` | 5,1 | 4,6 | `#777777` | 4,5 |
+| Xám | tối | `#8C8C8C` | 3,4 | `#B3B3B3` | 5,4 | 4,6 | `#767676` | 4,6 |
+
+Màu mức (không theo màu nhấn), trên khối và trên nền nhãn của chính nó (màu hệ thống phủ 16 %):
+
+| Mức | Sáng | trên khối · trên nền nhãn | Tối | trên khối · trên nền nhãn |
+| --- | --- | --- | --- | --- |
+| `ok` | `#176E31` | 5,0 · 4,5 | `#5FD27C` | 5,9 · 4,6 |
+| `warn` | `#944A00` | 5,1 · 4,6 | `#FFB340` | 6,4 · 4,9 |
+| `crit` | `#AC2319` | 5,5 · 4,5 | `#FF9087` | 5,2 · 4,6 |
+
+Nút đỏ của hộp hỏi `#C4281C`: chữ trắng 5,7 : 1. Vòng ⏸ `#CC7700`: dấu trắng 3,4 : 1 (là icon, cần 3 : 1).
+
+Chưa nằm trong bảng: kính thật đổi màu theo hình nền phía sau, nên nền thật có thể tối hoặc sáng hơn nền để tính; và chữ `.secondary` /
+`.tertiary` của hệ thống (do macOS quyết).
 
 ## Không giật
 

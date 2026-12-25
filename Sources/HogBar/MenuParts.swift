@@ -66,7 +66,7 @@ struct MeterTile: View {
             .padding(.horizontal, 9).padding(.top, 6).padding(.bottom, 7)
             .frame(maxWidth: .infinity, alignment: .leading)
             .tile()
-            .overlay { if isOpen { RoundedRectangle(cornerRadius: Theme.rTile, style: .continuous).strokeBorder(.tint, lineWidth: 1.5) } }
+            .overlay { if isOpen { RoundedRectangle(cornerRadius: Theme.rTile, style: .continuous).strokeBorder(Theme.accentInk, lineWidth: 1.5) } }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -281,7 +281,7 @@ extension View {
 
     /// The person's own command stands on the accent colour, the whole line: seen before anything is read.
     func yours(_ isYours: Bool) -> some View {
-        background { if isYours { RoundedRectangle(cornerRadius: Theme.rRow, style: .continuous).fill(.tint.opacity(0.13)) } }
+        background { if isYours { RoundedRectangle(cornerRadius: Theme.rRow, style: .continuous).fill(Color.accentColor.opacity(Theme.yoursShare)) } }
     }
 }
 

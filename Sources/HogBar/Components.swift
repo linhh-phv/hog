@@ -64,7 +64,7 @@ struct PageHead: View {
                     Image(systemName: "chevron.left").font(.caption.weight(.semibold))
                     Text(model.t("Quay lại", "Back")).fontWeight(.medium)
                 }
-                .foregroundStyle(.tint).contentShape(Rectangle())
+                .foregroundStyle(Theme.accentInk).contentShape(Rectangle())
             }
             .buttonStyle(.plain).keyboardShortcut(.cancelAction)
             Spacer(minLength: 8)

@@ -132,7 +132,7 @@ struct MoreLine: View {
     var body: some View {
         Button(action: press) {
             HStack {
-                Text(title).fontWeight(.medium).foregroundStyle(.tint)
+                Text(title).fontWeight(.medium).foregroundStyle(Theme.accentInk)
                 Spacer(minLength: 4)
                 Text(rest).foregroundStyle(.secondary).monospacedDigit()
             }
@@ -180,14 +180,14 @@ struct YoursLine: View {
 
     var body: some View {
         HStack(spacing: Theme.s2) {
-            Image(systemName: "person.fill").font(.system(size: 11)).foregroundStyle(.tint).frame(width: 14)
+            Image(systemName: "person.fill").font(.system(size: 11)).foregroundStyle(Theme.accentInk).frame(width: 14)
             Text(title).fontWeight(.semibold)
             Spacer(minLength: 4)
             Text(state).foregroundStyle(.secondary).monospacedDigit()
         }
         .font(.callout).lineLimit(1)
         .padding(.horizontal, 8).frame(height: 28)
-        .background(.tint.opacity(0.13), in: RoundedRectangle(cornerRadius: Theme.rRow, style: .continuous))
+        .background(Color.accentColor.opacity(Theme.yoursShare), in: RoundedRectangle(cornerRadius: Theme.rRow, style: .continuous))
         .padding(.bottom, 2)
         .help(help)
     }
@@ -409,7 +409,7 @@ struct AskCard: View {
                 Spacer()
                 if isBusy { ProgressView().controlSize(.small) }
                 Button(cancel, action: onCancel).keyboardShortcut(.cancelAction).glassButton().buttonBorderShape(.capsule)
-                Button(confirm, action: onConfirm).glassButton(prominent: true).buttonBorderShape(.capsule).tint(.red).disabled(isBusy)
+                Button(confirm, action: onConfirm).glassButton(prominent: true, tint: Theme.stopFill).buttonBorderShape(.capsule).disabled(isBusy)
             }
             .controlSize(.large).padding(.top, 6)
         }
