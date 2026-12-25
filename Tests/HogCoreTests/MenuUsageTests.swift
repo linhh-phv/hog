@@ -1,0 +1,200 @@
+import Foundation
+import Testing
+@testable import HogCore
+
+/// What runs, as the menu lists it. A made-up scan of a machine with 8 cores: an editor, a Claude session opened where checkouts are kept (`workspace`), a job that session runs for
+/// `web-app`, a file watcher nobody uses, and macOS's own programs.
+@Suite struct MenuUsageTests {
+    let catalog: Catalog = .load(DataSource(bundledDirectory: DataSource.standard("catalog").bundledDirectory, localDirectory: nil))
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    var nowMs: Double { now.timeIntervalSince1970 * 1000 }
+
+    func proc(_ pid: Int32, _ exe: String, mb: Int64, cpu: Double = 0, parent: Int32 = 1, project: String? = nil, owner: String? = nil, item: String? = nil) -> ProcessRecord {
+        ProcessRecord(pid: pid, ppid: Measured(parent), exe: Measured(exe), footprintBytes: Measured(mb * 1_000_000), cpu: ProcessCPU(nowPct: Measured(cpu)), project: Measured(project),
+                      ownerId: Measured(owner), itemId: Measured(item))
+    }
+
+    /// CPU in % of one core, as a scan has it: 340 of 800 in all, so the machine is 42,5 % busy.
+    func snapshot(pressure: Pressure = .normal) -> Snapshot {
+        var s = SampleSnapshot.make()
+        (s.lang, s.host.ncpu) = (.vi, 8)
+        s.owners = [Owner(id: "app:code", kind: .app, label: "Visual Studio Code"), Owner(id: "app:dock", kind: .app, label: "Dock")]
+        s.processes = [
+            proc(100, "Code Helper", mb: 1000, cpu: 8, owner: "app:code"), proc(101, "Code Helper", mb: 1000, cpu: 8, owner: "app:code"),
+            proc(200, "claude", mb: 300, cpu: 4, project: "workspace", item: "claude:200"),
+            proc(300, "bash", mb: 5, parent: 200, project: "workspace"), proc(301, "node", mb: 600, cpu: 80, parent: 300, project: "workspace"), proc(302, "node", mb: 500, cpu: 64, parent: 301, project: "workspace"),
+            proc(400, "tsserver", mb: 400, project: "web-app"),
+            proc(500, "watchman", mb: 1800), proc(600, "Dock", mb: 40, owner: "app:dock"),
+        ]
+        s.items = [Item(id: "claude:200", kind: .claudeSession, label: "Claude", pids: [200])]
+        s.findings = []
+        s.memory.pressure = Measured(pressure)
+        s.cpu = CPUInfo(idlePct: Measured(57.5), thermal: Measured(.nominal), systemPct: 160, system: [CPUUser(id: "mds_stores", label: "mds_stores", pct: 96, count: 1), CPUUser(id: "WindowServer", label: "WindowServer", pct: 40, count: 1)],
+                        restPct: 16)
+        return s
+    }
+
+    func queue(_ tickets: [Ticket], freeGb: Double = 9) -> QueueOverview {
+        QueueOverview.make(tickets: tickets, machine: MachineState(totalGb: 16, freePct: freeGb / 16 * 100, pressure: 1, cpuIdlePct: 57.5), policy: QueuePolicy(), at: now, lang: .vi)
+    }
+    func job(_ id: Int32 = 9, root: Int32 = 300, project: String? = "Web-App", frozen: Bool? = nil) -> Ticket {
+        var t = Ticket(id: id, state: .running, at: nowMs - 60_000, ram: 2, name: "jest --ci", place: "hub", since: nowMs - 50_000, used: 1.1, frozen: frozen, by: "hog", root: ProcessMark(pid: root, sec: 0, usec: 0))
+        (t.project, t.tool) = (project, "Jest")
+        return t
+    }
+    var watchman: MenuCleanup {
+        MenuCleanup(id: "watchman", name: "watchman", tag: .noClients, tagText: "0 client", detail: "file watcher · rảnh 3 giờ", bytes: 1_800_000_000, pids: [500], what: MenuPoint("watchman", "là file watcher."),
+                    loses: MenuPoint(nil, ""), losesNothing: true)
+    }
+    var spotlight: MenuNotice {
+        MenuNotice(id: "spotlight", name: "Spotlight", tagText: "CPU cao", measure: "", detail: "đang index · tự xong", what: MenuPoint("mds_stores", "lập index."), whyNot: MenuPoint(nil, ""), processes: ["mds_stores", "mds"])
+    }
+    func usage(_ tickets: [Ticket] = [], cleanups: [MenuCleanup] = [], notices: [MenuNotice] = [], pressure: Pressure = .normal, freeGb: Double = 9) -> (usage: MenuUsage, overview: Overview) {
+        let s = snapshot(pressure: pressure), o = Overview.make(s, catalog: catalog)
+        return (MenuUsage.make(s, overview: o, queue: queue(tickets, freeGb: freeGb), sessions: MenuSessions(all: 1, unattended: nil), cleanups: cleanups, notices: notices, lang: .vi), o)
+    }
+    func row(_ u: MenuUsage, _ id: String) -> MenuUsage.Row? { u.rows.first { $0.id == id } }
+    func close(_ a: Double?, _ b: Double) -> Bool { a.map { abs($0 - b) < 1e-9 } ?? false }
+
+    @Test func everyLineOfCPUAddsUpToTheTileWhateverIsMoved() throws {
+        let plain = usage(), moved = usage([job()], cleanups: [watchman], notices: [spotlight])
+        let before = moved.overview.groups.compactMap(\.cpu).reduce(0, +) + (moved.overview.cpuUnassigned ?? 0)
+        #expect(close(moved.overview.cpuUsed, 42.5) && close(before, 42.5), "the scan itself adds up: \(before)")
+        for u in [plain.usage, moved.usage] {
+            #expect(close(u.cpuPct, 42.5), "\(u.cpuPct)")
+            #expect(u.rows.reduce(Int64(0)) { $0 + ($1.bytes ?? 0) } == 5_645_000_000, "and nothing of the memory is lost or counted twice")
+            for r in u.rows { #expect(close(r.lines.compactMap(\.cpuPct).reduce(0, +), r.cpuPct ?? 0) && r.lines.compactMap(\.bytes).reduce(0, +) == r.bytes ?? 0, "\(r.id): its lines are all of it") }
+            let system = try #require(u.system)
+            #expect(close(system.lines.compactMap(\.cpuPct).reduce(0, +), system.cpuPct ?? -1), "macOS's own programs with the small ones as one line")
+        }
+        let meters = MenuMeters.make(overview: moved.overview, queue: queue([job()]), front: nil, cores: 8, isCritical: false, lang: .vi)
+        #expect(close(meters.cpuBusyPct, moved.usage.cpuPct), "the tile is the scan's number, not the last second's")
+    }
+
+    @Test func aJobGoesToTheProjectItWorksForWithEverythingItStarted() throws {
+        let u = usage([job()]).usage
+        let web = try #require(row(u, "project:web-app")), line = try #require(web.lines.first { $0.id == "job:9" })
+        #expect(web.bytes == 1_505_000_000 && close(web.cpuPct, 18) && web.kind == .project && web.name == "web-app", "the row that was there, whatever case the ticket writes it in")
+        #expect(line.name == "Jest · node + bash" && line.pids == [300, 301, 302] && line.bytes == 1_105_000_000 && close(line.cpuPct, 18))
+        #expect(web.advice?.lead == "Job trong queue của dự án." && web.summary.hasPrefix("Jest · node + bash"))
+        #expect(row(u, "project:workspace") == nil, "nothing of its own is left where it was called from")
+        let fresh = try #require(row(usage([job(project: "api")]).usage, "project:api"))
+        #expect(fresh.bytes == 1_105_000_000 && fresh.lines.count == 1, "a project that had no row gets one")
+        #expect(row(usage([job(project: nil)]).usage, "project:hub")?.lines.contains { $0.id == "job:9" } == true, "a ticket that names no project: its place")
+        #expect(usage([job(root: 4242)]).usage.rows.contains { $0.lines.contains { $0.id == "job:9" } } == false, "a job the scan did not see moves nothing")
+    }
+
+    @Test func theClaudeSessionsAreOneLine() throws {
+        let sessions = try #require(row(usage().usage, "sessions"))
+        #expect(sessions.kind == .sessions && sessions.name == "Claude Code ×1" && sessions.bytes == 300_000_000 && close(sessions.cpuPct, 0.5) && sessions.summary == "1 session")
+        #expect(sessions.lines.map(\.name) == ["Claude session · workspace"] && sessions.advice?.lead == "Chính các session Claude.")
+        let workspace = try #require(row(usage().usage, "project:workspace"))
+        #expect(workspace.bytes == 1_105_000_000 && !workspace.lines.contains { $0.pids.contains(200) }, "what the session started stays with the project")
+        #expect(MenuText.sessions(4, unattended: 3, .vi) == "4 session · 3 tự chạy" && MenuText.sessions(1, unattended: 0, .en) == "1 session" && MenuText.sessions(2, unattended: nil, .en) == "2 sessions")
+    }
+
+    @Test func somethingWorthCleaningUpGetsALineOfItsOwn() throws {
+        let u = usage(cleanups: [watchman]).usage
+        let tool = try #require(row(u, "cleanup:watchman"))
+        #expect(tool.kind == .tool && tool.flag == .cleanable && tool.cleanupId == "watchman" && tool.bytes == 1_800_000_000 && tool.summary == "file watcher · rảnh 3 giờ" && tool.advice?.lead == "watchman")
+        #expect(tool.lines.first?.entry?.pids == [500], "its page of one process is still reachable")
+        let other = try #require(u.rows.first { $0.kind == .other })
+        #expect(other.bytes == 40_000_000 && other.summary == "1 process" && u.sorted(by: .ram).last?.id == other.id && u.sorted(by: .cpu).last?.id == other.id)
+        var small = watchman
+        (small.id, small.bytes) = ("small", 24_000_000)
+        #expect(row(usage(cleanups: [small]).usage, "cleanup:small") == nil, "too small for a line among what runs")
+        var gone = watchman
+        gone.pids = [4242]
+        #expect(row(usage(cleanups: [gone]).usage, "cleanup:watchman") == nil)
+    }
+
+    @Test func macOSAndWhatBelongsToNobodyStandBelowTheOthers() throws {
+        let plain = usage().usage, system = try #require(plain.system)
+        #expect(close(system.cpuPct, 20) && system.bytes == nil && system.lines.map(\.name) == ["mds_stores", "WindowServer", "Khác"] && close(system.lines.last?.cpuPct, 3))
+        #expect(close(plain.unassigned?.cpuPct, 2) && plain.unassigned?.bytes == nil && plain.unassigned?.hint?.contains("kernel_task") == true)
+        let told = usage(notices: [spotlight]).usage, rest = try #require(told.system), row = try #require(row(told, "notice:spotlight"))
+        #expect(close(rest.cpuPct, 8) && rest.lines.map(\.name) == ["WindowServer", "Khác"] && close(row.cpuPct, 12) && row.flag == .cpuHigh && row.kind == .system && row.bytes == nil && row.summary == "đang index · tự xong")
+        var s = snapshot()
+        (s.cpu.systemPct, s.cpu.system) = (nil, nil)
+        let o = Overview.make(s, catalog: catalog), unknown = MenuUsage.make(s, overview: o, queue: queue([]), lang: .vi)
+        #expect(unknown.unassigned == nil && close(unknown.system?.cpuPct, 2) && unknown.system?.lines.isEmpty == true, "macOS's own part is not known: no line says 0")
+    }
+
+    @Test func whileTheMachineIsShortThePausedJobsProjectIsWhereTheMemoryIs() {
+        #expect(row(usage([job(frozen: true)], freeGb: 2.0).usage, "project:web-app")?.flag == .ramHigh)
+        #expect(row(usage([job(frozen: true)], pressure: .critical).usage, "project:web-app")?.flag == .ramHigh)
+        #expect(row(usage([job(frozen: true)]).usage, "project:web-app")?.flag == nil && row(usage([job()], freeGb: 2.0).usage, "project:web-app")?.flag == nil)
+    }
+
+    // MARK: the three numbers
+
+    @Test func theNumbersAtTheTopAreTheQueuesOwn() throws {
+        let o = usage().overview, q = queue([job()], freeGb: 6.2)
+        let front = try #require(q.sum.map { MenuRoom($0) })
+        let m = MenuMeters.make(overview: o, queue: q, front: front, cores: 8, isCritical: false, lang: .vi)
+        #expect(m.totalGb == 16 && m.availableGb == 6.2 && m.keptGb == 3.2 && m.claimedGb == 0.9 && m.roomGb == 2.1 && m.safeFloorGb == 2.4, "nobody at the machine: 20 % kept, the brake at 15 %")
+        #expect(m.ram.level == .ok && m.ram.fill == 6.2 / 16 && m.ram.points[1] == MenuPoint("hog quyết theo số này:", "trừ 3,2 GB chừa cho máy, 900 MB job đang chạy đặt trước, còn nhận được 2,1 GB."))
+        #expect(m.cpu.level == .ok && m.cpu.word == "rảnh" && m.cpu.points.first?.lead == "CPU idle 58 %" && m.pressure == .normal)
+        #expect(m.swapBytes == o.swapUsed && m.swap.word != nil)
+        let low = MenuMeters.make(overview: o, queue: q, front: MenuRoom(availableGb: 2.0, keptGb: 3.2, claimedGb: 0, floorGb: 2.4), cores: 8, isCritical: true, lang: .vi)
+        #expect(low.ram.level == .critical && low.roomGb == 0)
+        #expect(MenuMeters.make(overview: o, queue: q, front: MenuRoom(availableGb: 4.0, keptGb: 3.2, claimedGb: 0, floorGb: 2.4), cores: 8, isCritical: false, lang: .vi).ram.level == .warn, "less than 1 GB above what is kept")
+    }
+
+    @Test func beforeTheFirstScanOnlyWhatTheQueueMeasuredIsShown() {
+        let q = queue([], freeGb: 9), m = MenuMeters.make(overview: nil, queue: q, front: q.sum.map { MenuRoom($0) }, cores: 8, isCritical: false, lang: .vi)
+        #expect(m.totalGb == 16 && m.availableGb == 9 && m.cpuBusyPct == 42.5 && m.pressure == .normal, "the queue's look knows these")
+        #expect(m.swapBytes == nil && m.swap.fill == nil && m.swap.word == nil && m.memoryUsedBytes == nil, "and nobody knows these yet: not 0")
+        #expect(m.ram.points.count == 3, "no Memory Used to compare with")
+        let blind = QueueOverview.make(tickets: [], machine: MachineState(totalGb: 16, freePct: nil), policy: QueuePolicy(), at: now, lang: .vi)
+        let none = MenuMeters.make(overview: nil, queue: blind, front: nil, cores: 8, isCritical: false, lang: .vi)
+        #expect(none.availableGb == nil && none.roomGb == nil && none.ram.fill == nil && none.ram.points.isEmpty && none.cpuBusyPct == nil && none.cpu.word == nil)
+    }
+
+    @Test func swapIsRedOnlyWhileTheMachineIsShortNow() {
+        var o = usage().overview
+        o.swapUsed = 5 << 30
+        let q = queue([])
+        #expect(MenuMeters.make(overview: o, queue: q, front: nil, cores: 8, isCritical: false, lang: .vi).swap == .init(level: .mid, word: "cao", fill: 5.0 / 6, points: MenuText.swapPoints(bytes: 5 << 30, .vi)))
+        #expect(MenuMeters.make(overview: o, queue: q, front: nil, cores: 8, isCritical: true, lang: .vi).swap.level == .critical)
+        #expect(MenuText.swapPoints(bytes: 0, .vi) == [MenuPoint("Swap 0 GB", "· macOS chưa phải đẩy RAM xuống ổ đĩa.")])
+    }
+
+    // MARK: the line at the top
+
+    @Test func theLineAtTheTopFollowsFromTheRest() {
+        // Each scene's line is worked out from its own queue, numbers and cleanups: the same way as on a real machine.
+        for scene in MenuModel.Scene.allCases {
+            for lang in Lang.allCases {
+                let m = MenuModel.sample(scene, at: now, lang: lang)
+                let made = MenuStatus.make(availableGb: m.meters.availableGb, floorGb: m.meters.safeFloorGb, pressure: m.meters.pressure, cpuBusyPct: m.meters.cpuBusyPct, usage: m.usage, queue: m.queue, cleanups: m.cleanups,
+                                           notices: m.notices, lang: lang)
+                #expect(made == m.status, "\(scene) \(lang)")
+            }
+        }
+    }
+
+    @Test func theLineAtTheTopInWhatTheScenesDoNotShow() {
+        let idle = MenuModel.sample(.idle, at: now), busy = MenuModel.sample(.busy, at: now), fourth = MenuModel.sample(.yoursFourth, at: now)
+        func status(_ m: MenuModel, available: Double? = 9, pressure: Pressure? = .normal, cpu: Double? = 9, usage: Bool = true, queue: MenuQueue? = nil, cleanups: [MenuCleanup] = []) -> MenuStatus {
+            MenuStatus.make(availableGb: available, floorGb: 3.2, pressure: pressure, cpuBusyPct: cpu, usage: usage ? m.usage : nil, queue: queue ?? m.queue, cleanups: cleanups, notices: [], lang: .vi)
+        }
+        #expect(status(idle, usage: false) == MenuStatus(tone: .working, title: "Đang quét máy", detail: "Queue vẫn chạy bình thường."), "no scan yet is not a machine that is fine")
+        #expect(status(idle, cpu: 45) == MenuStatus(tone: .ok, title: "Máy ổn", detail: "Không cần làm gì."))
+        #expect(status(idle, cpu: 96).title == "Máy chạy hết công suất" && status(idle, cpu: 96).tone == .working)
+        #expect(status(idle, available: 2.9) == MenuStatus(tone: .critical, title: "Máy thiếu RAM", detail: "RAM khả dụng 2,9 GB, dưới mức an toàn 3,2 GB."))
+        #expect(status(idle, available: nil, pressure: .critical).detail == "macOS báo memory pressure cao.")
+        #expect(status(idle, cleanups: [watchman]).detail == "Dọn được 1,7 GB." && status(idle, cleanups: [watchman]).title == "Máy ổn")
+        #expect(status(busy, usage: false).detail == "Queue chờ RAM. Không cần làm gì.", "the queue needs no scan")
+        var later = fourth.queue
+        later.waiting.removeFirst()
+        later.waiting[0].slot = .button(QueueButton(ask: .first, losesWork: false))
+        later.yours = .init(running: 1, waiting: 3, text: "")
+        #expect(status(fourth, cpu: 74, queue: later).detail == "3 job của bạn đang chờ · 1 đang chạy.", "none of them is first and short: how many wait")
+        later.waiting.removeAll { $0.owner == .you }
+        later.yours = .init(running: 1, waiting: 0, text: "")
+        #expect(status(fourth, cpu: 74, queue: later) == MenuStatus(tone: .working, title: "Máy đang chạy job", detail: "Job của bạn đang chạy."))
+        later.yours = nil
+        #expect(status(fourth, cpu: 74, queue: later).detail == "Queue chờ RAM. Không cần làm gì." || status(fourth, cpu: 74, queue: later).detail == "Không cần làm gì.")
+    }
+}
