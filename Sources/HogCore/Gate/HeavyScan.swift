@@ -63,7 +63,7 @@ public enum Leave: Sendable, Equatable {
     /// hog's own, and those of a wrapper around it, `./hub heavy`. `LAST_ASKED="2026-01-01 10:00"` is a script's own business.
     private static let variables = ["HOG_ASKED": true, "HUB_ASKED": true, "HOG_NO_BUILD": false, "HUB_NO_BUILD": false]
 
-    static func from(_ environment: [String: String]) -> Leave? { environment.sorted { $0.key < $1.key }.lazy.compactMap { Leave(variable: $0.key, $0.value) }.first }
+    static func from(_ environment: [String: String]) -> Leave? { first(environment.sorted { $0.key < $1.key }.compactMap { Leave(variable: $0.key, $0.value) }) }
 
     /// More than a word: `yes` says nothing. Nor do the gap in hog's own example (`"<what they said>"`) and a variable that hog does not know.
     public static func says(_ s: String) -> Bool { unsaid.replace(s) { _ in " " }.split(whereSeparator: \.isWhitespace).count > 1 }

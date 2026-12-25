@@ -31,11 +31,12 @@ struct ForeignCode {
         while k < args.count {
             let a = args[k]
             k += 1
-            if a.hasPrefix("--eval=") {
-                code.append(String(a.dropFirst(7)))
+            if let given = Self.codeInFlag(a, prog) {
+                code.append(given)
+                if language == .python { break }
             } else if Self.announcesCode(a, prog) {
                 // `-p -e …`: the first one only says to print it. `deno eval --ext=ts …`.
-                if prog == "deno" { while k < args.count, args[k].hasPrefix("-") { k += 1 } }
+                if prog == "deno" { while k < args.count, args[k].hasPrefix("-") { k += args[k] == "--ext" ? 2 : 1 } }
                 guard k < args.count, !Self.announcesCode(args[k], prog) else { continue }
                 code.append(args[k])
                 k += 1
@@ -43,10 +44,12 @@ struct ForeignCode {
                 if language == .python { break }
             } else if Self.takesValue(a, language) {
                 k += 1
+            } else if prog == "deno" || prog == "bun", a == "run", first == nil {
+                continue
             } else if a == "-" || a == "-m" || !a.hasPrefix("-") {
                 first = first ?? a
                 // Behind a flag it may be what that one takes, `--env-file .env -e …`. Then it is no file with code, and code may still come.
-                guard isAfterFlag, a != "-", a != "-m" else { break }
+                guard isAfterFlag, a != "-", a != "-m", !Self.script.test(a) else { break }
                 isAfterFlag = false
                 continue
             }
@@ -54,6 +57,16 @@ struct ForeignCode {
         }
         guard let all = code.isEmpty ? (first == nil || first == "-" ? stdin : nil) : code.joined(separator: "\n") else { return nil }
         text = all
+    }
+
+    /// A file with code: what follows are its own flags.
+    private static let script = Rx(#"\.(py|js|mjs|cjs|ts|mts|rb|pl)$"#)
+    /// `--eval=…`, and `python3 -c'…'`, where the code sticks to the letter.
+    private static let sticks = Rx(#"(?s)^-[nplaws0-9]{0,6}([ceE])(.*[^A-Za-z0-9].*)$"#)
+    private static func codeInFlag(_ a: String, _ prog: String) -> String? {
+        if prog == "node" || prog == "bun" { return ["--eval=", "--print="].first(where: a.hasPrefix).map { String(a.dropFirst($0.count)) } }
+        guard a.hasPrefix("-"), !a.hasPrefix("--"), prog != "deno", let g = sticks.groups(a), let letter = g[1], let rest = g[2] else { return nil }
+        return (prog == "perl" ? "eE" : prog == "ruby" || prog == "osascript" ? "e" : "c").contains(letter) ? rest : nil
     }
 
     private static func announcesCode(_ a: String, _ prog: String) -> Bool {
@@ -118,8 +131,7 @@ struct ForeignCode {
     private func go(through read: inout Tokens, _ names: Set<String>, _ found: inout Starts) {
         var k = 0
         while let t = read[k] {
-            // `$system` is a variable.
-            if case .word(let name) = t, name == "kill" || names.contains(name), !isLikePerl || k == 0 || !Mark.sigils.contains(where: { read[k - 1] == .mark($0) }) { look(name, &read, k, &found) }
+            if case .word(let name) = t, name == "kill" || names.contains(name) { look(name, &read, k, &found) }
             k += 1
         }
     }
@@ -304,7 +316,7 @@ struct ForeignCode {
         static let quote = UInt8(ascii: "\""), single = UInt8(ascii: "'"), tick = UInt8(ascii: "`"), slash = UInt8(ascii: "/"), back = UInt8(ascii: "\\"), hash = UInt8(ascii: "#"), star = UInt8(ascii: "*"), line = UInt8(ascii: "\n")
         static let parenthesis = UInt8(ascii: "("), bracket = UInt8(ascii: "["), brace = UInt8(ascii: "{"), comma = UInt8(ascii: ","), semicolon = UInt8(ascii: ";"), equals = UInt8(ascii: "="), colon = UInt8(ascii: ":")
         static let plus = UInt8(ascii: "+"), dot = UInt8(ascii: "."), and = UInt8(ascii: "&"), dash = UInt8(ascii: "-"), percent = UInt8(ascii: "%"), dollar = UInt8(ascii: "$"), greater = UInt8(ascii: ">"), space = UInt8(ascii: " ")
-        static let opening = Array("([{".utf8), closing = Array(")]}".utf8), sigils = Array("$@%&".utf8)
+        static let opening = Array("([{".utf8), closing = Array(")]}".utf8), sigils = Array("$@%".utf8)
     }
 
     private enum Token: Equatable {
@@ -377,7 +389,9 @@ struct ForeignCode {
         var isDoubtful = false
         /// Something that can be divided came before: a `/` begins no pattern.
         private var isOperand = false
-        private var nest = 0, ahead: [Token] = []
+        private var nest = 0, ahead: ArraySlice<Token> = []
+        /// The text of a here-document that this line announced: where the line ends, and what comes after that text. And how far the other end of anything may still be looked for in vain.
+        private var below: (line: Int, next: Int)?, room = 2_000_000
         /// What stood between the braces in texts, `${…}`.
         private(set) var gaps: [[Token]] = []
         /// For every parenthesis that is open: does it belong to an `if` or the like? Behind that one a value begins.
@@ -402,28 +416,40 @@ struct ForeignCode {
         /// `nil` = the end, or it is no longer sure: whatever is inside of what did not come out even stops at once, and so does all that is around it.
         mutating func next() -> Token? {
             guard isSure else { return nil }
-            if !ahead.isEmpty { return ahead.removeFirst() }
+            if let t = ahead.popFirst() { return t }
             skip()
             guard i < end else { return nil }
-            let c = s[i]
+            let c = s[i], isLikePerl = language == .perl || language == .ruby
             if Self.isLetter(c, language) {
                 let start = i
                 while i < end, Self.isLetter(s[i], language) { i += 1 }
                 let word = String(decoding: s[start..<i], as: UTF8.self)
+                // What follows is no code.
+                if isLikePerl, word == "__END__" || word == "__DATA__", start == 0 || at(start - 1) == Mark.line { i = end; return nil }
                 if let t = opened(by: word) { return t }
-                isOperand = !(language == .js ? Self.before : language == .perl || language == .ruby ? Self.beforePerl : []).contains(word)
+                let isNamed = isLikePerl && Mark.sigils.contains(at(start - 1)) || language != .perl && at(start - 1) == Mark.dot
+                isOperand = isNamed || !(language == .js ? Self.before : isLikePerl ? Self.beforePerl : []).contains(word)
                 last = at(start - 1) == Mark.dot ? "" : word
-                return .word(word)
+                // `$system` is a variable, `$ok && system(…)` is not.
+                return .word(isLikePerl && isNamed && at(start - 1) != Mark.dot ? "$" + word : word)
             }
+            if isLikePerl, let t = special(c) { return t }
             if c == Mark.quote || c == Mark.single && language != .apple || c == Mark.tick && language != .apple && language != .python {
                 let t = text(c, hasGaps: c == Mark.tick || c == Mark.quote && language == .ruby)
                 guard c == Mark.tick, language != .js, case .text = t else { return t }
                 return run(t)
             }
             if c == Mark.percent, language == .ruby, let t = percent() { return t }
-            if c == Mark.slash, language != .python, language != .apple, !isOperand, pattern() {
+            if c == Mark.slash, language != .python, language != .apple, !isOperand || isArgument, pattern() {
                 isOperand = true
                 return .pattern
+            }
+            // `$x // 5`
+            if c == Mark.slash, language == .perl, at(i + 1) == Mark.slash { i += 1 }
+            // `$n++ / 2`
+            if isOperand, c == Mark.plus || c == Mark.dash, at(i + 1) == c { i += 2; return .mark(c) }
+            if c == Mark.line, let b = below, i >= b.line {
+                (i, below) = (max(i, b.next - 1), nil)
             }
             i += 1
             if c != Mark.line { isOperand = Mark.closing.contains(c) }
@@ -434,14 +460,88 @@ struct ForeignCode {
             return .mark(c)
         }
 
+        /// What only Perl and Ruby have: `$/` and `$'` are variables, `<<EOT` a text, `?"` a letter.
+        private mutating func special(_ c: UInt8) -> Token? {
+            let n = at(i + 1)
+            switch c {
+            case Mark.dollar where Array("/'\"`;,.&!<>\\|?+~:@*-".utf8).contains(n) || n == Mark.dollar && !Self.isLetter(at(i + 2), language) && at(i + 2) != Mark.brace && at(i + 2) != Mark.dollar:
+                i += 2
+                isOperand = true
+                return .word("$")
+            case UInt8(ascii: "?") where language == .ruby && !isOperand && n > Mark.space && !Self.isLetter(at(i + 2), language):
+                i = min(end, i + (n == Mark.back ? 3 : 2))
+                isOperand = true
+                return .text("")
+            case UInt8(ascii: "<") where n == c: return hereDocument()
+            default: return nil
+            }
+        }
+
+        /// `<<EOT`, `<<~'EOT'`: the text stands below this line, and the rest of the line is read first. `nil`: a shift, or nobody ends it.
+        private mutating func hereDocument() -> Token? {
+            var k = i + 2
+            let isIndented = at(k) == UInt8(ascii: "~") || at(k) == Mark.dash
+            if isIndented { k += 1 }
+            let mark = [Mark.quote, Mark.single, Mark.tick].contains(at(k)) ? at(k) : 0
+            if mark > 0 { k += 1 }
+            let from = k
+            while k < end, mark > 0 ? s[k] != mark && s[k] != Mark.line : Self.isLetter(s[k], language) { k += 1 }
+            guard k > from, mark > 0 ? at(k) == mark : !(48...57).contains(s[from]) else { return nil }
+            let name = s[from..<k], rest = mark > 0 ? k + 1 : k
+            var line = below?.line ?? rest
+            while below == nil, line < end, s[line] != Mark.line { line += 1 }
+            let start = below?.next ?? line + 1
+            var at = start
+            while at < end, room > 0 {
+                var stop = at
+                while stop < end, s[stop] != Mark.line { stop += 1 }
+                room -= stop - at + 1
+                var first = at, last = stop
+                while isIndented, first < stop, s[first] <= Mark.space { first += 1 }
+                if last > first, s[last - 1] == 13 { last -= 1 }
+                if s[first..<last].elementsEqual(name) {
+                    below = (line, min(end, stop + 1))
+                    i = rest
+                    isOperand = true
+                    // What it puts together may start something too, `#{…}`: not worth reading it for that.
+                    if mark != Mark.single, s[start..<at].contains(Mark.tick) || s[start..<at].contains(Mark.parenthesis), Self.puts.test(String(decoding: s[start..<at], as: UTF8.self)) { isDoubtful = true }
+                    let text = Token.text(String(decoding: s[start..<at], as: UTF8.self))
+                    return mark == Mark.tick ? run(text) : text
+                }
+                at = stop + 1
+            }
+            spend(line - rest)
+            return nil
+        }
+
+        /// `scan /x/`: with a space before it and none behind it a pattern begins, whatever the name before it.
+        private var isArgument: Bool {
+            guard language == .perl || language == .ruby, at(i - 1) <= Mark.space, at(i + 1) > Mark.space, at(i + 1) != Mark.equals else { return false }
+            var k = i - 1
+            while k >= 0, s[k] == Mark.space || s[k] == 9 { k -= 1 }
+            let last = k
+            while k >= 0, Self.isLetter(s[k], language) { k -= 1 }
+            return k < last && !(48...57).contains(s[k + 1]) && !Mark.sigils.contains(at(k))
+        }
+
+        private static let puts = Rx(#"#\{[^}\n]{0,80}(?:`|\b(?:system|exec|spawn|popen|capture)\w{0,3}\b)|@\{\["#)
+        /// A statement that starts something, or its beginning.
+        private static let statement = Rx(#"[;\n{}]\s{0,20}(?:[$@\w.:]{1,40}\s{0,9}=\s{0,9})?(?:\w{1,9}\.)?(?:`|(?:system|exec|spawn|popen\w?|capture\w{1,3}|qx)\b\s{0,9}(?:[("'\[%q`]|$)|kill\s{0,9}\(|kill\s{1,9}['\w]{1,9}\s{0,9}(?:,|=>))"#)
+
+        /// Marks mean many things in Perl and Ruby. When what lies between two of them reads like statements, it may be them that are the code.
+        private mutating func doubt(_ part: ArraySlice<UInt8>) {
+            guard language == .perl || language == .ruby, !isDoubtful, part.count > 5 else { return }
+            isDoubtful = Self.statement.test(String(decoding: part, as: UTF8.self))
+        }
+
         /// A command between marks of its own comes to the same as a call.
         private mutating func run(_ t: Token) -> Token {
-            ahead = [.mark(Mark.parenthesis), t, .mark(Mark.closing[0])]
+            ahead = [.mark(Mark.parenthesis), t, .mark(Mark.closing[0])][...]
             return .word("system")
         }
 
         private mutating func list(_ words: String) -> Token {
-            ahead = words.split(whereSeparator: \.isWhitespace).flatMap { [.text(String($0)), .mark(Mark.comma)] } + [.mark(Mark.closing[1])]
+            ahead = (words.split(whereSeparator: \.isWhitespace).flatMap { [.text(String($0)), .mark(Mark.comma)] } + [.mark(Mark.closing[1])])[...]
             return .mark(Mark.bracket)
         }
 
@@ -451,6 +551,17 @@ struct ForeignCode {
                 let c = s[i], n = at(i + 1)
                 if c == Mark.space || c == 9 || c == 13 { i += 1; continue }
                 if c == Mark.back, n == Mark.line { i += 2; continue }
+                // `=pod … =cut`, `=begin … =end`: a comment over several lines.
+                if c == Mark.equals, i == 0 || at(i - 1) == Mark.line, language == .perl && Self.isLetter(n, language) && beginsStatement || language == .ruby && s[i..<end].starts(with: Array("=begin".utf8)) {
+                    let last = Array((language == .perl ? "=cut" : "=end").utf8)
+                    var isOver = false
+                    while i < end, !isOver {
+                        isOver = s[i...].starts(with: last)
+                        while i < end, s[i] != Mark.line { i += 1 }
+                        if i < end { i += 1 }
+                    }
+                    continue
+                }
                 switch language {
                 case .js where c == Mark.slash && n == Mark.slash, .js where c == Mark.hash && i == 0, .python where c == Mark.hash && nest == 0, .apple where c == Mark.hash || c == Mark.dash && n == Mark.dash, .perl where c == Mark.hash && at(i - 1) <= Mark.space,
                      .ruby where c == Mark.hash && at(i - 1) <= Mark.space:
@@ -470,6 +581,13 @@ struct ForeignCode {
                 default: return
                 }
             }
+        }
+
+        /// `my $x⏎=shift;` goes on; behind a `;`, a `}` or nothing at all something new begins.
+        private var beginsStatement: Bool {
+            var k = i - 1
+            while k >= 0, s[k] <= Mark.space { k -= 1 }
+            return k < 0 || s[k] == Mark.semicolon || s[k] == Mark.closing[2]
         }
 
         /// Nothing but spaces stands before it on its line.
@@ -516,12 +634,18 @@ struct ForeignCode {
         /// `%w[a b]`, `%x{…}`, `%q(…)`.
         private mutating func percent() -> Token? {
             let kind = at(i + 1), start = i
-            guard Array("wWiIqQx".utf8).contains(kind), !Self.isLetter(at(i + 2), language) else { return nil }
-            i += 2
+            // `%(…)`: only where no value stands before it.
+            let isBare = Mark.opening.contains(kind) && !isOperand
+            guard isBare || Array("wWiIqQxrs".utf8).contains(kind) && !Self.isLetter(at(i + 2), language) else { return nil }
+            i += isBare ? 1 : 2
             guard let inside = between() else { i = start; return nil }
-            switch kind {
+            isOperand = true
+            switch isBare ? UInt8(ascii: "Q") : kind {
+            case UInt8(ascii: "r"):
+                while i < end, Self.isLetter(s[i], language) { i += 1 }
+                return .pattern
             case UInt8(ascii: "x"): return run(.text(inside))
-            case UInt8(ascii: "q"), UInt8(ascii: "Q"): return .text(inside)
+            case UInt8(ascii: "q"), UInt8(ascii: "Q"), UInt8(ascii: "s"): return .text(inside)
             default: return list(inside)
             }
         }
@@ -549,7 +673,14 @@ struct ForeignCode {
                 }
                 out.append(c)
             }
+            spend(k - i)
             return nil
+        }
+
+        /// Looked through, and there was no end: it is not looked through again and again.
+        private mutating func spend(_ n: Int) {
+            room -= n
+            if room <= 0 { isSure = false }
         }
 
         /// To the other end of a pattern of JavaScript, and over its flags.
@@ -558,12 +689,14 @@ struct ForeignCode {
             while k < end, s[k] != Mark.line {
                 let c = s[k]
                 if c == Mark.back { k += 1 } else if c == Mark.bracket { inClass = true } else if c == Mark.closing[1] { inClass = false } else if c == Mark.slash, !inClass {
+                    doubt(s[i..<k])
                     i = k + 1
                     while i < end, Self.isLetter(s[i], language) { i += 1 }
                     return true
                 }
                 k += 1
             }
+            spend(k - i)
             return false
         }
 
@@ -577,6 +710,7 @@ struct ForeignCode {
             while i < end {
                 let c = s[i], n = at(i + 1)
                 if c == mark, !isTriple || n == mark && at(i + 2) == mark {
+                    doubt(s[start..<i])
                     i += isTriple ? 3 : 1
                     isOperand = true
                     return .text(String(decoding: out, as: UTF8.self))

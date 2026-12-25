@@ -72,7 +72,8 @@ import Testing
 
     /// Two things are said about one command: what the person asked for counts, and they hear of it.
     @Test(arguments: ["HOG_NO_BUILD='only lists the films' HOG => run --asked 'build it now' -- xcodebuild build", "HOG_ASKED='build it now' HOG => run --no-build 'only lists the films' -- xcodebuild build",
-                      "HOG => run --no-build 'only lists the films' -- \"HOG_ASKED='build it now' xcodebuild build\""]) func whatTheyAskedForGoesFirst(_ line: String) throws {
+                      "HOG => run --no-build 'only lists the films' -- \"HOG_ASKED='build it now' xcodebuild build\"", "HOG => run --no-build 'only lists the films' -- \"xcodebuild build; HOG_ASKED='build it now' true\"",
+                      "HOG_NO_BUILD='only lists the films' HUB_ASKED='build it now' HOG => run -- xcodebuild build"]) func whatTheyAskedForGoesFirst(_ line: String) throws {
         let (box, own, _) = try sandbox(untouched: 1)
         let build = try live.start(box, session: own, "export PATH='\(box.dir)':$PATH; " + line.replacingOccurrences(of: "HOG => run", with: "\(hog) run --ram 1 --name app"))
         #expect(live.eventually { !build.isRunning } && builds(box) == 1)

@@ -391,7 +391,8 @@ final class ShellWalk {
     @discardableResult
     private func hear(_ name: String, _ value: String, isExported: Bool, _ sh: inout Shell) -> Bool {
         if let said = Leave(variable: name, value) {
-            (sh.leave, sh.isExported) = (said, isExported)
+            // What the person asked for goes before anything else, in whichever order it is said.
+            (sh.leave, sh.isExported) = (.first([said, sh.leave].compactMap { $0 }), isExported)
             if said.isAsked, scripts == 0, !sh.isGuess { asked = asked ?? said }
             return true
         }
@@ -505,7 +506,7 @@ final class ShellWalk {
         if let inner = HeavyScan.queued(words, flag: { flag, value in
             if flag == "--when-away" { isLater = true }
             guard let value, Leave.says(value) else { return }
-            if flag == "--asked" { (leave, isHeard) = (.asked(value), true) } else if flag == "--no-build" { (leave, isHeard) = (.noBuild(value), true) }
+            if flag == "--asked" { (leave, isHeard) = (.asked(value), true) } else if flag == "--no-build" { (leave, isHeard) = (leave?.isAsked == true ? leave : .noBuild(value), true) }
         }) {
             if let leave, !isHeard { unheard = leave }
             if HeavyScan.entersQueue(words) { (hasTurn, isSettled) = (true, isSettled || isLater || leave != nil) } else if isLater, leave?.isAsked != true, later == nil, !sh.isGuess { later = String(inner.prefix(60)) }
@@ -514,6 +515,12 @@ final class ShellWalk {
             var quiet = sh.inside()
             (quiet.queued, quiet.leave, quiet.depth) = (true, leave, sh.depth + 1)
             text(inner, &quiet)
+            // `hog run -- bash <<'E'`: what it is fed is run too. Only for what that stops: `hog run` has its turn, and does not see itself what it is fed.
+            if stdin.text != nil {
+                let seen = (hits, disturbing, later, hasTurn, isSettled)
+                text(inner, &quiet, stdin)
+                (hits, disturbing, later, hasTurn, isSettled) = seen
+            }
             return .unknown
         }
         // A function named like a tool mostly calls that tool, in a way hog may not see: both count.

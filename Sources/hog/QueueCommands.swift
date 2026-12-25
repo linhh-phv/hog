@@ -28,8 +28,8 @@ enum QueueCommands {
                 let about = Gate.about(request.command)
                 if request.kind == nil { request.kind = about.kind }
                 (request.disturbs, request.isNamed, request.whenAway) = (about.disturbs, about.isNamed, request.whenAway || about.isForLater)
-                // Said in the command itself, about all of it that would be felt.
-                if !about.disturbs { request.leave = .first([request.leave, about.leave].compactMap { $0 }) }
+                // Said in the command itself, about all of it that would be felt; or next to something else that was said, and then the person has to hear of it.
+                if !about.disturbs || request.leave != nil && about.leave?.isAsked == true { request.leave = .first([request.leave, about.leave].compactMap { $0 }) }
                 request.disturbs = request.disturbs || saysNothingIsBuilt(request)
                 if request.place == nil { request.place = Gate.place(FileManager.default.currentDirectoryPath) }
                 return runner(environment, lang).run(request)
@@ -114,7 +114,7 @@ enum QueueCommands {
             case "--asked", "--no-build":
                 let said = try value(flag, inline)
                 guard Leave.says(said) else { throw UsageError(description: flag == "--asked" ? "--asked takes what the person at the machine said, in their words" : "--no-build takes why nothing is built this time, in a few words") }
-                r.leave = flag == "--asked" ? .asked(said) : .noBuild(said)
+                r.leave = .first([r.leave, flag == "--asked" ? .asked(said) : .noBuild(said)].compactMap { $0 })
             case "--lang":
                 guard let l = Lang(rawValue: try value(flag, inline)) else { throw UsageError(description: "--lang takes vi or en") }
                 lang = l

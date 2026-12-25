@@ -28,7 +28,7 @@ import Testing
         "F=($(git diff --name-only)); npx eslint $F", "npm ci", "yarn install", "yarn prettier --check .", "make status", "swift --version", "xcodebuild -version", "jest --version", "./box check",
         "bash -n scripts/run-tests.sh", "node tmp/eslint.mjs", "python3 - <<'E'\nimport json\nE", "cat > /tmp/missing/c.ts <<'E'\nconsole.log(1)\nE\ndeno run /tmp/missing/c.ts", "deno check a.ts", "deno fmt",
         "cat <<'E'\nyarn test\nE", "./box heavy --ram 2 -- yarn test", "H=/h; $H/box heavy --ram 2 'cd x && yarn test | tail'", "cd x && nice -n 5 ../box heavy yarn check", "node tools/cli.mjs heavy yarn check",
-        "hog run --ram 2 -- yarn test", "hog run --project web-app --asked 'run it now' --when-away yarn test", "/opt/x/hog run 'cd x && yarn test | tail'", "hog queue", "hog enter --for $$ --ram 2",
+        "hog run --ram 2 -- yarn test", "hog run --project web-app --asked 'run it now' --when-away yarn test", "/opt/x/hog run 'cd x && yarn test | tail'", "hog queue", "hog enter --for $$ --ram 2", "hog run --ram 2 -- bash <<'E'\nyarn test\nE",
     ]
 
     @Test(arguments: heavy) func finds(_ c: String) { #expect(!hits(c).isEmpty, "\(c)") }
@@ -263,6 +263,7 @@ import Testing
         "kill $(pgrep -f 'my-work' -u 501)", "pgrep -f node | xargs kill",
         "kill -9 -1", "kill -- -1", "kill -TERM -1", "sudo reboot", "shutdown -h now", "osascript -e 'quit app \"Code\"'", "osascript -e 'tell application \"Safari\" to quit'",
         "osascript -e 'tell app \"System Events\" to shut down'", "killall HogBar", "pkill hog", "launchctl bootout gui/501/io.example.hog.daemon", "bash -c 'pkill -f node'", "hog run -- pkill -f node", "./box heavy -- killall Code",
+        "hog run --ram 1 -- bash <<'E'\npkill -f node\nE", "./box heavy --ram 1 -- /bin/bash -s <<'E'\ncd /w\npkill -f node\nE", "hog run -- python3 - <<'E'\nos.system('pkill -f node')\nE",
     ]) func refused(_ c: String) { #expect(!KillRules.check(c).isEmpty, "\(c)") }
 
     @Test(arguments: [
@@ -361,6 +362,13 @@ import Testing
         let found = KillRules.check(hard + "; pkill -f web-app/server.js; pkill -f 'node .*my-unique-proj'")
         #expect(found.count == 24 && !found.contains { "\($0)".contains("web-app") || "\($0)".contains("unique") }, "\(found)")
         #expect(Date().timeIntervalSince(start) < 3)
+    }
+
+    /// Each of them would get a little time of its own: five hundred may not take longer than the session waits.
+    @Test func hundredsOfHardPatternsAreRefusedInTime() {
+        let start = Date()
+        #expect(!KillRules.check((0..<500).map { "pkill -f '([a-zA-Z/. ]+)*!\($0)'" }.joined(separator: "; ")).isEmpty)
+        #expect(Date().timeIntervalSince(start) < 4, "\(Date().timeIntervalSince(start)) s, a debug build")
     }
 
     /// `pgrep` only lists. It counts when what it found gets to `kill`.

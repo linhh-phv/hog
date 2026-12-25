@@ -63,7 +63,8 @@ enum Everybody {
     static func finds(_ pattern: String, inLines: Bool, whole: Bool = false, ignoresCase: Bool = false, withinMs: Double = 200) -> Whose? {
         let options: NSRegularExpression.Options = ignoresCase ? .caseInsensitive : []
         let rx = Rx(whole ? "^(?:\(pattern))$" : pattern, options), literal = rx.re == nil ? Rx(NSRegularExpression.escapedPattern(for: pattern), options) : rx
-        // An ordinary pattern needs a fifth of a millisecond, at worst one on a slow core, and gets that whatever those before it took.
+        // An ordinary pattern needs a fifth of a millisecond, at worst one on a slow core, and gets that whatever those before it took: until dozens of hard ones have used that up as well.
+        if let budget, budget.leftMs < -600 { return .others }
         let start = Rx.workedNs(), end = start + UInt64(min(withinMs, max(budget?.leftMs ?? withinMs, 12)) * 1e6)
         defer { budget?.leftMs -= Double(Rx.workedNs() - start) / 1e6 }
         var found: [Program] = []

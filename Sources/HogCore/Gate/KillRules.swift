@@ -139,7 +139,7 @@ public enum KillRules {
     /// (`com.docker.compose.project`, without saying which project).
     private static func isNarrowed(_ t: [String]) -> Bool {
         t.indices.contains { n in
-            let short = letters(t[n]), joined = t[n].hasPrefix("--filter=") ? t[n].dropFirst(9) : short.hasSuffix("f") ? t[n].dropFirst(short.count + 1) : ""
+            let short = letters(t[n]), joined = t[n].hasPrefix("--filter=") ? t[n].dropFirst(9) : short.hasSuffix("f") ? t[n].dropFirst(short.count + 1).drop { $0 == "=" } : ""
             guard t[n] == "--filter" || !joined.isEmpty || short.hasSuffix("f") else { return false }
             let parts = (joined.isEmpty ? n + 1 < t.count ? t[n + 1] : "" : String(joined)).split(separator: "=", omittingEmptySubsequences: false).map(String.init)
             guard parts.count > 1, !parts[1].isEmpty else { return false }
@@ -158,11 +158,21 @@ public enum KillRules {
     static func inCode(_ prog: String, _ args: [ShellArg], _ stdin: ShellStream) -> [Reason] {
         guard depth < 4, let code = ForeignCode(prog, args.map(\.text), stdin: stdin.text), stops.contains(where: code.text.contains) else { return [] }
         let found = code.starts(), lines = found.lines.filter { line in stops.contains { line.contains($0) } }.prefix(200)
-        return (found.killsAll ? [.everything("\(prog) … kill -1")] : []) + $depth.withValue(depth + 1) { lines.flatMap(check) }
+        let room = room ?? Room()
+        return (found.killsAll ? [.everything("\(prog) … kill -1")] : []) + $room.withValue(room) {
+            $depth.withValue(depth + 1) {
+                lines.flatMap { line in
+                    room.bytes -= line.utf8.count
+                    return room.bytes > 0 ? check(line) : []
+                }
+            }
+        }
     }
 
-    /// Code in code: how far in.
+    /// Code in code: how far in, and how much of it is still read. Every call in a row of calls may have all the others behind it.
     @TaskLocal private static var depth = 0
+    @TaskLocal private static var room: Room?
+    private final class Room: @unchecked Sendable { var bytes = 500_000 }
 
     /// Processes named by the output of something else, given to `kill`.
     static func reasons(_ pids: PidList) -> [Reason] { pids.reasons + (pids.everything ? [.everything("ps … | kill")] : []) }
