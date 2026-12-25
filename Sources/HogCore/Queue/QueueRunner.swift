@@ -430,9 +430,10 @@ public struct QueueRunner {
                              graceMs: fake?.graceMs ?? 10_000, tickMs: fake?.tickMs ?? 250, worthGb: fake?.worthGb ?? JobGuard.worthStoppingGb)
         let brakePct = policy.mode(at: Date()).limits.brakePct
         var peak = 0.0, savedAt = 0.0
-        /// When the next look was due, and how much later than that the latest one came: how fast something may grow unseen depends on it.
-        var dueMs = Double.infinity, latestMs = 0.0
-        defer { if latestMs >= Self.lateMs { log.later(.init(event: "late", ticket: me, seconds: latestMs / 1000, kind: request.kind)) } }
+        /// When the next look was due, and how much later than that the latest one came: how fast something may grow unseen depends on it. `wokeMs`: how much of that this thread had only slept too long;
+        /// the rest went by until macOS had said what runs.
+        var dueMs = Double.infinity, latestMs = 0.0, wokeMs = 0.0
+        defer { if latestMs >= Self.lateMs { log.later(.init(event: "late", ticket: me, seconds: Self.short(latestMs / 1000), note: "woke \(QueueText.whole(wokeMs)) ms late", kind: request.kind)) } }
         /// The shell has ended, what it left running is still watched. Since when that is too little to bother.
         var orphaned = false, settled = false, smallSince: Double?
         /// The caller has been told that it does nothing.
@@ -452,6 +453,7 @@ public struct QueueRunner {
                 let wait = judge.nextDelayMs(at: TicketStore.nowMs())
                 dueMs = TicketStore.nowMs() + wait
                 ended.wait(ms: wait)
+                let woke = TicketStore.nowMs() - dueMs
                 switch root {
                 case .child(let child):
                     // Always asked, whatever woke us: a command that ended before the kernel could be told to report it sends nothing.
@@ -473,7 +475,7 @@ public struct QueueRunner {
                 let used = members.reduce(0) { $0 + $1.gb }, big = members.max { $0.footprintBytes < $1.footprintBytes }
                 let now = TicketStore.nowMs()
                 // Longer than that nobody was looking at all: the machine slept, or hog was stopped. The command has not run any longer for it.
-                if now - dueMs < JobGuard.gapMs { latestMs = max(latestMs, now - dueMs) } else { me.since = me.since.map { $0 + now - dueMs } }
+                if now - dueMs < JobGuard.gapMs { if now - dueMs > latestMs { (latestMs, wokeMs) = (now - dueMs, max(0, woke)) } } else { me.since = me.since.map { $0 + now - dueMs } }
                 let worksOutside = tree.worksOutside(members), needsCalm = tree.needsCalm(members, at: now)
                 // Somebody sits down at the machine while it runs, or gets up.
                 let mode = policy.mode(at: Date()), rank = Courtesy.rank(ofRunning: me.rank, isOwn: isOwn, mode.mode)
