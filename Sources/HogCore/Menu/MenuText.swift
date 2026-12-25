@@ -414,7 +414,8 @@ public enum MenuText {
     public static func fullCapacity(_ lang: Lang) -> String { t(lang, "Máy chạy hết công suất", "Running at full capacity") }
     public static func jobsRunning(_ lang: Lang) -> String { t(lang, "Máy đang chạy job", "Jobs are running") }
     public static func queueWaitsForRAM(_ lang: Lang) -> String { t(lang, "Queue chờ RAM. Không cần làm gì.", "Queue is waiting for RAM. Nothing to do.") }
-    public static func queueWaitsForDisk(_ lang: Lang) -> String { t(lang, "Ổ đĩa sắp đầy: queue chờ có thêm chỗ trống.", "Disk nearly full: the queue waits for free space.") }
+    public static func diskNearlyFull(_ lang: Lang) -> String { t(lang, "Ổ đĩa sắp đầy", "Disk nearly full") }
+    public static func queueWaitsForDisk(_ lang: Lang) -> String { t(lang, "Queue chờ tới khi có thêm chỗ trống.", "The queue waits until there is more free space.") }
     public static func fine(_ lang: Lang) -> String { t(lang, "Máy ổn", "Machine is fine") }
     public static func outOfRAM(_ lang: Lang) -> String { t(lang, "Máy thiếu RAM", "Out of RAM") }
     public static func yourJobWaits(_ lang: Lang) -> String { t(lang, "Job của bạn chờ RAM", "Your job is waiting for RAM") }

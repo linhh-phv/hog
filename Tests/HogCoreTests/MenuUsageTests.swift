@@ -208,9 +208,9 @@ import Testing
         (q.running, q.yours) = ([], nil)
         #expect(status(q) == MenuStatus(tone: .working, title: "Máy ổn", detail: "Queue chờ RAM. Không cần làm gì."), "they wait, and none runs")
         q.waiting[0].wait = .disk(free: 5, needed: 8)
-        #expect(status(q) == MenuStatus(tone: .act, title: "Máy ổn", detail: "Ổ đĩa sắp đầy: queue chờ có thêm chỗ trống."))
+        #expect(status(q) == MenuStatus(tone: .act, title: "Ổ đĩa sắp đầy", detail: "Queue chờ tới khi có thêm chỗ trống."))
         q.running = busy.queue.running
-        #expect(status(q).tone == .act && status(q).title == "Máy đang chạy job")
+        #expect(status(q).tone == .act && status(q).title == "Ổ đĩa sắp đầy", "whatever else goes on: this is for a person to do")
         q.running = []
         q.waiting = q.waiting.prefix(1).map { var job = $0; (job.untilAway, job.wait) = (true, nil); return job }
         #expect(status(q) == MenuStatus(tone: .ok, title: "Máy ổn", detail: "Không cần làm gì.") && status(q, cpu: 9).title == "Máy rảnh" && status(q, usage: false).title == "Đang quét máy")

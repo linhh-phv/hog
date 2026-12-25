@@ -50,7 +50,7 @@ extension MenuStatus {
             return MenuStatus(tone: .critical, title: MenuText.outOfRAM(lang), detail: parts.isEmpty ? MenuText.belowFloor(availableGb: availableGb, floorGb: floorGb, lang) : MenuText.sentence(parts))
         }
         let isQuiet = queue.running.isEmpty && queue.inLine.isEmpty, working = isBusy ? MenuText.fullCapacity(lang) : queue.running.isEmpty ? MenuText.fine(lang) : MenuText.jobsRunning(lang)
-        if queue.inLine.first?.wait?.kind == "disk" { return MenuStatus(tone: .act, title: working, detail: MenuText.queueWaitsForDisk(lang)) }
+        if queue.inLine.first?.wait?.kind == "disk" { return MenuStatus(tone: .act, title: MenuText.diskNearlyFull(lang), detail: MenuText.queueWaitsForDisk(lang)) }
         if let first = queue.inLine.first, first.owner == .you, case .short(let card)? = first.slot {
             if let fix = card.fix, fix.isEnough, let name = cleanups.first(where: { $0.id == fix.cleanupId })?.name {
                 return MenuStatus(tone: .act, title: MenuText.yourJobWaits(lang), detail: MenuText.shortAndFix(shortGb: card.shortGb, name: name, lang))
