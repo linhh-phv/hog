@@ -315,7 +315,7 @@ public struct Overview: Sendable, Equatable {
         if busy { reasons.append(t("CPU bận", "CPU busy")) }
         let why = (reasons.isEmpty ? [] : [reasons.joined(separator: t(" và ", " and ")).capitalizedFirst]) + (cpuHint.map { [$0] } ?? [])
         let sure = cleanups.filter(\.isSure).count, unsure = cleanups.count - sure
-        let todo = sure > 0 ? t("\(sure) thứ nên dọn · lấy lại \(Format.bytes(reclaimable, lang))", "\(sure) to clean up · frees \(Format.bytes(reclaimable, lang))")
+        let todo = sure > 0 ? t("\(sure) thứ nên dọn · đang giữ \(Format.bytes(reclaimable, lang))", "\(sure) to clean up · holding \(Format.bytes(reclaimable, lang))")
             : unsure > 0 ? t("\(unsure) thứ chưa chắc còn ai dùng", "\(unsure) that may be forgotten") : t("Không có gì cần dọn", "Nothing to clean up")
         if pressure == .critical || thermal == .critical {
             return Status(tone: .critical, title: t("Máy nặng", "Machine struggling"), detail: why.joined(separator: " · "))

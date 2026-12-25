@@ -462,7 +462,7 @@ Thứ tự hiển thị: `may-stop` / `ask` > `watch` > `info`. **Mọi** quy t�
 dừng (bảo vệ `hard`), trừ khi cách dọn là người tự đóng; và thứ chỉ to hoặc chỉ đang bận (`memory-heavy`, `cpu-heavy`), vì điều đó đã có ở "Đang chạy" và không nói gì về việc có ai dùng hay không. Hai ngoại lệ
 của câu cuối: thứ mồ côi, và thứ chạy trên nửa nhân suốt hơn 30 phút mà chủ của nó không bận (giống treo hơn là đang làm).
 
-Trong danh sách đó **chỉ `may-stop` mới có nút dọn** và mới tính vào "lấy lại được" (`Cleanup.isSure`); `ask` và `watch` là "chưa chắc", app chỉ cho xem, `hog` chỉ tới `hog explain`. Cơ sở dữ liệu (`postgres`, `mysqld`,
+Trong danh sách đó **chỉ `may-stop` mới có nút dọn** và mới tính vào "đang giữ …" ở đầu mục (`Cleanup.isSure`); `ask` và `watch` là "chưa chắc", app chỉ cho xem, `hog` chỉ tới `hog explain`. Cơ sở dữ liệu (`postgres`, `mysqld`,
 `redis-server`, `mongod`) nằm trong danh mục với `detached_by_design`: chúng được bật để ở lại, nên im lâu không phải là dấu hiệu bị quên. **Mặc định khi nghi ngờ là "chưa chắc"**: mời dọn nhầm một thứ đang có người
 dùng tệ hơn nhiều so với bỏ sót vài trăm MB. Dòng đó nói thứ ấy **chạy** được bao lâu, không nói nó "rảnh" bao lâu: hog chỉ nhìn một lần nên không biết lần cuối có người dùng là khi nào.
 
