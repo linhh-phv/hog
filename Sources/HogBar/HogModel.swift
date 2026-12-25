@@ -84,7 +84,7 @@ final class HogModel: ObservableObject {
         didSet { UserDefaults.standard.set(catRuns, forKey: "catRuns"); drawCat() }
     }
     /// "Nên dọn" also lists what is hardly worth the press (under 50 MB).
-    @Published var showsSmall: Bool = UserDefaults.standard.object(forKey: "showsSmall") as? Bool ?? true {
+    @Published var showsSmall: Bool = UserDefaults.standard.object(forKey: "showsSmall") as? Bool ?? false {
         didSet { UserDefaults.standard.set(showsSmall, forKey: "showsSmall"); rebuildMenu() }
     }
 
