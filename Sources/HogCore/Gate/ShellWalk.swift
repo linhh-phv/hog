@@ -54,13 +54,29 @@ final class ShellWalk {
         /// The words of a `for`: one of them at a time.
         var choices = false
         var pids = PidList()
+
+        /// What another branch has put behind `old`, put behind this one too.
+        mutating func add(_ longer: Value, behind old: [String], _ change: Change) {
+            (choices, pids) = (false, pids + longer.pids)
+            if change == .words {
+                // In place: a `case` may have thousands of branches.
+                if words == nil { words = [] }
+                words?.append(contentsOf: (longer.words ?? []).dropFirst(old.count))
+                return
+            }
+            if words?.count != 1 { words = [words?.joined() ?? ""] }
+            words?[0] += Substring((longer.words?.first ?? "").utf8.dropFirst(old.reduce(0) { $0 + $1.utf8.count }))
+        }
     }
+
+    /// What was done to a variable: only `x+=(…)`, only `x+=…`, or anything else.
+    enum Change { case words, text, any }
 
     struct Shell {
         var cwd: String
         private(set) var vars: [String: Value]
         /// Set or unset since the branch of a `case` began. `nil` = in none.
-        private(set) var touched: Set<String>?
+        private(set) var touched: [String: Change]?
         /// `nil` = a function nobody called.
         var args: [ShellArg]?
         /// `$0`
@@ -92,21 +108,36 @@ final class ShellWalk {
 
         init(cwd: String, vars: [String: Value], args: [ShellArg]?) { (self.cwd, self.vars, self.args) = (cwd, vars, args) }
 
-        mutating func set(_ name: String, _ value: Value?) {
+        mutating func set(_ name: String, _ value: Value?, _ change: Change = .any) {
             vars[name] = value
-            touched?.insert(name)
+            touch(name, change)
+        }
+
+        private mutating func touch(_ name: String, _ change: Change) {
+            guard touched != nil else { return }
+            let before = touched?[name] ?? change
+            touched?[name] = before == change ? change : .any
         }
 
         /// The same shell where a branch begins.
         func atBranch() -> Shell {
             var s = self
-            s.touched = []
+            s.touched = [:]
             return s
         }
 
-        /// What a branch that began as `start` has left counts from here on.
-        mutating func take(_ branch: Shell, since start: Shell) {
-            for name in branch.touched ?? [] { set(name, branch.vars[name]) }
+        /// What a branch that began as `start` has left counts from here on. `replaced`: what the ones before it have given another value.
+        mutating func take(_ branch: Shell, since start: Shell, _ replaced: inout Set<String>) {
+            for (name, change) in branch.touched ?? [:] {
+                if change == .any { replaced.insert(name) }
+                // `x+=(…)` in several of them: what each has added, one after the other.
+                guard change != .any, !replaced.contains(name), let value = branch.vars[name] else {
+                    set(name, branch.vars[name])
+                    continue
+                }
+                vars[name, default: Value(words: [])].add(value, behind: start.vars[name]?.words ?? [], change)
+                touch(name, change)
+            }
             if branch.cwd != start.cwd { cwd = branch.cwd }
             // What a `shift` took away. Of `if` and `else` both take, too.
             if let before = start.args, let left = branch.args, left.count < before.count { args = args.map { Array($0.dropFirst(before.count - left.count)) } }
@@ -126,7 +157,7 @@ final class ShellWalk {
     /// A `case` that is open: what there was before it, and what its branches have left so far.
     private struct Fork {
         let shell: Shell, turn: (Bool, Bool), functions: [String: Function], answers: [String: ShellStream], settings: Int, definitions: Int
-        var isInBranch = false, mark: Int
+        var isInBranch = false, mark: Int, replaced: Set<String> = []
         var after: (shell: Shell, turn: (Bool, Bool), functions: [String: Function])
     }
     /// `deeper`: how many more are open in there than anybody writes. These are only counted: each one that is remembered keeps all there is a second time.
@@ -369,7 +400,7 @@ final class ShellWalk {
         }
         guard var fork = forks.open.popLast() else { return }
         if fork.isInBranch {
-            fork.after.shell.take(sh, since: fork.shell)
+            fork.after.shell.take(sh, since: fork.shell, &fork.replaced)
             fork.after.turn = (fork.after.turn.0 || hasTurn, fork.after.turn.1 || isSettled)
             for (name, id) in defined[min(fork.mark, defined.count)...] { if let f = functions[name], f.id == id { fork.after.functions[name] = f } }
         }
@@ -467,11 +498,11 @@ final class ShellWalk {
             let arg = evaluate(a.value, &sh, split: false).first ?? ShellArg(text: "")
             value = Value(words: [arg.text], pids: arg.pids)
         }
+        let joined = a.adds && a.value.parts.contains { if case .array = $0 { true } else { false } }
         if a.adds, let old = sh.vars[a.name] {
-            let joined = a.value.parts.contains { if case .array = $0 { true } else { false } }
             value = Value(words: joined ? (old.words ?? []) + (value.words ?? []) : [((old.words ?? []) + (value.words ?? [])).joined()], pids: old.pids + value.pids)
         }
-        sh.set(a.name, value)
+        sh.set(a.name, value, !a.adds ? .any : joined ? .words : .text)
         if let words = value.words, words.count == 1 { hear(a.name, words[0], isExported: isExported, &sh) }
         if sh.calls == 0 { settings += 1 }
     }
