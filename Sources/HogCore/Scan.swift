@@ -14,6 +14,8 @@ public struct Scan: Sendable {
     public var processes: [Int32: RawProcess]
     /// Per-process CPU % between the two samples; empty in fast mode.
     public var cpuNowPct: [Int32: Double]
+    /// The same of the programs each has started that ended between the two samples (`CPUAccounting`). Only where there was any.
+    public var cpuFinishedPct: [Int32: Double] = [:]
     /// When the second CPU sample was read (`cpuTimeNs` is from then); `nil` in fast mode.
     public var cpuSampledAt: Date?
     /// CPU hog itself used between the two machine samples, its finished commands (`lsof`, `launchctl`…) included,
@@ -124,16 +126,17 @@ public struct Scanner: Sendable {
         }
 
         var processes = first
-        var cpuNow: [Int32: Double] = [:]
+        var cpuNow: [Int32: Double] = [:], finished: [Int32: Double] = [:]
         if !fast {
             let elapsedNs = elapsed * 1_000_000_000
-            for (pid, p) in second {
+            for (pid, used) in CPUAccounting.used(before: before, after: second, since: sampledAt.addingTimeInterval(-elapsed)) {
                 // Identity from the two samples of the window: a process started during the sensors (after `first`) still
                 // counts as readable instead of falling into "system" (reviewer 2026-10-27).
-                guard let a = before[pid]?.cpuTimeNs, let b = p.cpuTimeNs, b >= a, before[pid]?.startSec == p.startSec else { continue }
+                guard let p = second[pid] else { continue }
                 if processes[pid]?.startSec != p.startSec { processes[pid] = p }
-                cpuNow[pid] = Double(b - a) / elapsedNs * 100
-                processes[pid]?.cpuTimeNs = b
+                cpuNow[pid] = Double(used.own) / elapsedNs * 100
+                if used.finished > 0 { finished[pid] = Double(used.finished) / elapsedNs * 100 }
+                processes[pid]?.cpuTimeNs = p.cpuTimeNs
                 processes[pid]?.footprintBytes = p.footprintBytes
                 processes[pid]?.residentBytes = p.residentBytes
             }
@@ -164,6 +167,7 @@ public struct Scanner: Sendable {
                 $0.dataWarnings = smcKeys.warnings.map(\.description)
                 guard !fast else { return }
                 $0.cpuSampledAt = sampledAt
+                $0.cpuFinishedPct = finished
                 $0.hogCpuPct = Self.cpuPercent(from: usage0, to: usage1)
             }
     }
@@ -198,5 +202,8 @@ public struct Scanner: Sendable {
 }
 
 extension Scan {
+    /// What it used itself and what the programs used that it started and that are over.
+    func cpuPct(_ pid: Int32) -> Double? { cpuNowPct[pid].map { $0 + (cpuFinishedPct[pid] ?? 0) } }
+
     func with(_ change: (inout Scan) -> Void) -> Scan { var s = self; change(&s); return s }
 }

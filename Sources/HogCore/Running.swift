@@ -189,7 +189,7 @@ public struct Overview: Sendable, Equatable {
             var g = groups[gid] ?? Group(id: gid, kind: kind, name: gname, summary: "", bytes: 0, cpu: nil, entries: [], processCount: 0)
             g.bytes += p.footprintBytes.value ?? 0
             if kind == .app, g.appPath == nil, let path = p.exePath.value { g.appPath = Ownership.appBundle(path) }
-            if let c = p.cpu.nowPct.value { g.cpu = (g.cpu ?? 0) + c }
+            if let c = p.cpu.totalPct { g.cpu = (g.cpu ?? 0) + c }
             g.processCount += 1
             groups[gid] = g
 
@@ -217,7 +217,7 @@ public struct Overview: Sendable, Equatable {
             e.pids.append(p.pid)
             if let s = safety(item, catalogId: catalogId, orphan: p.orphan.value) { e.safety = max(e.safety ?? s, s) }
             if let b = p.footprintBytes.value { e.bytes = (e.bytes ?? 0) + b }
-            if let c = p.cpu.nowPct.value { e.cpu = (e.cpu ?? 0) + c }
+            if let c = p.cpu.totalPct { e.cpu = (e.cpu ?? 0) + c }
             entriesByGroup[gid, default: [:]][eid] = e
         }
         // Small apps (Finder, Dock, menu bar helpers…) go to "Other" so the list stays about what matters.

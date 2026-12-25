@@ -17,6 +17,8 @@ public struct RawProcess: Sendable, Equatable {
     public var residentBytes: Int64?
     /// Total CPU time (user + system), nanoseconds.
     public var cpuTimeNs: UInt64?
+    /// The same of all programs it has started that are over, and of theirs.
+    public var childCpuNs: UInt64?
 
     public init(pid: Int32) { self.pid = pid }
 
@@ -52,6 +54,7 @@ public enum ProcessReader {
             p.footprintBytes = Int64(clamping: r.ri_phys_footprint)
             p.residentBytes = Int64(clamping: r.ri_resident_size)
             p.cpuTimeNs = machToNanos(r.ri_user_time &+ r.ri_system_time)
+            p.childCpuNs = machToNanos(r.ri_child_user_time &+ r.ri_child_system_time)
         }
         return p
     }

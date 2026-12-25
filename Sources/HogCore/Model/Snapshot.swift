@@ -246,7 +246,13 @@ public struct Owner: Codable, Sendable, Equatable {
 public struct ProcessCPU: Codable, Sendable, Equatable {
     public var nowPct: Measured<Double>
     public var avgPct: Measured<Double>
-    public init(nowPct: Measured<Double> = nil, avgPct: Measured<Double> = nil) { self.nowPct = nowPct; self.avgPct = avgPct }
+    /// What the programs it started used that ended while hog looked: a build is hundreds of them. Left out where there were none.
+    public var finishedPct: Double?
+    public init(nowPct: Measured<Double> = nil, avgPct: Measured<Double> = nil, finishedPct: Double? = nil) {
+        self.nowPct = nowPct; self.avgPct = avgPct; self.finishedPct = finishedPct
+    }
+    /// Together, for sums over a project or an app; `nil` when it was not measured.
+    public var totalPct: Double? { nowPct.value.map { $0 + (finishedPct ?? 0) } }
 }
 
 public struct ListenSocket: Codable, Sendable, Equatable, Hashable {

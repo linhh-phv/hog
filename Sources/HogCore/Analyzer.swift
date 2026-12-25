@@ -375,7 +375,7 @@ public struct Analyzer: Sendable {
         var meta: [String: Owner] = [:]
         for (pid, p) in scan.processes {
             guard let o = own[pid], let fp = p.footprintBytes else { continue }
-            let cpu = scan.cpuNowPct[pid]
+            let cpu = scan.cpuPct(pid)
             var chain: [String] = []
             if let app = o.app {
                 let id = "app:\(Ownership.slug(app))"
@@ -431,7 +431,7 @@ public struct Analyzer: Sendable {
             let listen = scan.network?.listening[pid] ?? []
             let cpuNow = scan.cpuNowPct[pid]
             let significant = full ? p.uid == scan.selfUid
-                : ((p.footprintBytes ?? 0) >= Self.significantFootprint || (cpuNow ?? 0) >= Self.significantCPU
+                : ((p.footprintBytes ?? 0) >= Self.significantFootprint || (scan.cpuPct(pid) ?? 0) >= Self.significantCPU
                    || !listen.isEmpty || itemOfPid[pid] != nil)
             guard significant else { continue }
             let o = own[pid]
@@ -445,7 +445,7 @@ public struct Analyzer: Sendable {
                 ageS: Measured(age), footprintBytes: Measured(p.footprintBytes), residentBytes: Measured(p.residentBytes),
                 residentRatio: Measured(residentRatio(p)), compressedBytes: nil,
                 cpu: ProcessCPU(nowPct: Measured(cpuNow),
-                                avgPct: Measured(Self.averageCPU(p, scan))),
+                                avgPct: Measured(Self.averageCPU(p, scan)), finishedPct: scan.cpuFinishedPct[pid]),
                 cwd: Measured(p.cwd.map { Privacy.scrubPath($0, home: scan.home) }), project: Measured(o?.project),
                 orphan: Measured(o?.orphan),
                 net: ProcessNet(listen: listen, established: Measured(scan.network.map { n in n.connections.filter { $0.pid == pid }.count })),
@@ -548,7 +548,8 @@ public struct Analyzer: Sendable {
         }
         var groups: [String: CPUUser] = [:]
         var readable = 0.0
-        for (pid, pct) in scan.cpuNowPct where pid != scan.selfPid {
+        for pid in scan.cpuNowPct.keys where pid != scan.selfPid {
+            let pct = scan.cpuPct(pid) ?? 0
             readable += pct
             let key: String, name: String
             if let o = own[pid]?.ownerId { key = root(o); name = label[key] ?? key } else {
