@@ -61,7 +61,7 @@ Mở menu ra là trả lời được, theo thứ tự từ trên xuống:
 | --- | --- | --- |
 | `StatusLine` | biểu tượng trong vòng tròn + câu trạng thái + một dòng phụ (luôn một dòng) | — |
 | `MeterTile` ×3 (`Shares` 1,25 : 1 : 1) | RAM khả dụng · CPU · Swap: nhãn, chữ mức, số, thanh | mở phần giải thích ngay dưới ba ô (viền màu nhấn ở ô đang mở) |
-| `JumpBar` | Đang chạy · Queue *n* · Nên dọn *n*; số của Queue tô màu nhấn khi có job của bạn đang chờ | cuộn tới khối đó |
+| `JumpBar` | Đang chạy · Queue *n* · Nên dọn *n*; số của Queue tô màu nhấn khi có job của bạn đang chờ | cuộn tới khối đó. Chữ luôn chiếm chỗ của kiểu đậm, số luôn chiếm chỗ hai chữ số: bấm hay thêm job đều không làm chữ xê |
 | `ModuleHead`, `SubHead` | tên khối + một điều về cả khối ("3 chạy · 7 chờ", "còn nhận được 1,2 GB") | — |
 | `ColumnHeads` | đầu cột RAM / CPU, cột đang xếp có ▾ | xếp danh sách theo cột đó |
 | `UsageLine` (32) | ▸ · icon · tên · nhãn · RAM + thanh tỉ lệ so với cả máy · CPU | mở: gồm những gì (`PartLine`), nên hiểu sao, nút "Dọn" khi dọn được |

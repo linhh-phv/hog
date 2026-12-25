@@ -94,11 +94,12 @@ struct JumpBar: View {
                 let on = item.id == current
                 Button { jump(item.id) } label: {
                     HStack(spacing: 4) {
-                        Text(item.title).fontWeight(on ? .semibold : .regular).foregroundStyle(on ? .primary : .secondary)
+                        // As wide as when it is the one that is on, and the count as wide as two digits: neither a press nor another job in the queue moves the words.
+                        Text(item.title).fontWeight(.semibold).hidden().overlay { Text(item.title).fontWeight(on ? .semibold : .regular).foregroundStyle(on ? .primary : .secondary) }
                         if let n = item.count {
                             Text("\(n)").font(.subheadline.weight(.semibold)).monospacedDigit()
                                 .foregroundStyle(item.isHot ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
-                                .padding(.horizontal, 4).frame(minWidth: 16, minHeight: 15)
+                                .padding(.horizontal, 4).frame(minWidth: 23, minHeight: 15)
                                 .background(item.isHot ? AnyShapeStyle(Theme.accentFill) : AnyShapeStyle(.primary.opacity(0.1)), in: Capsule())
                         }
                     }
