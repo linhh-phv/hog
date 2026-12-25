@@ -104,6 +104,13 @@ import Testing
         #expect(box.store.all().isEmpty)
     }
 
+    /// macOS warns with nearly half of the memory free: that keeps nobody out who has room enough.
+    @Test func aWarningFromMacOSIsNoReasonToWait() throws {
+        let box = try Sandbox(freePct: 45, #","pressure":2"#)
+        #expect(try box.start(["run", "--ram", "1", "--wait", "0", "--", "/usr/bin/true"]).code() == 0)
+        #expect(try box.start(["run", "--ram", "3", "--wait", "0", "--", "/usr/bin/true"]).code() == QueueCode.notYet)
+    }
+
     /// Takes more than two gigabytes a second, up to 1.2, once the file is there.
     static func explosion(after file: String) -> String {
         "/usr/bin/perl -e '$| = 1; select(undef,undef,undef,0.01) until -e q(\(file)); my @a; for (1..60) { push @a, q(x) x (20*1024*1024); select(undef,undef,undef,0.004) } print q(survived); sleep 20'; echo after"

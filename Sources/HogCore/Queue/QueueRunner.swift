@@ -327,7 +327,7 @@ public struct QueueRunner {
         }
         let since = waiting.tooBigSince ?? now, others = peers.filter { $0.id != me.id }
         waiting.tooBigSince = since
-        let ends = Admission.drainingHelps(me, among: others, machine: machine, limits: limits, now: now)
+        let ends = Admission.drainingHelps(me, among: others, machine: machine, limits: Admission.limits(limits, warnedBy: machine), now: now)
         let minute = (probe.fake?.tickMs).map { $0 * 10 } ?? 60_000
         // A person who puts it in front of everybody wants it now, and until it is in nobody else gets in.
         let isFirst = me.rank < 0

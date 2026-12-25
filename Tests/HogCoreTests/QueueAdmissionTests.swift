@@ -88,10 +88,34 @@ import Testing
     @Test func pressureDiskAndCPU() {
         let me = ticket(10)
         let other = ticket(2) { $0.state = .running; $0.ram = 1; $0.used = 1 }
-        #expect(verdict(me, [me], machine(pressure: 2)) == "pressure")
+        #expect(verdict(me, [me], machine(pressure: 4)) == "pressure")
         #expect(verdict(me, [me], machine(disk: 3)) == "disk")
         #expect(verdict(me, [me], machine(cpuIdle: 5)) == "go", "the only command does not wait for the CPU")
         #expect(verdict(me, [me, other], machine(cpuIdle: 5)) == "cpu")
+    }
+
+    /// macOS warned with 45 % of the memory free, for as long as a simulator was open, and all that time nobody got in.
+    @Test func aWarningKeepsMoreBackAndNobodyOut() {
+        let session = ticket(2) { $0.state = .running; $0.ram = 1.8; $0.used = 1.8 }, small = ticket(10) { $0.ram = 1 }, big = ticket(11) { $0.ram = 2 }
+        // 30 % are kept back while somebody is there, 40 with a warning.
+        #expect(verdict(small, [small, session], machine(free: 47, pressure: 2), busy: true) == "go")
+        #expect(verdict(big, [big, session], machine(free: 47, pressure: 2), busy: true) == "room" && verdict(big, [big, session], machine(free: 47), busy: true) == "go")
+        #expect(verdict(small, [small, session], machine(free: 45, pressure: 2), busy: true) == "room", "not much less than that, all the same")
+        #expect(verdict(big, [big, session], machine(free: 44, pressure: 2)) == "go" && verdict(big, [big, session], machine(free: 42, pressure: 2)) == "room", "20 and 30 while the machine is free")
+        let first = ticket(11) { $0.ram = 2; $0.by = "hog"; $0.front = TicketStore.nowMs() - 70_000 }
+        #expect(verdict(first, [first, session], machine(free: 48, pressure: 2), busy: true) == "go" && verdict(big, [big, session], machine(free: 48, pressure: 2), busy: true) == "room", "first in line for a minute it may come closer, like always")
+        #expect(verdict(first, [first, session], machine(free: 47, pressure: 2), busy: true) == "room", "and like always with 10 more: 35, not 25")
+        // Whoever has a place only once a warning is over is not the one that all others make room for.
+        let far = ticket(5) { $0.ram = 3; $0.by = "hog" }
+        #expect(Admission.first([far, small], machine: machine(free: 50, pressure: 2), limits: QueuePolicy().busy, now: TicketStore.nowMs())?.id == 10)
+        #expect(Admission.first([far, small], machine: machine(free: 50), limits: QueuePolicy().busy, now: TicketStore.nowMs())?.id == 5)
+        #expect(verdict(small, [small], machine(free: 80, pressure: 4), busy: true) == "pressure", "critical is something else")
+        #expect(verdict(small, [small], machine(free: nil, pressure: 2), busy: true) == "pressure", "and without a level the warning is all there is to go by")
+        let p = QueuePolicy(), all = [small, session]
+        func spare(_ pressure: Int) -> Double { ((Admission.spareGb(all, machine: machine(free: 47, pressure: pressure), limits: p.busy) ?? -1) * 100).rounded() / 100 }
+        #expect(spare(1) == 2.2 && spare(2) == 1.12, "\(spare(1)), \(spare(2))")
+        let reason = Admission.decide(big, among: [big, session], machine: machine(free: 47, pressure: 2), policy: p, mode: .busy, limits: p.busy)
+        #expect(reason?.text(.en).contains("6.4 GB kept back") == true, "\(reason?.text(.en) ?? "")")
     }
 
     /// At night all that runs here has stepped back already, and one more may use what is left. An urgent one gets its part from the others, whatever the hour.

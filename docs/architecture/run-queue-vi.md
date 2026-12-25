@@ -36,6 +36,9 @@ Phần trăm RAM của máy; đọc từ `~/.config/hog/config.json` › `queue`
 | `brakePct` | 15 | 20 | đang chạy mà thấp hơn thì có lệnh phải nhường |
 | `cpuIdlePct` | 10 | như số chung | CPU rảnh ít hơn thì lệnh mới chờ (lệnh gấp thì không) |
 
+**macOS báo "căng" (mức 2) thì chừa thêm 10 %**, chứ không chặn ai: đo 252 mẫu trên máy 16 GB thì nó báo từ khoảng 47 % trống trở xuống (dưới 43 % hầu như luôn báo, trên 50 % không bao giờ), và báo suốt thời gian một máy ảo đang mở. Trước đây đó là lý do
+chặn mọi lệnh, nên có lúc cả hàng đứng tám phút với 45 % RAM trống. Lệnh đã đứng đầu hơn một phút (mục 5) cũng chừa thêm như vậy. Không đo được mức trống thì lời báo đó là thứ duy nhất để dựa vào, nên vẫn chặn.
+
 Chung: `defaultRamGb` 3 · `cpuIdlePct` 25 (cũng là mức khi có lệnh cần máy êm, mục 5) · `minDiskGb` 8 · `stuckMinutes` 10. **Phanh không bao giờ dưới 15** dù file ghi gì: đã có máy 16 GB sập khi mức này là 12.
 
 ## 4. Sổ phiếu: không có máy chủ để mà sập
@@ -70,7 +73,7 @@ Mỗi lệnh là một file `<pid>.json` trong một thư mục chung của ngư
 trống đo được − mức chừa − (phần các lệnh đang chạy đã xin mà chưa dùng) ≥ phần lệnh này xin
 ```
 
-và tổng phần đã xin không quá `budgetPct`, ổ còn đủ chỗ, macOS không báo căng, CPU còn rảnh (lệnh đầu tiên thì không xét CPU). Không đo được RAM trống ⇒ mỗi lúc một lệnh, không kẹt.
+và tổng phần đã xin không quá `budgetPct`, ổ còn đủ chỗ, macOS không báo cạn (mức 4), CPU còn rảnh (lệnh đầu tiên thì không xét CPU). Không đo được RAM trống ⇒ mỗi lúc một lệnh, không kẹt.
 Lệnh đang tạm dừng đi trước mọi lệnh mới. Gọi `hog run` bên trong một `hog run` thì chạy thẳng: phần của lệnh ngoài đã tính cho cả cây.
 
 **CPU thì khác RAM:** thiếu RAM là máy sập, thiếu CPU chỉ là chậm. Mọi lệnh của hàng đã tự lùi sau việc của người ngồi máy (`nice` 10, giờ có người thì 15), nên giờ máy rảnh chỉ cần còn 10 % là cho thêm lệnh. Lệnh gấp không chờ CPU, và lùi ít hơn 5 bậc

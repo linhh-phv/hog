@@ -37,7 +37,7 @@ import Testing
     @Test func fullMeansNotEvenASmallCommandGetsInAndSaysWhy() {
         #expect(make([]).accepting && make([ticket(1, ram: 3, used: 3)]).accepting)
         #expect(make([ticket(1, ram: 9, used: 3)]).full == .held, "reserved up to the budget")
-        #expect(make([], machine(free: 22)).full == .memory && make([], machine(pressure: 2)).full == .memory && make([], machine(disk: 3)).full == .disk)
+        #expect(make([], machine(free: 22)).full == .memory && make([], machine(pressure: 4)).full == .memory && make([], machine(pressure: 2)).accepting && make([], machine(disk: 3)).full == .disk)
         #expect(make([ticket(1, used: 2)], machine(cpuIdle: 5)).full == .cpu && make([], machine(cpuIdle: 5)).accepting, "with nothing running, the CPU is somebody else's")
         #expect(make([ticket(1, used: 2, frozen: true)]).full == .memory, "a paused one goes first")
         #expect(make([ticket(1, .waiting), ticket(2, .waiting)]).accepting, "a line is not a full machine")

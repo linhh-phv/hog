@@ -185,7 +185,7 @@ public enum Admission {
 
     /// The one that running commands drain for: the first that is awake and gets in once they have ended.
     static func first(_ tickets: [Ticket], machine: MachineState, limits: QueueLimits, now: Double) -> Ticket? {
-        waiting(tickets).first { !$0.isAsleep(now: now) && drainingHelps($0, among: tickets, machine: machine, limits: Self.limits(limits, for: $0, now: now), now: now) }
+        waiting(tickets).first { !$0.isAsleep(now: now) && drainingHelps($0, among: tickets, machine: machine, limits: Self.limits(Self.limits(limits, for: $0, now: now), warnedBy: machine), now: now) }
     }
 
     /// Running commands (paused ones too), oldest first.
@@ -200,9 +200,20 @@ public enum Admission {
         return (freePct - limits.keepFreePct) / 100 * totalGb - pending
     }
 
+    /// macOS warns as soon as it has to squeeze what programs hold: here always with less than 43 % free, never with more than 50, and as long as a simulator is open. That is hours before memory runs out,
+    /// if it ever does. So a warning lets nobody in only where the free level is not known; where it is, so much more is kept back.
+    static let warnedPct = 10.0
+    static func limits(_ limits: QueueLimits, warnedBy machine: MachineState) -> QueueLimits {
+        guard machine.freePct != nil, (machine.pressure ?? 1) > 1 else { return limits }
+        var careful = limits
+        careful.keepFreePct += warnedPct
+        return careful
+    }
+
     /// What one more command could take now: the measured room, and what is left of the queue's share. `nil` = not measured.
     public static func spareGb(_ tickets: [Ticket], machine: MachineState, limits: QueueLimits, now: Double = TicketStore.nowMs()) -> Double? {
         guard let free = machine.freePct else { return nil }
+        let limits = Self.limits(limits, warnedBy: machine)
         let room = roomGb(tickets, totalGb: machine.totalGb, freePct: free, limits: limits, now: now)
         let counted = running(tickets).filter { !$0.isResident(now: now) }
         let share = counted.isEmpty ? .infinity : limits.budgetPct / 100 * machine.totalGb - counted.reduce(0) { $0 + $1.reservedGb(now: now) }
@@ -279,7 +290,7 @@ public enum Admission {
                      now: Double) -> (reason: WaitReason?, ready: [Int32]) {
         let ahead = waiting(tickets).filter { $0.id != me.id && before($0, me) && !$0.isAsleep(now: now) }
         /// A more urgent one that came later is not overtaken by one that has had the first place for longer.
-        func patient(_ t: Ticket) -> QueueLimits { ahead.contains { $0.rank < t.rank } ? limits : Self.limits(limits, for: t, now: now) }
+        func patient(_ t: Ticket) -> QueueLimits { Self.limits(ahead.contains { $0.rank < t.rank } ? limits : Self.limits(limits, for: t, now: now), warnedBy: machine) }
         func fits(_ t: Ticket) -> WaitReason? { Self.fits(t, among: tickets.filter { $0.id != t.id }, machine: machine, policy: policy, mode: mode, limits: patient(t), now: now) }
         let ready = ahead.filter { fits($0) == nil }.map(\.id)
         // These keep their place: one that can start right now, one a person put first, and one that has been first for long enough, when what runs is going to make room for it.
@@ -308,7 +319,7 @@ public enum Admission {
         let budget = limits.budgetPct / 100 * machine.totalGb
         if !running.isEmpty, held + me.ram > budget { return .budget(held: held, asked: me.ram, budget: budget, busy: mode == .busy) }
         if let disk = machine.diskFreeGb, disk < policy.minDiskGb { return .disk(free: disk, needed: policy.minDiskGb) }
-        if let p = machine.pressure, p > 1 { return .pressure }
+        if let p = machine.pressure, p >= 4 || p > 1 && machine.freePct == nil { return .pressure }
         guard let free = machine.freePct else { return running.isEmpty ? nil : .unmeasured }
         let room = roomGb(others, totalGb: machine.totalGb, freePct: free, limits: limits, now: now)
         if room < me.ram {
