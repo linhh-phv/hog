@@ -177,6 +177,20 @@ import Testing
         #expect(workedS() - start < 3, "\(n): \(workedS() - start) s, a debug build")
     }
 
+    /// Every branch begins with a copy of all there was in front of it. Only so much is copied: from there on they are read as one, and what stands behind is still found.
+    @Test func manyBranchesTakeNoTime() {
+        func each(_ n: Int, _ part: (Int) -> String) -> String { (0..<n).map(part).joined() }
+        let vars = each(14_000) { "v\($0)=1;" }, list = "P=(" + String(repeating: "w ", count: 30_000) + ");"
+        for (name, line) in [("variables", vars + "case $x in " + each(14_000) { "a)v\($0)=2;;" } + "b)yarn jest;;esac"), ("one branch each", vars + each(8_000) { _ in "case $x in a)v1=2;;esac;" } + "yarn jest"),
+                             ("functions", each(10_000) { "f\($0)(){ :;};" } + "case $x in " + each(10_000) { "a)f\($0)(){ :;};;" } + "b)yarn jest;;esac"),
+                             ("a text behind a list", list + "case $x in " + each(8_000) { _ in "a)P+=x;;" } + "b)yarn jest;;esac"), ("words behind a list", list + "case $x in " + each(8_000) { _ in "a)P+=(x);;" } + "b)yarn jest;;esac"),
+                             ("no branch at all", list + each(8_000) { _ in "P+=(x);" } + "yarn jest")] {
+            let start = workedS()
+            #expect(hits(line).map(\.what) == ["jest"], "\(name)")
+            #expect(workedS() - start < 3, "\(name): \(workedS() - start) s, a debug build")
+        }
+    }
+
     @Test func aLongWordTakesNoTime() {
         let start = workedS()
         #expect(hits("a=1; echo \"" + String(repeating: "$a and some more words ", count: 60_000) + "\"; yarn jest").map(\.what) == ["jest"])

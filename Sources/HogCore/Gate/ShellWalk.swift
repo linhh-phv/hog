@@ -113,6 +113,12 @@ final class ShellWalk {
             touch(name, change)
         }
 
+        /// `x+=…`, `x+=(…)`. In place: a list may have thousands of words, and a line may add to it as often.
+        mutating func add(_ name: String, _ value: Value, _ change: Change) {
+            vars[name, default: Value(words: [])].add(value, behind: [], change)
+            touch(name, change)
+        }
+
         private mutating func touch(_ name: String, _ change: Change) {
             guard touched != nil else { return }
             let before = touched?[name] ?? change
@@ -201,6 +207,8 @@ final class ShellWalk {
     /// `known`: it was defined in `( … )`, and these are the functions there were in there.
     private var defined: [(name: String, id: Int, known: [String: Function]?)] = []
     private var kept = 0
+    /// What the branches so far had to copy: each begins with everything there was in front of its `case`.
+    private var copied = 0
     /// The line has asked for its turn (`hog enter`); `isSettled`: and when it may run has been said there.
     var hasTurn = false, isSettled = false
     private var killsWhatIsRead = false
@@ -209,7 +217,7 @@ final class ShellWalk {
     /// Enough for any script people write; one made to be endless stops here. The line itself is always read to its end. Libraries
     /// have a share of their own: a version manager that `~/.zprofile` loads must not use up what comes after it needs.
     private var steps = 0, librarySteps = 0, bytes = 0, filled = 0
-    private static let maxSteps = 12_000, maxLibrarySteps = 3_000, maxBytes = 4_000_000, maxDepth = 5, maxCalls = 12, maxChoices = 8, maxForks = 20, maxKept = 50, maxHits = 200
+    private static let maxSteps = 12_000, maxLibrarySteps = 3_000, maxBytes = 4_000_000, maxDepth = 5, maxCalls = 12, maxChoices = 8, maxForks = 20, maxKept = 50, maxCopied = 2_000_000, maxHits = 200
     static let maxNest = 8, maxSearched = 400
 
     init(_ scan: HeavyScan) { self.scan = scan }
@@ -403,13 +411,18 @@ final class ShellWalk {
     /// `case`: every branch begins with what there was in front of it, whatever the one above has done, a turn it asked for too. Behind `esac` counts what any of them has left, as behind an `if` with its `else`.
     private func follow(_ f: ShellFork, _ forks: inout Forks, _ sh: inout Shell) {
         if f == .begin {
-            guard forks.open.count < Self.maxForks else { forks.deeper += 1; return }
+            guard forks.open.count < Self.maxForks, copied <= Self.maxCopied else { forks.deeper += 1; return }
             forks.open.append(Fork(shell: sh, turn: (hasTurn, isSettled), functions: functions, answers: answers, settings: settings, definitions: definitions, mark: defined.count, after: (sh, (hasTurn, isSettled), functions)))
             return
         }
         guard forks.deeper == 0 else {
             if f == .end { forks.deeper -= 1 }
             return
+        }
+        if f == .branch, let fork = forks.open.last {
+            // Too much for the time there is: from here on they are read as one, as if all of them went on with the next.
+            if fork.isInBranch, copied > Self.maxCopied { return }
+            copied += fork.shell.vars.count + fork.functions.count + fork.answers.count + (fork.shell.args?.count ?? 0) + 1
         }
         guard var fork = forks.open.popLast() else { return }
         if fork.isInBranch {
@@ -503,7 +516,7 @@ final class ShellWalk {
     }
 
     private func assign(_ a: (name: String, adds: Bool, value: ShellWord), _ sh: inout Shell, isExported: Bool = false) {
-        var value: Value
+        let value: Value
         if case .array(let items)? = a.value.parts.first {
             let words = items.flatMap { evaluate($0, &sh) }
             value = Value(words: words.map(\.text), pids: words.reduce(PidList()) { $0 + $1.pids })
@@ -512,11 +525,13 @@ final class ShellWalk {
             value = Value(words: [arg.text], pids: arg.pids)
         }
         let joined = a.adds && a.value.parts.contains { if case .array = $0 { true } else { false } }
-        if a.adds, let old = sh.vars[a.name] {
-            value = Value(words: joined ? (old.words ?? []) + (value.words ?? []) : [((old.words ?? []) + (value.words ?? [])).joined()], pids: old.pids + value.pids)
-        }
-        sh.set(a.name, value, !a.adds ? .any : joined ? .words : .text)
-        if let words = value.words, words.count == 1 { hear(a.name, words[0], isExported: isExported, &sh) }
+        let change = !a.adds ? ShellWalk.Change.any : joined ? .words : .text
+        if a.adds, sh.vars[a.name] != nil {
+            // Every branch begins with the list as it was, and has one of its own once it adds to it.
+            if sh.touched != nil { copied += sh.vars[a.name]?.words?.count ?? 0 }
+            sh.add(a.name, value, change)
+        } else { sh.set(a.name, value, change) }
+        if let words = sh.vars[a.name]?.words, words.count == 1 { hear(a.name, words[0], isExported: isExported, &sh) }
         if sh.calls == 0 { settings += 1 }
     }
 
