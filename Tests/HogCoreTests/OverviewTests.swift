@@ -68,7 +68,7 @@ import Testing
                     stop: StopAdvice(strategy: strategy, respawns: nil, effect: "e"))
         }
         let items = [
-            Item(id: "a", kind: .process, label: "node", pids: [1], footprintBytes: Measured(400_000_000), facts: ["cpu.now_pct": .double(88)]),
+            Item(id: "a", kind: .process, label: "node", pids: [1], footprintBytes: Measured(400_000_000), facts: ["cpu.now_pct": .double(88), "cpu.avg_pct": .double(80), "age_s": .int(7_200)]),
             Item(id: "b", kind: .process, label: "watchman", catalogId: "watchman", pids: [2], footprintBytes: Measured(300_000_000),
                  facts: ["age_s": .int(10_800)]),
             Item(id: "c", kind: .claudeSession, label: "Claude", pids: [3], footprintBytes: Measured(200_000_000), facts: ["session.idle_s": .int(7_200)]),

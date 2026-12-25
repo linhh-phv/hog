@@ -70,7 +70,7 @@ import Testing
         let containers = [DockerClient.Container(id: "abc123def4567890", name: "db", image: "mongo:7", state: "restarting",
                                                  publishedPorts: [27017], restartCount: 4057, restartPolicy: "always", startedAt: now)]
         return Scan(takenAt: now, home: home, selfPid: 312, selfUid: 501, system: system,
-                    processes: Dictionary(uniqueKeysWithValues: procs.map { ($0.pid, $0) }),
+                    processes: Dictionary(uniqueKeysWithValues: procs.map { ($0.pid, $0) }), cpuNowPct: [400: 0.1],
                     launchd: [400: "com.github.facebook.watchman"],
                     network: .init(listening: [500: [ListenSocket(addr: "*", port: 3000)]], connections: []),
                     vscode: .init(windows: windows, roles: [200: "extension-host", 210: "extension-host"]),
@@ -94,8 +94,12 @@ import Testing
     @Test func orphanDevServerButNotTmux() throws {
         let s = analyzer.analyze(scan())
         let f = try #require(finding(s, "proc:500:"))
-        #expect(f.verdict == .mayStop && f.rules == ["orphan-quiet"])
-        #expect(finding(s, "proc:600:")?.verdict != .mayStop, "tmux is detached by design")
+        #expect(f.verdict == .watch && f.rules == ["orphan-unknown"], "somebody's own server: hog does not know what it is for")
+        #expect(finding(s, "proc:600:") == nil, "tmux is detached by design")
+        // One that the catalog knows can be called forgotten.
+        var known = scan()
+        known.processes[500]?.args = ["node", "/w/node_modules/.bin/vite", "--port", "3000"]
+        #expect(finding(analyzer.analyze(known), "proc:500:").map { $0.verdict == .mayStop && $0.rules == ["orphan-quiet"] } == true)
     }
 
     @Test func idleSessionSuggestedBusySessionProtected() throws {

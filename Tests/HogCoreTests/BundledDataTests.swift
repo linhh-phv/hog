@@ -10,8 +10,8 @@ import Testing
 
     @Test func catalogLoadsWithoutWarnings() {
         #expect(catalog.warnings.isEmpty, "\(catalog.warnings)")
-        #expect(catalog.entries.count == 28)
-        #expect(catalog.entries.values.filter { $0.detachedByDesign == true }.map(\.id).sorted() == ["gradle-daemon", "screen", "tmux-server"])
+        #expect(catalog.entries.count == 32)
+        #expect(catalog.entries.values.filter { $0.detachedByDesign == true }.map(\.id).sorted() == ["gradle-daemon", "mongod", "mysqld", "postgres", "redis-server", "screen", "tmux-server"])
     }
 
     @Test func servicesEverySessionUsesBelongToNoCommand() {
@@ -23,7 +23,7 @@ import Testing
     @Test func rulesLoadWithoutWarnings() {
         #expect(rules.warnings.isEmpty, "\(rules.warnings)")
         let ids = Set(rules.rules.map(\.id))
-        for id in ["protect-self", "protect-foreign", "protect-busy-owner", "protect-busy-session", "orphan-quiet",
+        for id in ["protect-self", "protect-foreign", "protect-busy-owner", "protect-busy-session", "orphan-quiet", "orphan-unknown", "protect-queue-job",
                    "dormant-large", "claude-session-abandoned", "container-crash-loop", "container-restart-high",
                    "container-no-clients", "watchman-no-subscribers", "launchd-restarts", "duplicate-language-server",
                    "memory-heavy"] {
@@ -46,7 +46,7 @@ import Testing
 
     @Test func explanationsLoadAndHeadlinesReferenceRealGlossary() throws {
         #expect(explain.warnings.isEmpty, "\(explain.warnings)")
-        #expect(explain.glossary.count == 30)
+        #expect(explain.glossary.count == 31)
         let h = try #require(explain.headlines)
         for t in [h.okClean, h.okSuggest, h.warn, h.critical, h.unknown, h.hot, h.busy] {
             #expect(t.text.missingLanguages.isEmpty)
@@ -121,7 +121,7 @@ import Testing
         var f: [String: FactValue] = ["own": .bool(true), "exe.macos": .bool(false), "exe.system": .bool(false),
                                       "exe.name": .string("x"), "launchd.label": .null, "launchd.job": .bool(false),
                                       "self.ancestor": .bool(false), "self.window": .bool(false),
-                                      "owner.kind": .string("none"), "owner.busy": .bool(false)]
+                                      "owner.kind": .string("none"), "owner.busy": .bool(false), "queue.job": .bool(false)]
         for (k, v) in facts { f[k] = v }
         return RuleEngine.run(rules, kind: .process, facts: f).protection?.level
     }
@@ -129,6 +129,7 @@ import Testing
     @Test func usersOwnCommandsFromUsrBinAreNotHardProtected() {
         // e.g. a forgotten `ssh -N -L` tunnel or `/bin/sleep` started from a shell
         #expect(level(["exe.system": .bool(true), "exe.name": .string("ssh")]) == nil)
+        #expect(level(["queue.job": .bool(true)]) == .soft && level(["queue.job": .null]) == .soft, "part of a job, or nobody knows: ask first")
     }
 
     @Test func macOSItselfAndLaunchdManagedSystemToolsAreProtected() {

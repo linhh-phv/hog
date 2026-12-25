@@ -104,7 +104,7 @@ import Testing
     @Test func orphanInsideAnAppHasNoOwner() {
         var p = RawProcess(pid: 3000); p.ppid = 1; p.uid = getuid()
         p.exePath = "/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python"
-        p.cwd = NSHomeDirectory() + "/hog-test-nonexistent-project"; p.footprintBytes = 30_000_000; p.residentBytes = 30_000_000
+        p.cwd = NSHomeDirectory() + "/hog-test-nonexistent-project"; p.footprintBytes = 80_000_000; p.residentBytes = 80_000_000
         p.startSec = Int64(Date().timeIntervalSince1970) - 7200; p.cpuTimeNs = 1_000_000
         let scan = Scan(system: RawSystem(memTotalBytes: 0, ncpu: 8, pageSize: 16384), processes: [3000: p], launchd: [:],
                         network: .init(listening: [3000: [ListenSocket(addr: "*", port: 8000)]], connections: []))
@@ -113,7 +113,7 @@ import Testing
         #expect(item?.facts["owner.kind"] == .string("none"))
         #expect(item?.ownerId.value == nil, "QA2 E: no 'owner: Python' in the stop plan")
         #expect(item?.facts["catalog.family"] == .string(""), "no catalog match is known, not null")
-        #expect(s.findings.first { $0.itemId == item?.id }?.verdict == .mayStop)
+        #expect(s.findings.first { $0.itemId == item?.id }?.rules == ["orphan-unknown"])
         #expect(s.findings.first { $0.itemId == item?.id }?.unmeasured.isEmpty == true)
     }
 

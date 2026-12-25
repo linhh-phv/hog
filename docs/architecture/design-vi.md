@@ -375,11 +375,14 @@ Quy tắc là **dữ liệu** (`rules/<id>.json`). Ngôn ngữ cố ý nhỏ: kh
   "class": "advice",
   "verdict": "may-stop",
   "when": { "all": [
+    { "fact": "catalog.id",       "ne": "" },
     { "fact": "orphan",           "eq": true },
-    { "fact": "net.established",  "eq": 0 },
+    { "fact": "catalog.detached", "eq": false },
+    { "fact": "queue.job",        "eq": false },
+    { "fact": "tree.established", "eq": 0 },
     { "fact": "age_s",            "gte": 3600 },
-    { "fact": "cpu.avg_pct",      "lt": 1.0 },
-    { "fact": "catalog.detached", "eq": false }
+    { "fact": "tree.cpu_avg_pct", "lt": 1.0 },
+    { "any": [ { "fact": "tree.wrote_s", "exists": false }, { "fact": "tree.wrote_s", "gte": 3600 } ] }
   ] },
   "reason": {
     "vi": "Tiến trình mồ côi (cha đã thoát), không ai đang kết nối, gần như không dùng CPU suốt {age_s}.",
@@ -397,6 +400,9 @@ Quy tắc là **dữ liệu** (`rules/<id>.json`). Ngôn ngữ cố ý nhỏ: kh
   người chạy hog), `exe.name` (tên file thực thi), `exe.macos` (dưới `/System` hoặc `/Library/Apple`: chính macOS), `exe.system` (đường dẫn thực thi dưới `/System`, `/bin`, `/sbin`, `/usr/bin`, `/usr/sbin`, `/usr/libexec`,
   `/usr/lib`, `/usr/share`, `/Library/Apple`; **không** gồm `/usr/local` — nơi công cụ của user như `/usr/local/go/bin/go` hay Node cài
   bằng pkg nằm).
+  Từ 2026-12-25: `tree.established`, `tree.cpu_avg_pct` (kết nối và CPU trung bình của tiến trình **cùng mọi thứ dưới nó**, tính cả tiến trình con đã xong: `ri_child_user_time`), `tree.wrote_s` (giây từ lần cuối một file mà cây đó đang mở để ghi đổi nội dung; `null` khi không mở file nào để ghi; chỉ đọc cho
+  thứ sắp được gợi ý, vì phải hỏi macOS từng file đang mở), `queue.job` (thuộc
+  một job đang chạy trong queue của hog: cây của lệnh, cộng thứ còn ở lại nhóm tiến trình của nó khi cha ở giữa đã thoát; `null` khi không đọc được thư mục phiếu).
   Thêm fact = thêm code cảm biến; thêm quy tắc = thêm file.
 - `reason` là mẫu có `{fact}`; câu giải thích **phải dẫn ra con số đã đo**, viết theo luật của mục 5.1.
 
@@ -429,8 +435,10 @@ Thứ tự hiển thị: `may-stop` / `ask` > `watch` > `info`. **Mọi** quy t�
 | `protect-self` | protect, `hard` | item là hog, hoặc tổ tiên của hog (shell, phiên Claude đang gọi hog, cửa sổ chứa nó) |
 | `protect-foreign` | protect, `hard` | `own` = false **hoặc** `exe.macos` = true **hoặc** `exe.name` ∈ {`launchd`, `WindowServer`, `kernel_task`} **hoặc** (`exe.system` = true **và** là job launchd). Tiến trình của macOS chạy bằng uid của user (Dock, cfprefsd… dưới `/System`) được bảo vệ nhờ `exe.macos`. Công cụ dưới `/usr/bin`, `/bin` mà user tự chạy từ shell (tunnel `ssh -N -L`, `python3 -m http.server`) **không** bị chặn cứng — khi chạy thật, bản đầu chặn cả `/bin/sleep` do user chạy, nên không dừng được đúng loại mồ côi cần bắt |
 | `protect-busy-owner` | protect, `soft` | (`applies_to`: `process`, `container`) có owner (`owner.kind` ≠ `none`) và (`owner.busy` là true **hoặc unknown**, hoặc `owner.idle_s` < 600). Mồ côi không owner → `owner.busy` = false. Cửa sổ VS Code chưa có số đo bận/rảnh → `unknown` → tiến trình con được bảo vệ mức `soft` |
-| `orphan-quiet` | advice, `may-stop` | mồ côi + **không** phải daemon cố ý tách (`catalog.detached` = false) + 0 kết nối + tuổi ≥ 1 giờ + CPU trung bình < 1 % |
-| `dormant-large` | advice, `watch` | `footprint_bytes` ≥ 500 MB và `resident_ratio` < 0,1 — "chiếm nhiều mà gần như không ai đụng tới" (bằng chứng độc lập, cộng thêm vào `confidence` của các đề xuất khác) |
+| `protect-queue-job` (2026-12-25) | protect, `soft` | `queue.job` là true **hoặc unknown**. Muốn dừng thì dừng cả job ở queue |
+| `orphan-quiet` | advice, `may-stop` | **có trong danh mục** + mồ côi + **không** phải daemon cố ý tách (`catalog.detached` = false) + không thuộc job nào của queue + 0 kết nối + tuổi ≥ 1 giờ + CPU trung bình < 1 % + không ghi vào file nào trong 1 giờ qua. Kết nối và CPU tính cho **cả cây**: máy chủ mở một tiến trình cho mỗi khách thì chính nó gần như không làm gì |
+| `orphan-unknown` (2026-12-25) | advice, `watch` | như `orphan-quiet` nhưng **không** có trong danh mục, và `footprint_bytes` ≥ 50 MB. hog không biết nó là gì thì không nói được là bỏ quên: chỉ hiện, không có nút dọn |
+| `dormant-large` | advice, `watch` | `footprint_bytes` ≥ 500 MB, `resident_ratio` < 0,1, tuổi ≥ 1 giờ và `cpu.now_pct` < 5 — "chiếm nhiều mà gần như không ai đụng tới" (bằng chứng độc lập, cộng thêm vào `confidence` của các đề xuất khác) |
 | `claude-session-abandoned` | advice, `may-stop` | `claude-session`, `session.busy` = false, `session.idle_s` ≥ 7200, RAM ≥ 100 MB — chiến lược `manual` (đóng tab). Item `claude-session` **không** chịu `protect-busy-owner` (`applies_to` của quy tắc đó là `process`, `container`) mà chịu `protect-busy-session` bên dưới: cửa sổ VS Code chứa phiên luôn `unknown`, nếu xét thì mọi phiên đều bị bảo vệ (qa: 11 phiên trên máy là con của ba extension-host — 6, 4 và 1 phiên) |
 | `protect-busy-session` | protect, `soft` | `claude-session` và (`session.busy` là true **hoặc unknown**, hoặc `session.idle_s` < 600) |
 | `container-crash-loop` | advice, `may-stop` | `restart_count` ≥ 10 **và** (`state` = `restarting` **hoặc** `uptime_s` < 600) **và** `connections` = 0 |
@@ -441,6 +449,13 @@ Thứ tự hiển thị: `may-stop` / `ask` > `watch` > `info`. **Mọi** quy t�
 | `duplicate-language-server` | advice, `info` | `catalog.family` = `language-server`, `orphan` ≠ true hoặc chưa đo (thứ mồ côi không thuộc cửa sổ nào) và `siblings.same_catalog_other_windows` ≥ 1 |
 | `memory-heavy` | advice, `watch` | `footprint_bytes` ≥ 1 GiB |
 | `cpu-heavy` (2026-10-27) | advice, `watch` | `cpu.now_pct` ≥ 80 (% một nhân) **và** `cpu.avg_pct` ≥ 10 — không kích hoạt khi chưa đo CPU (`--fast`) |
+
+**"Nên dọn"** (`Overview.cleanups`) là những thứ **có vẻ không còn ai cần**, không phải mọi thứ hog có điều để nói. Không vào danh sách này: thứ thuộc một job đang chạy trong queue; thứ hog vốn không được
+dừng (bảo vệ `hard`), trừ khi cách dọn là người tự đóng; và thứ chỉ to hoặc chỉ đang bận (`memory-heavy`, `cpu-heavy`), vì điều đó đã có ở "Đang chạy" và không nói gì về việc có ai dùng hay không. Hai ngoại lệ
+của câu cuối: thứ mồ côi, và thứ chạy trên nửa nhân suốt hơn 30 phút mà chủ của nó không bận (giống treo hơn là đang làm).
+
+Trong danh sách đó **chỉ `may-stop` mới có nút dọn**; `ask` và `watch` là "chưa chắc", app chỉ cho xem. Cơ sở dữ liệu (`postgres`, `mysqld`, `redis-server`, `mongod`) nằm trong danh mục với `detached_by_design`: chúng được bật
+để ở lại, nên im lâu không phải là dấu hiệu bị quên.
 
 Ngưỡng 2 giờ của `claude-session-abandoned` là **đề xuất** (phiên bị bỏ quên đo được rảnh 178–331 phút, phiên đang làm việc
 cách 3 phút). Ngưỡng 0,1 của `dormant-large` cũng là đề xuất, từ một điểm đo (watchman 0,005, phiên Claude đang chạy 0,85).
@@ -751,3 +766,4 @@ Ghi khi code giai đoạn 1 (task `hog/phase-1`), theo lời user *"sau khi tri�
 | 2026-12-25 | CPU của hệ thống có tên | "macOS và hệ thống" trước là phần còn lại sau khi trừ, nên không nói được Spotlight hay cửa sổ đang ăn. Snapshot có thêm `cpu.system_pct` (tổng, % một nhân), `cpu.system` (tối đa 8 chương trình từ 1 % trở lên, gộp theo tên) và `cpu.rest_pct` (chưa ai nhận: nhân macOS, chương trình xong trước khi kịp nhìn mà cha của nó hog không đọc được). Ba phần cùng `processes` cộng lại đúng bằng CPU cả máy; `ps` nhìn lệch giờ với hog vài chục mili giây nên phần hệ thống không bao giờ được vượt chỗ còn lại. `cpu.top` giữ nguyên nghĩa cũ. |
 | 2026-12-25 | Lệnh ngoài kẹt trong macOS | `Command.run` chờ thêm nhiều nhất 1 giây sau SIGKILL. Trước đó nó chờ tới khi tiến trình biến mất, mà một lệnh đang bị chính macOS giữ (trạng thái `U`) thì có khi cả phút mới chết. Phần thu dọn giao cho một luồng riêng. |
 | 2026-12-25 | Menu mới: một chạm và thứ không dọn được (task `ui-redesign`) | Danh mục có `loses_nothing`, `loses`, `keeps` (mục 7). Thư mục dữ liệu mới `Resources/notices/`: thứ ăn nhiều CPU mà không dừng được (Spotlight), kèm lời khuyên và trang System Settings để mở; `settings_url` chỉ nhận `x-apple.systempreferences:`. Orphan dưới 50 MB gộp thành một dòng | Bản vẽ user duyệt: "Dọn" watchman một chạm, dev server thì hỏi và nói rõ mất gì, Spotlight có dòng riêng nói vì sao không dọn được |
+| 2026-12-25 | "Nên dọn", mục 6 (task `ui-redesign`) | Fact `tree.established`, `tree.cpu_avg_pct`, `queue.job`; `protect-queue-job`; `orphan-quiet` xét cả cây tiến trình và chỉ cho thứ hog biết là gì, phần còn lại sang `orphan-unknown`; `dormant-large` đòi tuổi và CPU; "Nên dọn" chỉ còn thứ có vẻ không ai cần, chỉ `may-stop` có nút | Lần đầu mở menu mới trên máy thật, danh sách mời dọn năm thứ đang có người dùng: hai tiến trình của một job đang chạy, một PostgreSQL của bộ test (tự nó dùng 0,02 % CPU, các tiến trình con đã xong 4,84 %), một vòng lặp nền 8 MB, và một tiến trình của macOS mà hog sẽ từ chối dừng |

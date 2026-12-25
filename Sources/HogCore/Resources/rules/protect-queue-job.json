@@ -1,0 +1,16 @@
+{
+  "id": "protect-queue-job",
+  "applies_to": [
+    "process"
+  ],
+  "class": "protect",
+  "level": "soft",
+  "when": {
+    "fact": "queue.job",
+    "eq": true
+  },
+  "reason": {
+    "vi": "Thuộc một job đang chạy trong queue của hog. Muốn dừng thì dừng cả job ở queue.",
+    "en": "Part of a job that runs in hog's queue. To stop it, stop the job there."
+  }
+}

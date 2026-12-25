@@ -62,16 +62,28 @@ public struct TicketStore: Sendable {
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory) else { return [] }
         return names.compactMap { name in
             if name.hasSuffix(Self.claimed) { giveBack(name) }
-            guard name.hasSuffix(".json"), let id = Int32(name.dropLast(5)), id > 1 else { return nil }
-            // Unreadable: just removed by its owner, or damaged. Never a reason to stop. A paused command with as many processes as macOS allows one user fits.
-            guard let data = FileManager.default.contents(atPath: file(id)), data.count < 1024 * 1024,
-                  let t = try? JSONDecoder().decode(Ticket.self, from: data), t.id == id else { return nil }
+            guard let t = read(name) else { return nil }
+            let id = t.id
             if t.by == Self.heir { return kept(t) }
             let isLate = Self.nowMs() - t.beat >= Self.staleBeatMs
             guard Self.alive(id), !isLate || Self.stillOwner(id) else { return inherit(t) }
             // Its watcher lives, but has not looked for minutes: it hangs, or was stopped itself. Its command must not stand still for as long as that.
             return isLate && t.isFrozen ? awake(t) : t
         }
+    }
+
+    /// Unreadable: just removed by its owner, or damaged. Never a reason to stop. A paused command with as many processes as macOS allows one user fits.
+    private func read(_ name: String) -> Ticket? {
+        guard name.hasSuffix(".json"), let id = Int32(name.dropLast(5)), id > 1, let data = FileManager.default.contents(atPath: file(id)), data.count < 1024 * 1024,
+              let t = try? JSONDecoder().decode(Ticket.self, from: data), t.id == id else { return nil }
+        return t
+    }
+
+    /// What the folder says, and nothing is done about it: unlike `all()` it removes no ticket and takes none over. For a scan, which only looks. `nil` = the folder is there and
+    /// cannot be read; without a folder nobody has used the queue.
+    public func peek() -> [Ticket]? {
+        if let names = try? FileManager.default.contentsOfDirectory(atPath: directory) { return names.compactMap(read) }
+        return access(directory, F_OK) != 0 && errno == ENOENT ? [] : nil
     }
 
     /// Written in `by` when nobody watches a command any more: its ticket goes under the command's own PID until the keeper takes over.

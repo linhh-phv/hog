@@ -1,0 +1,25 @@
+{
+  "id": "last-write",
+  "activity_monitor": null,
+  "name": {
+    "vi": "Lần cuối ghi ra file",
+    "en": "Last write to a file"
+  },
+  "plain": {
+    "vi": "Đã bao lâu từ lần cuối chương trình, hay thứ nó mở ra, ghi vào một file nó đang mở: log, cơ sở dữ liệu.",
+    "en": "How long ago the program, or something it started, last wrote to a file it has open: a log, a database."
+  },
+  "how_to_read": {
+    "vi": "Vừa ghi = nó đang làm việc, dù không ai kết nối và gần như không dùng CPU.\nKhông có số = nó không mở file nào để ghi.",
+    "en": "Just now = it is at work, even with no connections and almost no CPU.\nNo number = it has no file open for writing."
+  },
+  "act": {
+    "vi": "Dưới một giờ thì hog không coi nó là bị quên.",
+    "en": "Within the last hour hog does not call it forgotten."
+  },
+  "provenance": {
+    "added": "2026-12-25",
+    "source": "measured",
+    "verified": true
+  }
+}

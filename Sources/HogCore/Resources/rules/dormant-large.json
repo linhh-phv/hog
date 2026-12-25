@@ -14,6 +14,14 @@
       {
         "fact": "resident_ratio",
         "lt": 0.1
+      },
+      {
+        "fact": "age_s",
+        "gte": 3600
+      },
+      {
+        "fact": "cpu.now_pct",
+        "lt": 5
       }
     ]
   },

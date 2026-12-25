@@ -30,6 +30,8 @@ public struct Scan: Sendable {
     public var sessions: [Int32: ClaudeSession]?
     public var watchman: ExternalSensors.Watchman?
     public var containers: [DockerClient.Container]?
+    /// The queue's tickets, as its folder has them; `nil` when it could not be read.
+    public var queue: [Ticket]? = []
     /// Temperatures and fans (SMC); unmeasured when not read.
     public var heat: HeatInfo = .unmeasured
     /// Problems with data files the scan itself reads (`smc/*.json`), for the snapshot's `warnings`.
@@ -65,6 +67,8 @@ public struct Scanner: Sendable {
     public var cpuInterval: TimeInterval
     /// Which SMC keys are the CPU and GPU temperatures of each chip.
     public var smcKeys: SMCKeyTable
+    /// Where the queue keeps its tickets. Only ever looked at from here.
+    public var tickets: TicketStore = .standard()
 
     public init(external: ExternalSensors = ExternalSensors(), fast: Bool = false, cpuInterval: TimeInterval = 1,
                 smcKeys: SMCKeyTable? = nil) {
@@ -180,6 +184,7 @@ public struct Scanner: Sendable {
                     vscode: vscode?.value ?? (vscodeRunning ? CodeStatusParser.fallback(processes) : nil), sessions: sessions?.value, watchman: watchman?.value,
                     containers: docker?.value, sensors: sensors.sorted { $0.name < $1.name })
             .with {
+                $0.queue = tickets.peek()
                 $0.heat = heat.heat
                 $0.dataWarnings = smcKeys.warnings.map(\.description)
                 guard !fast else { return }

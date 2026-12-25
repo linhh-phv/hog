@@ -6,6 +6,8 @@ import Foundation
 public struct RawProcess: Sendable, Equatable {
     public var pid: Int32
     public var ppid: Int32?
+    /// Its process group: what a command started stays in it when the parent in between is gone.
+    public var pgid: Int32?
     public var uid: UInt32?
     /// Start time, seconds + microseconds since 1970. Part of the process identity (gate G3).
     public var startSec: Int64?
@@ -44,7 +46,7 @@ public enum ProcessReader {
     public static func read(_ pid: Int32, includeArgs: Bool = true) -> RawProcess {
         var p = RawProcess(pid: pid)
         if let b = bsdInfo(pid) ?? kinfoProc(pid) {
-            p.ppid = b.ppid; p.uid = b.uid; p.startSec = b.startSec; p.startUsec = b.startUsec
+            p.ppid = b.ppid; p.pgid = b.pgid; p.uid = b.uid; p.startSec = b.startSec; p.startUsec = b.startUsec
         }
         let procArgs = includeArgs ? procArgs2(pid) : nil
         p.exePath = pidPath(pid) ?? procArgs.flatMap { $0.execPath.hasPrefix("/") ? $0.execPath : nil }
@@ -161,14 +163,31 @@ public enum ProcessReader {
         return ProcArgs(execPath: execPath, argv: argv)
     }
 
-    /// The pipes a process has open: its own end, the other one, and what it can do with its own.
-    static func pipes(_ pid: Int32) -> [(own: UInt64, other: UInt64, reads: Bool, writes: Bool)] {
+    private static func descriptors(_ pid: Int32, _ type: Int32) -> [proc_fdinfo] {
         let each = Int32(MemoryLayout<proc_fdinfo>.stride), need = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, nil, 0)
         guard need > 0 else { return [] }
         var all = [proc_fdinfo](repeating: proc_fdinfo(), count: Int(need / each) + 8)
         let got = proc_pidinfo(pid, PROC_PIDLISTFDS, 0, &all, Int32(all.count) * each)
         guard got > 0 else { return [] }
-        return all.prefix(Int(got / each)).filter { $0.proc_fdtype == UInt32(PROX_FDTYPE_PIPE) }.compactMap { fd in
+        return all.prefix(Int(got / each)).filter { $0.proc_fdtype == UInt32(type) }
+    }
+
+    /// When a file that one of these processes has open for writing last changed: a log, a journal, a database. `nil` = none of them has one open, or macOS does not say.
+    public static func lastWrite(_ pids: [Int32]) -> Date? {
+        pids.flatMap { pid in
+            descriptors(pid, PROX_FDTYPE_VNODE).compactMap { fd -> Date? in
+                var info = vnode_fdinfo()
+                let size = Int32(MemoryLayout<vnode_fdinfo>.size)
+                guard proc_pidfdinfo(pid, fd.proc_fd, PROC_PIDFDVNODEINFO, &info, size) == size, info.pfi.fi_openflags & UInt32(FWRITE) != 0,
+                      mode_t(info.pvi.vi_stat.vst_mode) & S_IFMT == S_IFREG else { return nil }
+                return Date(timeIntervalSince1970: Double(info.pvi.vi_stat.vst_mtime) + Double(info.pvi.vi_stat.vst_mtimensec) / 1e9)
+            }
+        }.max()
+    }
+
+    /// The pipes a process has open: its own end, the other one, and what it can do with its own.
+    static func pipes(_ pid: Int32) -> [(own: UInt64, other: UInt64, reads: Bool, writes: Bool)] {
+        descriptors(pid, PROX_FDTYPE_PIPE).compactMap { fd in
             var info = pipe_fdinfo()
             let size = Int32(MemoryLayout<pipe_fdinfo>.size)
             guard proc_pidfdinfo(pid, fd.proc_fd, PROC_PIDFDPIPEINFO, &info, size) == size else { return nil }
