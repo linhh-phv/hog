@@ -411,7 +411,7 @@ struct ForeignCode {
         /// Words of JavaScript that a value may stand behind.
         private static let before: Set<String> = ["return", "typeof", "case", "in", "of", "delete", "void", "throw", "new", "else", "do", "instanceof", "await", "yield"]
         /// The same of Perl and Ruby.
-        private static let beforePerl: Set<String> = ["return", "if", "unless", "elsif", "while", "until", "when", "and", "or", "not", "split", "grep", "map", "join", "push", "print", "puts", "x", "in", "then", "do", "else"]
+        private static let beforePerl: Set<String> = ["return", "if", "unless", "elsif", "while", "until", "when", "and", "or", "not", "split", "grep", "map", "join", "push", "print", "puts", "in", "then", "do", "else"]
 
         /// `nil` = the end, or it is no longer sure: whatever is inside of what did not come out even stops at once, and so does all that is around it.
         mutating func next() -> Token? {
@@ -428,7 +428,8 @@ struct ForeignCode {
                 if isLikePerl, word == "__END__" || word == "__DATA__", start == 0 || at(start - 1) == Mark.line { i = end; return nil }
                 if let t = opened(by: word) { return t }
                 let isNamed = isLikePerl && Mark.sigils.contains(at(start - 1)) || language != .perl && at(start - 1) == Mark.dot
-                isOperand = isNamed || !(language == .js ? Self.before : isLikePerl ? Self.beforePerl : []).contains(word)
+                // `"-" x 9` repeats in Perl; in Ruby it is a name like any other.
+                isOperand = isNamed || !(language == .js ? Self.before : isLikePerl ? Self.beforePerl : []).contains(word) && !(language == .perl && word == "x")
                 last = at(start - 1) == Mark.dot ? "" : word
                 // `$system` is a variable, `$ok && system(…)` is not.
                 return .word(isLikePerl && isNamed && at(start - 1) != Mark.dot ? "$" + word : word)
@@ -472,6 +473,11 @@ struct ForeignCode {
                 i = min(end, i + (n == Mark.back ? 3 : 2))
                 isOperand = true
                 return .text("")
+            // `inject(:/)`, not `{re:/x/}`.
+            case Mark.colon where language == .ruby && n == Mark.slash && !Self.isLetter(at(i - 1), language) && at(i - 1) != Mark.quote && at(i - 1) != Mark.single:
+                i += 2
+                isOperand = true
+                return .word("$")
             case UInt8(ascii: "<") where n == c: return hereDocument()
             default: return nil
             }
@@ -524,14 +530,15 @@ struct ForeignCode {
             return k < last && !(48...57).contains(s[k + 1]) && !Mark.sigils.contains(at(k))
         }
 
-        private static let puts = Rx(#"#\{[^}\n]{0,80}(?:`|\b(?:system|exec|spawn|popen|capture)\w{0,3}\b)|@\{\["#)
+        private static let puts = Rx(#"(?:#\{|@\{\[)[^}\n]{0,80}(?:`|\b(?:system|exec|spawn|popen(?:2e?|3)?|capture(?:2e?|3)|qx)\b)"#)
         /// A statement that starts something, or its beginning.
         private static let statement = Rx(#"[;\n{}]\s{0,20}(?:[$@\w.:]{1,40}\s{0,9}=\s{0,9})?(?:\w{1,9}\.)?(?:`|(?:system|exec|spawn|popen\w?|capture\w{1,3}|qx)\b\s{0,9}(?:[("'\[%q`]|$)|kill\s{0,9}\(|kill\s{1,9}['\w]{1,9}\s{0,9}(?:,|=>))"#)
 
         /// Marks mean many things in Perl and Ruby. When what lies between two of them reads like statements, it may be them that are the code.
         private mutating func doubt(_ part: ArraySlice<UInt8>) {
             guard language == .perl || language == .ruby, !isDoubtful, part.count > 5 else { return }
-            isDoubtful = Self.statement.test(String(decoding: part, as: UTF8.self))
+            let text = String(decoding: part, as: UTF8.self)
+            isDoubtful = Self.statement.test(text) || language == .perl && text.contains("@{[") && Self.puts.test(text)
         }
 
         /// A command between marks of its own comes to the same as a call.
@@ -640,6 +647,7 @@ struct ForeignCode {
             i += isBare ? 1 : 2
             guard let inside = between() else { i = start; return nil }
             isOperand = true
+            if !Array("qwis".utf8).contains(kind), Self.puts.test(inside) { isDoubtful = true }
             switch isBare ? UInt8(ascii: "Q") : kind {
             case UInt8(ascii: "r"):
                 while i < end, Self.isLetter(s[i], language) { i += 1 }
