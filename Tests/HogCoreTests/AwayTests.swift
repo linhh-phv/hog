@@ -143,6 +143,10 @@ import Testing
             #expect(found.felt { false }.isEmpty && found.leave == .noBuild("only lists the films"), "\(c)")
         }
         #expect(feels("HOG_NO_BUILD='only lists the films' xcodebuild build") == ["xcode"])
+        // What the person asked for goes first, in whichever order it is said.
+        for c in ["export HOG_ASKED='build it now'; export HOG_NO_BUILD='only lists the films'; xcodebuild build", "export HOG_NO_BUILD='only lists the films'; export HOG_ASKED='build it now'; xcodebuild build"] {
+            #expect(feels(c).isEmpty && HeavyScanTests().scan().look(at: c, cwd: "/w").leave == .asked("build it now"), "\(c)")
+        }
         // It does not say when the rest may run.
         #expect(HeavyScanTests().scan().look(at: "HOG_NO_BUILD='only lists the films' hog run --when-away -- yarn e2e", cwd: "/w").later == "yarn e2e")
         #expect(HeavyScanTests().scan().look(at: "HOG_ASKED='run it now' hog run --when-away -- yarn e2e", cwd: "/w").later == nil)

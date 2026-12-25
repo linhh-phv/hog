@@ -465,5 +465,9 @@ import Testing
         #expect(try QueueCommands.parseRun(["--ram=2gb", "--urgent", "x"], lang: &lang).ramGb == 2)
         #expect(throws: UsageError.self) { try QueueCommands.parseRun(["--maxWorkers=2", "yarn"], lang: &lang) }
         #expect(throws: UsageError.self) { try QueueCommands.parseRun(["--ram", "2"], lang: &lang) }
+        // What the person asked for counts, whatever else is said and in which order.
+        for said in [["--asked", "build it now", "--no-build", "only lists the films"], ["--no-build", "only lists the films", "--asked", "build it now"]] {
+            #expect(try QueueCommands.parseRun(said + ["--", "x"], lang: &lang).leave == .asked("build it now"))
+        }
     }
 }
