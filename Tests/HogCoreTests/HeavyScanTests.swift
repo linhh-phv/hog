@@ -106,12 +106,12 @@ import Testing
     /// `source ~/.zprofile` reads a version manager with a hundred functions that call each other. What follows still counts.
     @Test func aLibraryOfFunctionsDoesNotHideTheRest() {
         let many = (0..<150).map { n in "lib_\(n)() { local x; x=$(lib_\((n * 7 + 1) % 150) \"$1\"); lib_\((n * 3 + 2) % 150) \"$x\" a; lib_\((n * 5 + 3) % 150) \"$@\"; }" }.joined(separator: "\n")
-        let files = ["/w/lib.sh": many + "\nheavy_one() { yarn jest; }\nlib_0 start\n", "/w/use.sh": ". ./lib.sh\nyarn lint\n"], start = Date()
+        let files = ["/w/lib.sh": many + "\nheavy_one() { yarn jest; }\nlib_0 start\n", "/w/use.sh": ". ./lib.sh\nyarn lint\n"], start = workedS()
         #expect(hits("source ./lib.sh; yarn tsc", cwd: "/w", files: files).map(\.what) == ["yarn tsc"], "a function of a library that nobody calls does not run")
         #expect(hits(". ./lib.sh; heavy_one", cwd: "/w", files: files).first?.what == "jest")
         #expect(hits(". ./lib.sh; mine() { yarn \"$1\"; }; mine test", cwd: "/w", files: files).first?.what == "yarn test")
         #expect(hits("bash use.sh", cwd: "/w", files: files).first?.what == "yarn lint")
-        #expect(Date().timeIntervalSince(start) < 5, "a debug build on a busy machine")
+        #expect(workedS() - start < 5, "a debug build on a busy machine")
     }
 
     /// The same function with another setting is another call.
@@ -206,7 +206,7 @@ import Testing
 
     /// Whatever a line makes hog repeat, it ends, and soon: a function that calls itself, a script that starts itself many times.
     @Test func neverGoesOnForEver() {
-        let start = Date()
+        let start = workedS()
         _ = hits("f() { " + String(repeating: "f; ", count: 1000) + "}; f")
         _ = hits("./a.sh", cwd: "/w", files: ["/w/a.sh": String(repeating: "./a.sh\n", count: 1000) + "yarn dev"])
         _ = hits("x=ab; " + String(repeating: "x=$x$x; ", count: 60) + "a=(b c); " + String(repeating: "a=(${a[@]} ${a[@]}); ", count: 60) + "echo ab > f; " + String(repeating: "cat f >> f; ", count: 60) + "yarn $x")
@@ -214,14 +214,14 @@ import Testing
         _ = hits(String(repeating: "npx ", count: 5000) + "jest"); _ = hits(String(repeating: "perl 5 ", count: 5000) + "jest")
         _ = hits(String(repeating: "echo a line of text that is only shown\n", count: 5000))
         _ = KillRules.check("python3 - <<'E'\n" + String(repeating: "run('kill it', system(\"x\"))\n", count: 5000) + "E")
-        #expect(Date().timeIntervalSince(start) < 5)
+        #expect(workedS() - start < 5)
     }
 
     /// Every command of every session waits for this. The body of a document costs its length once, whatever its end is called.
     @Test(arguments: ["EOF", "'EOF'", "'END-1'", "\\EOF", "NONE-OF-THIS"]) func aLongDocumentIsReadInOnePass(_ end: String) {
         let code = String(repeating: "std::cout << x << \"it's\" << std::endl; // don't (a)\n", count: 6000), word = end.filter { !"'\\".contains($0) }
-        let start = Date(), found = hits("cat > x.cpp <<\(end)\n\(code)\(word == "NONE-OF-THIS" ? "" : word + "\nyarn jest")")
-        #expect(Date().timeIntervalSince(start) < 2, "a debug build on a busy machine; 5 ms in the program people use")
+        let start = workedS(), found = hits("cat > x.cpp <<\(end)\n\(code)\(word == "NONE-OF-THIS" ? "" : word + "\nyarn jest")")
+        #expect(workedS() - start < 2, "a debug build on a busy machine; 5 ms in the program people use")
         #expect(found.isEmpty == (word == "NONE-OF-THIS"))
     }
 
@@ -355,24 +355,24 @@ import Testing
 
     /// The session waits for the answer, whatever the pattern is.
     @Test(arguments: ["([a-zA-Z]+)*$", "(.*/)*(.*/)*(.*/)*zzz", "(.*)*x", "((a?){0,1000}){0,1000}!!", String(repeating: "[a", count: 50_000), String(repeating: "a|", count: 50_000)]) func aPatternThatTakesForEverIsNotTriedForEver(_ pattern: String) {
-        let start = Date()
+        let start = workedS()
         #expect(!KillRules.check("pkill -f '\(pattern)'").isEmpty)
-        #expect(Date().timeIntervalSince(start) < 1.5, "\(pattern.prefix(30)): \(Date().timeIntervalSince(start))")
+        #expect(workedS() - start < 1.5, "\(pattern.prefix(30)): \(workedS() - start)")
     }
 
     /// They share the time, but an ordinary one is always tried out, whatever came before it.
     @Test func aHardPatternCostsTheOthersNothing() {
-        let hard = (0..<24).map { "pkill -f '([a-zA-Z/. ]+)*!\($0)'" }.joined(separator: "; "), start = Date()
+        let hard = (0..<24).map { "pkill -f '([a-zA-Z/. ]+)*!\($0)'" }.joined(separator: "; "), start = workedS()
         let found = KillRules.check(hard + "; pkill -f web-app/server.js; pkill -f 'node .*my-unique-proj'")
         #expect(found.count == 24 && !found.contains { "\($0)".contains("web-app") || "\($0)".contains("unique") }, "\(found)")
-        #expect(Date().timeIntervalSince(start) < 3)
+        #expect(workedS() - start < 3)
     }
 
     /// Each of them would get a little time of its own: five hundred may not take longer than the session waits.
     @Test func hundredsOfHardPatternsAreRefusedInTime() {
-        let start = Date()
+        let start = workedS()
         #expect(!KillRules.check((0..<500).map { "pkill -f '([a-zA-Z/. ]+)*!\($0)'" }.joined(separator: "; ")).isEmpty)
-        #expect(Date().timeIntervalSince(start) < 4, "\(Date().timeIntervalSince(start)) s, a debug build")
+        #expect(workedS() - start < 4, "\(workedS() - start) s, a debug build")
     }
 
     /// `pgrep` only lists. It counts when what it found gets to `kill`.
