@@ -50,6 +50,8 @@ struct UsageLine: View {
     var ramLevel: Theme.Level = .mid
     let cpu: String
     let isOpen: Bool
+    /// What VoiceOver reads for the whole line (`MenuText.spoken`), as in every line below.
+    var spoken = ""
     let press: () -> Void
 
     var body: some View {
@@ -69,6 +71,7 @@ struct UsageLine: View {
             .line(Theme.rowOne)
         }
         .buttonStyle(.plain)
+        .spoken(spoken, isOpen: isOpen)
     }
 }
 
@@ -79,6 +82,7 @@ struct SoftLine: View {
     let ram: String
     let cpu: String
     var help: String = ""
+    var spoken = ""
 
     var body: some View {
         HStack(spacing: Theme.s2) {
@@ -91,6 +95,7 @@ struct SoftLine: View {
         }
         .line(Theme.rowSoft, isPressable: false)
         .help(help)
+        .accessibilityElement(children: .ignore).accessibilityLabel(spoken)
     }
 }
 
@@ -128,6 +133,7 @@ struct PartLine: View {
     let name: String
     let ram: String
     let cpu: String
+    var spoken = ""
     var press: (() -> Void)? = nil
 
     var body: some View {
@@ -138,7 +144,7 @@ struct PartLine: View {
             Text(cpu).frame(width: 40, alignment: .trailing)
         }
         .monospacedDigit().frame(height: 20).contentShape(Rectangle())
-        if let press { Button(action: press) { row }.buttonStyle(.plain) } else { row }
+        if let press { Button(action: press) { row }.buttonStyle(.plain).accessibilityLabel(spoken) } else { row.accessibilityElement(children: .ignore).accessibilityLabel(spoken) }
     }
 }
 
@@ -186,6 +192,7 @@ struct ColumnHeads: View {
             .frame(width: width, alignment: .trailing).contentShape(Rectangle())
         }
         .buttonStyle(.plain).help(help)
+        .accessibilityLabel(title).accessibilityAddTraits(on ? .isSelected : [])
     }
 }
 
@@ -209,6 +216,7 @@ struct YoursLine: View {
         .background(Color.accentColor.opacity(Theme.yoursShare), in: RoundedRectangle(cornerRadius: Theme.rRow, style: .continuous))
         .padding(.bottom, 2)
         .help(help)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -239,6 +247,7 @@ struct JobLine: View {
     var slot: WaitSlot = .none
     var isLocked = false
     let isOpen: Bool
+    var spoken = ""
     let open: () -> Void
     var press: () -> Void = {}
 
@@ -275,6 +284,7 @@ struct JobLine: View {
                 .frame(maxHeight: .infinity).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .spoken(spoken, isOpen: isOpen)
             // What a line is made of follows from its state alone, and the slot keeps its place when there is nothing in it: a button that comes or goes moves no text.
             if lead != .running { slotView.frame(width: Theme.slot, alignment: .trailing) }
         }
@@ -285,12 +295,14 @@ struct JobLine: View {
 
     @ViewBuilder private var slotView: some View {
         switch slot {
-        case .button(let title, let help): LineButton(title: title, isProminent: isYours, help: help, press: press).disabled(isLocked)
+        case .button(let title, let help): LineButton(title: title, isProminent: isYours, help: help, of: self.title, press: press).disabled(isLocked)
         case .short(let word, let amount):
             VStack(alignment: .trailing, spacing: 0) { Text(word); Text(amount).monospacedDigit() }
                 .font(.subheadline.weight(.semibold)).foregroundStyle(calm ? AnyShapeStyle(.primary) : AnyShapeStyle(Theme.warn)).lineLimit(1)
+                // The line's own sentence says it, and so for what it waits for.
+                .accessibilityHidden(true)
         case .held(let words):
-            Text(words).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).multilineTextAlignment(.trailing).lineLimit(2)
+            Text(words).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).multilineTextAlignment(.trailing).lineLimit(2).accessibilityHidden(true)
         case .starting(let word): WorkingWords(words: word, isGood: true)
         case .asked(let word): WorkingWords(words: word)
         case .none: EmptyView()
@@ -359,8 +371,8 @@ struct CleanButton: View {
     var isInQueue = false
 
     var body: some View {
-        let isWorking = model.cleaning == id
-        LineButton(title: MenuText.label(isManual ? .howToClose : .clean, model.lang), isProminent: isProminent && !isManual) { model.clean(id) }
+        let isWorking = model.cleaning == id, thing = model.menu?.cleanups.first { $0.id == id }
+        LineButton(title: MenuText.label(isManual ? .howToClose : .clean, model.lang), isProminent: isProminent && !isManual, help: thing.map { MenuText.cleanHint($0, model.lang) }, of: thing?.name) { model.clean(id) }
             .disabled(model.cleaning != nil || model.cleanHeld || isInQueue && board.isHeld)
             .opacity(isWorking ? 0 : 1)
             .overlay { if isWorking { ProgressView().controlSize(.mini) } }
@@ -378,6 +390,7 @@ struct CleanLine: View {
     let id: String
     var isManual = false
     let isOpen: Bool
+    var spoken = ""
     let open: () -> Void
 
     var body: some View {
@@ -392,6 +405,7 @@ struct CleanLine: View {
                 .frame(maxHeight: .infinity).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .spoken(spoken, isOpen: isOpen)
             // Under the words it keeps its place, so nothing else on the line moves.
             CleanButton(id: id, isManual: isManual).opacity(working == nil ? 1 : 0)
         }
@@ -408,6 +422,7 @@ struct NoticeLine: View {
     let detail: String
     let measure: String
     let isOpen: Bool
+    var spoken = ""
     let open: () -> Void
 
     var body: some View {
@@ -422,6 +437,7 @@ struct NoticeLine: View {
             .line(Theme.rowTwo)
         }
         .buttonStyle(.plain)
+        .spoken(spoken, isOpen: isOpen)
     }
 }
 
@@ -457,11 +473,11 @@ struct AskCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.s2) {
-            Text(title).font(.title3.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+            Text(title).font(.title3.weight(.semibold)).fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
             VStack(alignment: .leading, spacing: 3) {
                 ForEach(Array(points.enumerated()), id: \.offset) { _, p in
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text("•")
+                        Text("•").accessibilityHidden(true)
                         Rich(p)
                     }
                 }

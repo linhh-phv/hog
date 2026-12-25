@@ -204,6 +204,29 @@ import Testing
         #expect(manual.confirm == "" && manual.points.last == MenuPoint("How:", "Run brew services stop x.") && manual.points.first == MenuPoint("Part of:", "no session or window · PID 500"))
     }
 
+    // MARK: read out
+
+    @Test func aLineIsReadAsOneSentence() {
+        #expect(MenuText.spoken(name: "web-app", flag: "RAM cao", bytes: 8 << 30, cpuPct: 3, .vi) == "web-app, RAM cao, RAM 8 GB, CPU 3 %.")
+        #expect(MenuText.spoken(name: "macOS", bytes: nil, cpuPct: nil, .en) == "macOS, RAM not measured, CPU not measured.")
+        let run = command(.running), job = MenuQueue.job(run, in: queue(run), cleanups: [], running: [], keeperDown: false, now: now, .vi)
+        #expect(MenuText.spoken(job, at: at(492), .vi) == "Jest · web-app, đang chạy 8 phút, đang dùng 1,2 GB RAM." && MenuText.spoken(job, at: at(492), .vi) == MenuText.spoken(job, at: at(493), .vi), "no seconds: it is not begun anew")
+        var wait = MenuQueue.job(command(.waiting(position: 2)), in: queue(command(.waiting(position: 2))), cleanups: [], running: [], keeperDown: false, now: now, .vi)
+        (wait.owner, wait.slot) = (.you, .short(.init(shortGb: 0.6, roomGb: 1.4, askedGb: 2, text: [])))
+        #expect(MenuText.spoken(wait, at: at(5), .vi) == "Jest · web-app, của bạn, đứng thứ 2, cần 2 GB, chờ chưa tới 1 phút, thiếu 600 MB.")
+        #expect(MenuText.spoken(wait, at: at(180), .en) == "Jest · web-app, yours, number 2 in line, needs 2 GB, waiting for 3 minutes, 600 MB short.")
+        wait.untilAway = true
+        #expect(!MenuText.spoken(wait, at: at(5), .vi).contains("đứng thứ"))
+        #expect(MenuText.spoken(cleanup(["adb", "python3"]), .vi) == "adb + python3, orphan, lấy lại 23 MB.")
+    }
+
+    @Test func aButtonSaysWhatItIsFor() {
+        #expect(MenuText.spoken(button: "Chạy trước", of: "Jest · web-app") == "Chạy trước: Jest · web-app" && MenuText.spoken(button: "Dừng…", of: "Jest") == "Dừng: Jest")
+        #expect(MenuText.hint(.cancel, owner: nil, position: nil, losesWork: false, .vi).hasPrefix("Bỏ job khỏi queue") && MenuText.hint(.cancel, owner: nil, position: nil, losesWork: true, .vi).hasPrefix("Dừng job này"))
+        #expect(MenuText.cleanHint(cleanup(["adb"]), .vi) == "Dọn: không mất gì." && MenuText.cleanHint(cleanup(["claude"], manual: true), .vi).hasPrefix("Chỉ bạn"))
+        #expect(MenuText.spokenJump(queue: 1, .en) == "Queue, 1 job waiting" && MenuText.spokenJump(cleanups: 3, .vi) == "Nên dọn, 3 thứ" && MenuText.spoken(isOpen: true, .vi) == "đang mở")
+    }
+
     @Test func whatOthersWroteIsWrittenTheSameWay() {
         #expect(MenuText.asWritten("cần 9,0 GB, còn 10.0 GB, chừa 4,8 GB") == "cần 9 GB, còn 10 GB, chừa 4,8 GB" && MenuText.asWritten("v2.0 build") == "v2.0 build")
     }

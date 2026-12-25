@@ -103,11 +103,11 @@ extension MenuText {
         }
     }
 
-    /// What a pointer resting on a job's button is told. `position`: in the line; `nil` for one that runs or is paused.
-    public static func hint(_ ask: QueueControl.Ask, owner: JobOwner?, position: Int?, _ lang: Lang) -> String {
+    /// What a pointer resting on a job's button is told. `position`: in the line; `nil` for one that stands in none. `losesWork`: it has begun (`QueueButton`).
+    public static func hint(_ ask: QueueControl.Ask, owner: JobOwner?, position: Int?, losesWork: Bool = false, _ lang: Lang) -> String {
         switch ask {
         case .resume: label(.resumeHint, lang)
-        case .cancel: position == nil ? t(lang, "Dừng job này. Phải chạy lại từ đầu.", "Stops this job. It starts over.") : t(lang, "Bỏ job khỏi queue. Chưa chạy nên không mất gì.", "Takes the job out of the queue. It has not run, so nothing is lost.")
+        case .cancel: losesWork ? t(lang, "Dừng job này. Phải chạy lại từ đầu.", "Stops this job. It starts over.") : t(lang, "Bỏ job khỏi queue. Chưa chạy nên không mất gì.", "Takes the job out of the queue. It has not run, so nothing is lost.")
         case .first, .ahead:
             owner == .you ? t(lang, "Đưa lên đầu queue; tự chạy khi còn nhận được đủ RAM", "To the front of the queue; starts when there is room")
                 : position == 1 ? t(lang, "Bỏ hạn mức, điều kiện CPU và phần đặt trước; chạy ngay khi đủ RAM", "Skips the limit, the CPU and the reservations; starts as soon as RAM allows")

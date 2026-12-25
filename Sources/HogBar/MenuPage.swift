@@ -114,8 +114,8 @@ extension MenuModel {
     /// The three places the jump bar goes to, with what is in each.
     func jumps(_ lang: Lang) -> [JumpBar.Item] {
         [.init(id: "run", title: lang == .vi ? "Đang chạy" : "Running"),
-         .init(id: "queue", title: "Queue", count: queue.inLine.count, isHot: queue.hasYoursWaiting),
-         .init(id: "clean", title: lang == .vi ? "Nên dọn" : "Clean up", count: cleanups.count)]
+         .init(id: "queue", title: "Queue", count: queue.inLine.count, isHot: queue.hasYoursWaiting, spoken: MenuText.spokenJump(queue: queue.inLine.count, lang)),
+         .init(id: "clean", title: lang == .vi ? "Nên dọn" : "Clean up", count: cleanups.count, spoken: MenuText.spokenJump(cleanups: cleanups.count, lang))]
     }
 }
 
@@ -152,7 +152,7 @@ struct UsageModule: View {
                 let all = model.usageRows(usage), top = Array(all.prefix(Self.shown)), rest = all.dropFirst(Self.shown)
                 ForEach(top) { row in UsageBlock(row: row, total: m.meters.totalGb, isCritical: m.status.tone == .critical) }
                 // Both always there: one that comes and goes with a scan would push everything under it.
-                if let s = usage.system { soft(s) } else { SoftLine(symbol: "display", name: MenuText.systemName(lang), ram: "–", cpu: "–") }
+                if let s = usage.system { soft(s) } else { SoftLine(symbol: "display", name: MenuText.systemName(lang), ram: "–", cpu: "–", spoken: MenuText.spoken(name: MenuText.systemName(lang), bytes: nil, cpuPct: nil, lang)) }
                 if let u = usage.unassigned { soft(u) } else { unassigned }
                 MoreLine(title: m.processCount.map { MenuText.more(processes: $0, lang) } ?? MenuText.label(.everything, lang),
                          rest: rest.isEmpty ? "" : model.t("\(rest.count) nhóm khác", rest.count == 1 ? "1 more group" : "\(rest.count) more groups") + " · "
@@ -164,7 +164,7 @@ struct UsageModule: View {
                 // The scan is not back yet: the lines it will fill stand there already, so nothing below them moves when it is.
                 ForEach(0..<Self.shown, id: \.self) { _ in UsageLine(symbol: "app", name: "Visual Studio Code", ram: "0,0 GB", ramShare: 0.2, cpu: "0 %", isOpen: false) {} }
                     .redacted(reason: .placeholder).disabled(true)
-                SoftLine(symbol: "display", name: MenuText.systemName(lang), ram: "–", cpu: "–")
+                SoftLine(symbol: "display", name: MenuText.systemName(lang), ram: "–", cpu: "–", spoken: MenuText.spoken(name: MenuText.systemName(lang), bytes: nil, cpuPct: nil, lang))
                 unassigned
                 MoreLine(title: model.t("Đang xem máy…", "Looking at the machine…"), rest: "") {}.disabled(true)
             }
@@ -173,11 +173,11 @@ struct UsageModule: View {
         .module()
     }
 
-    private var unassigned: some View { SoftLine(symbol: "circle.dashed", name: MenuText.unassignedName(model.lang), ram: "–", cpu: "–", help: MenuText.unassignedHint(model.lang)) }
+    private var unassigned: some View { SoftLine(symbol: "circle.dashed", name: MenuText.unassignedName(model.lang), ram: "–", cpu: "–", help: MenuText.unassignedHint(model.lang), spoken: MenuText.spoken(name: MenuText.unassignedName(model.lang), bytes: nil, cpuPct: nil, model.lang)) }
 
     private func soft(_ row: MenuUsage.Row) -> some View {
         SoftLine(symbol: row.symbol, name: row.name, ram: row.bytes.map { Format.bytes($0, model.lang) } ?? "–", cpu: row.cpuPct.map { MenuText.percent($0, model.lang) } ?? "–",
-                 help: row.hint ?? "")
+                 help: row.hint ?? "", spoken: MenuText.spoken(name: row.name, bytes: row.bytes, cpuPct: row.cpuPct, model.lang))
             .track("usage:" + row.id)
     }
 }
@@ -197,7 +197,8 @@ struct UsageBlock: View {
             UsageLine(symbol: row.symbol, appPath: row.appPath, name: row.name, flag: row.flag.map { .init(text: MenuText.flag($0, lang), kind: kind($0)) },
                       ram: row.bytes.map { Format.bytes($0, lang) } ?? "–", ramShare: row.bytes.map { Double($0) / 1_073_741_824 / max(1, total) },
                       ramLevel: row.flag == .cleanable ? .warn : row.flag == .ramHigh && isCritical ? .crit : .mid,
-                      cpu: row.cpuPct.map { MenuText.percent($0, lang) } ?? "–", isOpen: open) {
+                      cpu: row.cpuPct.map { MenuText.percent($0, lang) } ?? "–", isOpen: open,
+                      spoken: MenuText.spoken(name: row.name, flag: row.flag.map { MenuText.flag($0, lang) }, bytes: row.bytes, cpuPct: row.cpuPct, lang)) {
                 withAnimation(.easeOut(duration: 0.15)) { model.toggleUsage(row.id) }
             }
             .track("usage:" + row.id)
@@ -208,7 +209,7 @@ struct UsageBlock: View {
                         VStack(spacing: 0) {
                             ForEach(row.lines) { line in
                                 PartLine(name: line.name, ram: line.bytes.map { Format.bytes($0, lang) } ?? "–", cpu: line.cpuPct.map { MenuText.percent($0, lang) } ?? "–",
-                                         press: opensLines && line.entry != nil ? { model.page = .entry(group: row.id, entry: line.id) } : nil)
+                                         spoken: MenuText.spoken(name: line.name, bytes: line.bytes, cpuPct: line.cpuPct, lang), press: opensLines && line.entry != nil ? { model.page = .entry(group: row.id, entry: line.id) } : nil)
                             }
                         }
                     }
@@ -281,7 +282,7 @@ struct JobBlock: View {
             JobLine(lead: lead, title: job.title, isYours: yours, subtitle: subtitle, note: job.state == .running ? nil : job.overLimit,
                     memory: job.state == .running ? (job.usedGb.map { MenuText.gb($0, lang) } ?? "–") : nil,
                     time: job.state == .running ? MenuText.clock(board.at.timeIntervalSince(job.since)) : nil,
-                    slot: slot, isLocked: board.rests(job.id), isOpen: open,
+                    slot: slot, isLocked: board.rests(job.id), isOpen: open, spoken: MenuText.spoken(job, at: board.at, lang),
                     open: { withAnimation(.easeOut(duration: 0.15)) { board.opened = open ? nil : job.id } },
                     press: { if case .button(let b)? = job.slot { model.press(b, job.id) } })
                 .track("job:\(job.id)")
@@ -342,7 +343,8 @@ struct JobBlock: View {
             if !job.buttons.isEmpty {
                 HStack(spacing: Theme.s2) {
                     ForEach(job.buttons, id: \.ask) { b in
-                        LineButton(title: MenuText.button(b.ask, position: position, losesWork: b.losesWork, model.lang)) { model.press(b, job.id) }
+                        LineButton(title: MenuText.button(b.ask, position: position, losesWork: b.losesWork, model.lang),
+                                   help: MenuText.hint(b.ask, owner: job.owner, position: position, losesWork: b.losesWork, model.lang), of: job.title) { model.press(b, job.id) }
                     }
                     Spacer()
                 }
@@ -374,7 +376,7 @@ struct CleanModule: View {
             ForEach(m.cleanups) { c in
                 let open = model.openClean == c.id
                 CleanLine(name: c.name, tag: .init(text: c.tagText, kind: c.tag == .idle ? .plain : .warn), detail: c.detail, amount: c.bytes.map { Format.bytes($0, lang) } ?? "–",
-                          working: model.cleaning == c.id ? MenuText.label(.cleaning, lang) : nil, id: c.id, isManual: c.manual, isOpen: open, open: { toggle(c.id) })
+                          working: model.cleaning == c.id ? MenuText.label(.cleaning, lang) : nil, id: c.id, isManual: c.manual, isOpen: open, spoken: MenuText.spoken(c, lang), open: { toggle(c.id) })
                     .track("clean:" + c.id)
                 if open {
                     DetailBox {
@@ -386,7 +388,7 @@ struct CleanModule: View {
             }
             ForEach(m.notices) { n in
                 let open = model.openClean == n.id
-                NoticeLine(symbol: "magnifyingglass", name: n.name, tag: .init(text: n.tagText, kind: .plain), detail: n.detail, measure: n.measure, isOpen: open) { toggle(n.id) }
+                NoticeLine(symbol: "magnifyingglass", name: n.name, tag: .init(text: n.tagText, kind: .plain), detail: n.detail, measure: n.measure, isOpen: open, spoken: MenuText.spoken(n, lang)) { toggle(n.id) }
                     .track("clean:" + n.id)
                 if open {
                     DetailBox {

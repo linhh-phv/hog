@@ -82,7 +82,7 @@ struct MeterTile: View {
 
 /// Jumps to a part of the page, and says how much is in it: the list may be long, the counts stay in sight.
 struct JumpBar: View {
-    struct Item: Identifiable, Equatable { let id: String; let title: String; var count: Int? = nil; var isHot = false }
+    struct Item: Identifiable, Equatable { let id: String; let title: String; var count: Int? = nil; var isHot = false; var spoken = "" }
     @Environment(\.colorScheme) private var scheme
     let items: [Item]
     let current: String
@@ -109,6 +109,7 @@ struct JumpBar: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(item.spoken.isEmpty ? item.title : item.spoken).accessibilityAddTraits(on ? .isSelected : [])
             }
         }
         .padding(2)
@@ -186,7 +187,7 @@ struct ModuleHead<Trailing: View>: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
-            Text(title).font(.headline)
+            Text(title).font(.headline).accessibilityAddTraits(.isHeader)
             Spacer(minLength: 4)
             trailing.font(.subheadline).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
         }
@@ -206,6 +207,7 @@ struct SubHead: View {
             if let trailing { Text(trailing).fontWeight(.medium).foregroundStyle(.secondary).monospacedDigit() }
         }
         .font(.subheadline).lineLimit(1)
+        .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
         .padding(.horizontal, 6).padding(.top, 7).padding(.bottom, 2)
     }
 }
@@ -280,11 +282,14 @@ struct LineButton: View {
     let title: String
     var isProminent = false
     var help: String? = nil
+    /// What it does that to, for VoiceOver: next to its line that can be seen, read out it cannot.
+    var of: String? = nil
     let press: () -> Void
 
     var body: some View {
         Button(title, action: press).glassButton(prominent: isProminent).buttonBorderShape(.capsule).controlSize(.small).font(.callout.weight(.medium))
             .help(help ?? "")
+            .accessibilityLabel(of.map { MenuText.spoken(button: title, of: $0) } ?? title)
     }
 }
 
@@ -295,6 +300,9 @@ extension View {
             .background { if isPressable { HoverGround() } }
     }
 
+    /// A line that opens, for VoiceOver: one sentence, and whether it is open.
+    func spoken(_ sentence: String, isOpen: Bool) -> some View { modifier(SpokenLine(sentence: sentence, isOpen: isOpen)) }
+
     /// The ground of one of the three numbers: glass like a module, with smaller corners.
     @MainActor @ViewBuilder func tile() -> some View {
         let shape = RoundedRectangle(cornerRadius: Theme.rTile, style: .continuous)
@@ -304,6 +312,15 @@ extension View {
     /// The person's own command stands on the accent colour, the whole line: seen before anything is read.
     func yours(_ isYours: Bool) -> some View {
         background { if isYours { RoundedRectangle(cornerRadius: Theme.rRow, style: .continuous).fill(Color.accentColor.opacity(Theme.yoursShare)) } }
+    }
+}
+
+private struct SpokenLine: ViewModifier {
+    @EnvironmentObject var model: HogModel
+    let sentence: String
+    let isOpen: Bool
+    func body(content: Content) -> some View {
+        content.accessibilityLabel(sentence).accessibilityValue(MenuText.spoken(isOpen: isOpen, model.lang))
     }
 }
 
@@ -366,7 +383,7 @@ struct MenuFoot: View {
             Button { model.rescan() } label: { Image(systemName: "arrow.clockwise") }
                 .help(MenuText.label(.scanAgain, model.lang)).accessibilityLabel(MenuText.label(.scanAgain, model.lang)).disabled(!model.canScan)
             Button { model.page = .settings } label: { Image(systemName: "gearshape") }
-                .help(model.t("Cài đặt", "Settings"))
+                .help(MenuText.label(.settings, model.lang)).accessibilityLabel(MenuText.label(.settings, model.lang))
         }
         .glassButton().buttonBorderShape(.circle).controlSize(.small)
         .font(.subheadline).foregroundStyle(.secondary)

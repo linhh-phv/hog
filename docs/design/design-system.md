@@ -176,6 +176,10 @@ Số đổi mỗi giây; bố cục thì không.
 - **Toast và hộp hỏi vẽ đè**, không đẩy nội dung. Trang con cao bằng trang chính (`HogModel.mainHeight`).
 - **Kiểm tự động:** `HogBar --steady <cảnh A> <cảnh B> [thứ đang mở…] [--lang vi|en]` dựng hai cảnh cùng dòng, khác mọi con số, đo khung từng dòng (`View.track`): lệch phải bằng 0.
 
+## VoiceOver
+
+Mỗi dòng đọc thành một câu trọn ý (`MenuText.spoken`): "Jest · web-app, của bạn, đứng thứ 2, cần 1,5 GB, chờ 3 phút, thiếu 600 MB." Không đọc giây: câu đổi mỗi giây thì không bao giờ đọc hết. Dòng mở được
+thì kèm "đang mở" / "đang đóng". Nút đọc là chữ trên nút rồi tới thứ nó tác động ("Chạy trước: Jest · web-app"), kèm gợi ý bấm thì được gì (chính là tooltip). Nút chỉ có hình luôn có cả tooltip lẫn nhãn.
 
 ## Luật dùng
 

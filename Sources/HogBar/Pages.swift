@@ -340,7 +340,8 @@ struct AllPage: View {
                 if let usage, query.isEmpty {
                     if let s = usage.system { UsageBlock(row: s, total: m?.meters.totalGb ?? 1, opensLines: true) }
                     if let u = usage.unassigned {
-                        SoftLine(symbol: u.symbol, name: u.name, ram: "–", cpu: u.cpuPct.map { MenuText.percent($0, model.lang) } ?? "–", help: u.hint ?? "")
+                        SoftLine(symbol: u.symbol, name: u.name, ram: "–", cpu: u.cpuPct.map { MenuText.percent($0, model.lang) } ?? "–", help: u.hint ?? "",
+                                 spoken: MenuText.spoken(name: u.name, bytes: nil, cpuPct: u.cpuPct, model.lang))
                     }
                 }
             }
@@ -377,13 +378,13 @@ struct SettingsPage: View {
                     }
                     SettingRow(title: model.t("Hiện orphan process nhỏ", "Show small orphan processes"),
                                detail: model.t("Cả những thứ dưới 50 MB. Tắt thì mục Nên dọn chỉ còn thứ đáng dọn.", "Including those under 50 MB. Off: Clean up only lists what is worth it.")) {
-                        Toggle("", isOn: $model.showsSmall).toggleStyle(.switch)
+                        Toggle(model.t("Hiện orphan process nhỏ", "Show small orphan processes"), isOn: $model.showsSmall).toggleStyle(.switch)
                     }
                 }
                 .padding(.horizontal, Theme.s2).module()
                 VStack(spacing: 0) {
                     SettingRow(title: model.t("Ngôn ngữ", "Language")) {
-                        Picker("", selection: $model.langSetting) {
+                        Picker(model.t("Ngôn ngữ", "Language"), selection: $model.langSetting) {
                             Text(model.t("Theo máy", "System")).tag(HogModel.LangSetting.system.rawValue)
                             Text("Tiếng Việt").tag(HogModel.LangSetting.vi.rawValue)
                             Text("English").tag(HogModel.LangSetting.en.rawValue)
@@ -391,10 +392,10 @@ struct SettingsPage: View {
                         .pickerStyle(.menu).fixedSize()
                     }
                     SettingRow(title: model.t("Mở cùng máy", "Open at login")) {
-                        Toggle("", isOn: Binding(get: { model.launchAtLogin }, set: { model.setLaunchAtLogin($0) })).toggleStyle(.switch)
+                        Toggle(model.t("Mở cùng máy", "Open at login"), isOn: Binding(get: { model.launchAtLogin }, set: { model.setLaunchAtLogin($0) })).toggleStyle(.switch)
                     }
-                    SettingRow(title: model.t("Mèo chạy theo tải máy", "The cat runs with the load")) { Toggle("", isOn: $model.catRuns).toggleStyle(.switch) }
-                    SettingRow(title: model.t("Mèo đổi màu khi máy đầy hoặc nóng", "Colour the cat when full or hot")) { Toggle("", isOn: $model.coloredIcon).toggleStyle(.switch) }
+                    SettingRow(title: model.t("Mèo chạy theo tải máy", "The cat runs with the load")) { Toggle(model.t("Mèo chạy theo tải máy", "The cat runs with the load"), isOn: $model.catRuns).toggleStyle(.switch) }
+                    SettingRow(title: model.t("Mèo đổi màu khi máy đầy hoặc nóng", "Colour the cat when full or hot")) { Toggle(model.t("Mèo đổi màu khi máy đầy hoặc nóng", "Colour the cat when full or hot"), isOn: $model.coloredIcon).toggleStyle(.switch) }
                 }
                 .padding(.horizontal, Theme.s2).module()
                 HStack(alignment: .center, spacing: 10) {
