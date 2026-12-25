@@ -132,10 +132,17 @@ import Testing
         "node --input-type module -e 'execSync(\"pkill -f node\")'", "node --env-file .env -e 'execSync(\"pkill -f node\")'", "node --max-old-space-size 4096 -e 'execSync(\"pkill -f node\")'", "perl -i.bak -pe 'system(\"pkill -f node\")' x.txt",
         "python3 -c'import os; os.system(\"pkill -f node\")'", "perl -e'system(\"pkill -f node\")'", "perl -ne'system(\"pkill -f node\")' x.txt", "ruby -e'system(\"pkill -f node\")'", "osascript -e'do shell script \"pkill -f node\"'", "node --print='execSync(\"pkill -f node\")'",
         "deno eval --ext ts 'execSync(\"pkill -f node\")'", "deno run -A - <<'E'\nexecSync('pkill -f node')\nE", "ruby - <<'R'\nputs <<~E\n#{`pkill -f node`}\nE\nR",
+        "python3 -uc'import os; os.system(\"pkill -f node\")'", "python3 -B -X dev -uW ignore -c 'import os; os.system(\"pkill -f node\")' tool", "python3 -Wignore -Ic 'import os; os.system(\"pkill -f node\")'", "python3 -u -- - <<'E'\nos.system('pkill -f node')\nE",
+        "perl -we'system(\"pkill -f node\")'", "perl -Mstrict -I lib -d:X -we 'system(\"pkill -f node\")'", "perl -F: -ane 'system(\"pkill -f node\")' x.txt", "perl -0777ne 'system(\"pkill -f node\")' x.txt",
+        "ruby -r json -C /tmp -we 'system(\"pkill -f node\")'", "ruby --disable gems -W:no-deprecated -Ku -e 'system(\"pkill -f node\")'", "node --title x -e 'execSync(\"pkill -f node\")'", "node --no-warnings -r x -e 'execSync(\"pkill -f node\")' a", "osascript -s s -e 'beep' -e 'do shell script \"pkill -f node\"'",
     ]) func code(_ line: String) { #expect(!KillRules.check(line).isEmpty) }
 
     @Test(arguments: ["python3 x.py - <<'E'\nos.system('pkill -f node')\nE", "python3 -m json.tool <<'E'\nos.system('pkill -f node')\nE", "python3 -u x.py <<'E'\nos.system('pkill -f node')\nE", "ruby -rdate x.rb <<'E'\nsystem('pkill -f node')\nE", "python3 -c 'print(1)' \"os.system('pkill -f node')\"", "node x.js <<'E'\nexecSync('pkill -f node')\nE",
-                      "python3 -u x.py -c 'run system(\"pkill -f node\")'", "node --inspect x.js -e 'exec(\"pkill -f node\")'", "ruby -w x.rb -e 'system(\"pkill -f node\")'", "deno run -A x.ts <<'E'\nexecSync('pkill -f node')\nE"])
+                      "python3 -u x.py -c 'run system(\"pkill -f node\")'", "node --inspect x.js -e 'exec(\"pkill -f node\")'", "ruby -w x.rb -e 'system(\"pkill -f node\")'", "deno run -A x.ts <<'E'\nexecSync('pkill -f node')\nE",
+                      // The first word that is no flag is the file, whatever its name: what stands behind it is given to that.
+                      "python3 -u tool -c 'system(\"pkill -f node\")'", "python3 -BW ignore tool -c 'system(\"pkill -f node\")'", "python3 -- tool -c 'system(\"pkill -f node\")'", "python3 -um tool -c 'system(\"pkill -f node\")'", "python3 -c 'print(1)' -c 'system(\"pkill -f node\")'",
+                      "perl -w tool -e 'system(\"pkill -f node\")'", "perl -I lib tool -e 'system(\"pkill -f node\")'", "perl -e 'print 1' x -e 'system(\"pkill -f node\")'", "perl -pie 'system(\"pkill -f node\")'", "ruby -w tool -e 'system(\"pkill -f node\")'", "ruby -r json tool -e 'system(\"pkill -f node\")'",
+                      "node --inspect tool -e 'execSync(\"pkill -f node\")'", "node -r x tool -e 'execSync(\"pkill -f node\")'", "node -e 'x' a -e 'execSync(\"pkill -f node\")'", "deno run -A tool eval 'execSync(\"pkill -f node\")'"])
     func noCode(_ line: String) { #expect(KillRules.check(line).isEmpty) }
 
     /// The session waits for the answer.

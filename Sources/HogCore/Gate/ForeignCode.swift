@@ -27,70 +27,97 @@ struct ForeignCode {
             guard prog.hasPrefix("python") else { return nil }
             language = .python
         }
-        var code: [String] = [], first: String?, isAfterFlag = false, k = 0
-        while k < args.count {
-            let a = args[k]
-            k += 1
-            if let given = Self.codeInFlag(a, prog) {
-                code.append(given)
-                if language == .python { break }
-            } else if Self.announcesCode(a, prog) {
-                // `-p -e …`: the first one only says to print it. `deno eval --ext=ts …`.
-                if prog == "deno" { while k < args.count, args[k].hasPrefix("-") { k += args[k] == "--ext" ? 2 : 1 } }
-                guard k < args.count, !Self.announcesCode(args[k], prog) else { continue }
-                code.append(args[k])
-                k += 1
-                // The rest is given to the code.
-                if language == .python { break }
-            } else if Self.takesValue(a, language) {
-                k += 1
-            } else if prog == "deno" || prog == "bun", a == "run", first == nil {
-                continue
-            } else if a == "-" || a == "-m" || !a.hasPrefix("-") {
-                first = first ?? a
-                // Behind a flag it may be what that one takes, `--env-file .env -e …`. Then it is no file with code, and code may still come.
-                guard isAfterFlag, a != "-", a != "-m", !Self.script.test(a) else { break }
-                isAfterFlag = false
-                continue
-            }
-            isAfterFlag = a.hasPrefix("-") && !a.contains("=")
-        }
-        guard let all = code.isEmpty ? (first == nil || first == "-" ? stdin : nil) : code.joined(separator: "\n") else { return nil }
+        let known = Self.letters[prog.hasPrefix("python") ? "python" : prog], (code, file) = known.map { Self.given(args, $0) } ?? Self.given(toJavaScript: args, prog)
+        guard let all = code.isEmpty ? (file == nil || file == "-" ? stdin : nil) : code.joined(separator: "\n") else { return nil }
         text = all
     }
 
+    /// The flags of a program whose letters stand together, `-lne '…'`.
+    private struct Letters: Sendable {
+        /// Behind it comes the code: stuck to it, or as the next word.
+        var code: Set<Character>
+        /// The same, with something else.
+        var valued: Set<Character> = []
+        /// Only what is stuck to it belongs to it, `-i.bak`, `-Mstrict`. So does what stands behind a colon, `-d:X`.
+        var holds: Set<Character> = []
+        /// A long one that takes the next word.
+        var long: Set<String> = []
+    }
+    private static let letters: [String: Letters] = [
+        "python": Letters(code: ["c"], valued: ["W", "X"], long: ["--check-hash-based-pycs"]), "osascript": Letters(code: ["e"], valued: ["l", "s"]),
+        "perl": Letters(code: ["e", "E"], valued: ["I"], holds: ["C", "D", "F", "M", "V", "i", "m", "x"]),
+        "ruby": Letters(code: ["e"], valued: ["C", "E", "I", "X", "r"], holds: ["F", "K", "i", "x"], long: ["--backtrace-limit", "--disable", "--enable", "--encoding", "--external-encoding", "--internal-encoding"]),
+    ]
+
+    /// The code among the arguments, and the file: the first word that is no flag, or `-`. Whatever stands behind that one is given to it, `tool -c …`.
+    private static func given(_ args: [String], _ known: Letters) -> (code: [String], file: String?) {
+        let isPython = known.code.contains("c")
+        var code: [String] = [], k = 0
+        while k < args.count {
+            let a = args[k]
+            k += 1
+            if a == "--" { return (code, k < args.count ? args[k] : nil) }
+            guard a.hasPrefix("-"), a != "-" else { return (code, a) }
+            if a.hasPrefix("--") {
+                if known.long.contains(a) { k += 1 }
+                continue
+            }
+            var rest = a.dropFirst()
+            while let c = rest.popFirst(), c != ":", !known.holds.contains(c) {
+                // `-m json.tool`: the rest is for that.
+                if isPython, c == "m" { return (code, "-m") }
+                guard known.code.contains(c) || known.valued.contains(c) else { continue }
+                if rest.isEmpty { k += 1 }
+                if known.code.contains(c), !rest.isEmpty || k <= args.count { code.append(rest.isEmpty ? args[k - 1] : String(rest)) }
+                if isPython, c == "c" { return (code, nil) }
+                break
+            }
+        }
+        return (code, nil)
+    }
+
+    /// The same for `node`, `bun` and `deno`. Their flags are long ones, and hundreds: hog does not know of each whether it takes a word.
+    private static func given(toJavaScript args: [String], _ prog: String) -> (code: [String], file: String?) {
+        var code: [String] = [], first: String?, isAfterFlag = false, runs = false, k = 0
+        while k < args.count {
+            let a = args[k]
+            k += 1
+            if prog != "deno", let flag = ["--eval=", "--print="].first(where: a.hasPrefix) {
+                code.append(String(a.dropFirst(flag.count)))
+            } else if prog == "deno" ? a == "eval" && !runs : announceCode.contains(a) {
+                // `-p -e …`: the first one only says to print it. `deno eval --ext=ts …`.
+                if prog == "deno" { while k < args.count, args[k].hasPrefix("-") { k += args[k] == "--ext" ? 2 : 1 } }
+                guard k < args.count, !announceCode.contains(args[k]) else { continue }
+                code.append(args[k])
+                k += 1
+            } else if takeWord.contains(a) {
+                k += 1
+                isAfterFlag = false
+                continue
+            } else if prog != "node", a == "run", first == nil {
+                runs = true
+                continue
+            } else if a == "-" || !a.hasPrefix("-") {
+                first = first ?? a
+                // Behind a flag it may be what that one takes, `--title x -e …`. Then it is no file with code, and code may still come.
+                guard isAfterFlag, a != "-", code.isEmpty, !script.test(a) else { break }
+                isAfterFlag = false
+                continue
+            }
+            isAfterFlag = a.hasPrefix("-") && !a.contains("=") && !takeNothing.contains(a)
+        }
+        return (code, first)
+    }
+
+    private static let announceCode: Set<String> = ["-e", "-p", "-pe", "--eval", "--print"]
+    private static let takeWord: Set<String> = ["-r", "--require", "--import", "--loader", "-l", "-C", "--conditions", "--env-file", "--input-type"]
+    private static let takeNothing: Set<String> = [
+        "--inspect", "--inspect-brk", "--inspect-wait", "--trace-warnings", "--trace-deprecation", "--trace-uncaught", "--no-warnings", "--no-deprecation", "--throw-deprecation", "--watch", "--test", "--check", "-c", "-i", "--interactive",
+        "--expose-gc", "--enable-source-maps", "--preserve-symlinks", "--experimental-strip-types", "--experimental-transform-types", "--experimental-vm-modules", "--hot", "--smol", "--bun", "-b", "-A", "--allow-all", "-q", "--quiet",
+        "--allow-read", "--allow-write", "--allow-net", "--allow-env", "--allow-run", "--allow-ffi", "--allow-sys", "--cached-only", "--no-check", "--no-lock", "--unstable",
+    ]
     /// A file with code: what follows are its own flags.
-    private static let script = Rx(#"\.(py|js|mjs|cjs|ts|mts|rb|pl)$"#)
-    /// `--eval=…`, and `python3 -c'…'`, where the code sticks to the letter.
-    private static let sticks = Rx(#"(?s)^-[nplaws0-9]{0,6}([ceE])(.*[^A-Za-z0-9].*)$"#)
-    private static func codeInFlag(_ a: String, _ prog: String) -> String? {
-        if prog == "node" || prog == "bun" { return ["--eval=", "--print="].first(where: a.hasPrefix).map { String(a.dropFirst($0.count)) } }
-        guard a.hasPrefix("-"), !a.hasPrefix("--"), prog != "deno", let g = sticks.groups(a), let letter = g[1], let rest = g[2] else { return nil }
-        return (prog == "perl" ? "eE" : prog == "ruby" || prog == "osascript" ? "e" : "c").contains(letter) ? rest : nil
-    }
-
-    private static func announcesCode(_ a: String, _ prog: String) -> Bool {
-        switch prog {
-        case "deno": return a == "eval"
-        case "node", "bun": return ["-e", "-p", "-pe", "--eval", "--print"].contains(a)
-        case "osascript": return a == "-e"
-        default:
-            // Letters may stand together, `-ne`, `-Ic`; behind some of them stands a name, `-rdate`.
-            let named = prog == "perl" ? "MmIixFCD" : prog == "ruby" ? "rIEKWxCFiT" : "WXm"
-            guard a.hasPrefix("-"), let last = a.last, let second = a.dropFirst().first, a.dropFirst().allSatisfy({ $0.isLetter || $0.isNumber }), !named.contains(second) else { return false }
-            return (prog == "perl" ? "eE" : prog == "ruby" ? "e" : "c").contains(last)
-        }
-    }
-
-    private static func takesValue(_ a: String, _ language: Language) -> Bool {
-        switch language {
-        case .python: ["-W", "-X"].contains(a)
-        case .js: ["-r", "--require", "--import", "--loader", "-l", "-C", "--conditions", "--env-file", "--input-type"].contains(a)
-        case .perl: a == "-I"
-        case .ruby: ["-I", "-r"].contains(a)
-        case .apple: ["-l", "-s"].contains(a)
-        }
-    }
+    private static let script = Rx(#"\.(js|mjs|cjs|ts|mts)$"#)
 
     // MARK: - What it starts
 
