@@ -84,6 +84,17 @@ import Testing
     @Test(arguments: onceMissed) func findsWhatItOnceMissed(_ c: String) { #expect(hits(c).contains { !$0.stays }, "\(c)") }
     @Test(arguments: onceTakenForHeavy) func letsPassWhatOnlyNamesATool(_ c: String) { #expect(hits(c).isEmpty, "\(c): \(hits(c))") }
 
+    /// In front of the first letter bash takes `-norc` for `--norc`. For an `o` the name of the option is the next word, whatever letters stand behind it; only in zsh it sticks to it.
+    @Test func whatTheFlagsOfAShellSay() {
+        let files = ["/w/x.sh": "yarn jest\n"]
+        for c in ["bash -norc ./x.sh", "bash -noprofile -norc x.sh", "bash -login -c 'yarn jest'", "bash -rcfile rc x.sh", "bash -init-file rc -c 'yarn jest'", "bash -posix -e x.sh", "bash -norc -eo pipefail x.sh", "sh -norc x.sh", "bash -norc <<'E'\nyarn jest\nE", "bash -norc -s a <<'E'\nyarn jest\nE",
+                  "bash -oeux pipefail x.sh", "bash -oeu pipefail -c 'yarn jest'", "bash -oo pipefail errexit x.sh", "bash -Oe extglob x.sh", "sh -oe pipefail x.sh", "dash -oeu noglob x.sh", "zsh -oextendedglob x.sh", "zsh -oextendedglob -c 'yarn jest'", "zsh -foerrexit x.sh", "zsh -coerrexit 'yarn jest'", "zsh -o errexit x.sh", "zsh -Oe x.sh"] {
+            #expect(hits(c, cwd: "/w", files: files).map(\.what) == ["jest"], "\(c)")
+        }
+        for c in ["bash -norc none.sh -c 'yarn jest'", "bash -norc 'yarn jest'", "bash -rcfile x.sh -c 'ls'", "bash -norc -n x.sh", "bash -norc -c 'ls' 'yarn jest'", "bash -oeux pipefail none.sh", "bash -oeux x.sh", "zsh -oshwordsplit 'yarn jest'"] { #expect(hits(c, cwd: "/w", files: files).isEmpty, "\(c)") }
+        #expect(!KillRules.check("bash -norc -c 'pkill -f node'").isEmpty && KillRules.check("bash -norc none.sh -c 'pkill -f node'").isEmpty)
+    }
+
     @Test func readsWhatAPackageScriptDoes() {
         let files = ["/w/package.json": #"{"scripts":{"ci":"tsc && jest","dev":"next dev","loop":"npm run loop","preship":"yarn jest","ship":"echo ok"}}"#, "/w/packages/ui/package.json": #"{"scripts":{"all":"jest"}}"#,
                      "/w/packages/ui/src/a.ts": ""]

@@ -299,7 +299,7 @@ extension ShellWalk {
             defer { sh.depth -= 1 }
             return script(args.first, &sh, isLibrary: true)
         }
-        if HeavyScan.shells.contains(prog) { return shell(rest, stdin, sh) }
+        if HeavyScan.shells.contains(prog) { return shell(prog, rest, stdin, sh) }
         if Self.scriptEndings.contains(where: { head.hasSuffix($0) }) {
             var inner = sh.inside(args: rest, name: head)
             return script(head, &inner)
@@ -331,27 +331,33 @@ extension ShellWalk {
         }
     }
 
+    private static let shellWords: Set<String> = ["-debug", "-debugger", "-dump-po-strings", "-dump-strings", "-help", "-init-file", "-login", "-noediting", "-noprofile", "-norc", "-posix", "-pretty-print", "-protected", "-rcfile",
+                                                  "-restricted", "-verbose", "-version", "-wordexp"]
+
     /// `bash x.sh a b`, `bash -c '…'`, `bash <<E`.
-    private func shell(_ args: [ShellArg], _ stdin: ShellStream, _ sh: Shell) {
+    private func shell(_ prog: String, _ args: [ShellArg], _ stdin: ShellStream, _ sh: Shell) {
         // It is a shell of its own, and so is the turn that it asks for.
         let turn = (hasTurn, isSettled)
         defer { goBack(to: turn) }
-        var k = 0, isLine = false, readsInput = false
+        // On macOS `sh` is bash.
+        var k = 0, isLine = false, readsInput = false, takesWords = prog == "bash" || prog == "sh"
         while k < args.count, args[k].text.hasPrefix("-") || args[k].text.hasPrefix("+") {
             let flag = args[k].text
             k += 1
             if flag == "-n" { return }  // only checks the syntax
             if flag == "-" || flag == "--" { break }
-            if flag.hasPrefix("--") {
-                if flag == "--rcfile" || flag == "--init-file" { k += 1 }
+            // In front of the first letter bash takes `-norc` for `--norc`; behind it these are letters too.
+            if flag.hasPrefix("--") || takesWords && Self.shellWords.contains(flag) {
+                if flag.hasSuffix("-rcfile") || flag.hasSuffix("-init-file") { k += 1 }
                 continue
             }
-            // Letters stand together, `-ce '…'`, `-ceo pipefail '…'`. For each `o` the name of an option comes first; the line is what stands behind all the flags. Of `-$opts` nobody knows what it says, and in zsh
-            // the name may stick to its letter, `-oshwordsplit`.
+            takesWords = false
+            // Letters stand together, `-ce '…'`, `-oeu pipefail`. For each `o` the name of an option is the next word; the line is what stands behind all the flags. Of `-$opts` nobody knows what it says. Only in zsh
+            // the name sticks to its letter, `-oshwordsplit`, and `O` is an option like any other.
             var letters = flag.dropFirst().allSatisfy { $0.isASCII && $0.isLetter } ? flag.dropFirst() : ""
-            if let o = letters.firstIndex(where: { "oO".contains($0) }), letters[o...].count > 3 { letters = letters[..<o] }
+            if prog == "zsh", let o = letters.firstIndex(of: "o"), o != letters.indices.last { letters = letters[..<o] }
             if flag.hasPrefix("-") { (isLine, readsInput) = (isLine || letters.contains("c"), readsInput || letters.contains("s")) }
-            k += letters.count { "oO".contains($0) }
+            k += letters.count { $0 == "o" || $0 == "O" && prog != "zsh" }
         }
         if isLine {
             var inner = sh.inside(args: Array(args.dropFirst(k + 2)), name: args.dropFirst(k + 1).first?.text)
