@@ -121,6 +121,52 @@ import Testing
         #expect(ProcessReader.hasPartner([99_999_990]) == nil && ProcessReader.hasPartner([]) == nil, "nothing to look at")
     }
 
+    /// An editor may hold on to a server in ways that do not look like two programs with one end each.
+    @Test func seesWhoeverCannotBeSeenAtFirst() throws {
+        func holder(_ input: Int32, _ output: Int32? = nil) throws -> Process {
+            let p = Process(), null = FileHandle.nullDevice
+            (p.executableURL, p.arguments, p.standardError) = (URL(fileURLWithPath: "/bin/sleep"), ["30"], null)
+            (p.standardInput, p.standardOutput) = (FileHandle(fileDescriptor: input), output.map { FileHandle(fileDescriptor: $0) } ?? null)
+            try p.run()
+            return p
+        }
+        func settles(_ pid: Int32, _ expected: Bool?) -> Bool {
+            let until = Date().addingTimeInterval(5)
+            while ProcessReader.hasPartner([pid]) != expected, Date() < until { usleep(20_000) }
+            return ProcessReader.hasPartner([pid]) == expected
+        }
+        for makes in [{ pipe($0) }, { socketpair(AF_UNIX, SOCK_STREAM, 0, $0) }] as [(UnsafeMutablePointer<Int32>) -> Int32] {
+            var ends: [Int32] = [0, 0]
+            #expect(makes(&ends) == 0)
+            for e in ends { _ = fcntl(e, F_SETFD, FD_CLOEXEC) }
+            let p = try holder(ends[0], ends[1])
+            defer { p.terminate() }
+            close(ends[0])
+            #expect(settles(p.processIdentifier, true), "it has inherited a copy of the other end, and this program still holds that end, too")
+            close(ends[1])
+            #expect(settles(p.processIdentifier, false), "it talks to itself, as every `node` does")
+        }
+        let dir = NSTemporaryDirectory() + "hog-ends-\(getpid())"
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        #expect(mkfifo(dir + "/in", 0o600) == 0)
+        let fifo = open(dir + "/in", O_RDWR | O_CLOEXEC)
+        var (terminal, inside): (Int32, Int32) = (0, 0)
+        #expect(fifo >= 0 && openpty(&terminal, &inside, nil, nil, nil) == 0)
+        for e in [terminal, inside] { _ = fcntl(e, F_SETFD, FD_CLOEXEC) }
+        defer { for e in [fifo, terminal, inside] { close(e) } }
+        for (end, what) in [(fifo, "a named pipe: whoever knows its name may open it"), (inside, "a terminal")] {
+            let p = try holder(end)
+            defer { p.terminate() }
+            #expect(settles(p.processIdentifier, nil), "\(what)")
+        }
+        // Nobody is there at the moment, and somebody may come.
+        for code in ["IO::Socket::INET->new(LocalAddr => '127.0.0.1', Listen => 1)", "IO::Socket::UNIX->new(Local => '\(dir)/s', Listen => 1)"] {
+            let p = try Child("/usr/bin/perl", ["-MIO::Socket", "-e", "my $s = \(code) or die; sleep 30"])
+            #expect(settles(p.pid, true), "it listens: \(code)")
+        }
+    }
+
     /// What it did hours ago does not matter: a language server that has worked for six minutes and lost its window is left behind like any other. And what keeps the machine at work without anybody who
     /// asked for it is worth a line, though not a button.
     @Test func whatCountsIsWhatItDoesNow() throws {
