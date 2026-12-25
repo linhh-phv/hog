@@ -48,7 +48,7 @@ Mở menu ra là trả lời được, theo thứ tự từ trên xuống:
 | `rTile` · `rRow` | 12 · 9 | ô số (`.tile()`) · nền dòng, khung lý do |
 | `rSheet` | 24 | hộp hỏi |
 | `rowOne` · `rowTwo` · `rowSoft` | 32 · 44 · 24 pt | dòng một hàng chữ · hai hàng chữ · dòng hệ thống. Đặt bằng `frame(height:)`, không `minHeight` |
-| `colRam` · `colCpu` · `colTime` · `slot` | 62 · 46 · 46 · 88 pt | khung rộng cố định của số và của nút cuối dòng, căn phải |
+| `colRam` · `colCpu` · `colUsed` · `colTime` · `slot` | 62 · 46 · 54 · 42 · 80 pt | khung rộng cố định của số và của nút cuối dòng, căn phải |
 | `indent` | 28 pt | phần mở ra thụt vào dưới chữ của dòng |
 | Mức (`Theme.Level`) | `ok` xanh · `mid` xám · `warn` cam · `crit` đỏ | chữ nhãn, thanh. Xanh / cam / đỏ là màu **chữ**, đậm hơn màu hệ thống ở nền sáng để đủ tương phản trên kính. `calm` biến `warn` thành xám |
 | Màu nhấn | `.tint` của máy | "Của bạn", nút chính, đường dẫn, ô đang mở |
@@ -68,7 +68,7 @@ Mở menu ra là trả lời được, theo thứ tự từ trên xuống:
 | `MoreLine` | "Tất cả N process" · "N nhóm khác · RAM · CPU" | trang Tất cả |
 | `YoursLine` | "Session của bạn" + đang có gì trong queue | — |
 | `JobLine` | đang chạy (32): ▶ · tên · "Của bạn" · RAM đang dùng · m:ss. Đang nghỉ / đang chờ (44): ⏸ hoặc số thứ tự · tên / dòng phụ · khe cuối dòng (`WaitSlot`) | mở: Việc, Lệnh, Thư mục, PID, phép tính, nút bỏ / dừng |
-| `WaitSlot` | mỗi lúc đúng một thứ, cùng một chỗ rộng 88: nút ("Chạy ngay", "Chạy trước", "Chạy tiếp") · "Thiếu X" · "Đang vào" · đang gửi yêu cầu | |
+| `WaitSlot` | mỗi lúc đúng một thứ, cùng một chỗ rộng 80: nút ("Chạy ngay", "Chạy trước", "Chạy tiếp") · "Thiếu X" · "Đang vào" · đang gửi yêu cầu | |
 | `ShortCard` | dưới job chỉ chờ RAM: thanh còn nhận được / cần, một câu, và thứ dọn một lần là đủ kèm nút "Dọn" | dọn |
 | `Banner` | lý do chung của cả hàng chờ, chữ đầu đậm | — |
 | `CleanLine` (44) | tên · nhãn ("0 client", "orphan") / vì sao · lấy lại bao nhiêu · nút "Dọn" | dòng: mở ra là gì, dọn thì mất gì, PID. Nút: dọn |
