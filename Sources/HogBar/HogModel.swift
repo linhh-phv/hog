@@ -310,7 +310,8 @@ final class HogModel: ObservableObject {
     /// A button on a job's line. What loses work asks once more first.
     func press(_ b: QueueButton, _ id: Int32) {
         guard !board.rests(id) else { return }
-        if b.losesWork { question = .stopJob(id) } else { ask(b.ask, id) }
+        // By the button and not by the job as it is by now: what the button said is what the person agreed to.
+        if b.losesWork { question = .stopJob(id) } else { ask(b.ask, id, inLineOnly: b.ask == .cancel) }
     }
 
     /// The person agreed to stop it.
@@ -320,13 +321,13 @@ final class HogModel: ObservableObject {
     }
 
     /// Writing is off the main thread too: while the machine swaps, one small file may take seconds.
-    private func ask(_ what: QueueControl.Ask, _ id: Int32) {
+    private func ask(_ what: QueueControl.Ask, _ id: Int32, inLineOnly: Bool = false) {
         if toast?.failed == true { toast = nil }
         guard let job = menu?.queue.job(id) else { return }
-        board.asked[id] = JobRequest(what, job, at: Date())
+        board.asked[id] = JobRequest(what, job, inLineOnly: inLineOnly, at: Date())
         let control = control
         Task { @MainActor in
-            let (isSent, isThere) = await Task.detached { (control.ask(what, id), control.knows(id)) }.value
+            let (isSent, isThere) = await Task.detached { (control.ask(what, id, inLineOnly: inLineOnly), control.knows(id)) }.value
             // Over by itself in that very moment: the next look says so, and nothing went wrong.
             guard !isSent, isThere else { return }
             board.asked[id] = nil

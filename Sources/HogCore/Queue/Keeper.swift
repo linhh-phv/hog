@@ -257,7 +257,7 @@ public struct Keeper {
             }
         }
         var input = JobGuard.Input(ms: now, usedGb: used, cpuS: members.reduce(0) { $0 + Double($1.cpuNs) / 1e9 }, biggest: big?.name ?? "", biggestGb: big?.gb ?? 0,
-                                   machine: probe.memory(), limits: policy.limits(mode.limits, for: w.ticket, since: w.brakePct), cancelAsked: store.cancelAsked(w.ticket.id))
+                                   machine: probe.memory(), limits: policy.limits(mode.limits, for: w.ticket, since: w.brakePct), cancelAsked: store.cancelAskedOfRunning(w.ticket.id).stop)
         input.resumeAsked = w.judge.isPaused && store.takeFlag(QueueControl.Ask.resume.rawValue, w.ticket.id) != nil
         input.switchedOff = QueueControl(store: store).offUntil() != nil
         (input.worksOutside, input.isFresh) = (worksOutside, w.tree.isFresh)

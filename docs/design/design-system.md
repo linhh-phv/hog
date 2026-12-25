@@ -194,6 +194,7 @@ Số đổi mỗi giây; bố cục thì không.
 - Đọc và ghi queue đều ngoài luồng chính, không liệt kê process (macOS có lúc treo việc đó cả phút khi máy nghẽn).
 - Bấm nút xong, chỗ của nút hiện "Đang dừng…" / "Đang đưa lên…" cùng kích thước. Không gửi được, hoặc 15 s sau job vẫn chưa làm theo: báo ở `ToastBar`.
 - Thông báo của macOS khi hog tự cho nghỉ, dừng hẳn, hoặc chặn một job (người bấm dừng thì không báo lại); bấm vào thì mở menu (`QueueNotifier`, luật ở `QueueDigest`).
+- **"Bỏ khỏi queue" không bao giờ dừng job đang chạy**: job vừa kịp vào chạy thì nó chạy tiếp, `ToastBar` báo một câu.
 - "Chưa đo được" (Docker tắt, VS Code không trả lời…) nằm trong Cài đặt.
 - Ảnh `HogBar --render` (off-screen) **không vẽ được kính**: bộ ghép hình của macOS vẽ nó. Khi render, `Theme.offscreen` thay kính bằng
   nền phẳng và nút kính bằng nút viền, nên ảnh trong [menu/](menu/) chỉ để xem **bố cục**; chất liệu thật xem trên app.

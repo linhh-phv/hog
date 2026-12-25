@@ -396,6 +396,7 @@ public enum MenuText {
     public static func unheard(_ lang: Lang) -> String { t(lang, "Job chưa làm theo yêu cầu vừa bấm. Chờ vài giây rồi thử lại.", "The job has not done what was asked. Try again in a few seconds.") }
     public static func notSent(_ lang: Lang) -> String { t(lang, "Không gửi được yêu cầu tới job này. Thử lại.", "Could not send the request to this job. Try again.") }
     public static func removed(_ title: String, _ lang: Lang) -> String { t(lang, "Đã bỏ \(title) khỏi queue.", "Removed \(title) from the queue.") }
+    public static func gotInFirst(_ title: String, _ lang: Lang) -> String { t(lang, "\(title) vừa vào chạy nên hog không dừng.", "\(title) had just started, so hog did not stop it.") }
     public static func stopped(_ title: String, usedGb: Double?, _ lang: Lang) -> String {
         t(lang, "Đã dừng \(title)", "Stopped \(title)") + (usedGb.map { t(lang, " · trả \(gb($0, lang)).", " · \(gb($0, lang)) back.") } ?? ".")
     }

@@ -104,6 +104,23 @@ import Testing
         #expect(box.store.all().isEmpty)
     }
 
+    /// "Bỏ khỏi queue" in the moment the command gets in: nobody said that its work may be lost, so it goes on. "Dừng" still stops it.
+    @Test func outOfTheLineDoesNotStopWhatRuns() throws {
+        let box = try Sandbox(), control = QueueControl(store: box.store)
+        let job = try box.start(["run", "--ram", "1", "--", "/bin/sleep", "20"]), id = job.process.processIdentifier
+        #expect(eventually { box.ticket(job)?.state == .running })
+        #expect(control.ask(.cancel, id, inLineOnly: true))
+        #expect(eventually { box.ticket(job)?.stays != nil } && job.process.isRunning && box.ticket(job)?.leaving == nil)
+        #expect(control.ask(.cancel, id) && job.code() == QueueCode.cancelled)
+    }
+
+    @Test func outOfTheLineWhileItWaits() throws {
+        let box = try Sandbox(freePct: 20)
+        let job = try box.start(["run", "--ram", "3", "--", "/usr/bin/true"])
+        #expect(eventually { box.ticket(job)?.state == .waiting })
+        #expect(QueueControl(store: box.store).ask(.cancel, job.process.processIdentifier, inLineOnly: true) && job.code() == QueueCode.cancelled)
+    }
+
     /// macOS warns with nearly half of the memory free: that keeps nobody out who has room enough.
     @Test func aWarningFromMacOSIsNoReasonToWait() throws {
         let box = try Sandbox(freePct: 45, #","pressure":2"#)

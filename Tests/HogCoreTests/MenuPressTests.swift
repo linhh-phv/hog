@@ -52,7 +52,9 @@ import Testing
     }
     func answer(_ what: QueueControl.Ask, from: QueueOverview.Command.State, to c: QueueOverview.Command?, after s: Double = 1) -> JobRequest.Answer {
         let job = MenuQueue.job(command(from), in: queue(command(from)), cleanups: [], running: [], keeperDown: false, now: now, .vi)
-        return JobRequest(what, job, at: now).answer(queue(c), at: at(s), .vi)
+        // As the menu asks it: what waits is taken out of the line, what runs is stopped.
+        let waits = if case .waiting = from { true } else { false }
+        return JobRequest(what, job, inLineOnly: what == .cancel && waits, at: now).answer(queue(c), at: at(s), .vi)
     }
 
     @Test func onceTheJobDidWhatWasAskedTheMenuSaysSo() {
@@ -134,6 +136,52 @@ import Testing
         #expect(MenuText.swap(nil, .vi) == "–" && MenuText.swap(0, .vi) == "0 GB" && MenuText.swap(49 << 20, .vi) == "0 GB" && MenuText.swap(700 << 20, .vi) == "684 MB" && MenuText.swap(3 << 30, .en) == "3 GB")
         #expect(MenuText.clock(5999) == "99:59" && MenuText.clock(6000) == "1h40" && MenuText.clock(7500) == "2h05" && MenuText.clock(1e9) == "99h59", "five characters fit")
     }
+
+    // MARK: out of the line, and in already
+
+    @Test func outOfTheLineStopsNothingThatRuns() throws {
+        let dir = NSTemporaryDirectory() + "hog-line-\(UUID().uuidString)", store = TicketStore(directory: dir), control = QueueControl(store: store), me = getpid()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        #expect(store.prepare() && store.save(Ticket(id: me, at: 1, ram: 1, name: "x")) && store.cancelAskedOfRunning(me) == (false, false))
+        #expect(control.ask(.cancel, me, inLineOnly: true) && store.cancelAsked(me), "while it waits, and for a hog that does not read what the file says, it is a request like any other")
+        #expect(store.cancelAskedOfRunning(me) == (false, true), "it got in meanwhile: it stays")
+        #expect(control.ask(.cancel, me) && store.cancelAskedOfRunning(me) == (true, false), "\"Dừng\", from here or the command line: it goes")
+        #expect(control.ask(.cancel, me, inLineOnly: true) && store.askCancel(me) && store.cancelAskedOfRunning(me) == (true, false), "and so with the file another tool writes")
+        for text in ["", "stop", #"{"seen":"running"}"#, #"{"seen":"asleep"}"#, "{}"] {
+            try Data(text.utf8).write(to: URL(fileURLWithPath: dir + "/\(me).cancel"))
+            #expect(store.cancelAskedOfRunning(me) == (true, false), "\(text)")
+        }
+        try Data(#"{"seen":"waiting","later":1}"#.utf8).write(to: URL(fileURLWithPath: dir + "/\(me).cancel"))
+        #expect(store.cancelAskedOfRunning(me) == (false, true), "with something a later hog adds")
+        chmod(dir + "/\(me).cancel", 0)
+        #expect(store.cancelAskedOfRunning(me) == (false, false), "it cannot be read right now: asked again at the next look")
+        store.drop(me)
+        let left = try FileManager.default.contentsOfDirectory(atPath: dir)
+        #expect(!store.cancelAsked(me) && left.isEmpty && !control.ask(.cancel, me, inLineOnly: true))
+    }
+
+    @Test func theMenuSaysThatItGotInFirst() {
+        func answer(_ change: (inout QueueOverview.Command) -> Void, inLineOnly: Bool = true) -> JobRequest.Answer {
+            let from = command(.waiting(position: 1)), job = MenuQueue.job(from, in: queue(from), cleanups: [], running: [], keeperDown: false, now: now, .vi)
+            var c = command(.running)
+            change(&c)
+            return JobRequest(.cancel, job, inLineOnly: inLineOnly, at: now).answer(queue(c), at: at(1), .vi)
+        }
+        #expect(answer { $0.stays = true } == .done("Jest · web-app vừa vào chạy nên hog không dừng."))
+        #expect(answer { _ in } == .pending, "its own hog has not said yet whether it goes on")
+        #expect(answer { $0.isLeaving = true } == .pending, "an older hog stops it all the same")
+        #expect(answer({ $0.stays = true }, inLineOnly: false) == .pending, "it stayed once, and now it is to stop")
+        #expect(MenuText.gotInFirst("Jest", .en) == "Jest had just started, so hog did not stop it.")
+    }
+
+    /// The ticket is a contract: what is new in it is optional, both ways.
+    @Test func aTicketSaysThatItStaysOnlyWhenItDoes() throws {
+        var t = Ticket(id: 7, state: .running, at: 1, ram: 1, name: "x")
+        #expect(!String(decoding: try JSONEncoder().encode(t), as: UTF8.self).contains("stays"))
+        t.stays = 5
+        #expect(try JSONDecoder().decode(Ticket.self, from: JSONEncoder().encode(t)).stays == 5)
+    }
+
     @Test func whatOthersWroteIsWrittenTheSameWay() {
         #expect(MenuText.asWritten("cần 9,0 GB, còn 10.0 GB, chừa 4,8 GB") == "cần 9 GB, còn 10 GB, chừa 4,8 GB" && MenuText.asWritten("v2.0 build") == "v2.0 build")
     }

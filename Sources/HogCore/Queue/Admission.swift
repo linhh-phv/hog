@@ -59,6 +59,8 @@ public struct Ticket: Codable, Sendable, Equatable, Identifiable {
     public var orphans: [Int32]?
     /// hog is stopping it, since then.
     public var leaving: Double?
+    /// It was asked to leave the line, and had got in already (`CancelRequest`): since then it is known that it goes on.
+    public var stays: Double?
     /// What it works for and the tool it runs, as a person would call them (`JobLabel`). Whoever writes the ticket says so, or not: a reader that shows the queue never looks it up.
     public var project: String?
     public var tool: String?
@@ -66,7 +68,7 @@ public struct Ticket: Codable, Sendable, Equatable, Identifiable {
     public var unattended: Bool?
 
     enum CodingKeys: String, CodingKey {
-        case id, state, rank, lineOnly, dueAt, at, ram, alone, name, place = "where", beat, since, front, untilAway, mayBeFelt, used, peak, elsewhere, why, frozen, soft, over, quiet, firm, calm, asksCalm, by, root, held, beside, orphans, leaving, project, tool, unattended
+        case id, state, rank, lineOnly, dueAt, at, ram, alone, name, place = "where", beat, since, front, untilAway, mayBeFelt, used, peak, elsewhere, why, frozen, soft, over, quiet, firm, calm, asksCalm, by, root, held, beside, orphans, leaving, stays, project, tool, unattended
     }
 
     public init(id: Int32, state: State = .waiting, rank: Int = 1, at: Double, ram: Double, alone: Bool = false, name: String,

@@ -30,6 +30,8 @@ public struct QueueOverview: Sendable, Equatable {
         public var isWanted = false
         /// hog is stopping it: it is listed with those that run until it is gone, and nothing about it can be pressed any more.
         public var isLeaving = false
+        /// It was asked to leave the line, had got in by then, and goes on (`Ticket.stays`).
+        public var stays = false
         /// Why it waits, worked out from the tickets and the machine as they are now (`Admission.decide`). `nil` = it is about to get in, or it does not wait.
         public var reason: WaitReason?
         /// The sum the queue does for it, short or not; `nil` = free memory is not measured, or it does not wait.
@@ -142,7 +144,7 @@ public struct QueueOverview: Sendable, Equatable {
         let (name, kind) = CommandWords.read(t.name, lang)
         let waits = if case .waiting = state { true } else { false }
         return Command(id: t.id, kind: kind, name: name, isDescribed: !t.isStray && CommandWords.isDescription(t.name), place: t.place, state: state, askedGb: t.ram, usedGb: t.used.map { $0 + (t.elsewhere ?? 0) }, isOver: t.over == true, rescued: t.isStray, isOutside: t.firm == true,
-                       since: Date(timeIntervalSince1970: (waits ? t.at : t.since ?? t.at) / 1000), why: waits ? t.why : nil, isWanted: waits && t.rank < 0 && t.lineOnly != true, isLeaving: t.leaving != nil,
+                       since: Date(timeIntervalSince1970: (waits ? t.at : t.since ?? t.at) / 1000), why: waits ? t.why : nil, isWanted: waits && t.rank < 0 && t.lineOnly != true, isLeaving: t.leaving != nil, stays: t.stays != nil,
                        project: t.project, tool: t.tool, unattended: t.unattended, rootPid: waits ? nil : t.root?.pid, needsCalm: t.needsCalm)
     }
 
