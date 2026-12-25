@@ -107,6 +107,16 @@ import Testing
         #expect(hits("x=$(hog enter --for $$ --ram 1); yarn jest").isEmpty && !hits("hog run -- 'hog enter --for $$ --ram 1; ls'; yarn jest").isEmpty)
     }
 
+    /// What nobody calls in `( … )` may still be called, and like all others it is looked at when the line is over: with the turn that was asked for behind the `)`.
+    @Test func whatNobodyCallsInAPartOfTheShellIsAGuess() {
+        let turn = "eval \"$(hog enter --for $$ --ram 1)\"", lib = ["/w/lib.sh": "foo() { ls; }\nheavy() { yarn jest; }\n"]
+        for c in ["(. ./lib.sh; foo); \(turn); yarn test", "x=$(. ./lib.sh; foo); \(turn); yarn test", "f() { ( t() { yarn jest; } ); }; f; \(turn); ls"] { #expect(hits(c, cwd: "/w", files: lib).isEmpty, "\(c)") }
+        for c in ["(. ./lib.sh; foo); ls", "( ( t() { yarn jest; } ) ); ls", "( . ./lib.sh ); bash -c '\(turn); ls'", "( t() { \(turn); } ); yarn jest", "g() { ls; }; ( g() { yarn jest; }; h() { g; } ); g", "g() { yarn jest; }; ( g() { ls; }; h() { g; } ); g",
+                  (0..<200).map { "( f\($0)() { ls; } ); " }.joined() + "( t() { yarn jest; } )"] {
+            #expect(hits(c, cwd: "/w", files: lib).map(\.what) == ["jest"], "\(c.prefix(200))")
+        }
+    }
+
     /// Libraries ask their functions in `$(…)`, and those ask others: what one has answered is not worked out again.
     @Test func functionsThatAskEachOtherTakeNoTime() {
         for call in ["a=$(f#); b=$(f#)", "(f#); (f#)", "f#; f#"] {

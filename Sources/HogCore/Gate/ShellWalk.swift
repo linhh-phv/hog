@@ -198,7 +198,9 @@ final class ShellWalk {
     private var settings = 0
     /// How many functions were defined so far, and those that somebody called.
     private var definitions = 0, called: Set<Int> = []
-    private var defined: [(name: String, id: Int)] = []
+    /// `known`: it was defined in `( … )`, and these are the functions there were in there.
+    private var defined: [(name: String, id: Int, known: [String: Function]?)] = []
+    private var kept = 0
     /// The line has asked for its turn (`hog enter`); `isSettled`: and when it may run has been said there.
     var hasTurn = false, isSettled = false
     private var killsWhatIsRead = false
@@ -207,7 +209,7 @@ final class ShellWalk {
     /// Enough for any script people write; one made to be endless stops here. The line itself is always read to its end. Libraries
     /// have a share of their own: a version manager that `~/.zprofile` loads must not use up what comes after it needs.
     private var steps = 0, librarySteps = 0, bytes = 0, filled = 0
-    private static let maxSteps = 12_000, maxLibrarySteps = 3_000, maxBytes = 4_000_000, maxDepth = 5, maxCalls = 12, maxChoices = 8, maxForks = 20, maxHits = 200
+    private static let maxSteps = 12_000, maxLibrarySteps = 3_000, maxBytes = 4_000_000, maxDepth = 5, maxCalls = 12, maxChoices = 8, maxForks = 20, maxKept = 50, maxHits = 200
     static let maxNest = 8, maxSearched = 400
 
     init(_ scan: HeavyScan) { self.scan = scan }
@@ -259,8 +261,16 @@ final class ShellWalk {
     func apart<T>(isShell: Bool = true, _ body: () -> T) -> T {
         let known = (functions, answers), turn = (hasTurn, isSettled), before = (settings, definitions), mark = defined.count
         let out = body()
-        guess(from: mark)
-        defined.removeLast(max(0, defined.count - mark))
+        if defined.count > mark {
+            if isShell || kept >= Self.maxKept {
+                guess(from: mark)
+                defined.removeLast(defined.count - mark)
+            } else {
+                // What nobody has called in a part of this shell is guessed with all others, at the end: by then the line may have asked for its turn.
+                kept += 1
+                for n in mark..<defined.count where defined[n].known == nil { defined[n].known = functions }
+            }
+        }
         // When nothing was set or defined in there, what the functions answered is as true out here. A library that asks its functions in `$(…)` would take for ever otherwise.
         if isShell || before != (settings, definitions) || turn != (hasTurn, isSettled) { ((functions, answers), settings) = (known, before.0) }
         if isShell { (hasTurn, isSettled) = turn }
@@ -277,8 +287,11 @@ final class ShellWalk {
     private func guess(from mark: Int) {
         guard defined.count > mark else { return }
         let known = answers, turn = (hasTurn, isSettled)
-        for (name, id) in defined[mark...] {
-            guard let f = functions[name], f.id == id, called.insert(id).inserted else { continue }
+        for (name, id, inside) in defined[mark...] {
+            guard let f = (inside ?? functions)[name], f.id == id, called.insert(id).inserted else { continue }
+            let outside = functions
+            if let inside { (functions, answers) = (inside, [:]) }
+            defer { if inside != nil { (functions, answers) = (outside, [:]) } }
             var inner = f.shell
             (inner.args, inner.isGuess) = (nil, true)
             _ = run(f.body, &inner, .unknown)
@@ -362,7 +375,7 @@ final class ShellWalk {
                     definitions += 1
                     functions[name] = Function(id: definitions, body: g.body, shell: sh)
                     answers = [:]
-                    defined.append((name, definitions))
+                    defined.append((name, definitions, nil))
                     last = .nothing
                     continue
                 }
@@ -402,7 +415,7 @@ final class ShellWalk {
         if fork.isInBranch {
             fork.after.shell.take(sh, since: fork.shell, &fork.replaced)
             fork.after.turn = (fork.after.turn.0 || hasTurn, fork.after.turn.1 || isSettled)
-            for (name, id) in defined[min(fork.mark, defined.count)...] { if let f = functions[name], f.id == id { fork.after.functions[name] = f } }
+            for (name, id, _) in defined[min(fork.mark, defined.count)...] { if let f = functions[name], f.id == id { fork.after.functions[name] = f } }
         }
         // What the functions answered in one branch may be something else in the next.
         if (fork.settings, fork.definitions) != (settings, definitions) || fork.turn != (hasTurn, isSettled) { answers = fork.answers }
