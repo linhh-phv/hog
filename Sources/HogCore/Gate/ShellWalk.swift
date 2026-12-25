@@ -103,6 +103,7 @@ final class ShellWalk {
     private(set) var disturbing: [HeavyHit] = []
     private(set) var later: String?
     private(set) var unheard: Leave?
+    private(set) var mumbled: String?
     private(set) var kills: [KillRules.Reason] = []
     /// Numbers given to `kill`.
     private(set) var stopped: [Int32] = []
@@ -153,8 +154,8 @@ final class ShellWalk {
             h.disturbs = false
         }
         if h.disturbs {
-            h.leave = sh.leave
-            if case .noBuild? = h.leave, scripts == 0 { h.leave = nil }
+            (h.leave, h.isNamed) = (sh.leave, scripts == 0)
+            if case .noBuild? = h.leave, h.isNamed { h.leave = nil }
         }
         if h.isQueued || sh.counted {
             if h.disturbs, !isSettled, disturbing.count < Self.maxHits { disturbing.append(h) }
@@ -173,8 +174,14 @@ final class ShellWalk {
     func refuse(_ reasons: [KillRules.Reason]) {
         add(installers == 0 ? reasons : reasons.filter { if case .hogItself = $0 { false } else { true } })
     }
-    private var installers = 0
-    static func isInstaller(_ script: String) -> Bool { script.contains("HogBar") && script.contains("launchctl") }
+    private var installers = 0, installs: [String: Bool] = [:]
+    /// Asked once for each file: a script may be started a thousand times. Only what is on disk can be one.
+    func isInstaller(_ file: String, _ script: String) -> Bool {
+        if let known = installs[file] { return known }
+        let `is` = files[file] == nil && script.contains("HogBar") && script.contains("launchctl")
+        installs[file] = `is`
+        return `is`
+    }
 
     /// A file on disk.
     func onDisk(_ path: String) -> Script? {
@@ -365,8 +372,20 @@ final class ShellWalk {
             value = Value(words: joined ? (old.words ?? []) + (value.words ?? []) : [((old.words ?? []) + (value.words ?? [])).joined()], pids: old.pids + value.pids)
         }
         sh.vars[a.name] = value
-        if let words = value.words, words.count == 1, let said = Leave(variable: a.name, words[0]) { (sh.leave, sh.isExported) = (said, isExported) }
+        if let words = value.words, words.count == 1 { hear(a.name, words[0], isExported: isExported, &sh) }
         if sh.calls == 0 { settings += 1 }
+    }
+
+    /// A variable that says why something may run now goes for the rest of the line.
+    @discardableResult
+    private func hear(_ name: String, _ value: String, isExported: Bool, _ sh: inout Shell) -> Bool {
+        if let said = Leave(variable: name, value) {
+            (sh.leave, sh.isExported) = (said, isExported)
+            return true
+        }
+        // In the line itself: a script may have variables of its own with such a name.
+        if mumbled == nil, scripts == 0, Leave.mumbles(name, value) { mumbled = name }
+        return false
     }
 
     // MARK: - Words
@@ -469,16 +488,15 @@ final class ShellWalk {
         let a = isFed ? feed(Array(all[at...]), stdin, flags: t[..<at]) : Array(all[at...])
         let words = a.map(\.text), prog = ShellText.base(words[0]), args = Array(a.dropFirst())
 
-        let said = Leave.from(env)
-        if let said { (sh.leave, sh.isExported) = (said, false) }
-        var leave = sh.leave, isHeard = said != nil || sh.isExported, isLater = false
+        let isSaid = env.sorted { $0.key < $1.key }.contains { hear($0.key, $0.value, isExported: false, &sh) }
+        var leave = sh.leave, isHeard = isSaid || sh.isExported, isLater = false
         if let inner = HeavyScan.queued(words, flag: { flag, value in
             if flag == "--when-away" { isLater = true }
             guard let value, Leave.says(value) else { return }
             if flag == "--asked" { (leave, isHeard) = (.asked(value), true) } else if flag == "--no-build" { (leave, isHeard) = (.noBuild(value), true) }
         }) {
             if let leave, !isHeard { unheard = leave }
-            if HeavyScan.entersQueue(words) { (hasTurn, isSettled) = (true, isSettled || isLater || leave != nil) } else if isLater, leave == nil, later == nil { later = String(inner.prefix(60)) }
+            if HeavyScan.entersQueue(words) { (hasTurn, isSettled) = (true, isSettled || isLater || leave != nil) } else if isLater, leave == nil, later == nil, !sh.isGuess { later = String(inner.prefix(60)) }
             // The switch is for the person at the machine, in hog's menu. With a folder of its own it is a queue somebody tries out.
             if inner.isEmpty, words.contains("queue"), words.contains("off"), env["HOG_QUEUE_DIR"] == nil, sh.vars["HOG_QUEUE_DIR"] == nil { add([.hogItself("hog queue off")]) }
             var quiet = sh.inside()

@@ -27,12 +27,14 @@ public final class DecisionLock {
 
     /// A decision takes milliseconds.
     static let staleMs = 6000.0
+    /// It is there and no file that this user may write: a folder, a link, one without the rights.
+    private static let odd: Set<Int32> = [EISDIR, ELOOP, EACCES, EPERM, ENXIO, EOPNOTSUPP]
     private static let flags = O_RDWR | O_CREAT | O_EXLOCK | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW
 
     /// `nil` when it could not be had by then. `untilMs`: by a clock that stands still while the machine sleeps, or everybody would find everybody else hanging when it wakes up.
     static func take(_ path: String, untilMs: Double, staleMs: Double = staleMs, noFolder: () -> Bool) -> DecisionLock? {
         /// The same one for how long? As this process has seen it.
-        var held: (file: ino_t, sec: Int, nsec: Int)?, since = 0.0
+        var held: (file: ino_t, sec: Int, nsec: Int)?, since = 0.0, isCleared = false
         while true {
             let fd = open(path, flags, 0o600), error = errno, now = nowMs()
             if fd >= 0 {
@@ -45,6 +47,10 @@ public final class DecisionLock {
                     let seen = (file: st.st_ino, sec: st.st_mtimespec.tv_sec, nsec: st.st_mtimespec.tv_nsec)
                     if held.map({ $0 == seen }) != true { (held, since) = (seen, now) } else if now - since > staleMs, let lock = replace(path) { return lock }
                 }
+            } else if odd.contains(error), !isCleared {
+                // Nobody who decides leaves such a thing there, and with it nobody ever gets in: out of the way, once.
+                isCleared = true
+                rename(path, "\(path).odd.\(UInt32.random(in: 0...UInt32.max))")
             } else if error != ENOENT || !noFolder() { return nil }
             guard now < untilMs else { return nil }
             usleep(10_000 + UInt32.random(in: 0..<30_000))
@@ -72,7 +78,7 @@ extension TicketStore {
     private var olderLock: String { directory + "/lock" }
 
     /// Runs `body` while no other command is deciding. `nil` when that could not be had in time: the caller tries again at its next turn instead of deciding blind. Right before `body` writes something it asks
-    /// `isOurs`, and leaves it when that is over.
+    /// `isOurs`, and leaves it when that is over; and right after, because it may have stood still while it wrote.
     public func exclusively<T>(waitS: Double = 10, _ body: (DecisionLock) -> T) -> T? { exclusively(waitS: waitS, staleMs: DecisionLock.staleMs, body) }
 
     func exclusively<T>(waitS: Double, staleMs: Double, _ body: (DecisionLock) -> T) -> T? {
@@ -84,11 +90,17 @@ extension TicketStore {
             if error == ENOENT, prepare(), DecisionLock.nowMs() < until { continue }
             guard error == EEXIST, DecisionLock.nowMs() < until else { return nil }
             var st = stat()
-            if stat(olderLock, &st) == 0, Date().timeIntervalSince1970 - Double(st.st_mtimespec.tv_sec) > Self.staleLockS + 1 { rmdir(olderLock) }
+            // One from the future: the clock was set back.
+            if stat(olderLock, &st) == 0, abs(Date().timeIntervalSince1970 - Double(st.st_mtimespec.tv_sec)) > Self.staleLockS + 1 {
+                if rmdir(olderLock) != 0, errno == ENOTDIR { unlink(olderLock) }
+            }
             lock.touch()
             usleep(20_000 + UInt32.random(in: 0..<40_000))
         }
-        defer { if lock.isOurs { rmdir(olderLock) } }
+        // Whoever stood still in here for seconds finds somebody else's in its place, and leaves that alone; one that is still its own goes, whoever holds the other lock by now.
+        var mine = stat(), there = stat()
+        stat(olderLock, &mine)
+        defer { if stat(olderLock, &there) == 0, there.st_ino == mine.st_ino { rmdir(olderLock) } }
         return body(lock)
     }
 }

@@ -60,7 +60,7 @@ enum ShellText {
     }
 }
 
-/// A compiled pattern. The patterns are constants of hog; one that does not compile matches nothing, and a test finds it.
+/// A compiled pattern. The patterns are constants of hog, but for one that a command is given (`Everybody.finds`); one that does not compile matches nothing, and a test finds it.
 struct Rx: @unchecked Sendable {
     let re: NSRegularExpression?
     let pattern: String
@@ -71,6 +71,16 @@ struct Rx: @unchecked Sendable {
     }
 
     func test(_ s: String) -> Bool { re?.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) != nil }
+
+    /// For a pattern that somebody else wrote: `nil` when there is no answer by then (`DispatchTime.uptimeNanoseconds`).
+    func test(_ s: String, before end: UInt64) -> Bool? {
+        var found: Bool? = false
+        re?.enumerateMatches(in: s, options: .reportProgress, range: NSRange(s.startIndex..., in: s)) { match, _, stop in
+            if match != nil { found = true } else if DispatchTime.now().uptimeNanoseconds > end { found = nil } else { return }
+            stop.pointee = true
+        }
+        return found
+    }
 
     /// Group 0 is the whole match.
     func groups(_ s: String) -> [String?]? {

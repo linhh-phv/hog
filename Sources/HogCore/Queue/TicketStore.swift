@@ -213,6 +213,8 @@ public struct QueueLog: Sendable {
         trim()
         let fd = open(file, O_WRONLY | O_CREAT | O_APPEND, 0o600)
         guard fd >= 0 else { return }
+        // It holds command lines. One that an older hog began may be open to others.
+        fchmod(fd, 0o600)
         _ = line.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
         close(fd)
     }

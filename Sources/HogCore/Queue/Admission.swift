@@ -26,7 +26,7 @@ public struct Ticket: Codable, Sendable, Equatable, Identifiable {
     public var front: Double?
     /// It waits for nobody to be at the machine (`QueuePolicy.awayHours`), and stands in nobody's way until then: it is in no line. Its own process sees when that is; for the others this is all there is to know.
     public var untilAway: Bool?
-    /// Whoever sits at the machine may feel what it does: nobody was there when it got in, or it was said why it may (`Leave`). Then nothing in it has to ask again.
+    /// Whoever sits at the machine may feel what it does: nobody was there when it got in, or they said to run it (`Leave.asked`). Then nothing in it has to ask again.
     public var mayBeFelt: Bool?
     public var used: Double?
     public var peak: Double?
@@ -80,6 +80,8 @@ public struct Ticket: Codable, Sendable, Equatable, Identifiable {
     static func isUrgent(_ rank: Int) -> Bool { rank <= 0 || rank == Courtesy.behind }
 
     public var isFrozen: Bool { frozen == true }
+    /// It stands still until there is room again. One that is being stopped stands still too, for a moment on its way out: nobody waits for memory then.
+    public var isPaused: Bool { isFrozen && leaving == nil }
     /// Its memory is coming back, so nobody else has to go yet. A watcher that hangs half-way does not hold up the others for long.
     public func isLeaving(now: Double, withinMs ms: Double = leavingMs) -> Bool { leaving.map { abs(now - $0) < ms } ?? false }
     public static let leavingMs = 8000.0

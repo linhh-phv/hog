@@ -45,12 +45,17 @@ enum Everybody {
 
     enum Whose { case others, hog }
 
-    /// Whose programs the pattern finds, `nil` = nobody's of these. `whole`: it has to fit all of the name or line (`-x`). What is no pattern at all is looked for as it stands.
-    static func finds(_ pattern: String, inLines: Bool, whole: Bool = false, ignoresCase: Bool = false) -> Whose? {
-        guard pattern.count < 500 else { return nil }
+    /// Whose programs the pattern finds, `nil` = nobody's of these. `whole`: it has to fit all of the name or line (`-x`). What is no pattern at all is looked for as it stands. One that would take for ever
+    /// to try out, `([a-z]+)*$`, counts as finding them: the session waits for the answer.
+    static func finds(_ pattern: String, inLines: Bool, whole: Bool = false, ignoresCase: Bool = false, withinMs: Double = 200) -> Whose? {
         let options: NSRegularExpression.Options = ignoresCase ? .caseInsensitive : []
         let rx = Rx(whole ? "^(?:\(pattern))$" : pattern, options), literal = rx.re == nil ? Rx(NSRegularExpression.escapedPattern(for: pattern), options) : rx
-        let found = programs.filter { literal.test(inLines ? $0.line : $0.name) }
+        let end = DispatchTime.now().uptimeNanoseconds + UInt64(withinMs * 1e6)
+        var found: [Program] = []
+        for p in programs {
+            guard let isFound = literal.test(inLines ? p.line : p.name, before: end) else { return .others }
+            if isFound { found.append(p) }
+        }
         return found.isEmpty ? nil : found.allSatisfy(\.isHog) ? .hog : .others
     }
 

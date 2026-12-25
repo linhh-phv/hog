@@ -24,6 +24,8 @@ public struct RunRequest: Sendable, Equatable {
     public var project: String?
     /// Whoever sits at the machine would feel it for minutes (`HeavyHit.disturbs`): a session that works on its own leaves it for when nobody is there.
     public var disturbs = false
+    /// The command itself names what they would feel, not a script that may or may not come to it: that nothing is built this time (`Leave.noBuild`) cannot be said of that.
+    public var isNamed = false
     /// The caller leaves it for then itself, whatever it is.
     public var whenAway = false
     /// Why it may run now all the same. It goes into the log. `HOG_ASKED` and `HOG_NO_BUILD` say the same.
@@ -49,6 +51,8 @@ public struct QueueRunner {
     public var say: (String) -> Void
     /// For tests: runs between starting the command and the first look at it.
     var afterSpawn: () -> Void = {}
+    /// The same: right after its ticket says that it runs, while it still decides.
+    var afterEntering: () -> Void = {}
     /// Where the sessions were opened that a process works for (`Courtesy.folders`). Tests say so themselves: whoever runs them may sit in such a session.
     var folders: (Int32) -> [String]
     /// What the simulators hold that were started since then, and how often they are asked for. Tests have none.
@@ -78,7 +82,7 @@ public struct QueueRunner {
         // Inside a turn already: the outer command's share covers its whole tree, and waiting here would wait for itself. Nothing is left to do for hog, so it becomes
         // the command: whoever stops this process stops the command, and the exit code is the command's.
         if folderOk, let outer = turn(around: getpid()) {
-            if let refused = surprise(request, in: outer) { return refused }
+            if let refused = surprise(request, in: outer, for: getpid()) { return refused }
             _ = spawn(command, nice: nil, capGb: request.capGb, turn: nil, inPlace: true)
             say(cannotRun(command))
             return QueueCode.cannotRun
@@ -108,7 +112,7 @@ public struct QueueRunner {
         Self.readData()
         let folderOk = store.prepare()
         if folderOk, let outer = turn(around: shell.pid) {
-            let code = surprise(request, in: outer) ?? 0
+            let code = surprise(request, in: outer, for: shell.pid) ?? 0
             answer(code)
             return code
         }
@@ -154,11 +158,9 @@ public struct QueueRunner {
             }
             ram = most
         }
-        // What somebody calls it may say as much as the command itself, and others read it too: whoever waits for this one.
-        let name = String(Privacy.scrubArgs(request.name.map { $0.split(whereSeparator: \.isWhitespace).map(String.init) } ?? request.command).split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(140))
-        let rank = request.rank + (standsBehind(waiting, policy.mode(at: Date()).mode) ? Courtesy.behind : 0)
-        var ticket = Ticket(id: getpid(), rank: rank, at: TicketStore.nowMs(), ram: ram, alone: request.alone, name: name,
-                            place: request.place ?? (FileManager.default.currentDirectoryPath as NSString).lastPathComponent, soft: request.soft ? true : nil, by: "hog")
+        var ticket = card(request, rank: request.rank + (standsBehind(waiting, policy.mode(at: Date()).mode) ? Courtesy.behind : 0), ram: ram)
+        ticket.alone = request.alone
+        if request.soft { ticket.soft = true }
         if request.calm { ticket.asksCalm = true }
         // For whoever shows the queue: now, because it takes a look at the disk and at the session above.
         let label = JobLabel.make(command: request.command, name: request.name, kind: request.kind, cwd: FileManager.default.currentDirectoryPath, place: ticket.place)
@@ -167,17 +169,37 @@ public struct QueueRunner {
         return ticket
     }
 
-    /// Why it may run now, although whoever sits at the machine would feel it.
-    func leave(_ request: RunRequest) -> Leave? { request.leave ?? Leave.from(environment) }
+    /// Who it is and where, for the queue and for the log.
+    private func card(_ request: RunRequest, rank: Int = 1, ram: Double = 0) -> Ticket {
+        // What somebody calls it may say as much as the command itself, and others read it too: whoever waits for this one.
+        let name = String(Privacy.scrubArgs(request.name.map { $0.split(whereSeparator: \.isWhitespace).map(String.init) } ?? request.command).split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(140))
+        return Ticket(id: getpid(), rank: rank, at: TicketStore.nowMs(), ram: ram, name: name, place: request.place ?? (FileManager.default.currentDirectoryPath as NSString).lastPathComponent, by: "hog")
+    }
 
-    /// Would whoever sits at the machine feel it, and is that theirs to say? Not for what their own sessions run, unless those leave it for later themselves.
-    func isTheirsToSay(_ request: RunRequest, _ folders: [String]) -> Bool { request.whenAway || request.disturbs && policy.isUnattended(folders) }
+    /// Why it may run now, although whoever sits at the machine would feel it.
+    func leave(_ request: RunRequest) -> Leave? {
+        let said = request.leave ?? Leave.from(environment)
+        if case .noBuild? = said, request.isNamed { return nil }
+        return said
+    }
+
+    /// They said to run it: that goes for all of it, also for what hog does not see in it.
+    func isAsked(_ request: RunRequest) -> Bool { if case .asked? = leave(request) { true } else { false } }
+
+    /// Would whoever sits at the machine feel it, and is that theirs to say? Not for what their own sessions run, unless those leave it for later themselves. A session that says they asked for it says that they
+    /// will feel it, whatever hog sees in it: then they hear of it (`QueueNews`).
+    func isTheirsToSay(_ request: RunRequest, _ folders: [String]) -> Bool { request.whenAway || policy.isUnattended(folders) && (request.disturbs || isAsked(request)) }
 
     /// The command around it has its turn, and hog did not see that this one is in there: then nobody has asked yet whether somebody is at the machine. It cannot wait in the middle of that, so nothing is run.
-    private func surprise(_ request: RunRequest, in outer: Ticket) -> Int32? {
-        guard outer.mayBeFelt != true, leave(request) == nil, isTheirsToSay(request, folders(getpid())), let present = policy.presence(at: Date(), untouchedS: probe.untouchedS()) else { return nil }
-        say(t("CHƯA chạy gì: lệnh này làm máy ì, nên \(present.text(lang)). Nó nằm trong một lệnh đang chạy (số \(outer.id)) mà lệnh đó không nói trước. Gọi lại cả lệnh ngoài với --when-away.",
-              "NOTHING was run: this one makes the machine hard to use, so it is \(present.text(lang)). It is part of a command that runs already (number \(outer.id)) and did not say so. Call that one again, with --when-away."))
+    /// Something was said about it: then it runs, and that is written down here, because it gets no ticket.
+    private func surprise(_ request: RunRequest, in outer: Ticket, for pid: Int32) -> Int32? {
+        guard outer.mayBeFelt != true, isTheirsToSay(request, folders(pid)), QueueControl(store: store).offUntil() == nil, let present = policy.presence(at: Date(), untouchedS: probe.untouchedS()) else { return nil }
+        if let said = leave(request) {
+            log.append(.init(event: QueueLog.Entry.leave, ticket: card(request), note: said.note, kind: request.kind, why: QueueLog.Entry.leave))
+            return nil
+        }
+        say(t("CHƯA chạy gì: lệnh này làm máy ì, nên \(present.text(lang)). Nó nằm trong một lệnh đang chạy (số \(outer.id)) mà lệnh đó không nói trước. Gọi lại cả lệnh ngoài ở chế độ nền, bọc trong: hog run --when-away -- <lệnh>. Người ngồi máy đã bảo chạy ngay thì thêm dòng đầu: export HOG_ASKED=\"<lời họ nói>\".",
+              "NOTHING was run: this one makes the machine hard to use, so it is \(present.text(lang)). It is part of a command that runs already (number \(outer.id)) and did not say so. Call that one again in the background, wrapped in: hog run --when-away -- <command>. If the person at the machine said to run it now, add a first line: export HOG_ASKED=\"<what they said>\"."))
         return QueueCode.notYet
     }
 
@@ -231,6 +253,8 @@ public struct QueueRunner {
         var folders: [String]
         /// It is for when nobody is at the machine. `isSpared`: it would be, but for what was said (`Leave`).
         var isForLater: Bool, isSpared: Bool
+        /// Nothing in it has to ask again: by the time it runs nobody is there, or they said to run it. Not when it was said that nothing is built: if something is, that was wrong.
+        var mayBeFelt: Bool
         var courtesy = Courtesy()
         var told = "", toldAt = 0.0
         /// Since when only its own size keeps it out.
@@ -251,6 +275,7 @@ public struct QueueRunner {
             self.folders = folders
             let isTheirs = runner.isTheirsToSay(request, folders), isLeft = runner.leave(request) != nil
             (isForLater, isSpared) = (isTheirs && !isLeft, isTheirs && isLeft)
+            mayBeFelt = isForLater || runner.isAsked(request)
         }
 
         /// For the log.
@@ -299,7 +324,7 @@ public struct QueueRunner {
             (me.rank, me.lineOnly) = (Admission.rank(firstAt: ahead, bySession: true), true)
         }
         // That it stands elsewhere in the line than those like it is for the waiting. Once it runs it gives way with them when memory runs short.
-        let mayBeFelt: Bool? = waiting.isForLater || waiting.isSpared ? true : nil
+        let mayBeFelt: Bool? = waiting.mayBeFelt ? true : nil
         func letIn(_ t: inout Ticket) {
             (t.state, t.since, t.front, t.why, t.dueAt, t.untilAway) = (.running, TicketStore.nowMs(), nil, nil, nil, nil)
             t.mayBeFelt = mayBeFelt
@@ -355,6 +380,13 @@ public struct QueueRunner {
             // It stood still for seconds in the middle of this, and others have decided in the meantime: once more, on new numbers.
             if lock?.isOurs == false { (ticket, again) = (asItWas, true); return (false, nil) }
             store.save(ticket)
+            if reason == nil { afterEntering() }
+            // Or while it wrote: whoever decided then did not see that it runs. It takes that back.
+            if lock?.isOurs == false {
+                (ticket, again) = (asItWas, true)
+                store.save(ticket)
+                return (false, nil)
+            }
             return (reason == nil, reason)
         }
         let answer = folderOk ? store.exclusively(decide) : decide(nil)
@@ -415,15 +447,20 @@ public struct QueueRunner {
     /// Coordination is off: nobody waits for room. But all that stood in line do not start in the same second either — that is how a
     /// machine goes down — they go one after the other, a few seconds apart.
     private func goUncoordinated(_ me: inout Ticket, folderOk: Bool, at: Double, _ letIn: (inout Ticket) -> Void) -> Turn {
+        let asItWas = me, gap = (probe.fake?.tickMs).map { $0 * 5 } ?? 5000
         var ticket = me
-        let gap = (probe.fake?.tickMs).map { $0 * 5 } ?? 5000
         let decide = { (lock: DecisionLock) -> Bool in
             let all = store.all(), last = Admission.running(all).filter { !$0.isStray }.compactMap(\.since).max() ?? 0
             let next = Admission.waiting(all).first { !$0.isAsleep(now: at) }
-            let go = (next == nil || next?.id == ticket.id) && abs(TicketStore.nowMs() - last) >= gap && lock.isOurs
-            if go { letIn(&ticket) }
+            guard (next == nil || next?.id == ticket.id) && abs(TicketStore.nowMs() - last) >= gap && lock.isOurs else { store.save(ticket); return false }
+            letIn(&ticket)
             store.save(ticket)
-            return go
+            afterEntering()
+            // As in `look`: it may have stood still while it wrote.
+            guard !lock.isOurs else { return true }
+            ticket = asItWas
+            store.save(ticket)
+            return false
         }
         let go = folderOk ? store.exclusively(decide) ?? false : true
         me = ticket

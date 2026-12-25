@@ -72,6 +72,18 @@ import Testing
         #expect(!make([mine, ticket(2)]).byBackup)
     }
 
+    /// While hog stops a command everything of it stands still for a moment. That is no pause: nothing waits for memory, the machine is not full, and there is nothing left to press.
+    @Test func oneOnItsWayOutIsNotPaused() {
+        var out = ticket(1, used: 1.4, frozen: true)
+        out.leaving = now.timeIntervalSince1970 * 1000 - 2000
+        let o = make([out, ticket(2, used: 1)])
+        #expect(o.running.map(\.id) == [1, 2] && o.running.map(\.isLeaving) == [true, false] && o.paused.isEmpty && o.accepting)
+        #expect(QueueButton.all(for: o.running[0]).isEmpty && QueueButton.all(for: o.running[1]).map(\.ask) == [.cancel])
+        #expect(make([out], machine(free: 5)).full == .memory, "what it holds is still held")
+        out.leaving = nil
+        #expect(make([out]).paused.map(\.id) == [1] && make([out]).full == .memory)
+    }
+
     @Test func loadIsTheWorseOfCpuAndMemory() {
         #expect(MachineLoad.level(cpuBusyPct: 30, freePct: 80, brakePct: 15) == 0.3)
         #expect(MachineLoad.level(cpuBusyPct: 10, freePct: 15, brakePct: 15) == 1)

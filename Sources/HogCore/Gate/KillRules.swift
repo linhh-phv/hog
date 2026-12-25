@@ -84,17 +84,21 @@ public enum KillRules {
         }
     }
 
+    private static let containerTools: Set<String> = ["docker", "podman", "orbctl", "orb", "supabase", "simctl", "adb", "tmux"]
     private static let session = Rx(#"^(gui|user|login)/[^/]+/?$"#)
 
     /// `docker stop $(docker ps -q)`, `simctl shutdown all`, `adb kill-server`: not what the caller started, but all there is. `given`: a list of all of them.
     private static func allOfThem(_ prog: String, _ t: [String], given: Bool) -> Bool {
+        guard containerTools.contains(prog) else { return false }
         let words = t.filter { !$0.hasPrefix("-") }, first = words.first ?? "", second = words.dropFirst().first ?? ""
         switch prog {
         case "docker", "podman":
             let verb = ["container", "volume", "system"].contains(first) ? second : first
-            return verb == "prune" || given && ["stop", "kill", "rm", "restart", "pause"].contains(verb)
+            // Those with a label are somebody's own; those older than a day are not.
+            if verb == "prune" { return !zip(t, t.dropFirst() + [""]).contains { $0 == "--filter" && $1.hasPrefix("label=") || $0.hasPrefix("--filter=label=") } }
+            return given && ["stop", "kill", "rm", "restart", "pause"].contains(verb)
         case "orbctl", "orb": return first == "reset" || first == "stop" && second.isEmpty
-        case "supabase": return first == "stop" && (t.contains("--all") || t.contains("--no-backup"))
+        case "supabase": return first == "stop" && (t.contains("--all") || t.contains("--no-backup") && !t.contains { $0.hasPrefix("--project-id") })
         case "simctl": return ["shutdown", "erase", "delete"].contains(first) && second == "all" || first == "erase" && second == "booted"
         case "adb": return first == "kill-server" || first == "disconnect" && second.isEmpty
         case "tmux": return first == "kill-server" || first == "kill-session" && t.contains("-a")
@@ -104,19 +108,62 @@ public enum KillRules {
 
     // MARK: - In the code of another language
 
-    private static let interpreter = Rx(#"^(python[\d.]*|node|bun|deno|perl|ruby|osascript)$"#)
-    /// `os.system('pkill -f node')`, `execSync("…")`, `subprocess.run(['pkill', …`, `do shell script "…"`. Text that only names a command stands in no call like that.
-    private static let started = Rx(#"(?:system|exec|execSync|execFile|execFileSync|spawn|spawnSync|run|call|Popen|check_output|check_call|shell script)\s*\(?\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|`([^`]*)`|\[([^\]]*)\])"#)
-    private static let killsAll = Rx(#"\bkill\b\s*\(?\s*['"]?(?:-1\b|-?\w+['"]?\s*,\s*-1\b)"#)
+    private static let interpreters: Set<String> = ["node", "bun", "deno", "perl", "ruby", "osascript"]
+    private static let stops = ["kill", "shutdown", "reboot"]
+    /// `os.system("0")`, `execSync("1")`, `subprocess.run(["2", "3"])`, `do shell script "4"`, with what they are given (see `apart`). Text that only names a command stands in no call like that.
+    private static let started = Rx(#"(?<!\w)(?:system|exec|execSync|execFile|execFileSync|spawn|spawnSync|run|call|Popen|check_output|check_call|shell script)(?!\w)\s{0,20}\(?([^();]{1,400})"#)
+    private static let numbered = Rx(#""(\d+)""#)
+    /// `os.kill(-1, 9)`, `kill 9, -1`.
+    private static let killsAll = Rx(#"\bkill\s{0,20}(?:\(\s{0,20}-1\s{0,20},|\(?\s{0,20}["\w-]{1,20}\s{0,20}(?:,|=>)\s{0,20}-1\b)"#)
 
     /// What a program given on the line (`-c`, `-e`, a here-document) starts by itself. Files are not read for it.
     static func inCode(_ prog: String, _ args: [ShellArg], _ stdin: ShellStream) -> [Reason] {
-        guard interpreter.test(prog) else { return [] }
+        guard interpreters.contains(prog) || prog.hasPrefix("python") else { return [] }
         let t = args.map(\.text), at = t.firstIndex { ["-c", "-e", "-E", "--eval", "eval"].contains($0) }
-        guard let code = at.map({ t.dropFirst($0 + 1).joined(separator: "\n") }) ?? (t.allSatisfy({ $0.hasPrefix("-") }) ? stdin.text : nil), code.contains("kill") || code.contains("shutdown") || code.contains("reboot") else { return [] }
-        let lines = started.all(code).compactMap { g in g[1] ?? g[2] ?? g[3] ?? g[4].map { $0.replacingOccurrences(of: ",", with: " ") } }
-        return (prog != "osascript" && killsAll.test(code) ? [.everything("\(prog) … kill -1")] : []) + lines.flatMap { check($0.replacingOccurrences(of: "\\\"", with: "\"")) }
+        guard let code = at.map({ t.dropFirst($0 + 1).joined(separator: "\n") }) ?? (t.allSatisfy({ $0.hasPrefix("-") }) ? stdin.text : nil), stops.contains(where: code.contains) else { return [] }
+        let (bare, texts) = apart(code, prog)
+        let lines = started.all(bare).compactMap { g -> String? in
+            let words = numbered.all(g[1] ?? "").compactMap { $0[1].flatMap { Int($0) } }.filter { $0 < texts.count }.map { texts[$0] }
+            // A whole line for the shell, or the program and its arguments one by one.
+            guard let first = words.first else { return nil }
+            return first.contains(where: \.isWhitespace) ? first : words.map(ShellText.quote).joined(separator: " ")
+        }.filter { line in stops.contains { line.contains($0) } }
+        return (prog != "osascript" && killsAll.test(bare) ? [.everything("\(prog) … kill -1")] : []) + lines.prefix(200).flatMap(check)
     }
+
+    /// The code with its number in the place of every text in it, and the texts. What a call is given can then be told from text that only speaks of one, such as a script that writes another. Comments are left out.
+    static func apart(_ code: String, _ prog: String) -> (code: String, texts: [String]) {
+        let s = Array(code.utf8), isPython = prog.hasPrefix("python"), isJS = ["node", "bun", "deno"].contains(prog), isApple = prog == "osascript"
+        let quote = UInt8(ascii: "\""), single = UInt8(ascii: "'"), tick = UInt8(ascii: "`"), slash = UInt8(ascii: "/"), back = UInt8(ascii: "\\"), hash = UInt8(ascii: "#"), star = UInt8(ascii: "*"), line = UInt8(ascii: "\n")
+        var out: [UInt8] = [], texts: [String] = [], i = 0
+        out.reserveCapacity(s.count)
+        func at(_ k: Int) -> UInt8 { k >= 0 && k < s.count ? s[k] : 0 }
+        while i < s.count {
+            let c = s[i]
+            if isJS ? c == slash && at(i + 1) == slash : c == hash && at(i - 1) != UInt8(ascii: "$") {
+                while i < s.count, s[i] != line { i += 1 }
+                continue
+            }
+            if isJS, c == slash, at(i + 1) == star {
+                i += 2
+                while i < s.count, !(s[i] == star && at(i + 1) == slash) { i += 1 }
+                i += 2
+                continue
+            }
+            guard c == quote || c == single && !isApple || c == tick && !isApple && !isPython else { out.append(c); i += 1; continue }
+            let isTriple = isPython && at(i + 1) == c && at(i + 2) == c, width = isTriple ? 3 : 1, mayGoOn = isTriple || c == tick || isApple
+            var k = i + width
+            while k < s.count, !(s[k] == c && (!isTriple || at(k + 1) == c && at(k + 2) == c)), mayGoOn || s[k] != line { k += s[k] == back ? 2 : 1 }
+            // It does not end: an apostrophe.
+            guard at(k) == c else { out.append(c); i += 1; continue }
+            out += Array("\"\(texts.count)\"".utf8)
+            texts.append(escaped.replace(String(decoding: s[(i + width)..<k], as: UTF8.self)) { ["n": "\n", "t": "\t"][$0[1] ?? ""] ?? $0[1] ?? "" })
+            i = k + width
+        }
+        return (String(decoding: out, as: UTF8.self), texts)
+    }
+
+    private static let escaped = Rx(#"\\([\s\S])"#)
 
     /// Processes named by the output of something else, given to `kill`.
     static func reasons(_ pids: PidList) -> [Reason] { pids.reasons + (pids.everything ? [.everything("ps … | kill")] : []) }
@@ -188,6 +235,8 @@ public enum KillRules {
 
     /// How much a pattern matches. Each side of a `|` counts on its own, and `[n]ode`, `^node$`, `/node` are still `node`. `exact`: it is a name and no pattern. `inLines`: it is looked for in all of the line.
     static func reach(_ pattern: String, exact: Bool = false, inLines: Bool = true, whole: Bool = false, ignoresCase: Bool = false) -> Reach {
+        // Nobody types that much, and nobody can say what it finds.
+        guard pattern.utf8.count <= 2000 else { return .anything }
         var worst = Reach.narrow
         for side in (exact ? [pattern] : alternatives.all(pattern).compactMap { $0[0] }) {
             if unknown.test(side) { continue }

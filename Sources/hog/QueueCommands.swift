@@ -27,7 +27,9 @@ enum QueueCommands {
                 // What it is and where: the gate learns from it how much the next one like it will need.
                 let about = Gate.about(request.command)
                 if request.kind == nil { request.kind = about.kind }
-                (request.disturbs, request.whenAway) = (about.disturbs, request.whenAway || about.isForLater)
+                (request.disturbs, request.isNamed, request.whenAway) = (about.disturbs, about.isNamed, request.whenAway || about.isForLater)
+                // Said in the command itself, about all of it that would be felt.
+                if request.leave == nil, !about.disturbs { request.leave = about.leave }
                 if request.place == nil { request.place = Gate.place(FileManager.default.currentDirectoryPath) }
                 return runner(environment, lang).run(request)
             case "enter": return try enter(Array(argv.dropFirst()), environment, &lang)
@@ -304,7 +306,7 @@ enum QueueCommands {
         }
         print(vi ? "Đang chạy: \(running.count)" : "Running: \(running.count)")
         for t in running {
-            let state = t.isFrozen ? (vi ? "  [tạm dừng]" : "  [paused]") : t.firm == true ? (vi ? "  [đang ghi ra ngoài máy, nhường sau cùng]" : "  [changing something elsewhere, gives way last]")
+            let state = t.leaving != nil ? (vi ? "  [đang dừng hẳn]" : "  [being stopped]") : t.isFrozen ? (vi ? "  [tạm dừng]" : "  [paused]") : t.firm == true ? (vi ? "  [đang ghi ra ngoài máy, nhường sau cùng]" : "  [changing something elsewhere, gives way last]")
                 : t.over == true ? (vi ? "  [dùng nhiều hơn dự tính, nhường trước]" : "  [uses more than planned, gives way first]")
                 : t.quiet == true ? (vi ? "  [đứng yên, không giữ chỗ]" : "  [doing nothing, nothing is kept for it]")
                 : t.needsCalm ? (vi ? "  [cần máy êm: lệnh khác chỉ vào khi CPU còn rảnh nhiều]" : "  [needs a calm machine: others get in only while much of the CPU is idle]") : ""

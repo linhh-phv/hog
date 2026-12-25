@@ -17,6 +17,7 @@ public struct QueueButton: Sendable, Equatable, Codable {
     /// A button is there only when pressing it changes something. One that is first in line and needs nothing but the memory that is really there (`Command.onlyRoom`: the person's
     /// own, while sessions that work alone stand behind) gets in as soon as that is there, pressed or not; one that the queue's share or the CPU keeps out does get in sooner.
     public static func all(for c: QueueOverview.Command, keeperDown: Bool = false) -> [QueueButton] {
+        guard !c.isLeaving else { return [] }
         let orphaned = c.rescued && keeperDown
         return switch c.state {
         case .running: orphaned ? [] : [.init(ask: .cancel, losesWork: true)]

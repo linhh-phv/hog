@@ -197,6 +197,8 @@ public struct Gate: Sendable {
         let why = t("(\(name)) làm máy ì, nên \(present.text(lang))", "(\(name)) makes the machine hard to use, so it is \(present.text(lang))")
         let anyway = t("Người ngồi máy đã bảo chạy ngay thì thêm dòng đầu: export HOG_ASKED=\"<lời họ nói>\". Script này có đoạn dựng app mà lượt này không chạy tới thì: export HOG_NO_BUILD=\"<vì sao>\". Cả hai đều vào sổ cho họ xem.",
                        "If the person at the machine said to run it now, add a first line: export HOG_ASKED=\"<what they said>\". If this script can build but does not this time: export HOG_NO_BUILD=\"<why>\". Both are written down for them to see.")
+            // Called again in the same words it would only hear the same again.
+            + (found.mumbled.map { t(" \($0) của lệnh này chưa nói gì: ghi nguyên câu, ít nhất hai từ.", " \($0) says nothing yet in this command: write the whole sentence, two words at least.") } ?? "")
         // Everything in the line that would be felt waits by itself, or the line as a whole does. A simulator that starts cannot be put in the queue.
         let waits = !heavy.isEmpty || felt.allSatisfy(\.isQueued)
         guard waits, isApart || call.agent == nil && sessionGoesOn, call.tool != "Monitor" else {
@@ -267,8 +269,10 @@ public struct Gate: Sendable {
     public struct About: Sendable, Equatable {
         /// `nil` = hog does not know it.
         public var kind: String?
-        /// Whoever sits at the machine would feel it. What asks for a turn of its own in there counts too: it gets none, the whole command has one.
+        /// Whoever sits at the machine would feel it, and nothing in the command says why it may run now. What asks for a turn of its own in there counts too: it gets none, the whole command has one.
         public var disturbs = false
+        /// See `RunRequest.isNamed`.
+        public var isNamed = false
         /// Something in it is for when nobody is there: then all of it is.
         public var isForLater = false
         public var leave: Leave?
@@ -277,7 +281,8 @@ public struct Gate: Sendable {
     public static func about(_ command: [String], cwd: String = FileManager.default.currentDirectoryPath, scan: HeavyScan? = nil, simulatorIsOn: (() -> Bool)? = nil) -> About {
         let line = command.count == 1 ? command[0] : command.map(ShellText.quote).joined(separator: " ")
         let found = (scan ?? HeavyScan(tools: .load())).look(at: line, cwd: cwd), work = found.hits.filter { !$0.stays }
-        return About(kind: work.isEmpty ? nil : kind(work), disturbs: !found.felt(simulatorIsOn ?? Simulators.isOn).isEmpty, isForLater: found.later != nil, leave: found.leave)
+        let felt = found.felt(simulatorIsOn ?? Simulators.isOn)
+        return About(kind: work.isEmpty ? nil : kind(work), disturbs: !felt.isEmpty, isNamed: felt.contains(where: \.isNamed), isForLater: found.later != nil, leave: found.leave)
     }
 
     /// What to call the place a command runs in: the project folder; for a checkout kept as `worktrees/<project>/<work>/…`, both.
