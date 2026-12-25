@@ -28,6 +28,8 @@ public struct QueueOverview: Sendable, Equatable {
         public var why: String?
         /// A person has said that it is to run now, and there is not enough memory for it yet.
         public var isWanted = false
+        /// hog is stopping it: it is listed with those that run until it is gone, and nothing about it can be pressed any more.
+        public var isLeaving = false
     }
 
     public var running: [Command] = []
@@ -63,15 +65,15 @@ public struct QueueOverview: Sendable, Equatable {
         o.byBackup = !queued.isEmpty && queued.allSatisfy { $0.by != "hog" }
         let nowMs = now.timeIntervalSince1970 * 1000
         let running = Admission.running(tickets), (mode, limits) = policy.mode(at: now)
-        o.running = running.filter { !$0.isFrozen }.map { command($0, .running, lang) }
-        o.paused = running.filter(\.isFrozen).map { command($0, .paused, lang) }
+        o.running = running.filter { !$0.isPaused }.map { command($0, .running, lang) }
+        o.paused = running.filter(\.isPaused).map { command($0, .paused, lang) }
         o.waiting = (Admission.waiting(tickets) + Admission.untilAway(tickets)).enumerated().map { command($1, .waiting(position: $0 + 1), lang) }
 
         o.roomGb = Admission.spareGb(tickets, machine: machine, limits: limits, now: nowMs)
         let small = Ticket(id: 0, at: nowMs, ram: smallestGb, name: "")
         guard offUntil == nil else { return o }  // switched off: everything runs
-        // Only what runs decides: those who wait stand in line, that is not the machine being full.
-        switch Admission.decide(small, among: running, machine: machine, policy: policy, mode: mode, limits: limits, now: nowMs) {
+        // Only what runs decides: those who wait stand in line, that is not the machine being full. Nor is it while one of them is being stopped.
+        switch Admission.decide(small, among: running.filter { $0.leaving == nil }, machine: machine, policy: policy, mode: mode, limits: limits, now: nowMs) {
         case .pressure, .room, .pausedFirst: o.full = .memory
         case .cpu, .calm(_, .some, _): o.full = .cpu
         case .disk: o.full = .disk
@@ -86,7 +88,7 @@ public struct QueueOverview: Sendable, Equatable {
         let (name, kind) = CommandWords.read(t.name, lang)
         let waits = if case .waiting = state { true } else { false }
         return Command(id: t.id, kind: kind, name: name, isDescribed: !t.isStray && CommandWords.isDescription(t.name), place: t.place, state: state, askedGb: t.ram, usedGb: t.used.map { $0 + (t.elsewhere ?? 0) }, isOver: t.over == true, rescued: t.isStray, isOutside: t.firm == true,
-                       since: Date(timeIntervalSince1970: (waits ? t.at : t.since ?? t.at) / 1000), why: waits ? t.why : nil, isWanted: waits && t.rank < 0 && t.lineOnly != true)
+                       since: Date(timeIntervalSince1970: (waits ? t.at : t.since ?? t.at) / 1000), why: waits ? t.why : nil, isWanted: waits && t.rank < 0 && t.lineOnly != true, isLeaving: t.leaving != nil)
     }
 
     /// One line above the list: is there room, why not, and is hog coordinating at all. The machine may be fine and still have no

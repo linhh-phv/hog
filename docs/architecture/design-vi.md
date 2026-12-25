@@ -453,7 +453,7 @@ thực tế mà không cần bản mới. Mọi file qua kiểm tra nghiêm ng�
 tồn tại → **bỏ qua file đó**, báo trong `warnings` kèm đường dẫn + lý do; không bao giờ làm hog dừng chạy. Quy tắc cục bộ
 **không được hạ** hay tắt một bảo vệ `hard`.
 
-Cùng cách đọc cho mọi loại dữ liệu (`catalog`, `rules`, `explain`, `smc`; `DataSource` trong `Data/DataFile.swift`): một
+Cùng cách đọc cho mọi loại dữ liệu (`catalog`, `rules`, `explain`, `smc`, và của hàng chờ: `queue`, `outside`, `calm`; `DataSource` trong `Data/DataFile.swift`): một
 `*.json` **không đọc được** cũng bị bỏ qua kèm cảnh báo nói lý do, như file JSON hỏng — không quyền đọc, symlink treo, thư mục,
 không phải file thường (FIFO, thiết bị: mở không chặn nên không treo hog), lớn hơn 1 MiB (file có sẵn lớn nhất ~3 KB). Thư mục `<loại>.d` (kể cả `explain.d`) có mà không liệt kê được (không quyền, symlink treo, là file) → một cảnh báo cho cả thư mục.
 `explain.d/headline.json` cục bộ không đọc được → cảnh báo rồi dùng bản có sẵn. Bảng khoá SMC: mỗi danh sách `cpu_keys` /

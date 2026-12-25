@@ -152,6 +152,7 @@ struct QueueRow: View {
         let place = c.place.isEmpty ? "" : c.place + " · "
         let time = Format.duration(Int64(max(0, min(board.at.timeIntervalSince(c.since), 1e9))), model.lang)
         return switch c.state {
+        case .running where c.isLeaving: place + model.t("đang dừng hẳn", "being stopped")
         case .running: place + time
         case .paused: place + model.t("tạm dừng, chờ đủ RAM", "paused until there is room")
         case .waiting: place + model.t("chờ \(time)", "waiting \(time)")
@@ -201,6 +202,8 @@ struct QueueRow: View {
 
     var explanation: String {
         switch c.state {
+        case .running where c.isLeaving:
+            model.t("hog đang dừng hẳn lệnh này. Vài giây nữa nó mới thoát xong.", "hog is stopping it for good. It takes a few seconds to end.")
         case .running where c.rescued && model.keeperDown:
             model.t("Lệnh này do phần chạy nền của hog canh, mà phần đó đang tắt nên không dừng được từ đây.",
                     "hog's background part looks after it, and that part is off, so it cannot be stopped from here.")

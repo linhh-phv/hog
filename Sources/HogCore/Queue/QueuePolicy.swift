@@ -28,6 +28,14 @@ public struct QueueLimits: Codable, Sendable, Equatable {
     public init(budgetPct: Double, keepFreePct: Double, brakePct: Double, cpuIdlePct: Double? = nil) {
         self.budgetPct = budgetPct; self.keepFreePct = keepFreePct; self.brakePct = brakePct; self.cpuIdlePct = cpuIdlePct
     }
+
+    /// As a file has them: what it does not name stays what it is for that hour. Only the CPU's number is then the general one (`QueuePolicy.cpuIdlePct`).
+    struct Given: Decodable {
+        var budgetPct: Double?, keepFreePct: Double?, brakePct: Double?, cpuIdlePct: Double?
+        func over(_ usual: QueueLimits) -> QueueLimits {
+            QueueLimits(budgetPct: budgetPct ?? usual.budgetPct, keepFreePct: keepFreePct ?? usual.keepFreePct, brakePct: brakePct ?? usual.brakePct, cpuIdlePct: cpuIdlePct)
+        }
+    }
 }
 
 /// When heavy commands may run together. Read from `~/.config/hog/config.json` › `queue`; every missing key keeps its default,
@@ -35,15 +43,15 @@ public struct QueueLimits: Codable, Sendable, Equatable {
 public struct QueuePolicy: Codable, Sendable, Equatable {
     /// Hours a person sits at the machine: more is kept free then.
     public struct BusyHours: Codable, Sendable, Equatable {
-        /// 0 = Sunday … 6 = Saturday.
+        /// 0 = Sunday … 6 = Saturday. A file that does not name them means all.
         public var days: [Int]
-        /// `["08:00", "11:15"]` pairs; the end is not included.
+        /// `["08:00", "11:15"]` pairs; the end is not included. One that ends before it begins goes on after midnight, if that day is one of them too. A file that names none means the whole day.
         public var ranges: [[String]]
         public init(days: [Int] = [], ranges: [[String]] = []) { self.days = days; self.ranges = ranges }
 
         public init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
-            self.init(days: try c.decode([Int].self, forKey: .days), ranges: try QueuePolicy.times(c.decode([[String]].self, forKey: .ranges)))
+            self.init(days: try c.decodeIfPresent([Int].self, forKey: .days) ?? Array(0...6), ranges: try QueuePolicy.times(c.decodeIfPresent([[String]].self, forKey: .ranges) ?? [["00:00", "24:00"]]))
         }
     }
 
@@ -105,8 +113,8 @@ public struct QueuePolicy: Codable, Sendable, Equatable {
         let d = QueuePolicy()
         busyHours = try c.decodeIfPresent(BusyHours.self, forKey: .busyHours) ?? d.busyHours
         awayHours = try c.decodeIfPresent(AwayHours.self, forKey: .awayHours)
-        busy = try c.decodeIfPresent(QueueLimits.self, forKey: .busy) ?? d.busy
-        idle = try c.decodeIfPresent(QueueLimits.self, forKey: .idle) ?? d.idle
+        busy = try c.decodeIfPresent(QueueLimits.Given.self, forKey: .busy)?.over(d.busy) ?? d.busy
+        idle = try c.decodeIfPresent(QueueLimits.Given.self, forKey: .idle)?.over(d.idle) ?? d.idle
         defaultRamGb = try c.decodeIfPresent(Double.self, forKey: .defaultRamGb) ?? d.defaultRamGb
         let general = try c.decodeIfPresent(Double.self, forKey: .cpuIdlePct)
         cpuIdlePct = general ?? d.cpuIdlePct
@@ -128,7 +136,7 @@ public struct QueuePolicy: Codable, Sendable, Equatable {
     /// The mode and its limits at a moment, with the brake raised to `lowestBrakePct` when a file asks for less.
     public func mode(at date: Date, calendar: Calendar = .current) -> (mode: Mode, limits: QueueLimits) {
         let (day, hhmm) = Self.clock(date, calendar)
-        let isBusy = busyHours.days.contains(day) && busyHours.ranges.contains { $0.count == 2 && hhmm >= $0[0] && hhmm < $0[1] }
+        let isBusy = busyHours.days.contains(day) && Self.isIn(busyHours.ranges, hhmm)
         var limits = isBusy ? busy : idle
         limits.brakePct = max(limits.brakePct, Self.lowestBrakePct)
         limits.othersFirst = isBusy && !unattended.isEmpty
@@ -141,14 +149,16 @@ public struct QueuePolicy: Codable, Sendable, Equatable {
         return ((c.weekday ?? 1) - 1, String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0))
     }
 
+    /// Texts like these compare as the times they are. A range that ends before it begins goes on after midnight.
+    private static func isIn(_ ranges: [[String]], _ hhmm: String) -> Bool {
+        ranges.contains { r in r.count == 2 && (r[0] <= r[1] ? hhmm >= r[0] && hhmm < r[1] : hhmm >= r[0] || hhmm < r[1]) }
+    }
+
     /// Is this one of `awayHours`?
     func isAwayHour(_ date: Date, _ calendar: Calendar = .current) -> Bool {
         guard let awayHours else { return true }
         let (day, hhmm) = Self.clock(date, calendar)
-        return !awayHours.days.contains(day) || awayHours.ranges.contains { r in
-            guard r.count == 2 else { return false }
-            return r[0] <= r[1] ? hhmm >= r[0] && hhmm < r[1] : hhmm >= r[0] || hhmm < r[1]
-        }
+        return !awayHours.days.contains(day) || Self.isIn(awayHours.ranges, hhmm)
     }
 
     /// `nil` = nobody is at the machine: it is an hour for that, and nobody has touched it for a while (`untouchedS`; where that cannot be measured the clock decides alone). Otherwise what a command

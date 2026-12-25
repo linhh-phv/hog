@@ -105,6 +105,10 @@ import Testing
             #expect(found.felt { false }.isEmpty && !found.hits.contains(where: \.stays), "\(c): \(found.hits)")
         }
         #expect(feels(". ./lib.sh; boot", files: files) == ["ios-simulator"] && feels(". ./lib.sh; make_app", files: files) == ["xcode"])
+        // Nor is what one of them leaves for later.
+        let nightly = ["/w/lib.sh": "nightly() { hog run --when-away -- yarn e2e; }\nls films\n"]
+        func later(_ c: String) -> String? { HeavyScanTests().scan(files: nightly).look(at: c, cwd: "/w").later }
+        #expect(later("bash lib.sh") == nil && later(". ./lib.sh; ls") == nil && later(". ./lib.sh; nightly") == "yarn e2e")
     }
 
     @Test func whatIsInTheQueueAlreadyIsFoundToo() {
@@ -122,7 +126,8 @@ import Testing
             let found = HeavyScanTests().scan().look(at: said, cwd: "/w")
             #expect(found.felt { false }.isEmpty && found.leave == now, "\(said): \(String(describing: found.leave))")
         }
-        for nothing in ["HOG_ASKED=yes xcodebuild build", "HOG_ASKED=12345678 xcodebuild build", "HOG_ASKED='<what they said>' xcodebuild build", "HOG_ASKED=\"$THEIR_WORDS\" xcodebuild build", "(HOG_ASKED='build it now' cd ios) && xcodebuild build"] {
+        for short in ["chạy đi", "ok chạy", "go on", "build it > now"] { #expect(feels("HOG_ASKED='\(short)' xcodebuild build").isEmpty, "\(short): people do not say more than that") }
+        for nothing in ["HOG_ASKED=yes xcodebuild build", "HOG_ASKED=12345678 xcodebuild build", "HOG_ASKED=' yes ' xcodebuild build", "HOG_ASKED='<what they said>' xcodebuild build", "HOG_ASKED=\"$THEIR_WORDS\" xcodebuild build", "(HOG_ASKED='build it now' cd ios) && xcodebuild build"] {
             #expect(feels(nothing) == ["xcode"], "\(nothing)")
         }
     }
@@ -146,6 +151,9 @@ import Testing
         #expect(about(["xcodebuild", "build"]) == ["xcode:all", "felt"] && about(["yarn", "jest"]) == ["jest:all", "-"])
         #expect(about(["xcrun simctl boot x && yarn jest"]) == ["jest:all", "felt"] && about(["xcrun simctl boot x"]) == ["-", "felt"], "a simulator has no share of its own in the queue, but it is one of these")
         #expect(about(["xcrun simctl boot x && yarn jest"], isOn: true) == ["jest:all", "-"] && about(["xcrun simctl boot x && xcodebuild test"], isOn: true) == ["xcode:all", "felt"], "it is on already: nothing starts")
+        // That nothing is built can be said of a script, and not of what is named right here.
+        let script = ["/w/app.sh": "xcodebuild build\n"], named = { (c: [String]) in Gate.about(c, cwd: "/w", scan: HeavyScanTests().scan(files: script), simulatorIsOn: { false }).isNamed }
+        #expect(named(["xcodebuild", "build"]) && named(["bash", "-c", "xcodebuild build"]) && named(["cd ios && xcodebuild build"]) && !named(["bash", "app.sh"]) && !named(["yarn", "jest"]) && named(["bash app.sh; xcodebuild build"]))
         // What asks for its turn itself gets none in there: the whole command has one, and runs through.
         let files = ["/w/all.sh": "yarn jest\n./box heavy --ram 6 -- xcodebuild build\n", "/w/later.sh": "yarn jest\nhog run --when-away -- yarn e2e\n"]
         #expect(about(["bash", "all.sh"], files: files) == ["jest:all", "felt"] && about(["bash", "later.sh"], files: files) == ["jest:all", "-", "later"])
@@ -197,6 +205,16 @@ import Testing
         #expect(!e.background && e.context == nil && e.command == "export HOG_ASKED='build it now'\nHOG_ASKED='build it now' cd ios && ./box heavy -- xcodebuild build", "\(e.command)")
         #expect(try answer("HOG_ASKED='build it now' ./box heavy -- xcodebuild build") == .silent && answer("export HOG_ASKED='build it now'; ./box heavy -- xcodebuild build") == .silent, "these hear it themselves")
         #expect(try answer("HOG_ASKED='build it now' cd ios && ./box heavy -- yarn jest") == .silent, "nobody would feel that")
+    }
+
+    /// Called again in the same words, it would only be refused in the same words.
+    @Test func whatSaysNothingIsPointedOut() throws {
+        for (command, name) in [("HOG_ASKED=yes xcodebuild build", "HOG_ASKED"), ("export HOG_NO_BUILD=1; bash -c 'xcodebuild build'", "HOG_NO_BUILD"), ("HOG_ASKED='<what they said>' xcodebuild build", "HOG_ASKED")] {
+            guard case .enter(let e) = try answer(command) else { Issue.record("not held: \(command)"); continue }
+            #expect(e.context?.contains("\(name) says nothing yet in this command") == true, "\(e.context ?? "")")
+        }
+        guard case .enter(let e) = try answer("xcodebuild build") else { Issue.record("not held"); return }
+        #expect(e.context?.contains("says nothing yet") == false)
     }
 
     /// The only way around the rule leaves a trace that the person at the machine reads.

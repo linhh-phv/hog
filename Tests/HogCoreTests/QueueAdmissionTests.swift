@@ -32,6 +32,13 @@ import Testing
         #expect(try mode("2026-10-22T18:00") == .idle)
         #expect(try mode("2026-10-24T10:00") == .idle, "Saturday")
         #expect(QueuePolicy().mode(at: Date()).mode == .idle, "no busy hours given")
+        // One that ends before it begins goes on after midnight.
+        p.busyHours.ranges = [["20:00", "02:00"]]
+        #expect(try mode("2026-10-22T19:59") == .idle && mode("2026-10-22T20:00") == .busy && mode("2026-10-23T01:59") == .busy && mode("2026-10-23T02:00") == .idle)
+        #expect(try mode("2026-10-24T01:00") == .idle, "that is a Saturday already")
+        // What a file does not say is no limit.
+        func hours(_ s: String) -> QueuePolicy.BusyHours { QueuePolicy.load(environment: ["HOG_QUEUE_POLICY": #"{"busyHours": \#(s)}"#], home: "/nonexistent").policy.busyHours }
+        #expect(hours(#"{"ranges": [["08:00", "18:00"]]}"#) == .init(days: Array(0...6), ranges: [["08:00", "18:00"]]) && hours(#"{"days": [1]}"#) == .init(days: [1], ranges: [["00:00", "24:00"]]))
     }
 
     @Test func brakeIsNeverBelowTheLevelAMachineDiedAt() {
@@ -221,6 +228,10 @@ import Testing
         #expect(old.warning == nil && old.policy.cpuIdlePct == 30 && old.policy.idle.cpuIdlePct == nil && old.policy.busy.cpuIdlePct == 40)
         let neither = QueuePolicy.load(environment: ["HOG_QUEUE_POLICY": #"{"idle": {"budgetPct": 50, "keepFreePct": 20, "brakePct": 15}}"#], home: "/nonexistent").policy
         #expect(neither.idle.budgetPct == 50 && neither.idle.cpuIdlePct == 10 && neither.cpuIdlePct == 25, "a number nobody wrote down is the usual one")
+        // One number is enough, and costs none of the others.
+        let one = QueuePolicy.load(environment: ["HOG_QUEUE_POLICY": #"{"busy": {"budgetPct": 35}, "idle": {"keepFreePct": 25}, "unattended": ["/work/box"], "awayHours": {}}"#], home: "/nonexistent")
+        #expect(one.warning == nil && one.policy.busy == QueueLimits(budgetPct: 35, keepFreePct: 30, brakePct: 20) && one.policy.idle == QueueLimits(budgetPct: 60, keepFreePct: 25, brakePct: 15, cpuIdlePct: 10))
+        #expect(one.policy.unattended == ["/work/box"] && one.policy.awayHours != nil)
         #expect(QueuePolicy.load(environment: ["HOG_QUEUE_POLICY": "{oops"], home: "/nonexistent").warning != nil)
         #expect(QueuePolicy.load(environment: ["HOG_QUEUE_POLICY": "/nonexistent/x.json"], home: "/nonexistent").warning != nil)
         #expect(QueuePolicy.load(environment: [:], home: "/nonexistent") == (QueuePolicy(), nil))

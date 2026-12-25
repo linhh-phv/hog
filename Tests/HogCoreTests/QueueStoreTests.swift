@@ -123,7 +123,44 @@ import Testing
             #expect(utimes(store.directory + "/lock", &old) == 0)
             #expect(store.exclusively(waitS: 2) { _ in 2 } == 2, "a lock left by a dead process is taken over")
             #expect(access(store.directory + "/lock", F_OK) != 0)
+            #expect(mkdir(store.directory + "/lock", 0o700) == 0)
+            var ahead = [timeval(tv_sec: Int(time(nil)) + 3600, tv_usec: 0), timeval(tv_sec: Int(time(nil)) + 3600, tv_usec: 0)]
+            #expect(utimes(store.directory + "/lock", &ahead) == 0)
+            #expect(store.exclusively(waitS: 2) { _ in 3 } == 3, "from before the clock was set back")
         }
+    }
+
+    /// Nothing of hog leaves a folder or a link where the lock is. With one there nobody would ever get in, so it goes out of the way.
+    @Test func whatIsNoLockGoesOutOfTheWay() throws {
+        try withStore { store in
+            let deciding = store.directory + "/deciding", older = store.directory + "/lock"
+            for (name, make) in [("a folder", { mkdir(deciding, 0o700) }), ("a link", { symlink("/tmp", deciding) }), ("not readable", { close(open(deciding, O_CREAT, 0)) })] as [(String, () -> Int32)] {
+                unlink(deciding)
+                #expect(make() == 0)
+                #expect(store.exclusively(waitS: 1) { $0.isOurs } == true, "\(name)")
+            }
+            FileManager.default.createFile(atPath: older, contents: Data())
+            var old = [timeval(tv_sec: Int(time(nil)) - 60, tv_usec: 0), timeval(tv_sec: Int(time(nil)) - 60, tv_usec: 0)]
+            #expect(utimes(older, &old) == 0)
+            #expect(store.exclusively(waitS: 1) { $0.isOurs } == true && access(older, F_OK) != 0, "a file where there should be a folder")
+        }
+    }
+
+    /// There are two locks. Whoever has lost the first by the time it gets the second still gives that one back, or all others stand still until it is old. Not one that somebody else has made since.
+    @Test func theSecondLockGoesWithWhoeverMadeIt() throws {
+        try withStore { store in
+            let older = store.directory + "/lock", there = { access(older, F_OK) == 0 }
+            #expect(store.exclusively { lock in Self.replaceLock(store); return !lock.isOurs && there() } == true)
+            #expect(!there())
+            #expect(store.exclusively { _ in rmdir(older) == 0 && mkdir(older, 0o700) == 0 } == true)
+            #expect(there(), "this is somebody else's")
+        }
+    }
+
+    /// As somebody does who has waited for too long (`DecisionLock.replace`).
+    static func replaceLock(_ store: TicketStore) {
+        FileManager.default.createFile(atPath: store.directory + "/other", contents: Data())
+        rename(store.directory + "/other", store.directory + "/deciding")
     }
 
     /// The kernel gives the lock back with the process, so a dead one keeps nobody waiting. One that lives and stands still — stopped, or on a machine that is choked by swapping — is replaced after a few
@@ -220,6 +257,8 @@ import Testing
         QueueLog(file: file).append(.init(event: "end", ticket: t, peak: 0.5, code: 0))
         let text = try String(contentsOfFile: file, encoding: .utf8)
         #expect(text.hasSuffix("\n") && text.split(separator: "\n").last?.contains(#""event":"end""#) == true)
+        var st = stat()
+        #expect(chmod(file, 0o644) == 0 && QueueLog(file: file).append(.init(event: "end", ticket: t)) == () && stat(file, &st) == 0 && st.st_mode & 0o777 == 0o600, "it holds command lines: one that an older hog left open is closed")
         QueueLog(file: "/dev/null/no/way.jsonl").append(.init(event: "end", ticket: t))
     }
 }
@@ -1508,6 +1547,43 @@ import Testing
         }
         #expect(done.wait(timeout: .now() + 5) == .success, "hog hung on a command that had already ended")
         #expect(code == 6)
+    }
+
+    /// It stood still while it wrote down that it runs, and somebody else has decided in the meantime without knowing: it takes that back, and looks once more.
+    @Test func whoStandsStillWhileItWritesDoesNotGoIn() throws {
+        let dir = NSTemporaryDirectory() + "hog-queue-test-\(UUID().uuidString)", store = TicketStore(directory: dir)
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        #expect(store.prepare())
+        var runner = QueueRunner(store: store, policy: QueuePolicy(), probe: MachineProbe(["HOG_QUEUE_TEST": #"{"freePct":80,"cpuIdle":100,"tickMs":100}"#]), log: QueueLog(file: dir + "/log.jsonl"), lang: .en,
+                                 environment: ["PATH": "/usr/bin:/bin"], say: { _ in })
+        let other = getppid()
+        for isOff in [false, true] {
+            // What its ticket says, from one look to the next.
+            let seen = OSAllocatedUnfairLock(initialState: [Ticket.State]()), entered = OSAllocatedUnfairLock(initialState: 0)
+            let note: @Sendable () -> Void = {
+                guard let state = store.all().first(where: { $0.id == getpid() })?.state else { return }
+                seen.withLock { if $0.last != state { $0.append(state) } }
+            }
+            runner.afterEntering = {
+                note()
+                // The other one takes the lock, does not see that this one runs, and goes in.
+                guard entered.withLock({ $0 += 1; return $0 }) == 1 else { return }
+                QueueStoreTests.replaceLock(store)
+                store.save(Ticket(id: other, state: .running, at: 1, ram: 9, alone: true, name: "other", since: TicketStore.nowMs(), by: "hog"))
+            }
+            if isOff { #expect(QueueControl(store: store).turnOff(minutes: 1)) }
+            var me = Ticket(id: getpid(), at: TicketStore.nowMs(), ram: 9, name: "me", by: "hog")
+            store.save(me)
+            let request = RunRequest(command: ["true"]), start = Date()
+            var waiting = QueueRunner.Waiting(request, [], runner)
+            let code = runner.waitTurn(&me, request, folderOk: true, &waiting, wanted: {
+                note()
+                if entered.withLock({ $0 }) > 0 { store.drop(other) }
+                return Date().timeIntervalSince(start) < 20
+            })
+            #expect(code == nil && me.state == .running && seen.withLock { $0 } == [.waiting, .running, .waiting, .running], "\(isOff): \(seen.withLock { $0 })")
+            store.drop(getpid())
+        }
     }
 
     /// Its simulator is not in its tree. What that holds is written into the ticket for as long as it is open, also while nothing works it.

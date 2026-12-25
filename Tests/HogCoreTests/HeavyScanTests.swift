@@ -300,7 +300,7 @@ import Testing
 
     /// All there are, whoever started them.
     @Test(arguments: [
-        "docker stop $(docker ps -q)", "docker rm -f $(docker ps -aq)", "docker ps -q | xargs docker stop", "docker system prune -a --volumes -f", "docker volume prune -f", "docker container prune -f", "orbctl stop", "orbctl reset",
+        "docker stop $(docker ps -q)", "docker rm -f $(docker ps -aq)", "docker ps -q | xargs docker stop", "docker system prune -a --volumes -f", "docker volume prune -f", "docker container prune -f", "docker system prune -af --filter until=24h", "docker container prune -f --filter 'label!=keep'", "orbctl stop", "orbctl reset",
         "supabase stop --all", "supabase stop --no-backup", "xcrun simctl shutdown all", "xcrun simctl erase all", "xcrun simctl delete all", "xcrun simctl erase booted", "adb kill-server", "adb disconnect", "tmux kill-server",
         "launchctl bootout gui/501", "launchctl reboot userspace",
     ]) func refusedForTakingAllOfThem(_ c: String) { #expect(!KillRules.check(c).isEmpty, "\(c)") }
@@ -308,6 +308,9 @@ import Testing
     @Test(arguments: [
         #"python3 -c "import os; os.system('pkill -f node')""#, #"node -e "require('child_process').execSync('pkill -f node')""#, "perl -e 'kill 9, -1'", "python3 - <<'E'\nimport subprocess\nsubprocess.run(['pkill', '-f', 'node'])\nE",
         #"osascript -e 'do shell script "pkill -f node"'"#, #"osascript -e 'tell application "System Events" to keystroke "q" using command down'"#,
+        #"node -e "require('child_process').spawn('pkill', ['-f', 'node'])""#, #"node -e 'const { execSync } = require("child_process"); execSync(`pkill -f node`)'"#, #"ruby -e "Process.kill('KILL', -1)""#, #"perl -e 'system "pkill", "-f", "node"'"#,
+        "python3 - <<'E'\nimport os, signal\n# don't ask\nos.kill(-1, signal.SIGKILL)\nE", "python3 - <<'E'\nimport subprocess\nsubprocess.run(\n    [\"bash\", \"-c\", \"pkill -f node\"],\n    check=True)\nE",
+        "python3 - <<'E'\nimport os\nos.system(\"\"\"cd /w\npkill -f node\"\"\")\nE", "python3 - <<'E'\nimport os\nos.system('cd /w\\npkill -f node')\nE",
     ]) func refusedInAnotherLanguage(_ c: String) { #expect(!KillRules.check(c).isEmpty, "\(c)") }
 
     /// One's own children, one's own things by name, and text about all that.
@@ -315,10 +318,38 @@ import Testing
         "pkill -P $$ node", "pkill -P $$ -f node", "pkill -F /tmp/server.pid node", "pgrep -P $$ node | xargs kill", "killall Dock", "killall SystemUIServer", #"pkill -f "node /Users/me/proj/server.js""#, #"pkill -f "vite --port 5173""#,
         #"pkill -f "/Users/me/proj/node_modules/.bin/jest""#, #"pkill -u $(id -u) -f "my-unique-server""#, "pkill -USR1 -f my-server.js", "pkill -f 'node .*my-unique-proj'", "killall -9 my-server", "pkill my-server", #"cd /w/my-app && pkill -f "$PWD""#,
         "docker stop db", "docker stop $(docker ps -q --filter name=my-app)", "docker compose down -v", "docker compose restart", "docker ps -a --format '{{.Names}}' | grep my-app | xargs docker rm", "docker image prune -f", "orbctl stop my-machine",
-        "supabase stop", "xcrun simctl shutdown ABC-1", "xcrun simctl erase ABC-1", "adb -s X shell pkill -f com.example.app", "adb disconnect 10.0.0.2:5555", "tmux kill-session -t mine", "launchctl bootout gui/501/com.example.myagent",
+        "docker container prune -f --filter label=web-app", "docker system prune -f --filter=label=web-app", "supabase stop --project-id web-app --no-backup", "supabase stop", "xcrun simctl shutdown ABC-1", "xcrun simctl erase ABC-1", "adb -s X shell pkill -f com.example.app", "adb disconnect 10.0.0.2:5555", "tmux kill-session -t mine", "launchctl bootout gui/501/com.example.myagent",
         #"python3 -c "print('never pkill -f node')""#, "python3 - <<'E'\ntext = text.replace('pkill -f node', 'kill \"$pid\"')\nE", #"node -e "console.log('kill -9 -1')""#, "python3 -c 'import os, signal; os.kill(123, signal.SIGTERM)'",
         "xcrun simctl spawn booted pkill -f MyApp", "kubectl exec pod -- pkill node", "ssh devbox 'pkill -f node'", "npm run reboot", "yarn shutdown",
     ]) func onesOwnMayBeStopped(_ c: String) { #expect(KillRules.check(c).isEmpty, "\(c): \(KillRules.check(c))") }
+
+    /// A script that writes another one, such as the tests of these rules: what stands in a text is not run.
+    @Test func textInAnotherLanguageIsNotRun() {
+        let writes = ##"""
+        python3 - <<'E'
+        s = open('t.swift').read()  # don't kill it: "kill -9 -1"
+        s = s.replace("a", "os.system('pkill -f node')").replace('kill -9 -1', "kill(-1, 9)")
+        s += """
+            python3 -c "import os; os.system('pkill -f node')"
+            subprocess.run(['pkill', '-f', 'node'])
+            os.kill(-1, 9)
+        """
+        open('t.swift', 'w').write(s)
+        E
+        """##
+        #expect(KillRules.check(writes).isEmpty, "\(KillRules.check(writes))")
+        #expect(!KillRules.check(writes.replacingOccurrences(of: "open('t.swift', 'w').write(s)", with: "os.system('pkill -f node')")).isEmpty, "and after all of that it is still seen what is")
+        let (code, texts) = KillRules.apart("run(f'a\\'b', \"\"\"c \"d\" e\"\"\")  # it's\nx = 'open\ny = 'z'", "python3")
+        #expect(code == "run(f\"0\", \"1\")  \nx = 'open\ny = \"2\"" && texts == ["a'b", "c \"d\" e", "z"], "\(code) \(texts)")
+        #expect(KillRules.apart("a(`x\ny`) // it's\nb('/* c */') /* d('e') */", "node") == ("a(\"0\") \nb(\"1\") ", ["x\ny", "/* c */"]))
+    }
+
+    /// The session waits for the answer, whatever the pattern is.
+    @Test(arguments: ["([a-zA-Z]+)*$", "(.*/)*(.*/)*(.*/)*zzz", "(.*)*x", String(repeating: "[a", count: 50_000), String(repeating: "a|", count: 50_000)]) func aPatternThatTakesForEverIsNotTriedForEver(_ pattern: String) {
+        let start = Date()
+        #expect(!KillRules.check("pkill -f '\(pattern)'").isEmpty)
+        #expect(Date().timeIntervalSince(start) < 1.5, "\(pattern.prefix(30)): \(Date().timeIntervalSince(start))")
+    }
 
     /// `pgrep` only lists. It counts when what it found gets to `kill`.
     @Test(arguments: [

@@ -65,7 +65,7 @@ import Testing
         }
         #expect(try all() == QueueCode.notYet && builds(box) == 0)
         let words = (try? String(contentsOfFile: said, encoding: .utf8)) ?? ""
-        #expect(words.contains("NOTHING was run") && words.contains("Call that one again, with --when-away"), "\(words)")
+        #expect(words.contains("NOTHING was run") && words.contains("wrapped in: hog run --when-away -- <command>") && words.contains("export HOG_ASKED="), "\(words)")
         #expect(try all("HOG_ASKED='build it now' ") == 0 && builds(box) == 1, "they said so")
         try touch(box, 400)
         #expect(try all() == 0 && builds(box) == 2, "nobody is there")

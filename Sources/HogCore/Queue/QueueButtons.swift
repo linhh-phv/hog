@@ -15,6 +15,7 @@ public struct QueueButton: Sendable, Equatable {
     /// The buttons that work right now. `keeperDown`: the always-on part is gone, and with it whoever would carry out a request for
     /// a command it looks after; only waking one that is paused works without it.
     public static func all(for c: QueueOverview.Command, keeperDown: Bool = false) -> [QueueButton] {
+        guard !c.isLeaving else { return [] }
         let orphaned = c.rescued && keeperDown
         return switch c.state {
         case .running: orphaned ? [] : [.init(ask: .cancel, losesWork: true)]

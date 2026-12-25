@@ -10,6 +10,8 @@ public struct Analyzer: Sendable {
     public var full: Bool
     /// `launchctl print` for a label; injected so tests do not call launchctl.
     public var launchdPrint: @Sendable (String) -> String?
+    /// Files of the queue that were skipped (`~/.config/hog/queue.d` and its kind). Nobody else would say so: the gate and `hog run` have no place for it.
+    var queueWarnings: [String] = []
 
     public static let significantFootprint: Int64 = 50 * 1_048_576
     public static let significantCPU: Double = 5
@@ -28,9 +30,12 @@ public struct Analyzer: Sendable {
     /// Bundled data plus `~/.config/hog/*.d` overrides.
     public static func standard(lang: Lang, full: Bool = false, home: String = NSHomeDirectory(),
                                 external: ExternalSensors = ExternalSensors()) -> Analyzer {
-        Analyzer(catalog: .load(.standard("catalog", home: home)), rules: .load(.standard("rules", home: home)),
-                 explain: .load(.standard("explain", home: home)), lang: lang, full: full,
-                 launchdPrint: { external.launchdPrint(label: $0) })
+        var it = Analyzer(catalog: .load(.standard("catalog", home: home)), rules: .load(.standard("rules", home: home)),
+                          explain: .load(.standard("explain", home: home)), lang: lang, full: full,
+                          launchdPrint: { external.launchdPrint(label: $0) })
+        it.queueWarnings = [("queue", HeavyTools.load(.standard("queue", home: home)).warnings), ("outside", KnownPrograms.load(.standard("outside", home: home)).warnings),
+                            ("calm", KnownPrograms.load(.standard("calm", home: home)).warnings)].flatMap { kind, all in all.map { "\(kind)/\($0)" } }
+        return it
     }
 
     // MARK: - Analysis
@@ -179,7 +184,7 @@ public struct Analyzer: Sendable {
             heat: scan.heat,
             headline: Headline(level: .ok, text: "", glossaryIds: []),
             sensors: scan.sensors, owners: owners, processes: processes, items: items, findings: findings,
-            warnings: (catalog.warnings + rules.warnings + explain.warnings).map(\.description) + scan.dataWarnings)
+            warnings: (catalog.warnings + rules.warnings + explain.warnings).map(\.description) + queueWarnings + scan.dataWarnings)
         snapshot.headline = headline(snapshot)
         return snapshot
     }

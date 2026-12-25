@@ -25,6 +25,8 @@ public struct HeavyHit: Sendable, Equatable {
     /// Whoever sits at the machine feels it (`HeavyFamily.Program.disturbs`), and why it may run now all the same.
     public var disturbs = false
     public var leave: Leave?
+    /// The line itself names it, not a script.
+    public var isNamed = false
     /// It has its turn already, or asks for one itself.
     public var isQueued = false
     /// Where it runs, after every `cd` before it.
@@ -53,15 +55,25 @@ public enum Leave: Sendable, Equatable {
 
     /// From a variable; another tool that shares the queue may have its own (`<NAME>_ASKED`). `nil` = that is none of them, or says nothing.
     init?(variable name: String, _ value: String) {
-        func ends(_ end: String) -> Bool { name.hasSuffix(end) && name.count > end.count && name.dropLast(end.count).allSatisfy { $0.isASCII && $0.isUppercase } }
         // The name first: every variable of every script comes by here, and some hold megabytes.
-        if ends("_ASKED"), Self.says(value) { self = .asked(value) } else if ends("_NO_BUILD"), Self.says(value) { self = .noBuild(value) } else { return nil }
+        guard Self.isOne(name), Self.says(value) else { return nil }
+        self = name.hasSuffix(Self.askedEnd) ? .asked(value) : .noBuild(value)
+    }
+
+    private static let askedEnd = "_ASKED", noBuildEnd = "_NO_BUILD"
+    private static func isOne(_ name: String) -> Bool {
+        [askedEnd, noBuildEnd].contains { end in name.hasSuffix(end) && name.count > end.count && name.dropLast(end.count).allSatisfy { $0.isASCII && $0.isUppercase } }
     }
 
     static func from(_ environment: [String: String]) -> Leave? { environment.sorted { $0.key < $1.key }.lazy.compactMap { Leave(variable: $0.key, $0.value) }.first }
 
-    /// A sentence. A word like `yes` says nothing, and neither does the gap in hog's own example (`"<what they said>"`).
-    public static func says(_ s: String) -> Bool { s.count >= 8 && s.split(whereSeparator: \.isWhitespace).count > 1 && !s.contains("<") && !s.contains(">") }
+    /// More than a word: `yes` says nothing. And not the gap in hog's own example (`"<what they said>"`).
+    public static func says(_ s: String) -> Bool {
+        let words = s.split(whereSeparator: \.isWhitespace)
+        return words.count > 1 && !(words[0].hasPrefix("<") && words[words.count - 1].hasSuffix(">"))
+    }
+    /// The variable is one of those, and says nothing: whoever set it wants to hear that, not the same refusal once more.
+    static func mumbles(_ name: String, _ value: String) -> Bool { isOne(name) && !says(value) }
 
     static let askedNote = "asked: "
     var words: String { switch self { case .asked(let s), .noBuild(let s): s } }
@@ -114,6 +126,8 @@ public struct HeavyScan: Sendable {
         var later: String?
         /// Said in front of another command of the line: one that asks for its turn itself would not hear of it.
         var unheard: Leave?
+        /// The variable that was to say why it may run now, and does not (`HOG_ASKED=yes`).
+        var mumbled: String?
 
         /// What whoever sits at the machine would feel, and nobody has said why it may run now. A simulator that is on already does not start.
         func felt(_ simulatorIsOn: () -> Bool) -> [HeavyHit] {
@@ -128,7 +142,7 @@ public struct HeavyScan: Sendable {
         let walk = ShellWalk(self)
         var sh = ShellWalk.Shell(cwd: cwd, vars: ["HOME": .init(words: [home])], args: [])
         walk.text(command, &sh)
-        return Findings(hits: walk.hits.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }, kills: walk.kills.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }, stopped: walk.stopped, disturbing: walk.disturbing, later: walk.later, unheard: walk.unheard)
+        return Findings(hits: walk.hits.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }, kills: walk.kills.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }, stopped: walk.stopped, disturbing: walk.disturbing, later: walk.later, unheard: walk.unheard, mumbled: walk.mumbled)
     }
 
     public func hits(in command: String, cwd: String) -> [HeavyHit] { look(at: command, cwd: cwd).hits }
