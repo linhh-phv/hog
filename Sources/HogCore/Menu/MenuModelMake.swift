@@ -43,7 +43,7 @@ extension MenuModel {
                                      usage: scan?.usage, queue: queue, cleanups: cleanups, notices: notices, lang: lang)
         let meters = MenuMeters.make(overview: scan?.overview, queue: q, front: front, cores: scan?.cores ?? coreCount, isCritical: status.tone == .critical, lang: lang)
         return MenuModel(status: status, meters: meters, usage: scan?.usage, queue: queue, cleanups: cleanups, notices: notices,
-                         reclaimableBytes: cleanups.offered.isEmpty ? nil : cleanups.offered.reduce(0) { $0 + ($1.bytes ?? 0) }, processCount: scan?.overview.processCount, selfBytes: scan?.overview.selfBytes,
+                         reclaimableBytes: cleanups.stoppable.heldBytes, closableBytes: cleanups.closable.heldBytes, processCount: scan?.overview.processCount, selfBytes: scan?.overview.selfBytes,
                          takenAt: scan?.overview.takenAt ?? now)
     }
 }

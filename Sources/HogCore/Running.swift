@@ -23,6 +23,8 @@ public struct Overview: Sendable, Equatable {
         public var why: String
         public var whyKind: WhyKind
         public var bytes: Int64?
+        /// `bytes` is that of the thing with everything it has started, and not of it alone.
+        public var isWhole = false
         public var verdict: Verdict
         /// Only a person can close it (Claude session…): "Cách đóng", no check box.
         public var manual: Bool
@@ -162,26 +164,33 @@ public struct Overview: Sendable, Equatable {
             guard let item = items[f.itemId], isLeftBehind(f, item) else { return nil }
             let proc = procOfItem[f.itemId]
             let project = proc?.project.value ?? ownerProject(item.ownerId.value)
-            let (why, kind) = shortReason(f, item, lang, cores: Double(max(1, s.host.ncpu)))
+            // What an orphan holds is mostly in what it has started.
+            let isWhole = item.facts["orphan"] == .bool(true) || !Self.ofTheWholeTree.isDisjoint(with: f.rules)
+            let held = isWhole ? item.facts["tree.footprint_bytes"]?.number.map { Int64($0) } ?? item.footprintBytes.value : item.footprintBytes.value
+            let (why, kind) = shortReason(f, item, lang, cores: Double(max(1, s.host.ncpu)), held: held)
             // All containers are one entry of the catalog: only its own name says which one this is.
             let name = item.kind == .container ? item.label : item.catalogId.value.flatMap { catalog.entries[$0]?.name.text(lang) } ?? proc?.exe.value ?? item.label
-            return Cleanup(itemId: f.itemId, name: shortName(name), project: project, why: why, whyKind: kind,
-                           // What an orphan holds is mostly in what it has started.
-                           bytes: !Self.ofTheWholeTree.isDisjoint(with: f.rules) ? item.facts["tree.footprint_bytes"]?.number.map { Int64($0) } ?? item.footprintBytes.value : item.footprintBytes.value,
+            return Cleanup(itemId: f.itemId, name: shortName(name), project: project, why: why, whyKind: kind, bytes: held, isWhole: isWhole,
                            verdict: f.verdict, manual: f.stop.strategy == .manual, preselected: f.verdict == .mayStop && f.stop.strategy != .manual)
         }
         .sorted { a, b in
             let (ra, rb) = (order.firstIndex(of: a.verdict)!, order.firstIndex(of: b.verdict)!)
             return ra != rb ? ra < rb : (a.bytes ?? 0, a.itemId) > (b.bytes ?? 0, b.itemId)
         }
-        let cleanupOf = Dictionary(uniqueKeysWithValues: cleanups.map { ($0.itemId, $0) })
-        func safety(_ item: Item?, catalogId: String?, orphan: Bool?) -> Safety? {
+        let cleanupOf = Dictionary(uniqueKeysWithValues: cleanups.map { ($0.itemId, $0) }), rulesOf = Dictionary(s.findings.map { ($0.itemId, $0.rules) }, uniquingKeysWith: { a, _ in a })
+        func safety(_ item: Item?, catalogId: String?, orphan: OrphanUse?) -> Safety? {
             if item?.protection.value?.level == .hard { return .keep }
             // A may-stop suggestion wins over its catalog's `by-parent` (reviewer 2026-10-28), and "Nên dọn" (`givesBack`)
             // already lets may-stop through. Things only a person closes (`manual`) get no label: their row shows the reason.
             if let c = item.flatMap({ cleanupOf[$0.id] }), c.verdict == .mayStop { return c.preselected ? .canStop : nil }
-            // An orphan has no parent left to start it again, suggestion or not.
-            if catalogId.flatMap({ catalog.entries[$0]?.stopping(orphan: orphan, lang).respawns }) == .byParent { return .restarts }
+            if catalogId.flatMap({ catalog.entries[$0]?.respawns }) == .byParent {
+                switch orphan {
+                case nil: return .restarts
+                case .sessions?: return .inUse
+                // It has no parent left to start it again, suggestion or not; and that somebody could connect to it does not mean that anybody does.
+                case .forgotten?, .nobody?, .somebody?, .unknown?: break
+                }
+            }
             if item?.protection.value?.level == .soft { return .inUse }
             return nil
         }
@@ -210,9 +219,10 @@ public struct Overview: Sendable, Equatable {
             let entry = catalogId.flatMap { catalog.entries[$0] }
             let catalogName = entry?.name.text(lang).map(shortName)
             let name = catalogName ?? p.exe.value ?? "pid \(p.pid)"
-            // An orphaned by-parent program stops differently from the same program still under its app: its own line.
+            // An orphaned by-parent program stops differently from the same program still under its app, and one that is still used differently from one that is not: each its own line.
             let orphaned = p.orphan.value == true && entry?.respawns == .byParent
-            let eid = item.flatMap { cleanupOf[$0.id] != nil ? $0.id : nil } ?? "name:" + name + (orphaned ? "#orphan" : "")
+            let orphan = item.map { OrphanUse($0.facts, rules: rulesOf[$0.id] ?? []) } ?? (p.orphan.value == true ? .unknown : nil)
+            let eid = item.flatMap { cleanupOf[$0.id] != nil ? $0.id : nil } ?? "name:" + name + (orphaned ? "#orphan" + (orphan.map { " \($0)" } ?? "") : "")
             // A port says what something is for a server (dev server, bundler, unknown program), not for an editor's
             // internal debug port.
             let port = catalogName == nil || Self.portFamilies.contains(entry?.family ?? "") ? p.net.listen.map(\.port).min() : nil
@@ -223,9 +233,9 @@ public struct Overview: Sendable, Equatable {
                 unknown: catalogName == nil && kind != .app && Self.isUnknownProgram(p),
                 cleanup: item.flatMap { cleanupOf[$0.id] },
                 summary: entry?.summary.text(lang),
-                stopEffect: entry?.stopping(orphan: p.orphan.value, lang).effect, orphaned: orphaned)
+                stopEffect: entry?.stopping(orphan: orphan, lang).effect, orphaned: orphaned)
             e.pids.append(p.pid)
-            if let s = safety(item, catalogId: catalogId, orphan: p.orphan.value) { e.safety = max(e.safety ?? s, s) }
+            if let s = safety(item, catalogId: catalogId, orphan: orphan) { e.safety = max(e.safety ?? s, s) }
             if let b = p.footprintBytes.value { e.bytes = (e.bytes ?? 0) + b }
             if let c = p.cpu.totalPct { e.cpu = (e.cpu ?? 0) + c }
             entriesByGroup[gid, default: [:]][eid] = e
@@ -344,7 +354,7 @@ public struct Overview: Sendable, Equatable {
         if item.facts["queue.job"] == .bool(true) { return false }
         if item.protection.value?.level == .hard, f.stop.strategy != .manual { return false }
         guard Set(f.rules).isSubset(of: noReason) else { return true }
-        if item.facts["orphan"] == .bool(true) { return true }
+        if item.facts["orphan"] == .bool(true), item.facts["tree.established"]?.number ?? 0 == 0 { return true }
         return f.rules.contains("cpu-heavy") && item.facts["owner.busy"] != .bool(true) && (item.facts["age_s"]?.number ?? 0) >= stuckAfterS && (item.facts["cpu.avg_pct"]?.number ?? 0) >= stuckCPUPct
     }
 
@@ -355,7 +365,8 @@ public struct Overview: Sendable, Equatable {
     /// Working this hard (% of one core, on average) for this long is more likely something that hangs than something that works.
     static let stuckAfterS = 1800.0, stuckCPUPct = 50.0
 
-    static func shortReason(_ f: Finding, _ item: Item, _ lang: Lang, cores: Double) -> (String, WhyKind) {
+    /// `held`: what its line says that it holds.
+    static func shortReason(_ f: Finding, _ item: Item, _ lang: Lang, cores: Double, held: Int64?) -> (String, WhyKind) {
         func t(_ vi: String, _ en: String) -> String { lang == .vi ? vi : en }
         func fact(_ k: String) -> Double? {
             switch item.facts[k] ?? f.evidence[k] {
@@ -378,7 +389,7 @@ public struct Overview: Sendable, Equatable {
             // Not how long nobody has used it: hog looked once.
             return (t("chạy ", "up ") + Format.duration(Int64(age), lang), .idle)
         }
-        if let b = item.footprintBytes.value { return (Format.bytes(b, lang), .heavy) }
+        if let held { return (Format.bytes(held, lang), .heavy) }
         return (t("nên xem", "check"), .heavy)
     }
 

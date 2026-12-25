@@ -122,6 +122,11 @@ public struct Stopper: Sendable {
             let owner = item?.kind == .claudeSession ? item?.id : item?.ownerId.value
             if owner != callerSession.map({ "claude:\($0)" }) { g2Reasons.append(t("thuộc một session Claude khác", "belongs to another Claude session")); because.append("other-session") }
         }
+        switch orphanUse(item, finding) {
+        case .somebody?: g2Reasons.append(t("vẫn có thứ khác nối với nó, hoặc nối vào được", "something else is connected to it, or can connect")); because.append("orphan-in-use")
+        case .unknown?: g2Reasons.append(t("hog không xem được còn ai dùng nó không", "hog could not see whether anybody still uses it")); because.append("orphan-unseen")
+        case .forgotten?, .nobody?, .sessions?, nil: break
+        }
         if item?.facts["owner.kind"] == .string("vscode-window") { g2Reasons.append(t("thuộc một cửa sổ VS Code", "belongs to a VS Code window")); because.append("vscode-window") }
         if g2Reasons.isEmpty {
             gates.append(GateCheck(gate: "G2", result: .pass, reason: t("Không thuộc session hay cửa sổ nào khác.", "Not part of another session or window.")))
@@ -214,7 +219,13 @@ public struct Stopper: Sendable {
 
     /// The catalog's advice for this item (orphan-aware, like the page); nil when it is not in the catalog.
     func catalogStopping(_ item: Item?) -> (strategy: StopStrategy, respawns: Respawns, effect: String?)? {
-        item?.catalogId.value.flatMap { catalog.entries[$0] }?.stopping(orphan: item?.facts["orphan"] == .bool(true), lang)
+        item?.catalogId.value.flatMap { catalog.entries[$0] }?.stopping(orphan: orphanUse(item, nil), lang)
+    }
+
+    /// Who still needs a helper whose parent would start it again, had it not exited; `nil` for anything else.
+    func orphanUse(_ item: Item?, _ finding: Finding?) -> OrphanUse? {
+        guard let item, item.catalogId.value.flatMap({ catalog.entries[$0]?.respawns }) == .byParent else { return nil }
+        return OrphanUse(item.facts, rules: finding?.rules ?? [])
     }
 
     static func isOpenedApp(_ item: Item?) -> Bool { if case .string(let l)? = item?.facts["launchd.label"] { Analyzer.isOpenedApp(l) } else { false } }
@@ -234,8 +245,8 @@ public struct Stopper: Sendable {
                     + t(" Muốn tắt hẳn thì gỡ job (thay đổi cấu hình máy, hog không tự làm): `launchctl bootout gui/\(getuid())/\(l)`.",
                         " To stop it for good remove the job (a machine config change hog does not make): `launchctl bootout gui/\(getuid())/\(l)`.")]
         }
-        return [t("hog không tự dừng thứ này. Xem \"tắt thì sao\" ở trên để biết cách làm đúng.",
-                  "hog does not stop this itself. See the effect above for the right way to do it.")]
+        return [t("hog không tự dừng thứ này. Các dòng ngay trên nói nên làm gì thay vào đó.",
+                  "hog does not stop this itself. The lines above say what to do instead.")]
     }
 
     // MARK: - Agreed plans (`hog stop --yes --plan <id>`)
@@ -261,7 +272,8 @@ public struct Stopper: Sendable {
     public func renew(_ stored: StopPlan, snapshot: Snapshot, scan: Scan, itemFor: ((Int32) -> Item?)? = nil, now: Date = Date()) -> Result<StopPlan, ReconfirmError> {
         let item: Item? = stored.itemId.flatMap { id in snapshot.items.first { $0.id == id } }
             ?? stored.identity.pid.flatMap { pid in snapshot.items.first { $0.pids.first == pid } ?? itemFor?(pid) }
-        var fresh = plan(stored.identity, item: item, snapshot: snapshot, scan: scan, action: stored.action, now: now)
+        // Asked anew how it is stopped, but for what was asked to end already and is to be made to: somebody may use by now what nobody did, and then it is not hog that stops it.
+        var fresh = plan(stored.identity, item: item, snapshot: snapshot, scan: scan, action: stored.action == .sigkill ? .sigkill : nil, now: now)
         if stored.action == .sigkill { (fresh.gates, fresh.agreed) = (fresh.gates + stored.gates.filter { $0.gate == "G4" }, stored.agreed) }
         guard fresh.planId == stored.planId, Self.stillHolds(stored, fresh) else { return .failure(.changed) }
         if let b = fresh.blocked { return .failure(.blocked(b)) }

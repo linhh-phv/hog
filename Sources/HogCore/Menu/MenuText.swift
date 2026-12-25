@@ -418,8 +418,9 @@ public enum MenuText {
 
     // MARK: what the menu says after something was done
 
-    public static func cleaned(_ name: String, bytes: Int64?, _ lang: Lang) -> String {
-        t(lang, "Đã dọn \(name)", "Cleaned \(name)") + (bytes.map { t(lang, " · trả lại \(Format.bytes($0, lang)).", " · gave back \(Format.bytes($0, lang)).") } ?? ".")
+    /// `gainGb`: what was said before the press that it would give (`MenuCleanup.gainGb`), and not what it held. Next to nothing is not worth a word.
+    public static func cleaned(_ name: String, gainGb: Double?, _ lang: Lang) -> String {
+        t(lang, "Đã dọn \(name)", "Cleaned \(name)") + (gainGb.flatMap { $0 >= 0.1 ? t(lang, " · trả lại chừng \(gb($0, lang)).", " · gave back about \(gb($0, lang)).") : nil } ?? ".")
     }
     public static func cleanedSome(_ done: Int, of all: Int, _ lang: Lang) -> String { t(lang, "Đã dọn \(done) / \(all) process.", "Cleaned \(done) of \(processes(all, lang)).") }
     /// Between the look and the press it changed: somebody uses it again, or it is another process by now. `nil`: one of several, and the line does not say which.
@@ -440,16 +441,21 @@ public enum MenuText {
     public static func resumed(_ title: String, _ lang: Lang) -> String { t(lang, "\(title) chạy tiếp. Máy có thể khựng vì RAM còn thiếu.", "\(title) resumed. The machine may stall while RAM is short.") }
 
     public static func holds(_ bytes: Int64, _ lang: Lang) -> String { t(lang, "giữ \(Format.bytes(bytes, lang))", "holding \(Format.bytes(bytes, lang))") }
+    /// At the head of "Nên dọn": what hog can clean up, as the line at the top says it, and apart from that what only the person can close. `nil`: nothing measured to speak of.
+    public static func holds(_ m: MenuModel, _ lang: Lang) -> String? {
+        let parts = [m.reclaimableBytes.map { holds($0, lang) }, m.closableBytes.map { t(lang, "\(Format.bytes($0, lang)) bạn tự đóng", "\(Format.bytes($0, lang)) to close yourself") }].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
     /// What cleaning it up does to "RAM khả dụng". What still lies in RAM does not count there: macOS could compress it, so it is available as it is.
-    public static func gain(bytes: Int64, gainBytes: Int64, isUnsure: Bool, _ lang: Lang) -> MenuPoint {
-        let vi = lang == .vi, size = Format.bytes(bytes, lang), more = Format.bytes(gainBytes, lang), stop = vi ? (isUnsure ? "dừng" : "dọn") : (isUnsure ? "stopping" : "cleaning")
-        guard gainBytes >= MenuAdvice.leastBytes else {
+    public static func gain(bytes: Int64, gainGb: Double, isUnsure: Bool, _ lang: Lang) -> MenuPoint {
+        let vi = lang == .vi, size = Format.bytes(bytes, lang), more = gb(gainGb, lang), stop = vi ? (isUnsure ? "dừng" : "dọn") : (isUnsure ? "stopping" : "cleaning")
+        guard gainGb >= 0.1 else {
             return MenuPoint(vi ? "Giữ \(size)" : "Holds \(size)", vi ? "mà macOS vốn nén lại được khi cần, nên \(stop) nó thì RAM khả dụng gần như không đổi." : "that macOS could compress anyway, so \(stop) it hardly changes RAM available.")
         }
         return MenuPoint(vi ? "Giữ \(size)" : "Holds \(size)", vi ? "tính cả phần đã nén hoặc ở swap. \(stop.capitalizedFirst) nó thì RAM khả dụng thêm chừng \(more)." : "with what is compressed or swapped out. \(stop.capitalizedFirst) it makes about \(more) more available.")
     }
     /// Under a row of several things of a kind.
-    public static func severalToCleanUp(_ lang: Lang) -> MenuPoint { MenuPoint(nil, t(lang, "Mỗi cái có nút Dọn riêng ở mục Nên dọn.", "Each of them has its own button under Clean up.")) }
+    public static func severalToCleanUp(_ lang: Lang) -> MenuPoint { MenuPoint(nil, t(lang, "Mỗi cái có nút riêng ở mục Nên dọn.", "Each of them has its own button under Clean up.")) }
 
     // MARK: the line at the top
 

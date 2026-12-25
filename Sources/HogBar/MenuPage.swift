@@ -369,7 +369,7 @@ struct CleanModule: View {
         VStack(alignment: .leading, spacing: 0) {
             ModuleHead(title: model.t("Nên dọn", "Clean up")) {
                 // Its buttons rest until the scan is back; here is why.
-                if model.scanning, !m.cleanups.isEmpty { Text(MenuText.label(model.scanLate ? .scanStuck : .looking, lang)) } else if let bytes = m.reclaimableBytes, !m.cleanups.isEmpty { Text(MenuText.holds(bytes, lang)) }
+                if model.scanning, !m.cleanups.isEmpty { Text(MenuText.label(model.scanLate ? .scanStuck : .looking, lang)) } else if let holds = MenuText.holds(m, lang) { Text(holds) }
             }
             if m.isPending {
                 EmptyLine(text: MenuText.label(model.scanLate ? .scanStuck : .lookingAtMachine, lang))
@@ -385,7 +385,7 @@ struct CleanModule: View {
                     DetailBox {
                         Rich(c.what.rich)
                         if !(c.loses.lead ?? "").isEmpty || !c.loses.text.isEmpty { Rich(c.loses.rich) }
-                        if !c.isSmall, let bytes = c.bytes, let gain = c.gainBytes { Rich(MenuText.gain(bytes: bytes, gainBytes: gain, isUnsure: c.unsure != nil, lang).rich) }
+                        if !c.isSmall, let bytes = c.bytes, let gain = c.gainGb { Rich(MenuText.gain(bytes: bytes, gainGb: gain, isUnsure: c.unsure != nil, lang).rich) }
                         if !c.pids.isEmpty { Text("PID " + c.pids.map(String.init).joined(separator: ", ")).foregroundStyle(Theme.quietText).monospacedDigit() }
                         // hog does not offer to stop it: the page of the process does, for whoever knows better.
                         if c.unsure != nil, let at = m.usage?.place(of: c) {

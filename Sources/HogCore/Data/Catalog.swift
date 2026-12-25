@@ -61,14 +61,55 @@ public struct CatalogEntry: Codable, Sendable, Equatable {
     /// Started by an editor and of use to nobody else.
     var isEditorHelper: Bool { family == "language-server" || family == "editor" }
 
-    /// How stopping one process of this entry works. A program its parent starts again (`by-parent`) whose parent has exited
-    /// (`orphan` measured true) is an ordinary program: nothing starts it again, so hog may signal it, and the catalog's
-    /// advice about the parent ("VS Code starts it again", "restart the TS server") no longer applies (user 2026-11-04).
-    public func stopping(orphan: Bool?, _ lang: Lang) -> (strategy: StopStrategy, respawns: Respawns, effect: String?) {
-        guard orphan == true, respawns == .byParent else { return (stop.strategy, respawns, stopEffect.text(lang)) }
-        return (.signal, .never, lang == .vi
+    /// How stopping one process of this entry works. For a program its parent starts again (`by-parent`) whose parent has exited the catalog's advice about the parent ("VS Code starts it again",
+    /// "restart the TS server") no longer applies (user 2026-11-04): it is an ordinary program, and hog may signal it. That nothing is lost is said only where hog knows it; where somebody may still use
+    /// it that is said, and the gates ask first (`Stopper.plan`). Claude sessions hog does not stop, and not by way of what they run in either. `orphan`: `nil` = its parent is there, as far as anybody knows.
+    public func stopping(orphan: OrphanUse?, _ lang: Lang) -> (strategy: StopStrategy, respawns: Respawns, effect: String?) {
+        guard respawns == .byParent, let orphan else { return (stop.strategy, respawns, stopEffect.text(lang)) }
+        let vi = lang == .vi
+        return switch orphan {
+        case .forgotten: (.signal, .never, vi
             ? "Không mất gì: cửa sổ hay app đã mở nó đã đóng, tắt nó chỉ để lấy lại RAM.\nMở lại dự án thì app tự bật bản mới."
             : "Nothing is lost: the window or app that started it has closed, so stopping it only gives its memory back.\nOpen the project again and the app starts a new one.")
+        case .nobody: (.signal, .never, vi
+            ? "Cửa sổ hay app đã mở nó đã đóng, nên không có gì bật lại nó. Việc nó đang làm dở, nếu có, sẽ dừng.\nMở lại dự án thì app tự bật bản mới."
+            : "The window or app that started it has closed, so nothing starts it again. Whatever it is in the middle of, if anything, stops.\nOpen the project again and the app starts a new one.")
+        case .sessions: (.manual, .byParent, vi
+            ? "Cửa sổ hay app đã mở nó đã đóng, nhưng còn Claude session chạy bên dưới: dừng nó là dừng luôn session đó.\nĐóng session đó trước, rồi hog dừng được."
+            : "The window or app that started it has closed, but a Claude session still runs under it and would stop with it.\nClose that session first, and hog can stop it.")
+        case .somebody: (.signal, .byParent, vi
+            ? "Thứ đã mở nó đã tắt, nhưng vẫn có thứ khác nối với nó, hoặc nối vào được: ví dụ một cửa sổ editor.\nDừng nó thì thứ đó báo lỗi, hoặc phải bật lại nó."
+            : "Whatever started it has closed, but something else is connected to it, or can connect: an editor window, for example.\nWithout it that one fails, or has to start it again.")
+        case .unknown: (.signal, .byParent, vi
+            ? "Thứ đã mở nó đã tắt, và hog không xem được còn ai dùng nó không.\nNếu còn thì thứ đó báo lỗi, hoặc phải bật lại nó."
+            : "Whatever started it has closed, and hog could not see whether anybody still uses it.\nIf so, that one fails, or has to start it again.")
+        }
+    }
+}
+
+/// Who still needs a helper whose parent has exited, from what was measured. It works for whoever started it, and for nobody else as a rule; but one that was started through a script goes on answering
+/// its editor, and Claude sessions may run under it.
+public enum OrphanUse: Sendable, Equatable {
+    /// Nobody, and it has done nothing for a while: a rule has come to that conclusion.
+    case forgotten
+    /// Nobody; hog has looked at everything it has open. It may still be at something.
+    case nobody
+    /// Claude sessions run under it.
+    case sessions
+    /// Somebody talks to it, or can begin to.
+    case somebody
+    /// Nobody could look everywhere.
+    case unknown
+
+    /// `rules`: those that have fired for it. `nil`: its parent is there, or nobody knows whether it is.
+    public init?(_ facts: [String: FactValue], rules: [String]) {
+        guard facts["orphan"] == .bool(true) else { return nil }
+        let sessions = facts["tree.sessions"]?.number, connections = facts["tree.established"]?.number, partner = facts["tree.partner"]
+        self = if rules.contains("orphan-quiet") { .forgotten }
+            else if (sessions ?? 0) > 0 { .sessions }
+            else if (connections ?? 0) > 0 || partner == .bool(true) { .somebody }
+            else if sessions == 0, connections == 0, partner == .bool(false) { .nobody }
+            else { .unknown }
     }
 }
 

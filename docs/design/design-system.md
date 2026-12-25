@@ -196,8 +196,9 @@ thì kèm "đang mở" / "đang đóng". Nút đọc là chữ trên nút rồi 
 - Danh sách tự đổi mỗi giây, kể cả đúng lúc người dùng bấm: trạng thái hoặc thứ tự của dòng vừa đổi thì mọi nút của dòng khoá 1 giây.
 - **"Dọn"**: thứ danh mục ghi `losesNothing` thì một chạm; thứ khác hỏi lại bằng `AskCard`. Cả hai đều qua đủ cổng an toàn của `Stopper`; cổng nào
   không qua, hoặc cần một tiếng "có", thì mở `StopSheet` kèm lý do. Dòng gộp nhiều thứ nhỏ là bấy nhiêu plan (`CleanPlans`): cái nào qua cổng thì dọn, cái bị giữ thì hỏi riêng. Đóng menu là bỏ hộp đang mở. Buộc tắt (SIGKILL) luôn là một hộp riêng.
-- **Thứ "chưa chắc"** (có dấu hiệu không ai dùng mà hog không dám kết luận) nằm cuối "Nên dọn", không có nút dọn, không tính vào "giữ …" ở đầu khối. Mở dòng ra thì nói hog thấy gì, và nút "Xem process" dẫn tới trang của nó:
+- **Thứ "chưa chắc"** (có dấu hiệu không ai dùng mà hog không dám kết luận) nằm cuối "Nên dọn", không có nút dọn, không tính vào số ở đầu khối. Mở dòng ra thì nói hog thấy gì, và nút "Xem process" dẫn tới trang của nó:
   ai chắc là không cần thì dừng ở đó, sau một hộp hỏi nói rõ là hog chưa chắc.
+- **Đầu khối "Nên dọn" có hai số tách nhau**: "giữ 1,7 GB" là thứ hog dọn được, đúng bằng số ở dòng đầu menu; "922 MB bạn tự đóng" là Claude session để không, hog không đóng thay nên dòng đầu không nhắc tới. Không đo được thì không ghi số.
 - Tắt Queue lúc còn job chờ hoặc đang nghỉ cũng hỏi lại, nói rõ mấy job sẽ chạy ngay.
 - "Đang chạy" ở trang chính: 5 dòng đầu theo cột đang xếp, rồi hai dòng hệ thống, rồi "Tất cả N process" kèm tổng phần không hiện. Thứ từ 500 MB hoặc 5 % CPU trở lên có dòng riêng dù nó thuộc "Khác": "Khác" luôn đứng cuối.
   Đã có dòng riêng thì giữ tới khi xuống dưới 60 % mức đó, để không hiện rồi mất theo từng lượt quét. Mở một dòng ra thì thấy 6 thứ đầu **theo cột đang xếp**, cộng mọi thứ từ 500 MB hoặc 5 % CPU, và một dòng gộp
@@ -207,6 +208,7 @@ thì kèm "đang mở" / "đang đóng". Nút đọc là chữ trên nút rồi 
 - **Đang giữ khác với trả lại.** Con số ở mỗi dòng là footprint: thứ đó **giữ** bao nhiêu, kể cả phần đã nén hoặc ở swap. Dọn nó thì "RAM khả dụng" chỉ thêm phần nó chiếm trong bộ nén của macOS
   (`MenuCleanup.gain`: phần không còn nằm trong RAM × tỉ lệ chiếm / chứa của bộ nén, thường khoảng 0,45); phần còn nằm trong RAM thì macOS vốn đã tính là khả dụng. Đo 25/12: tắt một process 0,9 GB còn trọn trong RAM,
   mức khả dụng không đổi. Nên "là đủ" / "chưa đủ" xét theo số trả lại, làm tròn xuống, và không đo được thì không hứa gì; phần mở ra của dòng nói cả hai số.
+  Một thứ chỉ có **một** số "thêm được" (`MenuCleanup.gainGb`, xuống tới 0,1 GB): thẻ "Thiếu", phần mở ra và câu báo sau khi dọn ("trả lại chừng 0,3 GB") đều nói đúng số đó. Số "giữ" của orphan tính cả thứ nó đã mở, và số thêm được cũng vậy; thứ khác thì cả hai chỉ tính chính nó.
 - Dòng của "Nên dọn": tên là **thứ gì**, dòng dưới bắt đầu bằng **dự án** ("design-kit · chạy 15 giờ") vì đó là chỗ phân biệt hai thứ cùng tên. Tên phải đọc được trọn: nhãn ("orphan") mà làm nó bị cắt thì nhãn xuống đứng đầu dòng dưới.
 - CPU ở mọi dòng là **% của cả máy** (cộng lại ra ô CPU), không phải % một nhân như Activity Monitor. RAM là footprint.
 - Đọc và ghi queue đều ngoài luồng chính, không liệt kê process (macOS có lúc treo việc đó cả phút khi máy nghẽn).

@@ -28,9 +28,9 @@ public enum MenuAdvice {
     static let leastBytes: Int64 = 100_000_000
 
     /// One thing to clean up that makes room for `asked`, the first of them in the order they are listed; when none does, the one that gives most, and that it is not enough. By what becomes available
-    /// (`MenuCleanup.gainBytes`), never by what it holds: that is more, and the job would still wait after the press. Rounded down for the same reason.
+    /// (`MenuCleanup.gainGb`), never by what it holds: that is more, and the job would still wait after the press.
     public static func fix(_ room: MenuRoom, asked: Double, cleanups: [MenuCleanup], _ lang: Lang) -> MenuQueue.Fix? {
-        let short = room.shortGb(asked: asked), all = cleanups.stoppable.compactMap { c in c.gainBytes.map { (c, gb: (Double($0) / 1_073_741_824 * 10 + 1e-6).rounded(.down) / 10) } }.filter { $0.gb >= 0.1 }
+        let short = room.shortGb(asked: asked), all = cleanups.stoppable.compactMap { c in c.gainGb.map { (c, gb: $0) } }.filter { $0.gb >= 0.1 }
         guard short > 0, let fit = all.first(where: { $0.gb >= short }) ?? all.max(by: { ($0.gb, $1.0.id) < ($1.gb, $0.0.id) }) else { return nil }
         return MenuQueue.Fix(cleanupId: fit.0.id, text: MenuText.fix(name: fit.0.name, gainGb: fit.gb, isEnough: fit.gb >= short, lang), isEnough: fit.gb >= short)
     }

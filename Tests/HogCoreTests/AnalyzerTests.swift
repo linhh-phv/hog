@@ -188,7 +188,7 @@ import Testing
         let young = try #require(entries.first { $0.pids.contains(810) })
         #expect(young.pids == [810] && young.orphaned && young.detail.isEmpty, "its own line, not merged with tsservers VS Code still runs")
         #expect(young.safety == nil, "no suggestion yet, but never \"pointless to stop\"")
-        #expect(young.stopEffect?.contains("the window or app that started it has closed") == true)
+        #expect(young.stopEffect?.contains("so nothing starts it again") == true)
         let liveEntry = try #require(entries.first { $0.pids.contains(201) })
         // Window 2 also holds the session running hog (protect-self): "keep" outranks "pointless to stop" on the merged line.
         #expect(liveEntry.pids.sorted() == [201, 211] && liveEntry.safety == .keep && !liveEntry.orphaned)
@@ -209,7 +209,7 @@ import Testing
         var bare = s
         bare.findings = []
         let young810 = try plan(810, bare)
-        #expect(young810.action == .sigterm && young810.effect.contains("the window or app that started it has closed"), "\(young810.effect)")
+        #expect(young810.action == .sigterm && young810.effect.contains("so nothing starts it again"), "\(young810.effect)")
         let live201 = try plan(201, bare)
         #expect(live201.action == .manual && live201.effect.contains("VS Code starts it again"), "\(live201.effect)")
         let unknown = try plan(500, bare)

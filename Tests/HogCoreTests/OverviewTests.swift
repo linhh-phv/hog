@@ -136,13 +136,13 @@ import Testing
     }
 
     @Test func shortReasonsStayShort() {
-        let rules = ["watchman-no-subscribers", "claude-session-abandoned", "cpu-heavy", "container-restart-high", "duplicate-language-server"]
+        let rules = ["watchman-no-subscribers", "claude-session-abandoned", "cpu-heavy", "container-restart-high", "duplicate-language-server", "memory-heavy"]
         let item = Item(id: "x", kind: .process, label: "x", pids: [1], facts: ["age_s": .int(36_000), "session.idle_s": .int(36_000), "cpu.now_pct": .double(400)])
         for lang in [Lang.vi, .en] {
             for r in rules {
                 let f = Finding(itemId: "x", verdict: .mayStop, confidence: .high, rules: [r], reason: "", evidence: [:], unmeasured: [],
                                 stop: StopAdvice(strategy: .signal, respawns: nil, effect: ""))
-                let (why, _) = Overview.shortReason(f, item, lang, cores: 8)
+                let (why, _) = Overview.shortReason(f, item, lang, cores: 8, held: 1300 << 20)
                 #expect(why.split(separator: " ").count <= 3, "\(lang) \(r): \(why)")
             }
         }
@@ -222,6 +222,7 @@ import Testing
         #expect(entries["node"]?.safety == .inUse)
         #expect(entries["Finder"]?.safety == .keep)
         #expect(entries["Shell"]?.safety == .inUse && entries["Shell"]?.pids.count == 2, "one protected shell labels the line")
+        #expect(entries["Shell"]?.itemId == "z" && entries["Shell"]?.isOneThing == false, "it carries the first one's number, and a button would stop that one without saying so")
         #expect(entries["grep"].map { $0.safety == nil } == true, "no conclusion, no label")
         #expect(Overview.Safety.keep > .restarts && Overview.Safety.restarts > .inUse && Overview.Safety.inUse > .canStop)
 

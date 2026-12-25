@@ -45,7 +45,8 @@ extension MenuStatus {
     /// waits until nobody is there is nothing to speak of here.
     public static func make(availableGb: Double?, floorGb: Double, pressure: Pressure?, cpuBusyPct: Double?, usage: MenuUsage?, queue: MenuQueue, cleanups: [MenuCleanup], notices: [MenuNotice],
                             lang: Lang) -> MenuStatus {
-        let held = cleanups.stoppable.reduce(Int64(0)) { $0 + ($1.bytes ?? 0) }
+        // What only the person can close is not for hog to clean up: the head of "Nên dọn" has that number by itself.
+        let held = cleanups.stoppable.heldBytes ?? 0
         let toCleanUp = held >= MenuAdvice.leastBytes ? MenuText.toCleanUp(held, lang) : nil
         let paused = queue.paused.count, isBusy = (cpuBusyPct ?? 0) >= fullCPUPct
         let isShort = (availableGb.map { $0 < floorGb } ?? false) || pressure == .critical

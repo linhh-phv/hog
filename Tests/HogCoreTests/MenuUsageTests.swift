@@ -119,7 +119,7 @@ import Testing
         #expect(one.name == "TypeScript server" && one.project == "web-app" && one.cleanupId == "proc:400" && one.summary == "web-app · chạy 5 giờ")
         let u = usage(cleanups: [server(400, "web-app"), server(302, "design-kit")]).usage, two = try #require(row(u, "cleanup:TypeScript server"))
         #expect(two.name == "TypeScript server ×2" && two.lines.map(\.name) == ["TypeScript server · design-kit", "TypeScript server · web-app"] && two.bytes == 900_000_000 && two.flag == .cleanable)
-        #expect(two.cleanupId == nil && two.project == nil && two.summary.isEmpty && two.advice?.text == "Mỗi cái có nút Dọn riêng ở mục Nên dọn.", "no button that would stop only one of them")
+        #expect(two.cleanupId == nil && two.project == nil && two.summary.isEmpty && two.advice?.text == "Mỗi cái có nút riêng ở mục Nên dọn.", "no button that would stop only one of them")
         #expect(u.place(of: server(302, "design-kit"))?.row == "cleanup:TypeScript server")
     }
 

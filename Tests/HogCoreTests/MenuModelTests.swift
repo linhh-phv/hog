@@ -135,6 +135,19 @@ import Testing
         #expect(without.cleanups.map(\.id) == ["proc:500:1"] && without.reclaimableBytes == 1843 << 20, "nor counted in what could be freed")
     }
 
+    /// The line at the top said "Nên dọn 1,7 GB" and the head of the list "giữ 2,6 GB": the second had a Claude session in it that hog does not close.
+    @Test func whatOnlyThePersonCanCloseIsCountedApart() {
+        var scan = scan([]), session = scan.cleanups[0]
+        (session.id, session.itemIds, session.bytes, session.manual, session.losesNothing) = ("claude:300", ["claude:300"], 922 << 20, true, false)
+        scan.cleanups.append(session)
+        func menu(_ lang: Lang = .vi) -> MenuModel { MenuModel.make(scan: scan, queue: look([]), at: now, lang: lang) }
+        #expect(MenuText.holds(menu(), .vi) == "giữ 1,8 GB · 922 MB bạn tự đóng" && menu().status.detail.hasPrefix("Nên dọn 1,8 GB ·"), "\(menu().status.detail)")
+        scan.cleanups.removeFirst()
+        #expect(MenuText.holds(menu(), .vi) == "922 MB bạn tự đóng" && MenuText.holds(menu(), .en) == "922 MB to close yourself" && !menu().status.detail.lowercased().contains("dọn"), "\(menu().status.detail)")
+        scan.cleanups[0].bytes = nil
+        #expect(MenuText.holds(menu(), .vi) == nil, "a container: nobody measured it, and that is not 0 GB")
+    }
+
     @Test func sessionsThatWorkAloneAreToldApartByWhereTheyWereOpened() {
         #expect(scan([]).sessions == MenuSessions(all: 2, unattended: 1))
         let s = snapshot(), nobody = MenuScan.make(s, overview: Overview.make(s, catalog: catalog), catalog: catalog, notices: notices, queue: look([]), policy: QueuePolicy())

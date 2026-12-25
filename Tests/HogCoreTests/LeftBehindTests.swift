@@ -104,6 +104,79 @@ import Testing
         #expect(!blind.offered && blind.item.facts["tree.sessions"] == .null, "nobody could look: that is not the same as none")
     }
 
+    /// Its parent has gone, and it goes on: for an editor that got it from a script, for a Claude session under it. "Nothing is lost" stood on the page of the process and in `hog stop` all the same, because
+    /// they asked for nothing but the parent.
+    @Test func aHelperThatSomebodyMayStillUseIsAskedAbout() throws {
+        let (server, known) = Self.helper, claude = "/Users/me/.vscode/extensions/anthropic.claude-code/resources/native-binary/claude"
+        func stop(_ s: Scan, partner: Bool? = false) throws -> (plan: StopPlan, entry: Overview.Entry, listed: Bool) {
+            var analyzer = analyzer
+            (analyzer.partner, analyzer.full) = ({ _ in partner }, true)
+            let shot = analyzer.analyze(s), stopper = Stopper(catalog: analyzer.catalog, lang: .en), o = Overview.make(shot, catalog: analyzer.catalog), (identity, item) = try stopper.resolve(pid: 500, in: shot, scan: s)
+            #expect(analyzer.item(forPid: 500, in: s)?.facts["tree.partner"] == item?.facts["tree.partner"], "a process that is in no list is asked about in the same way")
+            return (stopper.plan(identity, item: item, snapshot: shot, scan: s), try #require(o.groups.flatMap(\.entries).first { $0.pids == [500] }), o.cleanups.contains { $0.itemId == item?.id })
+        }
+        func one(_ mb: Int64 = 900, ageH: Double = 5, connectionsOf: [Int32] = [], under: [RawProcess] = []) -> Scan { scan([p(500, 1, server, args: known, mb: mb, ageH: ageH)] + under, connectionsOf: connectionsOf, cpuNow: [500: 0, 501: 0]) }
+
+        let left = try stop(one())
+        #expect(left.plan.action == .sigterm && left.plan.effect.hasPrefix("Nothing is lost") && left.listed && left.entry.safety == .canStop)
+        let young = try stop(one(ageH: 0.1))
+        #expect(young.plan.action == .sigterm && young.plan.effect.contains("nothing starts it again") && !young.plan.effect.contains("Nothing is lost") && young.entry.stopEffect == young.plan.effect, "\(young.plan.effect)")
+        #expect(young.entry.safety == nil && !young.listed, "nobody is there, and it has rested for six minutes")
+
+        // Whoever has read what depends on it may still go on: every `node` of an editor listens somewhere, and hog cannot say which of them wait in vain.
+        let connected = "something else is connected to it, or can connect", unseen = "hog could not see whether anybody still uses it", session = p(501, 500, claude, mb: 300)
+        for (s, partner, words) in [(one(), true, connected), (one(ageH: 0.1), true, connected), (one(connectionsOf: [500]), false, connected), (one(1300), true, connected), (one(), nil, unseen)] as [(Scan, Bool?, String)] {
+            let used = try stop(s, partner: partner), sheet = MenuText.stop(used.plan, .en)
+            #expect(used.plan.action == .sigterm && used.plan.effect.contains(words) && !used.plan.effect.contains("Nothing is lost") && !used.listed, "\(words): \(used.plan.effect)")
+            #expect(used.plan.askFirst?.gate == "G2" && used.plan.askFirst?.reason.contains(words) == true && sheet.confirm == "Stop anyway", "\(sheet)")
+            #expect(used.entry.safety == nil && used.entry.stopEffect == used.plan.effect && used.entry.orphaned, "the page says what the question says, and no label says more than that")
+        }
+        // A session hog does not stop, and not by way of what it runs in either.
+        let host = try stop(one(under: [session]))
+        #expect(host.plan.action == .manual && host.plan.effect.contains("a Claude session still runs under it") && MenuText.stop(host.plan, .en).confirm.isEmpty && host.entry.safety == .inUse && !host.listed, "\(host.plan.effect)")
+
+        func use(_ facts: [String: FactValue], _ rules: [String] = []) -> OrphanUse? { OrphanUse(["orphan": .bool(true), "tree.sessions": .int(0), "tree.established": .int(0), "tree.partner": .bool(false)].merging(facts) { $1 }, rules: rules) }
+        #expect(use([:]) == .nobody && use([:], ["orphan-quiet"]) == .forgotten && use(["orphan": .bool(false)]) == nil && use(["orphan": .null]) == nil, "not known to be an orphan is none")
+        #expect(use(["tree.sessions": .int(2), "tree.partner": .bool(true)]) == .sessions && use(["tree.partner": .null, "tree.established": .int(1)]) == .somebody)
+        for fact in ["tree.sessions", "tree.established", "tree.partner"] { #expect(use([fact: .null]) == .unknown, "\(fact): not measured is not nobody") }
+        let entry = try #require(analyzer.catalog.entries["tsserver"])
+        for use in [OrphanUse.forgotten, .nobody, .sessions, .somebody, .unknown] {
+            for lang in Lang.allCases { for line in Format.points(entry.stopping(orphan: use, lang).effect ?? "") { #expect(line.count <= 150, "\(line.count): \(line)") } }
+            #expect((entry.stopping(orphan: use, .en).strategy == .signal) == (use != .sessions) && entry.stopping(orphan: use, .en).effect?.contains("Nothing is lost") == (use == .forgotten))
+        }
+    }
+
+    /// Two of a name that are stopped in two ways were one line, with the words of whichever came first.
+    @Test func oneThatIsUsedAndOneThatIsNotAreTwoLines() throws {
+        let (server, known) = Self.helper
+        var analyzer = analyzer
+        (analyzer.partner, analyzer.full) = ({ $0.contains(600) }, true)
+        let shot = analyzer.analyze(scan([500, 510, 600].map { p($0, 1, server, args: known, mb: 300, ageH: 0.1) }, cpuNow: [500: 0, 510: 0, 600: 0]))
+        let lines = Overview.make(shot, catalog: analyzer.catalog).groups.flatMap(\.entries).filter(\.orphaned)
+        #expect(Set(lines.map { Set($0.pids) }) == [[500, 510], [600]], "\(lines.map(\.pids))")
+        #expect(lines.first { $0.pids == [600] }?.stopEffect?.contains("something else is connected to it") == true && lines.first { $0.pids != [600] }?.stopEffect?.contains("nothing starts it again") == true)
+    }
+
+    /// Big, and without a parent, as every server is that a session has started: but somebody is connected to it.
+    @Test func aBigServerWithAVisitorIsNotLeftBehind() throws {
+        func server(_ connectionsOf: [Int32]) -> Scan { scan([p(500, 1, Self.node, args: "/w/node_modules/.bin/vite", mb: 1300)], connectionsOf: connectionsOf, cpuNow: [500: 0]) }
+        let used = try look(server([500]), 500), quiet = try look(server([]), 500)
+        #expect(used.finding?.rules == ["memory-heavy"] && !used.offered, "that much is in what runs already")
+        #expect(quiet.finding?.rules.contains("orphan-tool") == true && quiet.offered && !quiet.sure)
+    }
+
+    /// "Holds 1.3 GB", and stopping it was to make 2.2 GB available: the first was about the process, the second about everything it had started, too.
+    @Test func whatItHoldsAndWhatItGivesIsAboutTheSameProcesses() throws {
+        let (server, known) = Self.helper
+        var s = scan([p(500, 1, server, args: known, mb: 1300, residentMb: 10, ageH: 0.1), p(501, 500, server, mb: 1000, residentMb: 10, ageH: 0.1)], cpuNow: [500: 0, 501: 0]), analyzer = analyzer
+        (s.system.compressorBytes, s.system.compressedStoredBytes) = (9 << 30, 10 << 30)
+        (analyzer.partner, analyzer.full) = ({ _ in false }, true)
+        let shot = analyzer.analyze(s), o = Overview.make(shot, catalog: analyzer.catalog), line = try #require(o.cleanups.first { $0.itemId.hasPrefix("proc:500:") })
+        let shown = try #require(MenuCleanup.make(shot, overview: o, catalog: analyzer.catalog, lang: .en).first { $0.pids == [500] }), gain = try #require(shown.gainBytes)
+        #expect(line.why == "2.2 GB" && line.bytes == 2300 << 20 && shown.bytes == line.bytes, "\(line.why)")
+        #expect(gain > 1300 << 20 && gain < 2300 << 20, "nine tenths of what is compressed: \(gain >> 20) MB")
+    }
+
     @Test func seesWhoIsAtTheOtherEnd() throws {
         func holder(_ end: Int32) throws -> Process {
             let p = Process()

@@ -280,10 +280,9 @@ private struct SampleScene {
                        points: MenuText.cpuPoints(busyPct: cpu, cores: Self.cores, tempC: tempC, fanPct: fanPct, isThrottled: false, lang)),
             swap: .init(level: swapLevel == .critical && scene != .tight ? .mid : swapLevel, word: MenuText.swapWord(swapLevel, lang), fill: min(1, swapGb / 6), points: MenuText.swapPoints(bytes: swapBytes, lang)))
 
-        let reclaimable = cleanups.offered.reduce(Int64(0)) { $0 + ($1.bytes ?? 0) }
         let status = MenuStatus.make(availableGb: all.availableGb, floorGb: Self.floorGb, pressure: pressure, cpuBusyPct: cpu, usage: usage, queue: queue, cleanups: cleanups, notices: notices, lang: lang)
         return MenuModel(status: status, meters: meters, usage: usage, queue: queue, cleanups: cleanups, notices: notices,
-                         reclaimableBytes: cleanups.offered.isEmpty ? nil : reclaimable, processCount: processes, selfBytes: 22 << 20, takenAt: now)
+                         reclaimableBytes: cleanups.stoppable.heldBytes, closableBytes: cleanups.closable.heldBytes, processCount: processes, selfBytes: 22 << 20, takenAt: now)
     }
 }
 

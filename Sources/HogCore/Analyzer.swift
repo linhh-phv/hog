@@ -115,6 +115,7 @@ public struct Analyzer: Sendable {
         var restarts: [String: Bool?] = [:]
         if let label = scan.launchd?[pid] { restarts[label] = launchdPrint(label).flatMap { LaunchctlParser.restartsAfterStop(printOutput: $0) } }
         item.facts = facts(for: item, scan: scan, ctx: ctx, items: [item], restarts: restarts)
+        lookCloser(at: &item, ctx, scan.takenAt)
         item.protection = Measured(RuleEngine.run(rules.rules, kind: item.kind, facts: item.facts).protection)
         return item
     }
@@ -166,16 +167,7 @@ public struct Analyzer: Sendable {
             }
         }
 
-        // Whoever still writes something down, or has somebody at the other end of a pipe, is not forgotten, however little else is seen of it. Both mean looking at everything it has open: only for what
-        // the rules would suggest otherwise.
-        for i in items.indices {
-            guard let pid = items[i].pids.first else { continue }
-            var asIf = items[i].facts
-            asIf["tree.partner"] = .bool(false)
-            let asked = Set(RuleEngine.run(rules.rules, kind: items[i].kind, facts: asIf).fired.flatMap(\.when.facts))
-            if asked.contains("tree.partner") { items[i].facts["tree.partner"] = partner(ctx.tree(pid)).map(FactValue.bool) ?? .null }
-            if asked.contains("tree.wrote_s"), let at = lastWrite(ctx.tree(pid)) { items[i].facts["tree.wrote_s"] = .int(Int64(max(0, scan.takenAt.timeIntervalSince(at)))) }
-        }
+        for i in items.indices { lookCloser(at: &items[i], ctx, scan.takenAt) }
 
         // Rules → protection + findings
         var findings: [Finding] = []
@@ -250,6 +242,18 @@ public struct Analyzer: Sendable {
         #endif
     }
 
+    /// Whoever still writes something down, or has somebody at the other end of a pipe, is not forgotten, however little else is seen of it. Both mean looking at everything it has open: only for what the
+    /// rules would suggest otherwise, and for a helper whose parent has exited, which is stopped one way when nobody uses it and another way when somebody does (`OrphanUse`).
+    private func lookCloser(at item: inout Item, _ ctx: Context, _ now: Date) {
+        guard let pid = item.pids.first else { return }
+        var asIf = item.facts
+        asIf["tree.partner"] = .bool(false)
+        let asked = Set(RuleEngine.run(rules.rules, kind: item.kind, facts: asIf).fired.flatMap(\.when.facts))
+        let isLeftHelper = item.facts["orphan"] == .bool(true) && item.catalogId.value.flatMap { catalog.entries[$0]?.respawns } == .byParent
+        if asked.contains("tree.partner") || isLeftHelper { item.facts["tree.partner"] = partner(ctx.tree(pid)).map(FactValue.bool) ?? .null }
+        if asked.contains("tree.wrote_s"), let at = lastWrite(ctx.tree(pid)) { item.facts["tree.wrote_s"] = .int(Int64(max(0, now.timeIntervalSince(at)))) }
+    }
+
     // MARK: Catalog
 
     /// Two passes so `parent_catalog` clauses can use the parent's match.
@@ -320,7 +324,7 @@ public struct Analyzer: Sendable {
             f["tree.established"] = .null
             f["net.listen_count"] = .null
         }
-        (f["tree.wrote_s"], f["tree.partner"]) = (.null, .null)  // `analyze` asks for them where they matter
+        (f["tree.wrote_s"], f["tree.partner"]) = (.null, .null)  // `lookCloser` asks for them where they matter
         // By its file, or by its program: with a folder of its own for its settings there is no file where hog looks.
         let sessions = tree.filter { ctx.sessionPids.contains($0) || ctx.catalogOf[$0] == Self.sessionEntry }.count
         f["tree.sessions"] = sessions == 0 && scan.sessions == nil ? .null : .int(Int64(sessions))
@@ -420,7 +424,7 @@ public struct Analyzer: Sendable {
         let used = Set(outcome.fired.flatMap(\.when.facts)).subtracting(FactNames.structural)
         let evidence = item.facts.filter { used.contains($0.key) && !$0.value.isNull }
         let entry = item.catalogId.value.flatMap { catalog.entries[$0] }
-        let stopping = entry?.stopping(orphan: item.facts["orphan"] == .bool(true), lang)
+        let stopping = entry?.stopping(orphan: OrphanUse(item.facts, rules: outcome.fired.map(\.id)), lang)
         var strategy = stopping?.strategy ?? (item.kind == .claudeSession ? .manual : (item.kind == .container ? .dockerContainer : .signal))
         var effect = stopping?.effect ?? (lang == .vi ? "Chưa có trong danh mục: chưa biết tắt thì ảnh hưởng gì."
                                                       : "Not in the catalog yet: the effect of stopping it is unknown.")

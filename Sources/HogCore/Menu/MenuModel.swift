@@ -12,8 +12,10 @@ public struct MenuModel: Sendable, Equatable, Codable {
     public var cleanups: [MenuCleanup]
     /// What uses a lot and cannot be stopped, with what does help (Spotlight).
     public var notices: [MenuNotice]
-    /// What all of `cleanups` hold together, without those that hog is not sure about.
+    /// What those of `cleanups` hold together that hog can stop: the number in the line at the top. Without those that hog is not sure about.
     public var reclaimableBytes: Int64?
+    /// The same for those that only the person can close (a Claude session). Said apart: hog does not clean them up.
+    public var closableBytes: Int64?
     public var processCount: Int?
     /// hog's own footprint, for the settings page.
     public var selfBytes: Int64?
@@ -22,9 +24,9 @@ public struct MenuModel: Sendable, Equatable, Codable {
     public var isPending: Bool { usage == nil }
 
     public init(status: MenuStatus, meters: MenuMeters, usage: MenuUsage?, queue: MenuQueue, cleanups: [MenuCleanup] = [], notices: [MenuNotice] = [], reclaimableBytes: Int64? = nil,
-                processCount: Int? = nil, selfBytes: Int64? = nil, takenAt: Date) {
+                closableBytes: Int64? = nil, processCount: Int? = nil, selfBytes: Int64? = nil, takenAt: Date) {
         self.status = status; self.meters = meters; self.usage = usage; self.queue = queue; self.cleanups = cleanups; self.notices = notices
-        self.reclaimableBytes = reclaimableBytes; self.processCount = processCount; self.selfBytes = selfBytes; self.takenAt = takenAt
+        self.reclaimableBytes = reclaimableBytes; self.closableBytes = closableBytes; self.processCount = processCount; self.selfBytes = selfBytes; self.takenAt = takenAt
     }
 
     // MARK: a scene in a file
@@ -386,6 +388,8 @@ public struct MenuCleanup: Sendable, Equatable, Codable, Identifiable {
     public var bytes: Int64?
     /// How much more is available once it is gone, about (`MenuCleanup.gain`): less than it holds. `nil` = not known, and then nothing is promised.
     public var gainBytes: Int64?
+    /// That as the menu writes it, the same everywhere: down to a tenth of a GB, so that nobody waits for more than there will be. 0: next to nothing.
+    public var gainGb: Double? { gainBytes.map { (Double($0) / 1_073_741_824 * 10 + 1e-6).rounded(.down) / 10 } }
     public var pids: [Int32]
     public var what: MenuPoint
     /// "Dọn: không mất gì." or "Dọn thì mất: …".
@@ -417,6 +421,10 @@ extension [MenuCleanup] {
     public var offered: [MenuCleanup] { filter { $0.unsure == nil } }
     /// Those that hog itself can stop.
     var stoppable: [MenuCleanup] { offered.filter { !$0.manual } }
+    /// Those that only the person can close.
+    var closable: [MenuCleanup] { offered.filter(\.manual) }
+    /// What they hold together; `nil` = nothing measured.
+    var heldBytes: Int64? { let all = compactMap(\.bytes); return all.isEmpty ? nil : all.reduce(0, +) }
 }
 
 public struct MenuNotice: Sendable, Equatable, Codable, Identifiable {

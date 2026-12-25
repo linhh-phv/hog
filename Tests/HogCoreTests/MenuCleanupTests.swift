@@ -131,10 +131,10 @@ import Testing
         }
         #expect(gain(resident: 1) == 0 && gain(resident: 0) == Int64(Double(1843 << 20) * 0.4), "0,4 of what is stored is what it takes")
         #expect(gain(resident: 0.5) == Int64(Double(1843 << 20) * 0.5 * 0.4))
-        #expect(gain(resident: 1, child: (1000, 0)) == Int64(Double(1000 << 20) * 0.4), "with what it has started")
+        #expect(gain(resident: 1, child: (1000, 0)) == 0, "its line says what it holds alone, and so does this")
         #expect(gain(resident: nil) == nil && gain(resident: 0, compressor: nil) == nil && gain(resident: 0, stored: 0) == nil, "not measured is not 0")
-        #expect(MenuText.gain(bytes: 1843 << 20, gainBytes: 819 << 20, isUnsure: false, .vi) == MenuPoint("Giữ 1,8 GB", "tính cả phần đã nén hoặc ở swap. Dọn nó thì RAM khả dụng thêm chừng 819 MB."))
-        #expect(MenuText.gain(bytes: 900 << 20, gainBytes: 0, isUnsure: true, .vi) == MenuPoint("Giữ 900 MB", "mà macOS vốn nén lại được khi cần, nên dừng nó thì RAM khả dụng gần như không đổi."))
+        #expect(MenuText.gain(bytes: 1843 << 20, gainGb: 0.8, isUnsure: false, .vi) == MenuPoint("Giữ 1,8 GB", "tính cả phần đã nén hoặc ở swap. Dọn nó thì RAM khả dụng thêm chừng 0,8 GB."))
+        #expect(MenuText.gain(bytes: 900 << 20, gainGb: 0, isUnsure: true, .vi) == MenuPoint("Giữ 900 MB", "mà macOS vốn nén lại được khi cần, nên dừng nó thì RAM khả dụng gần như không đổi."))
     }
 
     @Test func onePressNeverSkipsASafetyGate() throws {
@@ -198,7 +198,8 @@ import Testing
     }
 
     @Test func whatTheMenuSaysAfterwards() {
-        #expect(MenuText.cleaned("watchman", bytes: 1843 << 20, .vi) == "Đã dọn watchman · trả lại 1,8 GB." && MenuText.cleaned("watchman", bytes: nil, .en) == "Cleaned watchman.")
+        #expect(MenuText.cleaned("watchman", gainGb: 0.7, .vi) == "Đã dọn watchman · trả lại chừng 0,7 GB." && MenuText.cleaned("watchman", gainGb: 0.7, .en) == "Cleaned watchman · gave back about 0.7 GB.")
+        #expect(MenuText.cleaned("watchman", gainGb: nil, .en) == "Cleaned watchman." && MenuText.cleaned("watchman", gainGb: 0, .vi) == "Đã dọn watchman.", "not known, and next to nothing: nothing to say")
         #expect(MenuText.removed("Jest · web-app", .vi) == "Jest · web-app không còn trong queue." && MenuText.isRunning("Jest · web-app", .en) == "Jest · web-app is running.")
         #expect(MenuText.movedFirst("Jest · web-app", shortGb: 0.6, .vi) == "Jest · web-app lên đầu queue. Còn thiếu 0,6 GB RAM." && MenuText.movedFirst("Jest · web-app", shortGb: 0, .vi) == "Jest · web-app lên đầu queue.")
         #expect(MenuText.resumed("swift build · web-app", .vi) == "swift build · web-app chạy tiếp. Máy có thể khựng vì RAM còn thiếu." && MenuText.stopped("Jest · web-app", usedGb: 1.1, .vi) == "Đã dừng Jest · web-app · trả 1,1 GB.")

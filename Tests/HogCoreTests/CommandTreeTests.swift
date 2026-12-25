@@ -30,7 +30,8 @@ import Testing
     @Test func pausesEverythingAndLetsEverythingGoOn() throws {
         let p = try start("/bin/sleep 30 & /bin/sleep 31; :"), tree = CommandTree(ProcessTree(root: p.processIdentifier))
         defer { tree.stop(urgent: false) }
-        #expect(eventually { tree.members().count == 3 && tree.isFresh })
+        // Not while a child is still becoming `sleep`: macOS loses the signal then, and only the next look stops it (`whatRunsAllTheSameIsStoppedAgain`).
+        #expect(eventually { let all = tree.members(); return tree.isFresh && all.count == 3 && all.filter { $0.name == "sleep" }.count == 2 })
         let pids = tree.members().map(\.pid)
         tree.pause([])  // nothing known yet: it looks for itself
         #expect(eventually { pids.allSatisfy(isStopped) } && tree.held.count == 3)

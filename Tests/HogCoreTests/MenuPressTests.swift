@@ -111,7 +111,13 @@ import Testing
         let c = cleanup(["adb", "python3"])
         var both = CleanTally()
         both.add(plan("adb"), .done("a")); both.add(plan("python3"), .done("b"))
-        #expect(both.words(c, .vi)?.text == "Đã dọn adb + python3 · trả lại 24 MB." && both.words(c, .vi)?.failed == false && both.next == nil && both.done == 2)
+        #expect(both.words(c, .vi)?.text == "Đã dọn adb + python3." && both.words(c, .vi)?.failed == false && both.next == nil && both.done == 2)
+        // One number before the press, in the opened line and on the card of the job that waits, and the same one after it: never what it held.
+        var big = cleanup(["watchman"]), went = CleanTally()
+        (big.bytes, big.gainBytes) = (1229 << 20, 400 << 20)
+        went.add(plan("watchman"), .done("a"))
+        let card = MenuAdvice.fix(MenuRoom(availableGb: 4.9, keptGb: 4.0, claimedGb: 0, floorGb: 3.2), asked: 1.1, cleanups: [big], .vi), line = MenuText.gain(bytes: 1229 << 20, gainGb: big.gainGb ?? -1, isUnsure: false, .vi)
+        #expect(big.gainGb == 0.3 && went.words(big, .vi)?.text == "Đã dọn watchman · trả lại chừng 0,3 GB." && card?.text.plain == "Dọn watchman là đủ (thêm chừng 0,3 GB)." && line.text.hasSuffix("thêm chừng 0,3 GB."), "\(card?.text.plain ?? "-") \(line.text)")
         var one = CleanTally()
         one.add(plan("adb"), .done("a")); one.add(plan("python3"), .needsNewPlan(plan("kill python3", action: .sigkill)))
         #expect(one.words(c, .vi)?.text == "Đã dọn 1 / 2 process." && one.next?.action == .sigkill, "forcing it is a question of its own")
@@ -136,15 +142,22 @@ import Testing
         var analyzer = Analyzer(catalog: .load(bundled("catalog")), rules: .load(bundled("rules")), explain: .load(bundled("explain")), lang: .en)
         (analyzer.lastWrite, analyzer.partner) = ({ _ in nil }, { _ in false })
         let child = try Child("/bin/sleep", ["30"]), stopper = Stopper(catalog: analyzer.catalog, plans: PlanStore(directory: dir), log: ActionLog(file: dir.appendingPathComponent("a.jsonl")), lang: .en, dockerSocket: { nil })
-        func look(_ connections: Int) -> FreshLook {
-            var p = ProcessReader.read(child.pid), hog = RawProcess(pid: 20), root = RawProcess(pid: 1)
+        func look(_ connections: Int, after: TimeInterval = 7200, session: Bool = false) -> FreshLook {
+            var p = ProcessReader.read(child.pid), hog = RawProcess(pid: 20), root = RawProcess(pid: 1), claude = RawProcess(pid: 21)
             (p.ppid, p.exePath, p.args, p.cwd, p.footprintBytes) = (1, "/opt/homebrew/bin/node", ["node", "/x/node_modules/typescript/lib/tsserver.js", "--useNodeIpc"], "/Users/me/code/web-app", 300 << 20)
             (hog.ppid, hog.exePath, hog.uid) = (1, "/usr/local/bin/hog", getuid())
             (root.ppid, root.exePath, root.uid) = (0, "/sbin/launchd", 0)
-            return FreshLook(Scan(takenAt: Date().addingTimeInterval(7200), home: "/Users/me", selfPid: 20, selfUid: getuid(), system: RawSystem(memTotalBytes: 17_179_869_184, ncpu: 8, pageSize: 16384),
-                                  processes: [1: root, 20: hog, child.pid: p], cpuNowPct: [child.pid: 0], launchd: [:],
+            (claude.ppid, claude.exePath, claude.uid) = (session ? child.pid : 1, "/Users/me/.vscode/extensions/anthropic.claude-code/resources/native-binary/claude", getuid())
+            return FreshLook(Scan(takenAt: Date().addingTimeInterval(after), home: "/Users/me", selfPid: 20, selfUid: getuid(), system: RawSystem(memTotalBytes: 17_179_869_184, ncpu: 8, pageSize: 16384),
+                                  processes: [1: root, 20: hog, 21: claude, child.pid: p], cpuNowPct: [child.pid: 0], launchd: [:],
                                   network: .init(listening: [:], connections: (0..<connections).map { .init(pid: child.pid, localPort: 5432, remotePort: 50_000 + $0) }), sessions: [:]), analyzer)
         }
+        // A minute old, hog has nothing to say about it, and stops it for whoever asks for that on its page: but not once somebody uses it.
+        let new = look(0, after: 60), (its, asked) = try stopper.resolve("\(child.pid)", in: new.snapshot, scan: new.scan), yes = stopper.plan(its, item: asked, snapshot: new.snapshot, scan: new.scan)
+        #expect(yes.rules.isEmpty && yes.action == .sigterm && yes.blocked == nil, "\(yes)")
+        #expect(look(1, after: 70).carryOut(yes, stopper) == .failure(.changed) && kill(child.pid, 0) == 0, "somebody has connected to it since the question")
+        #expect(look(0, after: 70, session: true).carryOut(yes, stopper) == .failure(.changed) && kill(child.pid, 0) == 0, "a session has begun under it: that hog does not stop at all")
+
         let shown = look(0), (identity, item) = try stopper.resolve("\(child.pid)", in: shown.snapshot, scan: shown.scan), agreed = stopper.plan(identity, item: item, snapshot: shown.snapshot, scan: shown.scan)
         #expect(agreed.rules == ["orphan-quiet"] && agreed.blocked == nil && agreed.askFirst == nil, "\(agreed.gates)")
         #expect(look(1).carryOut(agreed, stopper) == .failure(.changed) && kill(child.pid, 0) == 0, "somebody is connected to it by now")

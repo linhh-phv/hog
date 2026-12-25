@@ -96,7 +96,7 @@ extension MenuCleanup {
             let entry = (process?.catalogId.value ?? item?.catalogId.value).flatMap { catalog.entries[$0] }
             let isOrphan = process?.orphan.value == true, rules = Set(finding?.rules ?? [])
             let tag: Tag = !rules.isDisjoint(with: ["watchman-no-subscribers", "container-no-clients"]) ? .noClients : isOrphan ? .orphan(count: 1) : c.whyKind == .heavy ? .heavy : c.whyKind == .broken ? .broken : .idle
-            let effect = (entry?.stopping(orphan: process?.orphan.value, lang).effect ?? finding?.stop.effect ?? "").split(separator: "\n").map(String.init)
+            let effect = (entry?.stopping(orphan: item.flatMap { OrphanUse($0.facts, rules: finding?.rules ?? []) }, lang).effect ?? finding?.stop.effect ?? "").split(separator: "\n").map(String.init)
             // Only what the rules call "may stop" is offered. Everything else has an owner who may need it, or is something hog does not know: a wrong press costs somebody's work, a missing button nothing.
             let isUnsure = c.verdict != .mayStop
             // One press only for what the catalog names, and only while hog has measured that nobody uses it.
@@ -111,7 +111,7 @@ extension MenuCleanup {
                 : MenuText.stopCleanup(name: name, loses: entry?.loses?.text(lang), keeps: entry?.keeps?.text(lang), effect: effect, lang)
             let m = MenuCleanup(id: c.itemId, name: name, title: c.project == nil ? nil : c.name, tag: tag, tagText: MenuText.tag(tag, lang), detail: [(c.project ?? MenuText.family(entry?.family)).map { $0 + port }, c.why].compactMap { $0 }.joined(separator: " · "),
                                 bytes: c.bytes, pids: item?.pids ?? [], what: what, loses: loses, losesNothing: losesNothing, sheet: sheet, manual: c.manual, unsure: isUnsure ? MenuText.label(.unsure, lang) : nil,
-                                project: c.project, gainBytes: gain(trees(item?.pids ?? [], children), in: s))
+                                project: c.project, gainBytes: gain(c.isWhole ? trees(item?.pids ?? [], children) : item?.pids ?? [], in: s))
             if case .orphan = tag, !c.manual, !isUnsure, let bytes = c.bytes, bytes < smallBytes { small.append((m, c.why)) } else { out.append(m) }
         }
         guard small.count > 1 else { return out + small.map { var m = $0.cleanup; m.isSmall = true; return m } }

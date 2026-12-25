@@ -135,7 +135,7 @@ public struct CleanTally: Sendable, Equatable {
     /// `nil`: nothing happened yet, and the question that opens says why.
     public func words(_ c: MenuCleanup, _ lang: Lang) -> (text: String, failed: Bool)? {
         let of = c.itemIds.count
-        if done > 0, done >= of { return (MenuText.cleaned(c.name, bytes: c.bytes, lang), false) }
+        if done > 0, done >= of { return (MenuText.cleaned(c.name, gainGb: c.gainGb, lang), false) }
         let some = done > 0 ? MenuText.cleanedSome(done, of: of, lang) : nil
         if let failure { return ([some, failure].compactMap { $0 }.joined(separator: " "), true) }
         if hasChanged { return ([some, MenuText.notCleaned(of > 1 ? nil : c.name, lang)].compactMap { $0 }.joined(separator: " "), true) }
