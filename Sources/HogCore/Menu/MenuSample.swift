@@ -160,7 +160,7 @@ private struct SampleScene {
     }
     func languageServerRow() -> Group {
         let c = languageServer()
-        return Group(kind: .tool, name: c.name, ram: 0.41, cpu: 0, summary: c.detail, advice: c.what, lines: [("node · tsserver", 0.41, 0)], flag: .cleanable, cleanupId: c.id)
+        return Group(kind: .tool, name: c.title ?? c.name, ram: 0.41, cpu: 0, summary: c.detail, advice: c.what, lines: [("node · tsserver", 0.41, 0)], flag: .cleanable, cleanupId: c.id)
     }
 
     // MARK: what to clean up
@@ -172,19 +172,19 @@ private struct SampleScene {
                     loses: MenuPoint(MenuText.losesNothing(lang), t("Tự bật lại khi có tool cần.", "It starts again when a tool needs it.")), losesNothing: true)
     }
     func languageServer() -> MenuCleanup {
-        let effect = [t("Thứ đã mở nó đã tắt, nên tắt nó thì không ai bật lại: trả lại RAM nó đang giữ.", "Whatever started it has closed, so nothing starts it again: stopping it gives its memory back."),
-                      t("Mở lại dự án thì app tự bật bản mới khi cần.", "Open the project again and the app starts a new one when needed.")], name = "TypeScript server · design-kit"
-        return MenuCleanup(id: "language-server", name: name, tag: .orphan(count: 1), tagText: MenuText.tag(.orphan(count: 1), lang), detail: t("language server · chạy 15 giờ", "language server · up 15 hours"),
+        let effect = [t("Không mất gì: cửa sổ hay app đã mở nó đã đóng, tắt nó chỉ để lấy lại RAM.", "Nothing is lost: the window or app that started it has closed, so stopping it only gives its memory back."),
+                      t("Mở lại dự án thì app tự bật bản mới.", "Open the project again and the app starts a new one.")], name = "TypeScript server · design-kit"
+        return MenuCleanup(id: "language-server", name: name, title: "TypeScript server", tag: .orphan(count: 1), tagText: MenuText.tag(.orphan(count: 1), lang), detail: t("design-kit · chạy 15 giờ", "design-kit · up 15 hours"),
                            bytes: Self.bytes(0.41), pids: [71204],
                            what: MenuText.orphan(t("Cửa sổ hay app đã mở nó đã tắt, nên không còn ai dùng được nó nữa. Nó chạy đã 15 giờ.",
                                                    "The window or app that started it has closed, so nobody can use it any more. It has run for 15 hours."), lang),
                            loses: MenuPoint(nil, effect[0]), losesNothing: false, sheet: MenuText.stopCleanup(name: name, loses: nil, keeps: nil, effect: effect, lang))
     }
     func devServer() -> MenuCleanup {
-        MenuCleanup(id: "dev-server", name: "Vite dev server · web-admin", tag: .orphan(count: 1), tagText: MenuText.tag(.orphan(count: 1), lang), detail: t("dev server port 5173 · chạy 5 giờ", "dev server port 5173 · up 5 hours"),
+        MenuCleanup(id: "dev-server", name: "Vite dev server · web-admin", title: "Vite dev server", tag: .orphan(count: 1), tagText: MenuText.tag(.orphan(count: 1), lang), detail: t("web-admin :5173 · chạy 5 giờ", "web-admin :5173 · up 5 hours"),
                     bytes: Self.bytes(0.6), pids: [66120],
-                    what: MenuText.orphan(t("Thứ đã mở nó (terminal, editor) đã tắt. Nó chạy đã 5 giờ, lúc này không ai kết nối. Bạn hay một phiên có thể còn cần tới nó, nên hog không mời dọn.",
-                                            "Whatever started it (terminal, editor) has closed. It has run for 5 hours, and nobody is connected right now. You or a session may still need it, so hog does not offer to stop it."), lang),
+                    what: MenuText.orphan(t("Thứ đã mở nó (terminal, editor) đã tắt. Nó chạy đã 5 giờ, lúc này không ai kết nối. Bạn hay một session có thể còn cần nó, nên hog không gợi ý dọn.",
+                                            "Whatever started it (terminal, editor) has closed. It has run for 5 hours, and nobody is connected right now. You or a session may still need it, so hog does not suggest stopping it."), lang),
                     loses: MenuText.stopYourself(lang), losesNothing: false, unsure: MenuText.label(.unsure, lang))
     }
     func small() -> MenuCleanup {
@@ -232,7 +232,7 @@ private struct SampleScene {
                 m.buttons = [QueueButton(ask: .cancel, losesWork: false)]
                 if j.overLimit {
                     m.wait = .budget(held: reservedGb, asked: j.ram, budget: 8, busy: true)
-                    m.overLimit = MenuText.overLimitShort(budget: 8, lang)
+                    m.overLimit = MenuText.overLimitShort(asked: j.ram, budget: 8, lang)
                     m.explain = MenuText.overLimit(held: reservedGb, asked: j.ram, budget: 8, busy: true, button: MenuText.button(.first, position: position, losesWork: false, lang), lang)
                     m.slot = .button(first)
                     return m

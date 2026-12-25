@@ -537,7 +537,7 @@ final class HogModel: ObservableObject {
                 case .done(let m): self.stopPlan = nil; self.toast = Toast(text: m); self.page = .main; self.refresh()
                 case .needsNewPlan(let k): self.stopPlan = k  // G4: a new plan, a new "yes"
                 case .manual: self.stopPlan = plan
-                case .blocked(let g): self.toast = Toast(text: "\(g.gate): \(g.reason)", failed: true); self.stopPlan = nil; self.page = .main
+                case .blocked(let g): self.toast = Toast(text: g.reason, failed: true); self.stopPlan = nil; self.page = .main
                 case .failed(let m): self.toast = Toast(text: m, failed: true); self.stopPlan = nil; self.page = .main
                 }
             }

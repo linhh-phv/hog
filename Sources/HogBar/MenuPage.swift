@@ -206,10 +206,11 @@ struct UsageBlock: View {
             .track("usage:" + row.id)
             if open {
                 DetailBox {
-                    if !row.summary.isEmpty { Text(row.summary).foregroundStyle(.tertiary) }
+                    if !row.summary.isEmpty { Text(row.summary).foregroundStyle(.secondary) }
                     if !row.lines.isEmpty {
                         VStack(spacing: 0) {
-                            ForEach(row.lines) { line in
+                            // Here only what is worth reading; the page of all processes has every line.
+                            ForEach(opensLines ? row.lines : row.brief(6, lang)) { line in
                                 PartLine(name: line.name, ram: line.bytes.map { Format.bytes($0, lang) } ?? "–", cpu: line.cpuPct.map { MenuText.percent($0, lang) } ?? "–",
                                          spoken: MenuText.spoken(name: line.name, bytes: line.bytes, cpuPct: line.cpuPct, lang), press: opensLines && line.entry != nil ? { model.page = .entry(group: row.id, entry: line.id) } : nil)
                             }
@@ -377,14 +378,14 @@ struct CleanModule: View {
             }
             ForEach(m.cleanups) { c in
                 let open = model.openClean == c.id
-                CleanLine(name: c.name, tag: .init(text: c.tagText, kind: c.tag == .idle ? .plain : .warn), detail: c.detail, amount: c.bytes.map { Format.bytes($0, lang) } ?? "–",
+                CleanLine(name: c.title ?? c.name, tag: .init(text: c.tagText, kind: c.tag == .idle || c.unsure != nil ? .plain : .warn), detail: c.detail, amount: c.bytes.map { Format.bytes($0, lang) } ?? "–",
                           working: model.cleaning == c.id ? MenuText.label(.cleaning, lang) : nil, id: c.id, isManual: c.manual, unsure: c.unsure, isOpen: open, spoken: MenuText.spoken(c, lang), open: { toggle(c.id) })
                     .track("clean:" + c.id)
                 if open {
                     DetailBox {
                         Rich(c.what.rich)
                         if !(c.loses.lead ?? "").isEmpty || !c.loses.text.isEmpty { Rich(c.loses.rich) }
-                        if !c.pids.isEmpty { Text("PID " + c.pids.map(String.init).joined(separator: ", ")).foregroundStyle(.tertiary).monospacedDigit() }
+                        if !c.pids.isEmpty { Text("PID " + c.pids.map(String.init).joined(separator: ", ")).foregroundStyle(.secondary).monospacedDigit() }
                         // hog does not offer to stop it: the page of the process does, for whoever knows better.
                         if c.unsure != nil, let at = m.usage?.place(of: c) {
                             HStack {

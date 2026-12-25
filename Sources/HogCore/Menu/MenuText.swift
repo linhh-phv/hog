@@ -22,7 +22,8 @@ public struct MenuRoom: Sendable, Equatable, Codable {
     /// What the sum leaves, which may be less than nothing.
     public var leftGb: Double { Self.shown(availableGb - keptGb - claimedGb) }
     public var roomGb: Double { isBelowFloor ? 0 : max(0, leftGb) }
-    public func shortGb(asked: Double) -> Double { max(0, Self.shown(Self.shown(asked) - roomGb)) }
+    /// What has to come free before it gets in: the sum may be further below nothing than the job is big, and below the floor nothing gets in at all.
+    public func shortGb(asked: Double) -> Double { max(0, Self.shown(Self.shown(asked) - leftGb), Self.shown(floorGb - availableGb)) }
 }
 
 /// The menu's words. A sentence with numbers in it is put together here, once for each language: the plural and the decimal sign differ, and the app only draws.
@@ -45,10 +46,10 @@ public enum MenuText {
             .replacing(/\b(\d+:\d\d|\d+h\d\d)\b/) { wider($0.1, "88:88") }
     }
 
-    /// "8:12", for how long a job has run or waited. From 100 minutes on "1h40": its place on the line holds five characters.
+    /// "8:12", for how long a job has run or waited. From an hour on "1h40": its place on the line holds five characters.
     public static func clock(_ seconds: TimeInterval) -> String {
         let s = seconds.isFinite ? Int(min(max(seconds, 0), 359_999)) : 0
-        if s >= 6000 { return "\(s / 3600)h" + String(format: "%02d", s / 60 % 60) }
+        if s >= 3600 { return "\(s / 3600)h" + String(format: "%02d", s / 60 % 60) }
         return "\(s / 60):" + String(format: "%02d", s % 60)
     }
 
@@ -88,8 +89,8 @@ public enum MenuText {
                 : MenuPoint("hog decides on this number:", "minus \(g(room.keptGb)) kept for the machine\(claims), \(g(room.roomGb)) left to give."),
         ]
         if let used = memoryUsedBytes, Double(used) / 1_073_741_824 + room.availableGb > totalGb {
-            points.append(vi ? MenuPoint("Memory Used \(Format.bytes(used, lang))", "ở Activity Monitor cũng tính RAM app đang giữ, nên hai số cộng lại hơn \(total).")
-                : MenuPoint("Memory Used \(Format.bytes(used, lang))", "in Activity Monitor counts the memory of apps too, so the two add up to more than \(total)."))
+            points.append(vi ? MenuPoint("Memory Used \(Format.bytes(used, lang))", "ở Activity Monitor cũng tính RAM app đang giữ, nên hai số cộng lại hơn \(total) GB.")
+                : MenuPoint("Memory Used \(Format.bytes(used, lang))", "in Activity Monitor counts the memory of apps too, so the two add up to more than \(total) GB."))
         }
         points.append(vi ? MenuPoint("Cột RAM", "là footprint: tính cả phần đã nén và phần đẩy xuống swap, nên cộng các dòng có thể hơn \(total) GB.")
             : MenuPoint("The RAM column", "is footprint: compressed and swapped memory included, so the lines may add up to more than \(total) GB."))
@@ -218,7 +219,7 @@ public enum MenuText {
     /// The two lines of a job that waits: the sum, and whether that is enough for it. With enough memory it waits for something else, and its notes say for what.
     public static func waitsForRoom(_ room: MenuRoom, asked: Double, yoursOnly: Bool, _ lang: Lang) -> [MenuPoint] {
         let vi = lang == .vi, short = room.shortGb(asked: asked)
-        return [MenuPoint(short > 0 ? (vi ? "Chờ RAM." : "Waiting for RAM.") : (vi ? "RAM đủ." : "Enough RAM."), roomSum(room, yoursOnly: yoursOnly, lang)),
+        return [MenuPoint(short > 0 ? (vi ? "Chờ RAM:" : "Waiting for RAM:") : (vi ? "RAM đủ:" : "Enough RAM:"), roomSum(room, yoursOnly: yoursOnly, lang)),
                 MenuPoint(vi ? "Cần \(gb(asked, lang))" : "Needs \(gb(asked, lang))", short > 0 ? (vi ? "· thiếu \(gb(short, lang))." : "· \(gb(short, lang)) short.") : (vi ? "· đủ." : "· enough."))]
     }
 
@@ -226,13 +227,16 @@ public enum MenuText {
     public static func overLimit(held: Double, asked: Double, budget: Double, busy: Bool, button: String, _ lang: Lang) -> [MenuPoint] {
         let vi = lang == .vi
         func g(_ v: Double) -> String { gb(v, lang) }
-        let sum = vi ? "đang chạy \(g(held)) + job này \(g(asked)) = \(g(held + asked)) > \(g(budget))" : "\(g(held)) running + \(g(asked)) for this job = \(g(held + asked)) > \(g(budget))"
+        let sum = vi ? "job đang chạy xin \(g(held)) + job này \(g(asked)) = \(g(held + asked)) > \(g(budget))" : "running jobs asked for \(g(held)) + \(g(asked)) for this one = \(g(held + asked)) > \(g(budget))"
         let when = busy ? (vi ? "lúc có người ngồi máy" : "while someone is at the machine") : (vi ? "lúc máy rảnh" : "while the machine is free")
-        return [MenuPoint(vi ? "Vượt hạn mức job nặng." : "Over the heavy-job limit.", sum),
+        return [MenuPoint(vi ? "Vượt hạn mức job nặng:" : "Over the heavy-job limit:", sum),
                 MenuPoint(nil, vi ? "\(g(budget)) là phần hog dành cho job nặng \(when). Bấm \(button) thì bỏ hạn mức này." : "\(g(budget)) is what hog gives to heavy jobs \(when). \(button) skips this limit.")]
     }
 
-    public static func overLimitShort(budget: Double, _ lang: Lang) -> String { t(lang, "vượt hạn mức \(gb(budget, lang))", "over the \(gb(budget, lang)) limit") }
+    /// A job of 5 GB is not over a limit of 8 GB: the ones that run have used it up.
+    public static func overLimitShort(asked: Double, budget: Double, _ lang: Lang) -> String {
+        asked > budget ? t(lang, "vượt hạn mức \(gb(budget, lang))", "over the \(gb(budget, lang)) limit") : t(lang, "hết hạn mức \(gb(budget, lang))", "\(gb(budget, lang)) limit used up")
+    }
 
     public static func runs(usedGb: Double?, askedGb: Double, _ lang: Lang) -> MenuPoint {
         let vi = lang == .vi
@@ -243,10 +247,10 @@ public enum MenuText {
 
     /// `floorGb`: `nil` = RAM is not below that now. It was paused all the same, because it had been, or because the job itself was growing faster than what is left: the ticket does not say which.
     public static func isPaused(usedGb: Double?, floorGb: Double?, _ lang: Lang) -> MenuPoint {
-        let vi = lang == .vi, held = usedGb.map { vi ? " RAM nó giữ (\(Format.gb($0, lang))) macOS nén lại được." : " macOS can compress the RAM it holds (\(Format.gb($0, lang)))." } ?? ""
+        let vi = lang == .vi, longest = QueueText.whole(JobGuard.maxPauseMinutes), held = usedGb.map { vi ? " RAM nó giữ (\(Format.gb($0, lang))) macOS nén lại được." : " macOS can compress the RAM it holds (\(Format.gb($0, lang)))." } ?? ""
         let why = floorGb.map { vi ? "vì RAM khả dụng xuống dưới mức an toàn \(gb($0, lang))." : "because RAM available fell below the \(gb($0, lang)) safety floor." } ?? (vi ? "để máy không cạn RAM." : "so that the machine does not run out of RAM.")
-        return vi ? MenuPoint("hog cho nghỉ (SIGSTOP)", why + " Không mất gì: tự chạy tiếp từ đúng chỗ dừng khi đủ RAM." + held)
-            : MenuPoint("Paused by hog (SIGSTOP)", why + " Nothing is lost: it goes on where it stopped once there is enough RAM." + held)
+        return vi ? MenuPoint("hog cho nghỉ (SIGSTOP)", why + " Chưa mất gì: đủ RAM thì tự chạy tiếp từ đúng chỗ dừng. RAM thiếu mãi, hoặc nghỉ quá \(longest) phút, thì hog dừng hẳn và báo bạn." + held)
+            : MenuPoint("Paused by hog (SIGSTOP)", why + " Nothing is lost so far: with enough RAM it goes on where it stopped. If RAM stays short, or after \(longest) minutes, hog stops it for good and tells you." + held)
     }
 
     /// hog is stopping it, for whatever reason, and it is not gone yet.
@@ -290,6 +294,8 @@ public enum MenuText {
     /// "Có **900 MB** / cần **1,5 GB** · đủ là tự chạy."
     public static func shortCard(_ room: MenuRoom, asked: Double, _ lang: Lang) -> [MenuRun] {
         let vi = lang == .vi
+        // "0 of 1 GB" would say that 1 GB is enough.
+        if room.roomGb <= 0 { return [MenuRun(vi ? "Còn thiếu " : "Still short of "), MenuRun(gb(room.shortGb(asked: asked), lang), bold: true), MenuRun(vi ? " · đủ là tự chạy." : " · starts once it fits.")] }
         return [MenuRun(vi ? "Có " : "Has "), MenuRun(gb(room.roomGb, lang), bold: true), MenuRun(vi ? " / cần " : " / needs "), MenuRun(gb(asked, lang), bold: true),
                 MenuRun(vi ? " · đủ là tự chạy." : " · starts once it fits.")]
     }
@@ -357,10 +363,10 @@ public enum MenuText {
     }
 
     /// Under something that hog will not offer to stop: where a person who knows better can. A container is on no page of the menu.
-    public static func stopYourself(container: String? = nil, _ lang: Lang) -> MenuPoint {
-        let lead = t(lang, "Chắc là không cần nữa thì:", "Sure that you do not need it?")
-        if let container { return MenuPoint(lead, t(lang, "chạy docker stop \(container).", "Run docker stop \(container).")) }
-        return MenuPoint(lead, t(lang, "bấm Xem process rồi dừng nó ở trang đó.", "Press Show process and stop it on that page."))
+    public static func stopYourself(container: String? = nil, isManual: Bool = false, _ lang: Lang) -> MenuPoint {
+        let lead = t(lang, "Nếu bạn chắc không cần nữa:", "If you are sure you do not need it:")
+        if let container { return MenuPoint(lead, t(lang, "chạy docker stop \(container).", "run docker stop \(container).")) }
+        return MenuPoint(lead, isManual ? t(lang, "bấm Xem process, ở đó có cách đóng nó.", "press Show process: that page says how to close it.") : t(lang, "bấm Xem process, rồi Dừng… ở trang đó.", "press Show process, then Stop… on that page."))
     }
     public static func losesNothing(_ lang: Lang) -> String { t(lang, "Dọn: không mất gì.", "Cleaning loses nothing.") }
     public static func losesLead(_ lang: Lang) -> String { t(lang, "Dọn thì mất:", "Cleaning loses:") }
@@ -394,8 +400,9 @@ public enum MenuText {
         return MenuSheet(title: vi ? "Dừng \(name)?" : "Stop \(name)?", points: points, confirm: vi ? "Dừng" : "Stop")
     }
     /// For what only a person can close: how, and no button that would do it.
-    public static func closeYourself(name: String, effect: [String], _ lang: Lang) -> MenuSheet {
-        MenuSheet(title: t(lang, "Tự đóng \(name)", "Close \(name) yourself"), points: effect.map { MenuPoint(nil, $0) }, confirm: "")
+    public static func closeYourself(name: String, steps: [String] = [], effect: [String], _ lang: Lang) -> MenuSheet {
+        MenuSheet(title: t(lang, "Tự đóng \(name)", "Close \(name) yourself"),
+                  points: steps.enumerated().map { MenuPoint($0 == 0 ? t(lang, "Cách tắt:", "How:") : nil, $1.replacingOccurrences(of: "`", with: "")) } + effect.map { MenuPoint(nil, $0) }, confirm: "")
     }
     public static func cores(_ used: Double, of cores: Int, _ lang: Lang) -> String { Format.tenths(used, lang) + " / \(cores) " + (lang == .vi || cores == 1 ? "core" : "cores") }
 
@@ -431,13 +438,15 @@ public enum MenuText {
     public static func belowFloor(availableGb: Double?, floorGb: Double, _ lang: Lang) -> String {
         guard let availableGb else { return t(lang, "macOS báo memory pressure cao.", "macOS reports high memory pressure.") }
         return availableGb < floorGb ? t(lang, "RAM khả dụng \(gb(availableGb, lang)), dưới mức an toàn \(gb(floorGb, lang)).", "\(gb(availableGb, lang)) available, below the \(gb(floorGb, lang)) safety floor.")
-            : t(lang, "macOS báo memory pressure cao · RAM khả dụng \(gb(availableGb, lang)).", "macOS reports high memory pressure · \(gb(availableGb, lang)) available.")
+            : t(lang, "macOS báo memory pressure cao.", "macOS reports high memory pressure.")
     }
 
     public static func idle(_ lang: Lang) -> MenuStatus { MenuStatus(tone: .ok, title: t(lang, "Máy rảnh", "Machine is idle"), detail: t(lang, "Không cần làm gì.", "Nothing to do.")) }
     public static func fullCapacity(_ lang: Lang) -> String { t(lang, "Máy chạy hết công suất", "Running at full capacity") }
     public static func jobsRunning(_ lang: Lang) -> String { t(lang, "Máy đang chạy job", "Jobs are running") }
     public static func queueWaitsForRAM(_ lang: Lang) -> String { t(lang, "Queue chờ RAM. Không cần làm gì.", "Queue is waiting for RAM. Nothing to do.") }
+    public static func queueWaits(_ lang: Lang) -> String { t(lang, "Queue chờ RAM", "Queue is waiting for RAM") }
+    public static func goesOnByItself(_ lang: Lang) -> String { t(lang, "Đủ RAM là tự chạy tiếp.", "It goes on by itself once there is enough RAM.") }
     public static func diskNearlyFull(_ lang: Lang) -> String { t(lang, "Ổ đĩa sắp đầy", "Disk nearly full") }
     public static func queueWaitsForDisk(_ lang: Lang) -> String { t(lang, "Queue chờ tới khi có thêm chỗ trống.", "The queue waits until there is more free space.") }
     public static func fine(_ lang: Lang) -> String { t(lang, "Máy ổn", "Machine is fine") }

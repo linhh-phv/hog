@@ -48,23 +48,27 @@ extension MenuStatus {
         let reclaimable = cleanups.offered.reduce(Int64(0)) { $0 + ($1.bytes ?? 0) }
         let canFree = reclaimable >= MenuAdvice.leastBytes ? MenuText.canBeFreed(reclaimable, lang) : nil
         let paused = queue.paused.count, isBusy = (cpuBusyPct ?? 0) >= fullCPUPct
-        if (availableGb.map { $0 < floorGb } ?? false) || pressure == .critical || paused > 0 {
+        let isShort = (availableGb.map { $0 < floorGb } ?? false) || pressure == .critical
+        // The memory is back, and hog looks for a moment whether it stays: nothing to be alarmed about.
+        if paused > 0, !isShort { return MenuStatus(tone: .working, title: MenuText.pausedByHog(paused, lang), detail: MenuText.goesOnByItself(lang)) }
+        if isShort {
             let parts = [paused > 0 ? MenuText.pausedByHog(paused, lang) : nil, canFree].compactMap { $0 }
             return MenuStatus(tone: .critical, title: MenuText.outOfRAM(lang), detail: parts.isEmpty ? MenuText.belowFloor(availableGb: availableGb, floorGb: floorGb, lang) : MenuText.sentence(parts))
         }
         let isQuiet = queue.running.isEmpty && queue.inLine.isEmpty, working = isBusy ? MenuText.fullCapacity(lang) : queue.running.isEmpty ? MenuText.fine(lang) : MenuText.jobsRunning(lang)
         if queue.inLine.first?.wait?.kind == "disk" { return MenuStatus(tone: .act, title: MenuText.diskNearlyFull(lang), detail: MenuText.queueWaitsForDisk(lang)) }
-        if let first = queue.inLine.first, first.owner == .you, case .short(let card)? = first.slot {
+        if let first = queue.inLine.first, case .short(let card)? = first.slot {
+            // Whoever's job it is: one press and it runs, and everything behind it moves up.
             if let fix = card.fix, fix.isEnough, let name = cleanups.first(where: { $0.id == fix.cleanupId })?.name {
-                return MenuStatus(tone: .act, title: MenuText.yourJobWaits(lang), detail: MenuText.shortAndFix(shortGb: card.shortGb, name: name, lang))
+                return MenuStatus(tone: .act, title: first.owner == .you ? MenuText.yourJobWaits(lang) : MenuText.queueWaits(lang), detail: MenuText.shortAndFix(shortGb: card.shortGb, name: name, lang))
             }
-            return MenuStatus(tone: .working, title: working, detail: MenuText.yourJobShort(card.shortGb, lang))
+            if first.owner == .you { return MenuStatus(tone: .working, title: working, detail: MenuText.yourJobShort(card.shortGb, lang)) }
         }
         if let yours = queue.yours, yours.waiting > 0 { return MenuStatus(tone: .working, title: working, detail: MenuText.yoursWaiting(yours.waiting, running: yours.running, lang)) }
         if let yours = queue.yours, yours.running > 0 { return MenuStatus(tone: .working, title: working, detail: MenuText.yourJobRuns(lang)) }
         if let first = queue.inLine.first {
             let forMemory = ["room", "paused", "pressure", "budget"].contains(first.wait?.kind ?? "")
-            return MenuStatus(tone: .working, title: working, detail: forMemory ? MenuText.queueWaitsForRAM(lang) : MenuText.nothingToDo(lang))
+            return MenuStatus(tone: .working, title: working, detail: !forMemory ? MenuText.nothingToDo(lang) : canFree.map { MenuText.sentence([MenuText.queueWaits(lang), $0]) } ?? MenuText.queueWaitsForRAM(lang))
         }
         guard usage != nil else { return isQuiet ? MenuText.scanning(lang) : MenuStatus(tone: .working, title: working, detail: MenuText.nothingToDo(lang)) }
         let parts = [canFree, notices.first.map { MenuText.usesCPU($0.name, lang) }].compactMap { $0 }

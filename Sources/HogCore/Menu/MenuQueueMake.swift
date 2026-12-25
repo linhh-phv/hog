@@ -136,7 +136,7 @@ extension MenuQueue {
             let first = buttons.first { $0.ask == .first }, waitsForRoom = c.reason?.kind == "room"
             let room = c.sum.map { MenuRoom($0, shortOf: waitsForRoom ? c.askedGb : nil) }
             if case .budget(let held, let asked, let budget, let busy)? = c.reason {
-                m.overLimit = MenuText.overLimitShort(budget: budget, lang)
+                m.overLimit = MenuText.overLimitShort(asked: asked, budget: budget, lang)
                 m.explain = MenuText.overLimit(held: held, asked: asked, budget: budget, busy: busy, button: MenuText.button(.first, position: position, losesWork: false, lang), lang)
             } else if let room {
                 m.explain = MenuText.waitsForRoom(room, asked: c.askedGb, yoursOnly: c.sum?.ownOnly == true && owner == .you && !c.isWanted, lang)

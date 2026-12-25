@@ -39,6 +39,19 @@ import Testing
 
     // MARK: the six moments
 
+    /// "Thiếu 1 GB", and 2,9 were missing: whoever cleaned up 1 GB waited all the same.
+    @Test func whatIsMissingIsCountedFromBelowNothing() {
+        let room = MenuRoom(availableGb: 6.2, keptGb: 4.8, claimedGb: 3.3, floorGb: 3.2)
+        #expect(room.leftGb == -1.9 && room.roomGb == 0 && room.shortGb(asked: 1) == 2.9 && MenuText.shortCard(room, asked: 1, .vi).plain == "Còn thiếu 2,9 GB · đủ là tự chạy.")
+        #expect(MenuText.shortCard(room, asked: 1, .en).plain == "Still short of 2.9 GB · starts once it fits.")
+        let low = MenuRoom(availableGb: 2.9, keptGb: 2, claimedGb: 0, floorGb: 3.2)
+        #expect(low.roomGb == 0 && low.shortGb(asked: 0.5) == 0.3, "the sum has room for it, and below the floor nothing gets in")
+        #expect(MenuRoom(availableGb: 6, keptGb: 4, claimedGb: 0, floorGb: 3.2).shortGb(asked: 1.5) == 0)
+        #expect(MenuText.overLimitShort(asked: 5, budget: 8, .vi) == "hết hạn mức 8 GB" && MenuText.overLimitShort(asked: 40, budget: 8, .vi) == "vượt hạn mức 8 GB" && MenuText.overLimitShort(asked: 5, budget: 8, .en) == "8 GB limit used up")
+        #expect(MenuText.clock(3599) == "59:59" && MenuText.clock(3600) == "1h00" && MenuText.clock(5460) == "1h31")
+        #expect("macOS báo".capitalizedFirst == "macOS báo" && "queue chờ".capitalizedFirst == "Queue chờ" && "iOS".capitalizedFirst == "iOS" && "CPU cao".uncapitalizedFirst == "CPU cao" && "Thứ đã".uncapitalizedFirst == "thứ đã")
+    }
+
     @Test func idleNothingQueued() {
         let q = menu([], machine(freeGb: 9.6))
         #expect(q.isEmpty && q.summary == "trống" && q.yours == .init(running: 0, waiting: 0, text: "chưa có job nào") && q.roomGb == nil && q.commonReason == nil)
@@ -53,9 +66,9 @@ import Testing
         #expect(q.summary == "3 chạy · 4 chờ" && q.runningHeldGb.map(MenuRoom.shown) == 3.8 && q.roomGb == 0 && q.yours?.text == "chưa có job nào" && !q.hasYoursWaiting)
         #expect(q.commonReason == MenuPoint("Chưa còn chỗ", "· khả dụng 6,2 GB − chừa cho máy 4,8 GB − job đang chạy đặt trước 3 GB."))
         #expect(q.waiting[0].slot == .button(first) && q.waiting[0].owner == .unattended && q.waiting[0].title == "swift test · photo-app", "first in line, and the queue's share keeps it out: pressing does something")
-        #expect(q.waiting[0].explain.map(\.text) == ["khả dụng 6,2 GB − chừa 4,8 GB cho macOS và app − 3 GB job đang chạy đã đặt trước = chưa còn chỗ", "· thiếu 1 GB."])
+        #expect(q.waiting[0].explain.map(\.text) == ["khả dụng 6,2 GB − chừa 4,8 GB cho macOS và app − 3 GB job đang chạy đã đặt trước = chưa còn chỗ", "· thiếu 2,6 GB."], "1,6 below nothing, and the 1 it needs")
         let big = q.waiting[3]
-        #expect(big.overLimit == "vượt hạn mức 8 GB" && big.slot == .button(first) && big.explain.first == MenuPoint("Vượt hạn mức job nặng.", "đang chạy 6,8 GB + job này 5 GB = 11,8 GB > 8 GB"))
+        #expect(big.overLimit == "hết hạn mức 8 GB" && big.slot == .button(first) && big.explain.first == MenuPoint("Vượt hạn mức job nặng:", "job đang chạy xin 6,8 GB + job này 5 GB = 11,8 GB > 8 GB"))
         #expect(big.explain.last?.text == "8 GB là phần hog dành cho job nặng lúc có người ngồi máy. Bấm Chạy trước thì bỏ hạn mức này.")
         #expect(q.running[0].explain == [MenuPoint("Đang giữ 1,1 GB", "(xin 2,4 GB). Xong là trả RAM cho queue.")] && q.running[0].rootPid == 1001 && q.running[0].buttons == [QueueButton(ask: .cancel, losesWork: true)])
         #expect(q.running[0].stop?.title == "Dừng swift test · photo-app?" && q.running[0].stop?.points.map(\.text) == ["0:30 đã chạy. Phải chạy lại từ đầu.", "trả 1,1 GB RAM cho queue.", "Đây là job của một session tự chạy: session đó nhận lỗi và có thể chạy lại."])
@@ -108,7 +121,8 @@ import Testing
         #expect(paused.slot == .button(QueueButton(ask: .resume, losesWork: false)) && paused.title == "swift build · photo-app" && paused.explain.first?.lead == "hog cho nghỉ (SIGSTOP)")
         #expect(paused.explain.first?.text.contains("dưới mức an toàn 3,2 GB") == true && paused.explain.first?.text.contains("(3,1 GB)") == true)
         guard case .short(let card)? = q.waiting[0].slot else { Issue.record("\(String(describing: q.waiting[0].slot))"); return }
-        #expect(card.shortGb == 1.5 && card.roomGb == 0 && card.fix?.isEnough == false && card.fix?.text.plain == "Dọn watchman lấy lại 1,8 GB, chưa đủ.")
+        #expect(card.shortGb == 3.4 && card.roomGb == 0 && card.fix?.isEnough == false && card.fix?.text.plain == "Dọn watchman lấy lại 1,8 GB, chưa đủ.", "2,9 − 4,8, and the 1,5 it needs: more than the 1,8 of watchman")
+        #expect(card.text.plain == "Còn thiếu 3,4 GB · đủ là tự chạy.")
         #expect(q.waiting[0].explain.first?.text == "khả dụng 2,9 GB, dưới mức an toàn 3,2 GB = chưa nhận job nào")
         // Without the person's job in front of it, the paused one is what the next of them waits for.
         let theirs = try #require(menu(tickets.filter { $0.id != 21 }, machine(freeGb: 2.9, pressure: 2)).waiting.first)
@@ -125,7 +139,9 @@ import Testing
         let model = MenuModel.make(scan: nil, queue: overview([out], machine(freeGb: 9.6)), at: now, lang: .vi)
         #expect(model.status.title == "Máy đang chạy job" && model.status.tone == .working, "\(model.status)")
         out.leaving = nil
-        #expect(MenuModel.make(scan: nil, queue: overview([out], machine(freeGb: 9.6)), at: now, lang: .vi).status.title == "Máy thiếu RAM")
+        #expect(MenuModel.make(scan: nil, queue: overview([out], machine(freeGb: 9.6)), at: now, lang: .vi).status == MenuStatus(tone: .working, title: "hog đang cho 1 job nghỉ", detail: "Đủ RAM là tự chạy tiếp."),
+                "paused, and the memory is back: nothing to be alarmed about")
+        #expect(MenuModel.make(scan: nil, queue: overview([out], machine(freeGb: 2.9)), at: now, lang: .vi).status.title == "Máy thiếu RAM")
     }
 
     /// The memory may be somebody else's: then hog has nothing to pause, and only keeps new ones out.
@@ -139,8 +155,9 @@ import Testing
     @Test func whyAJobIsPausedFitsTheNumberNextToIt() throws {
         let paused = ticket(2, .running, ram: 3.5, used: 3.1, ago: 80, frozen: true)
         func why(_ freeGb: Double) throws -> String { try #require(menu([paused], machine(freeGb: freeGb)).paused.first?.explain.first).text }
-        #expect(try why(2.9).hasPrefix("vì RAM khả dụng xuống dưới mức an toàn 3,2 GB. Không mất gì"))
-        #expect(try why(5.1).hasPrefix("để máy không cạn RAM. Không mất gì"))
+        #expect(try why(2.9).hasPrefix("vì RAM khả dụng xuống dưới mức an toàn 3,2 GB. Chưa mất gì"))
+        #expect(try why(5.1).hasPrefix("để máy không cạn RAM. Chưa mất gì"))
+        #expect(try why(2.9).contains("nghỉ quá \(Int(JobGuard.maxPauseMinutes)) phút, thì hog dừng hẳn và báo bạn."), "it does not wait for ever, and says so")
     }
 
     // MARK: the sum
@@ -153,8 +170,11 @@ import Testing
                 guard case .room(let asked, let freeGb, let kept, let claimed)? = c.reason, let sum = c.sum else { continue }
                 #expect(asked == c.askedGb && freeGb == sum.freeGb && kept == sum.keptGb && claimed == sum.claimedGb, "\(c.id) at \(free): \(sum)")
                 #expect(sum.keptGb == sum.usualKeptGb - sum.patientGb + sum.warnedGb)
-                let room = MenuRoom(sum, shortOf: asked)
-                #expect(room.shortGb(asked: asked) > 0 && room.shortGb(asked: asked) == MenuRoom.shown(MenuRoom.shown(asked) - room.roomGb), "whoever waits for memory is shown to be short of some")
+                let room = MenuRoom(sum, shortOf: asked), short = room.shortGb(asked: asked)
+                func with(_ gb: Double) -> MenuRoom { MenuRoom(availableGb: room.availableGb + gb, keptGb: room.keptGb, claimedGb: room.claimedGb, floorGb: room.floorGb) }
+                #expect(short > 0, "whoever waits for memory is shown to be short of some")
+                #expect(!with(short).isBelowFloor && with(short).roomGb >= MenuRoom.shown(asked) && with(short).shortGb(asked: asked) == 0, "with that much more it gets in: \(c.id) at \(free)")
+                #expect(with(short - 0.1).isBelowFloor || with(short - 0.1).roomGb < MenuRoom.shown(asked), "and not with less")
             }
             #expect(o.sum == o.waiting.first?.sum)
         }
@@ -166,7 +186,7 @@ import Testing
         #expect(WaitReason.room(asked: 1.5, free: 4.94, kept: 4.0, claimed: 0).shortGb() == 0.6 && WaitReason.room(asked: 1.5, free: 4.94, kept: 4.0, claimed: 0).roomGb() == 0.9)
         let close = WaitReason.room(asked: 1.5, free: 5.52, kept: 4.0, claimed: 0.04)
         #expect(close.shortGb() == 0.1 && close.roomGb() == 1.4, "5,5 − 4,0 would read as enough: a tenth less is shown")
-        #expect(WaitReason.room(asked: 1.5, free: 2.9, kept: 4.8, claimed: 0).shortGb(floorGb: 3.2) == 1.5 && WaitReason.cpu(idle: 3).shortGb() == nil && WaitReason.behind(2).roomGb() == nil)
+        #expect(WaitReason.room(asked: 1.5, free: 2.9, kept: 4.8, claimed: 0).shortGb(floorGb: 3.2) == 3.4 && WaitReason.cpu(idle: 3).shortGb() == nil && WaitReason.behind(2).roomGb() == nil)
     }
 
     // MARK: buttons
@@ -207,7 +227,7 @@ import Testing
         t.why = "CPU chỉ còn rảnh 5 % — chờ việc đang chạy nhả bớt"
         let q = menu([ticket(1, .running, ram: 2, used: 2), t], machine(freeGb: 12, cpuIdle: 5))
         #expect(q.waiting[0].wait == .cpu(idle: 5) && q.waiting[0].slot == .button(first))
-        #expect(q.waiting[0].explain.first == MenuPoint("RAM đủ.", "khả dụng 12 GB − chừa 4,8 GB cho macOS và app = còn nhận được 7,2 GB") && q.waiting[0].explain.last?.text == "· đủ.")
+        #expect(q.waiting[0].explain.first == MenuPoint("RAM đủ:", "khả dụng 12 GB − chừa 4,8 GB cho macOS và app = còn nhận được 7,2 GB") && q.waiting[0].explain.last?.text == "· đủ.")
         #expect(q.waiting[0].notes == ["CPU chỉ còn rảnh 5 % — chờ việc đang chạy nhả bớt."] && q.commonReason == MenuPoint("CPU đang kín", "· còn rảnh 5 %, job nặng chờ."))
     }
 

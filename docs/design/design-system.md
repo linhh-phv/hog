@@ -197,7 +197,10 @@ thì kèm "đang mở" / "đang đóng". Nút đọc là chữ trên nút rồi 
 - **Thứ "chưa chắc"** (có dấu hiệu không ai dùng mà hog không dám kết luận) nằm cuối "Nên dọn", không có nút dọn, không tính vào "lấy lại …". Mở dòng ra thì nói hog thấy gì, và nút "Xem process" dẫn tới trang của nó:
   ai chắc là không cần thì dừng ở đó, sau một hộp hỏi nói rõ là hog chưa chắc.
 - Tắt Queue lúc còn job chờ hoặc đang nghỉ cũng hỏi lại, nói rõ mấy job sẽ chạy ngay.
-- "Đang chạy" ở trang chính: 5 dòng đầu theo cột đang xếp, rồi hai dòng hệ thống, rồi "Tất cả N process" kèm tổng phần không hiện.
+- "Đang chạy" ở trang chính: 5 dòng đầu theo cột đang xếp, rồi hai dòng hệ thống, rồi "Tất cả N process" kèm tổng phần không hiện. Thứ từ 500 MB hoặc 5 % CPU trở lên có dòng riêng dù nó thuộc "Khác": "Khác" luôn đứng cuối.
+  Mở một dòng ra thì thấy 6 thứ đầu và một dòng gộp phần còn lại; đủ từng process ở trang Tất cả.
+- "Thiếu X" là số phải có thêm thì job mới vào được, kể cả khi phép trừ ra số âm (`MenuRoom.shortGb`). Dọn một thứ là đủ thì dòng đầu menu nói đúng điều đó, dù job là của ai.
+- Dòng của "Nên dọn": tên là **thứ gì**, dòng dưới bắt đầu bằng **dự án** ("design-kit · chạy 15 giờ") vì đó là chỗ phân biệt hai thứ cùng tên. Tên phải đọc được trọn: nhãn ("orphan") mà làm nó bị cắt thì nhãn xuống đứng đầu dòng dưới.
 - CPU ở mọi dòng là **% của cả máy** (cộng lại ra ô CPU), không phải % một nhân như Activity Monitor. RAM là footprint.
 - Đọc và ghi queue đều ngoài luồng chính, không liệt kê process (macOS có lúc treo việc đó cả phút khi máy nghẽn).
 - Bấm nút xong, chỗ của nút hiện "Đang dừng…" / "Đang đưa lên…" cùng kích thước. Không gửi được, hoặc 15 s sau job vẫn chưa làm theo: báo ở `ToastBar`.

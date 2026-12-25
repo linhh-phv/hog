@@ -180,6 +180,13 @@ public struct MenuUsage: Sendable, Equatable, Codable {
         /// What a pointer resting on it is told: the two rows that cannot be opened.
         public var hint: String?
 
+        /// The first `n` lines, and the others as one: a project had 27, most of them next to nothing, and they pushed the queue out of sight. The page of all processes has every one.
+        public func brief(_ n: Int, _ lang: Lang) -> [Line] {
+            guard lines.count > n + 1 else { return lines }
+            let rest = lines.dropFirst(n), bytes = rest.compactMap(\.bytes), cpu = rest.compactMap(\.cpuPct)
+            return Array(lines.prefix(n)) + [Line(id: "rest", name: MenuText.others(rest.reduce(0) { $0 + max(1, $1.pids.count) }, lang), bytes: bytes.isEmpty ? nil : bytes.reduce(0, +), cpuPct: cpu.isEmpty ? nil : cpu.reduce(0, +))]
+        }
+
         public init(id: String, kind: Kind, name: String, bytes: Int64?, cpuPct: Double?, flag: Flag? = nil, summary: String = "", lines: [Line] = [], advice: MenuPoint? = nil,
                     cleanupId: String? = nil, appPath: String? = nil, hint: String? = nil) {
             self.id = id; self.kind = kind; self.name = name; self.bytes = bytes; self.cpuPct = cpuPct; self.flag = flag; self.summary = summary; self.lines = lines
@@ -206,7 +213,7 @@ public struct MenuUsage: Sendable, Equatable, Codable {
 
     /// The line that stands for a thing of "Nên dọn": it leads to the page of that process. `nil`: it is no process (a container), or gone by now.
     public func place(of c: MenuCleanup) -> (row: String, line: String)? {
-        for row in rows { if let line = row.lines.first(where: { l in l.entry.map { $0.itemId == c.id || !Set($0.pids).isDisjoint(with: c.pids) } == true }) { return (row.id, line.id) } }
+        for row in rows { if let line = row.lines.first(where: { $0.entry?.itemId == c.id || !Set($0.pids).isDisjoint(with: c.pids) }) { return (row.id, line.id) } }
         return nil
     }
 
@@ -354,11 +361,14 @@ public struct MenuCleanup: Sendable, Equatable, Codable, Identifiable {
     public var id: String
     /// What the stop planner knows them as (`Stopper.resolve`): several for small things listed as one.
     public var itemIds: [String]
+    /// With its project, for a sentence.
     public var name: String
+    /// On its line there is no room for that: only what it is, and the project begins the words under it. `nil` = the name.
+    public var title: String?
     public var tag: Tag
     /// "0 client", "orphan ×2".
     public var tagText: String
-    /// "file watcher · chạy 3 giờ".
+    /// "design-kit :5173 · chạy 3 giờ", or what kind of thing it is where there is no project.
     public var detail: String
     public var bytes: Int64?
     public var pids: [Int32]
@@ -376,9 +386,9 @@ public struct MenuCleanup: Sendable, Equatable, Codable, Identifiable {
     /// hog has signs that nobody needs it, and cannot say so for sure: these words stand where the others have their button, and nothing on this page stops it. What it holds is not promised to anybody.
     public var unsure: String?
 
-    public init(id: String, itemIds: [String]? = nil, name: String, tag: Tag, tagText: String, detail: String, bytes: Int64?, pids: [Int32], what: MenuPoint, loses: MenuPoint, losesNothing: Bool,
+    public init(id: String, itemIds: [String]? = nil, name: String, title: String? = nil, tag: Tag, tagText: String, detail: String, bytes: Int64?, pids: [Int32], what: MenuPoint, loses: MenuPoint, losesNothing: Bool,
                 sheet: MenuSheet? = nil, manual: Bool = false, isSmall: Bool = false, unsure: String? = nil) {
-        self.unsure = unsure
+        (self.unsure, self.title) = (unsure, title)
         self.id = id; self.itemIds = itemIds ?? [id]; self.name = name; self.tag = tag; self.tagText = tagText; self.detail = detail; self.bytes = bytes; self.pids = pids; self.what = what
         self.loses = loses; self.losesNothing = losesNothing; self.sheet = sheet; self.manual = manual; self.isSmall = isSmall
     }

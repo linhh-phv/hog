@@ -235,7 +235,7 @@ struct KeyValues: View {
         Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 8, verticalSpacing: 2) {
             ForEach(pairs) { p in
                 GridRow {
-                    Text(p.key).foregroundStyle(.tertiary).gridColumnAlignment(.leading)
+                    Text(p.key).foregroundStyle(.secondary).gridColumnAlignment(.leading)
                     Text(p.value).font(p.isCode ? .caption.monospaced() : .callout).foregroundStyle(.primary).monospacedDigit()
                         .lineLimit(p.isCode ? 3 : 1).truncationMode(.middle).textSelection(.enabled)
                 }

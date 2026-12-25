@@ -17,9 +17,10 @@ struct Rich: View {
             .monospacedDigit()
     }
 
+    /// A number and its unit stay together when the sentence breaks.
     static func parse(_ text: String) -> AttributedString {
         var out = AttributedString()
-        for (i, part) in text.components(separatedBy: "**").enumerated() where !part.isEmpty {
+        for (i, part) in text.replacing(/(\d) (GB|MB|%|°C|cores?\b|jobs?\b|process)/, with: { "\($0.1)\u{00A0}\($0.2)" }).components(separatedBy: "**").enumerated() where !part.isEmpty {
             var piece = AttributedString(part)
             if i % 2 == 1 {
                 piece.inlinePresentationIntent = .stronglyEmphasized
@@ -402,7 +403,7 @@ struct CleanLine: View {
                     LineIcon(symbol: "circle.dashed")
                     TwoTexts(title: name, tag: tag, detail: detail)
                     Spacer(minLength: 2)
-                    NumberCell(text: amount, width: 50).opacity(working == nil ? 1 : 0)
+                    NumberCell(text: amount, width: Theme.colUsed).opacity(working == nil ? 1 : 0)
                 }
                 .frame(maxHeight: .infinity).contentShape(Rectangle())
             }
@@ -433,7 +434,7 @@ struct NoticeLine: View {
 
     var body: some View {
         Button(action: open) {
-            HStack(spacing: Theme.s2) {
+            HStack(spacing: 6) {
                 LineIcon(symbol: symbol)
                 TwoTexts(title: name, tag: tag, detail: detail)
                 Spacer(minLength: 4)
@@ -454,12 +455,24 @@ struct TwoTexts: View {
     let detail: String
 
     var body: some View {
+        // What it is has to be readable: where the tag would cut the name short, the tag stands in front of the words under it.
+        ViewThatFits(in: .horizontal) {
+            if tag != nil { lines(tagAbove: true) }
+            lines(tagAbove: false)
+        }
+    }
+
+    private func lines(tagAbove: Bool) -> some View {
         VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 5) {
                 Text(title).fontWeight(.medium).lineLimit(1).truncationMode(.tail)
-                if let tag { Tag(text: tag.text, kind: tag.kind) }
+                if let tag, tagAbove { Tag(text: tag.text, kind: tag.kind) }
             }
-            Text(detail).font(.subheadline).tracking(-0.2).foregroundStyle(.secondary).monospacedDigit().lineLimit(1).truncationMode(.tail)
+            HStack(spacing: 5) {
+                if let tag, !tagAbove { Tag(text: tag.text, kind: tag.kind) }
+                // Its length decides nothing: it may be cut.
+                Text(detail).font(.subheadline).tracking(-0.2).foregroundStyle(.secondary).monospacedDigit().lineLimit(1).truncationMode(.tail).frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity, alignment: .leading)
+            }
         }
     }
 }

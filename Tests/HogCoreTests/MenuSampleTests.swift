@@ -39,7 +39,8 @@ import Testing
             #expect(room == (available < m.safeFloorGb ? 0 : max(0, MenuRoom.shown(available - kept - claimed))), "\(s)")
             for job in scene(s).queue.waiting {
                 guard case .short(let card)? = job.slot else { continue }
-                #expect(card.shortGb == MenuRoom.shown(card.askedGb - card.roomGb) && card.shortGb > 0, "\(s) \(job.title)")
+                // With nothing left the sum is below nothing, and that much has to come free as well.
+                #expect(card.shortGb > 0 && (card.roomGb > 0 ? card.shortGb == MenuRoom.shown(card.askedGb - card.roomGb) : card.shortGb > card.askedGb), "\(s) \(job.title)")
             }
         }
         let busy = scene(.busy)
@@ -71,7 +72,7 @@ import Testing
     @Test func aJobOfASessionThatWorksAloneGetsAButtonAndNoCard() {
         let busy = scene(.busy).queue
         #expect(busy.waiting.allSatisfy { $0.slot == .button(QueueButton(ask: .first, losesWork: false)) && $0.owner == .unattended } && !busy.hasYoursWaiting)
-        #expect(busy.waiting[3].overLimit == "vượt hạn mức 8 GB" && busy.waiting[3].explain.first?.text == "đang chạy 6,8 GB + job này 5 GB = 11,8 GB > 8 GB")
+        #expect(busy.waiting[3].overLimit == "hết hạn mức 8 GB" && busy.waiting[3].explain.first?.text == "job đang chạy xin 6,8 GB + job này 5 GB = 11,8 GB > 8 GB")
         #expect(busy.summary == "3 chạy · 7 chờ" && busy.yours?.text == "chưa có job nào" && busy.runningHeldGb.map(MenuRoom.shown) == 3.8)
         #expect(busy.running[2].notes == ["Job này cần máy yên nên hog cho job khác vào chậm hơn."] && busy.running[0].stop?.points.first == MenuPoint("Mất:", "2:14 đã chạy. Phải chạy lại từ đầu."))
         let tight = scene(.tight).queue

@@ -8,6 +8,9 @@ public struct MenuSessions: Sendable, Equatable {
 }
 
 extension MenuUsage {
+    /// From here on something is worth a row, whatever it is.
+    static let bigBytes: Int64 = 500 << 20, bigCPUPct = 5.0
+
     /// What runs, as the menu lists it: `Overview`'s groups, with three things moved to where a person looks for them. A job of the queue goes to the project it works for, with
     /// everything it started, wherever it was called from; the Claude sessions become one line; and something worth cleaning up gets a line of its own. Whatever moves takes its
     /// numbers along, so all lines still add up to what the machine uses. Made once for each scan: it reads every process of it.
@@ -18,7 +21,7 @@ extension MenuUsage {
             let entry = c.pids.lazy.compactMap { b.entry(of: $0) }.first, taken = b.take(c.pids)
             guard !taken.pids.isEmpty else { continue }
             b.add(MenuUsage.Line(id: c.id, name: c.name, bytes: taken.bytes, cpuPct: taken.cpuPct, pids: taken.pids, entry: entry),
-                  to: "cleanup:" + c.id, Row(id: "cleanup:" + c.id, kind: .tool, name: c.name, bytes: nil, cpuPct: nil, flag: .cleanable, summary: c.detail, advice: c.what, cleanupId: c.id))
+                  to: "cleanup:" + c.id, Row(id: "cleanup:" + c.id, kind: .tool, name: c.title ?? c.name, bytes: nil, cpuPct: nil, flag: .cleanable, summary: c.detail, advice: c.what, cleanupId: c.id))
         }
 
         let isTight = o.pressure == .critical || (q.sum.map { $0.freeGb < $0.floorGb } ?? false)
@@ -49,6 +52,14 @@ extension MenuUsage {
         if count > 0 {
             b.rows["sessions"]?.name = "Claude Code ×\(count)"
             b.rows["sessions"]?.summary = MenuText.sessions(count, unattended: sessions?.unattended, lang)
+        }
+
+        // The small things together are one row, and it stands last. What is not small gets a row of its own: a simulator with its 236 processes used a fifth of the machine in there, and nobody saw it.
+        for line in b.rows.values.filter({ $0.kind == .other }).flatMap(\.lines) where (line.bytes ?? 0) >= Self.bigBytes || (line.cpuPct ?? 0) >= Self.bigCPUPct {
+            let taken = b.take(line.pids), id = "big:" + line.id
+            guard !taken.pids.isEmpty else { continue }
+            b.add(MenuUsage.Line(id: line.id, name: line.name, bytes: taken.bytes, cpuPct: taken.cpuPct, pids: taken.pids, entry: line.entry), to: id,
+                  Row(id: id, kind: .app, name: line.entry?.name ?? line.name, bytes: nil, cpuPct: nil))
         }
 
         var usage = MenuUsage(rows: [])

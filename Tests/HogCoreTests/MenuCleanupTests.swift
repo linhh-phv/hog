@@ -45,7 +45,7 @@ import Testing
 
     @Test func aDevServerSomebodyLeftIsAskedAboutAndSaysWhatIsLost() throws {
         let c = try #require(cleanups([vite], [finding("proc:600:1", ["orphan-quiet"])]).first)
-        #expect(c.name == "Vite dev server · design-kit" && c.tag == .orphan(count: 1) && c.tagText == "orphan" && c.detail == "dev server port 5173 · chạy 15 giờ" && c.what == MenuPoint("Orphan process", "· không ai dùng tới nó."))
+        #expect(c.name == "Vite dev server · design-kit" && c.title == "Vite dev server" && c.tag == .orphan(count: 1) && c.tagText == "orphan" && c.detail == "design-kit :5173 · chạy 15 giờ" && c.what == MenuPoint("Orphan process", "· không ai dùng tới nó."))
         #expect(!c.losesNothing && c.loses == MenuPoint("Dọn thì mất:", "trang xem thử ở localhost ngắt kết nối."))
         let sheet = try #require(c.sheet)
         #expect(sheet.title == "Dừng Vite dev server · design-kit?" && sheet.confirm == "Dừng")
@@ -89,14 +89,22 @@ import Testing
         let at = try #require(usage.place(of: all[1])), line = usage.rows.first { $0.id == at.row }?.lines.first { $0.id == at.line }
         #expect(line?.pids == [900] && line?.entry?.itemId == "proc:900:1" && usage.place(of: all[0])?.row == "cleanup:proc:500:1")
         #expect(usage.place(of: all[2]) == nil && all[2].name == "web-app-db" && all[2].loses.text == "chạy docker stop web-app-db.", "no page of the menu shows a container")
-        #expect(all[2].what == MenuPoint("Container Docker", "Container chạy đã 3 ngày. Không ai kết nối."), "one line, whatever the rules wrote")
+        #expect(all[2].what == MenuPoint("Docker container", "Container chạy đã 3 ngày. Không ai kết nối."), "one line, whatever the rules wrote")
     }
 
     @Test func whatOnlyAPersonCanCloseSaysHowAndOffersNoButton() throws {
         let session = thing(800, "claude", mb: 300, catalogId: "claude-code-session", kind: .claudeSession)
-        let c = try #require(cleanups([session], [finding("proc:800:1", ["claude-session-abandoned"], .ask, stop(.manual))]).first)
+        let c = try #require(cleanups([session], [finding("proc:800:1", ["claude-session-abandoned"], .mayStop, stop(.manual))]).first)
         #expect(c.manual && !c.losesNothing && c.sheet?.confirm == "" && c.sheet?.points.count == 2 && c.sheet?.title.hasPrefix("Tự đóng") == true)
         #expect(!c.stopsAtOnce([]))
+        // With only signs nobody is told to close it: it is shown, and its page says how.
+        let app = try #require(cleanups([session], [finding("proc:800:1", ["dormant-large"], .watch, stop(.manual))]).first)
+        #expect(app.unsure == "chưa chắc" && app.sheet == nil && [app].offered.isEmpty && app.loses == MenuText.stopYourself(isManual: true, .vi))
+        // What macOS starts again goes only with a step more, and that is said first.
+        var (record, job) = thing(810, "daemon", mb: 900)
+        (record.orphan, job.facts["launchd.label"]) = (Measured(false), .string("com.vendor.daemon"))
+        let how = try #require(cleanups([(record, job)], [finding("proc:810:1", ["watchman-no-subscribers"], .mayStop, stop(.manual))]).first?.sheet)
+        #expect(how.points.first?.lead == "Cách tắt:" && how.points.first?.text.contains("launchctl bootout") == true && how.confirm.isEmpty)
     }
 
     @Test func onePressNeverSkipsASafetyGate() throws {

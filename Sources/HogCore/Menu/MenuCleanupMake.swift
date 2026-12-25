@@ -57,6 +57,12 @@ extension MenuNotice {
 }
 
 extension MenuCleanup {
+    /// What macOS would start again has to be taken away from it first; how a Claude session is closed its entry in the catalog says.
+    static func closing(_ item: Item, _ catalog: Catalog, _ lang: Lang) -> [String] {
+        guard case .string? = item.facts["launchd.label"], let pid = item.pids.first else { return [] }
+        return Stopper(catalog: catalog, lang: lang).manualSteps(identity: .process(pid, startSec: 0, startUsec: 0), item: item)
+    }
+
     /// An orphan below this is listed with the other small ones, as one line.
     public static let smallBytes: Int64 = 50 << 20
 
@@ -72,19 +78,18 @@ extension MenuCleanup {
             let tag: Tag = !rules.isDisjoint(with: ["watchman-no-subscribers", "container-no-clients"]) ? .noClients : isOrphan ? .orphan(count: 1) : c.whyKind == .heavy ? .heavy : c.whyKind == .broken ? .broken : .idle
             let effect = (entry?.stopping(orphan: process?.orphan.value, lang).effect ?? finding?.stop.effect ?? "").split(separator: "\n").map(String.init)
             // Only what the rules call "may stop" is offered. Everything else has an owner who may need it, or is something hog does not know: a wrong press costs somebody's work, a missing button nothing.
-            let isUnsure = c.verdict != .mayStop && !c.manual
+            let isUnsure = c.verdict != .mayStop
             // One press only for what the catalog names, and only while hog has measured that nobody uses it.
             let losesNothing = entry?.losesNothing == true && c.verdict == .mayStop && !c.manual
-            let port = process?.net.listen.map(\.port).min().map { " port \($0)" } ?? ""
-            let name = c.name + (c.project.map { " · " + $0 } ?? "")
+            let port = process?.net.listen.map(\.port).min().map { " :\($0)" } ?? "", name = c.name + (c.project.map { " · " + $0 } ?? "")
             let summary = entry?.summary.text(lang)?.split(separator: "\n").first.map(String.init), reason = finding.map { $0.reason.replacingOccurrences(of: "\n", with: " ") }
             // What speaks for it, in the words of the rules: they also say when it is not enough.
             let what = isOrphan && tag != .noClients ? MenuText.orphan(reason, lang) : MenuPoint(entry?.name.text(lang) ?? c.name, [isUnsure ? nil : summary, reason].compactMap { $0 }.joined(separator: " "))
-            let loses = isUnsure ? MenuText.stopYourself(container: item?.kind == .container ? item?.label : nil, lang) : losesNothing ? MenuPoint(MenuText.losesNothing(lang), effect.dropFirst().joined(separator: " "))
+            let loses = isUnsure ? MenuText.stopYourself(container: item?.kind == .container ? item?.label : nil, isManual: c.manual, lang) : losesNothing ? MenuPoint(MenuText.losesNothing(lang), effect.dropFirst().joined(separator: " "))
                 : entry?.loses?.text(lang).map { MenuPoint(MenuText.losesLead(lang), $0) } ?? MenuPoint(nil, effect.first ?? "")
-            let sheet = losesNothing || isUnsure ? nil : c.manual ? MenuText.closeYourself(name: name, effect: effect, lang)
+            let sheet = losesNothing || isUnsure ? nil : c.manual ? MenuText.closeYourself(name: name, steps: item.map { closing($0, catalog, lang) } ?? [], effect: effect, lang)
                 : MenuText.stopCleanup(name: name, loses: entry?.loses?.text(lang), keeps: entry?.keeps?.text(lang), effect: effect, lang)
-            let m = MenuCleanup(id: c.itemId, name: name, tag: tag, tagText: MenuText.tag(tag, lang), detail: [MenuText.family(entry?.family).map { $0 + port }, c.why].compactMap { $0 }.joined(separator: " · "),
+            let m = MenuCleanup(id: c.itemId, name: name, title: c.project == nil ? nil : c.name, tag: tag, tagText: MenuText.tag(tag, lang), detail: [(c.project ?? MenuText.family(entry?.family)).map { $0 + port }, c.why].compactMap { $0 }.joined(separator: " · "),
                                 bytes: c.bytes, pids: item?.pids ?? [], what: what, loses: loses, losesNothing: losesNothing, sheet: sheet, manual: c.manual, unsure: isUnsure ? MenuText.label(.unsure, lang) : nil)
             if case .orphan = tag, !c.manual, !isUnsure, let bytes = c.bytes, bytes < smallBytes { small.append((m, c.why)) } else { out.append(m) }
         }

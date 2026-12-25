@@ -122,6 +122,8 @@ extension MenuText {
     public static func pid(_ pid: Int32, owner: JobOwner?, _ lang: Lang) -> String { "PID \(pid)" + (owner.map { " · " + self.owner($0, lang) } ?? "") }
     public static func pids(_ pids: [Int32]) -> String { "PID " + pids.map(String.init).joined(separator: ", ") }
 
+    /// The last line of an opened row: what is not listed one by one.
+    public static func others(_ n: Int, _ lang: Lang) -> String { t(lang, "\(n) process khác", "\(n) other process\(n == 1 ? "" : "es")") }
     /// The last line of "Đang chạy": "Tất cả 213 process", and what the groups below the first few use.
     public static func more(processes n: Int, _ lang: Lang) -> String { t(lang, "Tất cả \(n) process", "All \(processes(n, lang))") }
     public static func rest(_ rest: MenuUsage.Rest, _ lang: Lang) -> String {
