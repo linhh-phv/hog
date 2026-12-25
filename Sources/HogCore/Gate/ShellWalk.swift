@@ -129,6 +129,8 @@ final class ShellWalk {
         var isInBranch = false, mark: Int
         var after: (shell: Shell, turn: (Bool, Bool), functions: [String: Function])
     }
+    /// `deeper`: how many more are open in there than anybody writes. These are only counted: each one that is remembered keeps all there is a second time.
+    private struct Forks { var open: [Fork] = [], deeper = 0 }
 
     let scan: HeavyScan
     private(set) var hits: [HeavyHit] = []
@@ -174,7 +176,7 @@ final class ShellWalk {
     /// Enough for any script people write; one made to be endless stops here. The line itself is always read to its end. Libraries
     /// have a share of their own: a version manager that `~/.zprofile` loads must not use up what comes after it needs.
     private var steps = 0, librarySteps = 0, bytes = 0, filled = 0
-    private static let maxSteps = 12_000, maxLibrarySteps = 3_000, maxBytes = 4_000_000, maxDepth = 5, maxCalls = 12, maxChoices = 8, maxHits = 200
+    private static let maxSteps = 12_000, maxLibrarySteps = 3_000, maxBytes = 4_000_000, maxDepth = 5, maxCalls = 12, maxChoices = 8, maxForks = 20, maxHits = 200
     static let maxNest = 8, maxSearched = 400
 
     init(_ scan: HeavyScan) { self.scan = scan }
@@ -309,8 +311,11 @@ final class ShellWalk {
     }
 
     private func run(_ nodes: [ShellNode], _ sh: inout Shell, _ input: ShellStream) -> ShellStream {
-        var out = ShellStream.nothing, last = ShellStream.nothing, forks: [Fork] = []
-        defer { while !forks.isEmpty { follow(.end, &forks, &sh) } }
+        var out = ShellStream.nothing, last = ShellStream.nothing, forks = Forks()
+        defer {
+            forks.deeper = 0
+            while !forks.open.isEmpty { follow(.end, &forks, &sh) }
+        }
         for (n, node) in nodes.enumerated() {
             if sh.library {
                 librarySteps += 1
@@ -352,12 +357,17 @@ final class ShellWalk {
     }
 
     /// `case`: every branch begins with what there was in front of it, whatever the one above has done, a turn it asked for too. Behind `esac` counts what any of them has left, as behind an `if` with its `else`.
-    private func follow(_ f: ShellFork, _ forks: inout [Fork], _ sh: inout Shell) {
+    private func follow(_ f: ShellFork, _ forks: inout Forks, _ sh: inout Shell) {
         if f == .begin {
-            forks.append(Fork(shell: sh, turn: (hasTurn, isSettled), functions: functions, answers: answers, settings: settings, definitions: definitions, mark: defined.count, after: (sh, (hasTurn, isSettled), functions)))
+            guard forks.open.count < Self.maxForks else { forks.deeper += 1; return }
+            forks.open.append(Fork(shell: sh, turn: (hasTurn, isSettled), functions: functions, answers: answers, settings: settings, definitions: definitions, mark: defined.count, after: (sh, (hasTurn, isSettled), functions)))
             return
         }
-        guard var fork = forks.popLast() else { return }
+        guard forks.deeper == 0 else {
+            if f == .end { forks.deeper -= 1 }
+            return
+        }
+        guard var fork = forks.open.popLast() else { return }
         if fork.isInBranch {
             fork.after.shell.take(sh, since: fork.shell)
             fork.after.turn = (fork.after.turn.0 || hasTurn, fork.after.turn.1 || isSettled)
@@ -372,7 +382,7 @@ final class ShellWalk {
         }
         (sh, (hasTurn, isSettled), functions) = (fork.shell.atBranch(), fork.turn, fork.functions)
         (fork.isInBranch, fork.mark) = (true, defined.count)
-        forks.append(fork)
+        forks.open.append(fork)
     }
 
     // MARK: - One command
