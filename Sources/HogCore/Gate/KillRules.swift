@@ -74,7 +74,7 @@ public enum KillRules {
         case "shutdown", "reboot", "halt":
             return t.contains { ["--help", "-c"].contains($0) } ? [] : [.shutdown(([prog] + t.prefix(3)).joined(separator: " "))]
         case "fkill": return t.filter { !$0.hasPrefix("-") && !$0.hasPrefix(":") }.compactMap { reach($0, exact: true) == .everybody ? .broad(prog, $0) : nil }
-        case "osascript": return appleScript(t.contains("-e") ? t.filter { $0 != "-e" }.joined(separator: "\n") : stdin.text ?? "")
+        case "osascript": return ForeignCode(prog, t, stdin: stdin.text).map(appleScript) ?? []
         case "launchctl":
             // All of the person's session: `gui/501` with nothing behind it.
             if t.first == "reboot" || t.first == "bootout" && t.dropFirst().contains(where: { session.test($0) }) { return [.shutdown(([prog] + t.prefix(3)).joined(separator: " "))] }
@@ -144,7 +144,7 @@ public enum KillRules {
 
     // MARK: - In the code of another language
 
-    private static let stops = ["kill", "shutdown", "reboot"]
+    private static let stops = ["kill", "shutdown", "reboot", "prune"]
 
     /// What a program given on the line (`-c`, `-e`, a here-document) starts by itself. Files are not read for it.
     static func inCode(_ prog: String, _ args: [ShellArg], _ stdin: ShellStream) -> [Reason] {
@@ -162,16 +162,15 @@ public enum KillRules {
 
     // MARK: - osascript
 
-    /// Text that is only shown, `display notification "restart done"`, tells no app to do anything.
-    private static let appleText = Rx(#"(?i)(\b(?:app|application)\s*\(?\s*)?"((?:[^"\\]|\\.)*)""#)
     private static let quit = Rx(#"(?i)\b(quit|restart|shut\s*down|log\s*out)\b"#)
     /// Whatever is in front.
     private static let quitKey = Rx(#"(?i)\bkeystroke\s*\(?\s*"q"\s*\)?\s*using\b[^\n]*\bcommand down"#)
     private static let quitApp = Rx(#"(?i)\b(?:app|application)\s*\(?\s*"([^"]+)""#)
 
-    private static func appleScript(_ script: String) -> [Reason] {
-        if quitKey.test(script) { return [.quitsApp("?")] }
-        let code = appleText.replace(script) { g in g[1] == nil ? "\"\"" : (g[1] ?? "") + "\"" + (g[2] ?? "").replacingOccurrences(of: "\"", with: "") + "\"" }
+    private static func appleScript(_ script: ForeignCode) -> [Reason] {
+        // Text that is only shown, `display notification "restart done"`, tells no app to do anything.
+        let code = script.bare(keeping: ["app", "application", "keystroke"])
+        if quitKey.test(code) { return [.quitsApp("?")] }
         // The name of an app may hold one of the words too.
         guard let word = quit.groups(quitApp.replace(code) { _ in "app" })?[0] else { return [] }
         let app = quitApp.groups(code)?[1] ?? "?"

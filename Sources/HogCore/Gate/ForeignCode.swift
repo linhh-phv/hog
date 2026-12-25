@@ -106,6 +106,23 @@ struct ForeignCode {
         return guess(s, names)
     }
 
+    /// The code without its texts, but for those that stand behind one of these words: `application "Safari"`. From where a text has no end, all of it as it stands.
+    func bare(keeping: Set<String>) -> String {
+        let s = Array(text.utf8)
+        var reader = Reader(s, language), out = "", last = ""
+        while let t = reader.next() {
+            switch t {
+            case .word(let w): (out, last) = (out + w + " ", w.lowercased())
+            case .text(let s): out += keeping.contains(last) ? "\"" + s.replacingOccurrences(of: "\"", with: "") + "\" " : "\"\" "
+            case .mark(let c):
+                out += String(UnicodeScalar(c)) + (c == Mark.line ? "" : " ")
+                if c != Mark.parenthesis { last = "" }
+            case .pattern: last = ""
+            }
+        }
+        return reader.isSure ? out : out + String(decoding: s[reader.i...], as: UTF8.self)
+    }
+
     /// Every place with one of the names, read from there on. No place reads far, and all of them together only so much: the session waits.
     private func guess(_ s: [UInt8], _ names: Set<String>) -> Starts {
         var found = Starts(), k = 0, left = 2_000_000

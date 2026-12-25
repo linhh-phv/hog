@@ -77,8 +77,20 @@ import Testing
         "subprocess.run(['kill', '-9', pid], cwd='/')", "subprocess.run(['kill', '-1', '4242'])", "subprocess.run(['kill', '-9', str(p)])", "os.system('pkill -f %s' % name)", "os.system(f'pkill -f {name}')",
     ]) func mayBeDone(_ code: String) { #expect(!Self.refused("python3", code)) }
 
-    @Test(arguments: ["subprocess.run(['pkill', '-f', 'node'])", "subprocess.run(['sudo', 'pkill', '-f', 'node'])", "subprocess.check_output(['bash', '-lc', 'pkill -f node'])", "subprocess.run(['kill', '-9', '-1'])", "os.system('tmux kill-server')", "os.system('sudo shutdown -h now')"])
+    @Test(arguments: ["subprocess.run(['pkill', '-f', 'node'])", "subprocess.run(['sudo', 'pkill', '-f', 'node'])", "subprocess.check_output(['bash', '-lc', 'pkill -f node'])", "subprocess.run(['kill', '-9', '-1'])", "os.system('tmux kill-server')", "os.system('sudo shutdown -h now')", "os.system('docker system prune -af')"])
     func mayNotBeDone(_ code: String) { #expect(Self.refused("python3", code)) }
+
+    /// `osascript` tells apps what to do in words of its own.
+    @Test(arguments: [
+        ("tell application \"Safari\" to quit", true), ("quit app \"Code\"", true), ("-- it's 5\" high\ntell application \"Safari\"\n  quit\nend tell", true), ("tell application \"System Events\" to restart", true),
+        ("tell application \"System Events\" to keystroke \"q\" using {command down}", true), ("display dialog \"quit app \\\"X\\\"?\"", false), ("-- quit app \"Code\"\nbeep", false), ("display notification \"restart done\" with title \"quit\"", false),
+        ("tell application \"Quit Smoking\" to activate", false), ("tell application \"System Events\" to keystroke \"s\" using command down", false), ("display dialog \"open", false), ("display dialog \"open\nquit app \\\"Code\\\"", true),
+    ]) func appleScript(_ code: String, _ quits: Bool) { #expect(Self.refused("osascript", code) == quits) }
+
+    @Test func appsAreToldInJavaScriptToo() {
+        #expect(!KillRules.check("osascript -l JavaScript -e 'Application(\"Safari\").quit()'").isEmpty && !KillRules.check("osascript -l JavaScript -e \"Application('Safari').quit()\"").isEmpty)
+        #expect(KillRules.check("osascript -l JavaScript -e 'Application(\"Safari\").activate()'").isEmpty)
+    }
 
     // MARK: - Where the code is
 
@@ -101,6 +113,7 @@ import Testing
         for prog in ["python3", "node", "perl", "ruby", "osascript"] {
             let start = Date()
             _ = ForeignCode(prog, [], stdin: code)?.starts()
+            _ = ForeignCode(prog, [], stdin: code)?.bare(keeping: ["app"])
             #expect(Date().timeIntervalSince(start) < 4, "\(prog) \(code.prefix(20)): \(Date().timeIntervalSince(start)) s, a debug build")
         }
     }
