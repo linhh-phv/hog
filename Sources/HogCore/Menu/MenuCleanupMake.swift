@@ -109,7 +109,10 @@ extension MenuCleanup {
                 : entry?.loses?.text(lang).map { MenuPoint(MenuText.losesLead(lang), $0) } ?? MenuPoint(nil, effect.first ?? "")
             let sheet = losesNothing || isUnsure ? nil : c.manual ? MenuText.closeYourself(name: name, steps: item.map { closing($0, catalog, lang) } ?? [], effect: effect, lang)
                 : MenuText.stopCleanup(name: name, loses: entry?.loses?.text(lang), keeps: entry?.keeps?.text(lang), effect: effect, lang)
-            let m = MenuCleanup(id: c.itemId, name: name, title: c.project == nil ? nil : c.name, tag: tag, tagText: MenuText.tag(tag, lang), detail: [(c.project ?? MenuText.family(entry?.family)).map { $0 + port }, c.why].compactMap { $0 }.joined(separator: " · "),
+            // For how long nobody has used a session is why it is listed. Said once, and as its tag: at the end of the words beside a wide button it was cut off.
+            let isIdleSession = rules.contains("claude-session-abandoned") && item?.facts["session.idle_s"]?.number != nil && tag == .idle
+            let m = MenuCleanup(id: c.itemId, name: name, title: c.project == nil ? nil : c.name, tag: tag, tagText: isIdleSession ? c.why : MenuText.tag(tag, lang),
+                                detail: [(c.project ?? MenuText.family(entry?.family)).map { $0 + port }, isIdleSession ? nil : c.why].compactMap { $0 }.joined(separator: " · "),
                                 bytes: c.bytes, pids: item?.pids ?? [], what: what, loses: loses, losesNothing: losesNothing, sheet: sheet, manual: c.manual, unsure: isUnsure ? MenuText.label(.unsure, lang) : nil,
                                 project: c.project, gainBytes: gain(c.isWhole ? trees(item?.pids ?? [], children) : item?.pids ?? [], in: s))
             if case .orphan = tag, !c.manual, !isUnsure, let bytes = c.bytes, bytes < smallBytes { small.append((m, c.why)) } else { out.append(m) }

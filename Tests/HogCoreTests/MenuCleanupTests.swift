@@ -99,6 +99,12 @@ import Testing
         let c = try #require(cleanups([session], [finding("proc:800:1", ["claude-session-abandoned"], .mayStop, stop(.manual))]).first)
         #expect(c.manual && !c.losesNothing && c.sheet?.confirm == "" && c.sheet?.points.count == 2 && c.sheet?.title.hasPrefix("Tự đóng") == true)
         #expect(!c.stopsAtOnce([]))
+        // How long it has been idle is what counts, and was cut off beside the wide button: "web-app · r…".
+        var (tab, idle) = session
+        (tab.project, idle.facts["session.idle_s"]) = (Measured("web-app"), .int(10_800))
+        func abandoned(_ rules: [String], _ lang: Lang) -> MenuCleanup? { cleanups([(tab, idle)], [finding("proc:800:1", rules, .mayStop, stop(.manual))], lang).first }
+        #expect(abandoned(["claude-session-abandoned"], .vi).map { [$0.tagText, $0.detail] } == ["rảnh 3 giờ", "web-app"] && abandoned(["claude-session-abandoned"], .en).map { [$0.tagText, $0.detail] } == ["idle 3 hours", "web-app"])
+        #expect(abandoned(["dormant-large"], .vi).map { [$0.tagText, $0.detail] } == ["để không", "web-app · chạy 15 giờ"], "how long it runs is no tag")
         // With only signs nobody is told to close it: it is shown, and its page says how.
         let app = try #require(cleanups([session], [finding("proc:800:1", ["dormant-large"], .watch, stop(.manual))]).first)
         #expect(app.unsure == "chưa chắc" && app.sheet == nil && [app].offered.isEmpty && app.loses == MenuText.stopYourself(isManual: true, .vi))
