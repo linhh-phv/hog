@@ -424,7 +424,7 @@ public struct QueueRunner {
     /// `isOwn`: a session asked for it that works on its own.
     func loop(_ me: inout Ticket, root: Root, _ tree: CommandTree, _ request: RunRequest, isOwn: Bool, start: Double) -> Int32 {
         // The one thread that must run when the machine is at its worst.
-        pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0)
+        OnTime.now()
         let fake = probe.fake
         var judge = JobGuard(me: me.id, askedGb: me.ram, soft: request.soft, guessedGb: request.ramGb ?? policy.defaultRamGb, fromNothing: true, startedMs: start, stuckMinutes: policy.stuckMinutes, brakeMs: fake?.brakeMs ?? 3000,
                              graceMs: fake?.graceMs ?? 10_000, tickMs: fake?.tickMs ?? 250, worthGb: fake?.worthGb ?? JobGuard.worthStoppingGb)

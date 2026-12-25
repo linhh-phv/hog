@@ -16,11 +16,12 @@ public final class Patient<Answer: Sendable>: Sendable {
 
     private let state: State
 
-    /// `first` is what a caller gets while there has never been an answer.
-    public init(_ first: Answer, ask: @escaping @Sendable () -> Answer) {
+    /// `first` is what a caller gets while there has never been an answer. `onTime`: somebody watches a command with it, and it takes no more than a few milliseconds (`OnTime`).
+    public init(_ first: Answer, onTime: Bool = false, ask: @escaping @Sendable () -> Answer) {
         let state = State(first)
         self.state = state
         let thread = Thread {
+            if onTime { OnTime.now() }
             while true {
                 state.ask.wait()
                 if state.lock.withLock({ state.closed }) { return }

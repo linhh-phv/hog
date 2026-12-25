@@ -200,7 +200,17 @@ Nhưng lần chạy tiếp nào của nó cũng là một lần đánh cược, 
 - *nhịp nào cũng trễ*, tức ba nhịp liền trễ từ 0,1 giây: máy đang nghẹt, và nhịp kế chắc chắn cũng trễ. Hai nhịp liền đều thấy nó phình thì tốc độ đo được là thật (tính dư một nửa). Chỉ một nhịp thấy thì nó có thể vừa bắt đầu ngay trước nhịp đó, và không ai biết nó nhanh cỡ nào: tính
   theo tốc độ nhanh nhất đã từng đo (13 GB/s). Như vậy cho tới khi máy hết nghẹt; nghẹt liền 15 phút thì nó bị dừng như mọi lượt nghỉ quá lâu.
 
-Đo lúc máy bận nhất (25/12, tải 266–299): luồng canh ngủ 50 ms thì tỉnh trễ 2 ms, tệ nhất trong 300 nhịp là 3,9 ms. Riêng CPU kín thì không làm hog nhìn trễ; nhịp trễ là lúc macOS trả lời chậm hoặc máy đang tràn ra ổ. Sổ ghi mỗi lần như vậy (`late`, mục 4). Ngày đầu chạy thật: 69 trong 288 lệnh có một nhịp trễ từ 0,15 giây, ở giữa là 0,96, tệ nhất 2,6 giây, dồn vào lúc máy vừa kín CPU vừa phải nén RAM.
+Đo lúc máy bận nhất (25/12, tải 266–299): luồng canh ngủ 50 ms thì tỉnh trễ 2 ms, tệ nhất trong 300 nhịp là 3,9 ms. Riêng CPU kín thì không làm hog nhìn trễ; nhịp trễ là lúc macOS trả lời chậm hoặc máy đang tràn ra ổ. Sổ ghi mỗi lần như vậy (`late`, mục 4). Ngày đầu chạy thật: 69 trong 288 lệnh có một nhịp trễ từ 0,15 giây, ở giữa là 0,96, tệ nhất 2,6 giây.
+
+Nguyên nhân (đo 25/12 bằng một chương trình nhỏ nhìn mỗi 50 ms suốt giờ làm việc): luồng ở mức cao nhất dành cho app (`userInteractive`) vẫn phải đợi khi tải lên trên 130, dậy trễ tới 0,9 giây, và luồng hỏi danh sách tiến trình mất tới 1,4 giây. Phép đo ngày trước không thấy vì tải lúc đó toàn là
+lệnh đã hạ `nice`; ngoài đời còn có máy ảo và app ở cùng mức ưu tiên. Nên những luồng canh lệnh chạy theo **lịch thời gian thực** của macOS (`THREAD_TIME_CONSTRAINT_POLICY`, thứ các app âm thanh dùng, không cần quyền gì; `OnTime`): nói trước mỗi 50 ms cần 5 ms, và được xếp trước mọi luồng thường. Đo cạnh nhau hai phút ở tải 270–305:
+
+| | Dậy trễ nhất | Đọc danh sách tiến trình lâu nhất |
+| --- | --- | --- |
+| mức cao nhất của app | 85 ms | 118 ms |
+| thời gian thực | 0 ms | 2 ms |
+
+Chỉ dành cho luồng làm vài mili giây rồi lại chờ: vòng canh, luồng đọc cây tiến trình, phần nền, và việc dừng một lệnh. Luồng nào chạy mãi không nghỉ thì macOS tự đưa về mức thường.
 
 Hai bản nháp đầu để số trễ lọt vào quyết định dừng hẳn: một nhịp trễ 0,35 giây là đủ để một lệnh vừa nạp một khối 1,3 GB bị dừng lúc máy còn trống 45 %. Người soát tính ra, trước khi bản nào kịp cài. Nhịp ngay sau khi cho nghỉ thì không tính là trễ: việc cho nghỉ tự nó tốn thời gian,
 và thứ đang đứng thì không lấy gì.

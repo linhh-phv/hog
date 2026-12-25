@@ -47,8 +47,8 @@ enum KeeperCommands {
             FileHandle.standardError.write(Data("hog keeper: already running\n".utf8))
             return Exit.error.rawValue
         }
-        // On a machine without an idle CPU the watcher still has to be heard.
-        pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0)
+        // On a machine without an idle CPU the watcher still has to be heard. It looks at all its wards in one go.
+        OnTime.now(everyMs: Keeper.leastMs, needsMs: 10, withinMs: 40)
         QueueRunner.readData()  // now: an update may replace hog's files while it runs
         // Nor made-up numbers and real sessions: a test names a home of its own, and its own mark.
         let sees = !rehearsal || env["CFFIXED_USER_HOME"] != nil
