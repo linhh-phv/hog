@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import os
 import Testing
 @testable import HogCore
 
@@ -89,10 +90,11 @@ import Testing
             let c = QueueControl(store: store), me = getpid()
             #expect(!c.ask(.cancel, me) && !store.cancelAsked(me), "nothing has that number: the next one that gets it must not be stopped for it")
             store.save(Ticket(id: me, at: 1, ram: 1, name: "x"))
-            #expect(c.ask(.first, me) && store.takeFlag("first", me) && !store.takeFlag("first", me))
+            let asked = TicketStore.nowMs()
+            #expect(c.ask(.first, me) && store.takeFlag("first", me).map { abs($0 - asked) < 60_000 } == true && store.takeFlag("first", me) == nil)
             #expect(c.ask(.resume, me) && c.ask(.cancel, me))
             store.drop(me)
-            #expect(!store.takeFlag("resume", me) && !store.cancelAsked(me))
+            #expect(store.takeFlag("resume", me) == nil && !store.cancelAsked(me))
             #expect(!c.ask(.first, 0))
         }
     }
@@ -1454,6 +1456,35 @@ import Testing
         }
         #expect(done.wait(timeout: .now() + 5) == .success, "hog hung on a command that had already ended")
         #expect(code == 6)
+    }
+
+    /// Its simulator is not in its tree. What that holds is written into the ticket for as long as it is open, also while nothing works it.
+    @Test func whatItsSimulatorHoldsIsInTheTicket() {
+        let dir = NSTemporaryDirectory() + "hog-queue-test-\(UUID().uuidString)", store = TicketStore(directory: dir), done = DispatchSemaphore(value: 0)
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        #expect(store.prepare())
+        let held = OSAllocatedUnfairLock(initialState: 2.0)
+        Thread.detachNewThread {
+            var runner = QueueRunner(store: store, policy: QueuePolicy(), probe: MachineProbe(["HOG_QUEUE_TEST": #"{"freePct":80,"tickMs":20}"#]),
+                                     log: QueueLog(file: dir + "/log.jsonl"), lang: .en, environment: ["PATH": "/usr/bin:/bin"], say: { _ in })
+            runner.simulatorsGb = { _ in held.withLock { $0 } }
+            runner.simulatorsEveryMs = 100
+            var me = Ticket(id: getpid(), state: .running, at: TicketStore.nowMs(), ram: 3, name: "test", by: "hog")
+            me.asksCalm = true
+            let request = RunRequest(command: ["/bin/sleep", "3"])
+            _ = runner.watch(&me, command: request.command, request)
+            done.signal()
+        }
+        func ticket() -> Ticket? { store.all().first }
+        func eventually(_ ready: () -> Bool) -> Bool {
+            let until = Date().addingTimeInterval(2.5)
+            while Date() < until { if ready() { return true }; usleep(10_000) }
+            return ready()
+        }
+        #expect(eventually { ticket()?.elsewhere == 2 }, "\(String(describing: ticket()))")
+        held.withLock { $0 = 0 }
+        #expect(eventually { ticket() != nil && ticket()?.elsewhere == nil }, "it was closed: \(String(describing: ticket()))")
+        #expect(done.wait(timeout: .now() + 20) == .success)
     }
 
     @Test func delaysNeverTrap() {

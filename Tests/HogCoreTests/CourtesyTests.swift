@@ -51,7 +51,7 @@ import Testing
         #expect(ask(t(9, ago: 1, ram: 1, rank: 4), t(1, ago: 300, ram: 0.5, rank: 4, uses: 0.5), free: 41, pressure: 2) == "room" && ask(t(9, ago: 1, ram: 1, rank: 4), t(1, ago: 300, ram: 0.5, rank: 4, uses: 0.5), free: 41) == "go")
         #expect(ask(t(9, ago: 1, ram: 1), running, free: nil) == "unmeasured" && ask(t(9, ago: 1, ram: 1), running, free: nil, pressure: 2) == "pressure", "without a level nobody is let in for being a person's")
         let machine = MachineState(totalGb: 16, freePct: 41, pressure: 1)
-        func spare(_ rank: Int, _ limits: QueueLimits) -> Double { ((Admission.spareGb([running, theirs], for: rank, machine: machine, limits: limits, now: Self.now) ?? -1) * 100).rounded() / 100 }
+        func spare(_ rank: Int, _ limits: QueueLimits) -> Double { ((Admission.spareGb([running, theirs], for: t(0, ago: 0, ram: 0, rank: rank), machine: machine, limits: limits, now: Self.now) ?? -1) * 100).rounded() / 100 }
         #expect([1, 4, -1].map { spare($0, limits) } == [0.46, 0, 1.76] && [1, 4, -1].map { spare($0, policy.busy) } == [0, 0, 1.76], "\([1, 4, -1].map { spare($0, limits) })")
     }
 
@@ -78,6 +78,24 @@ import Testing
         }
     }
 
+    /// hog only guesses what it needs, and there is not that much. 16 GB, 30 % kept back and the brake at 20: 1.6 GB lie between them.
+    @Test func aGuessGoesInWithWhatThereIs() {
+        func goes(_ guess: Double, _ free: Double, rank: Int = 1, minutes: Double = 0, _ others: [Ticket] = []) -> Double? {
+            Admission.instead(of: t(9, ago: 1, ram: guess, rank: rank), among: others, machine: MachineState(totalGb: 16, freePct: free, pressure: 1), limits: limits, afterMinutes: minutes, now: Self.now)
+        }
+        // 1.28 GB: enough for one that probably takes two and a quarter, not for one that may take three.
+        #expect(goes(3, 38) == 1 && goes(4, 38) == nil && goes(4, 39) == 1.1 && goes(6, 47) == nil && goes(6, 49) == 2.4, "\([goes(3, 38), goes(4, 38), goes(4, 39), goes(6, 47), goes(6, 49)])")
+        #expect(goes(3, 36) == nil && goes(3, 36, minutes: 99) == nil, "never with less than one")
+        #expect(goes(9, 38, rank: -1) == 1, "a person wants it now")
+        #expect(goes(4, 38, minutes: 0.9) == nil && goes(4, 38, minutes: 1) == 1, "nothing is going to give more back: after a minute it is no use to wait")
+        let ends = t(1, ago: 30, ram: 3, rank: 4, uses: 3)
+        #expect(goes(4, 38, minutes: 3, [ends]) == nil, "that one is going to: it is worth waiting for")
+        // Those that stand behind wait as they always have.
+        #expect(goes(3, 45, rank: 4) == nil && goes(3, 45, rank: 4, minutes: 1) == 1.9)
+        #expect(goes(1.5, 46, rank: 4, minutes: 2.9, [ends]) == nil && goes(1.5, 46, rank: 4, minutes: 3, [ends]) == 1)
+        #expect(goes(3, 60) == nil, "there is room for all of it")
+    }
+
     /// The numbers in the sentence add up to what is missing, as they are shown.
     @Test func theReasonAddsUp() {
         func text(_ rank: Int, _ lang: Lang) -> String? { reason(t(9, ago: 1, ram: 1, rank: rank), [t(1, ago: 30, ram: 3, uses: 0.4), t(2, ago: 30, ram: 2.1, uses: 0.36)], free: 56.3, limits: { var l = policy.idle; l.keepFreePct = 30; return l }())?.text(lang) }
@@ -85,7 +103,7 @@ import Testing
         #expect(text(1, .en) == "needs 1.0 GB, 1.1 GB short: 9.0 GB free, 4.8 GB kept back and 4.3 GB set aside for what runs", "\(text(1, .en) ?? "")")
         #expect(WaitReason.room(asked: 3, free: 7.21, kept: 4.8, claimed: 0).text(.vi) == "cần 3,0 GB, còn thiếu 0,6 GB: máy trống 7,2 GB, chừa 4,8 GB cho máy")
         #expect(WaitReason.room(asked: 1.15, free: 5.8, kept: 4.8, claimed: 0).text(.en) == "needs 1.1 GB, 0.1 GB short: 5.8 GB free, 4.8 GB kept back", "counted with what is shown, not with 1.2")
-        #expect(WaitReason.room(asked: 1, free: 5.84, kept: 4.8, claimed: 0.02).text(.en) == "needs 1.0 GB, 0.1 GB short: 5.8 GB free, 4.8 GB kept back", "never short by nothing")
+        #expect(WaitReason.room(asked: 1, free: 5.84, kept: 4.8, claimed: 0.02).text(.en) == "needs 1.0 GB, 0.1 GB short: 5.7 GB free, 4.8 GB kept back", "never short by nothing, and still they add up")
     }
 
     /// One waits for 3.5 GB, there are 1.4 above what is kept back, and what runs has 3.
@@ -100,14 +118,23 @@ import Testing
         #expect(ask(t(3, ago: 600, ram: 1, rank: 4), t(2, ago: 1, ram: 3.5) { $0.beat = Self.now - 30_000 }, running, free: 39) == "go", "nobody waits for one that is asleep")
     }
 
+    /// Nor does it count when somebody asks whether waiting helps: one of theirs that wants to run alone, or has a lot more to take, is nothing that has to end first. 39 and 45 % free are 1.4 and 2.4 GB above
+    /// what is kept back, and three more come back.
+    @Test func whatTheirsWantIsNoReasonToThinkThatWaitingIsInVain() {
+        let ends = t(1, ago: 300, ram: 3, uses: 3), alone = t(3, ago: 7200, ram: 0.5, rank: 4, uses: 0.5) { $0.alone = true }, wantsMore = t(3, ago: 7200, ram: 3, rank: 4, uses: 0.5) { $0.by = nil }
+        func first(_ ram: Double, lineOnly: Bool? = nil) -> Ticket { t(2, ago: 400, ram: ram) { ($0.front, $0.lineOnly) = (Self.now - 240_000, lineOnly) } }
+        #expect(ask(t(9, ago: 1, ram: 1), first(3.5), ends, alone, free: 39) == "behind1" && ask(t(9, ago: 1, ram: 1), first(3.5, lineOnly: true), ends, alone, free: 39) == "go")
+        #expect(ask(t(9, ago: 1, ram: 1.6), first(4), ends, wantsMore, free: 45) == "behind1" && ask(t(9, ago: 1, ram: 1.6), first(4, lineOnly: true), ends, wantsMore, free: 45) == "go")
+    }
+
     /// A screen is being tested, or the CPU is gone.
     @Test func theOthersDoNotWaitForTheCPU() {
         let test = t(1, ago: 300, ram: 1, rank: 4, uses: 1) { $0.asksCalm = true }, beside = t(2, ago: 200, ram: 1, rank: 4, uses: 1), just = t(2, ago: 2, ram: 1, rank: 4, uses: 1), theirs = t(3, ago: 200, ram: 1, uses: 1)
         for running in [[test, beside], [test, just], [theirs], [theirs, test, beside]] { #expect(reason(t(9, ago: 1, ram: 1), running, cpuIdle: 0) == nil) }
         #expect(ask(t(9, ago: 1, ram: 1, rank: 4), test, beside, cpuIdle: 0) == "cpu" && ask(t(9, ago: 1, ram: 1, rank: 4), test, just, cpuIdle: 90) == "calm", "whoever stands behind waits as before")
         #expect(ask(t(9, ago: 1, ram: 1, rank: 3), test, just, cpuIdle: 0) == "go", "an urgent one never did")
-        #expect([-1, 0, 1, 2, 3, 4, 5].map { Admission.needsCPU($0, limits) } == [false, false, false, false, false, true, true])
-        #expect([-1, 0, 1, 2].map { Admission.needsCPU($0, policy.idle) } == [false, false, true, true])
+        #expect([-1, 0, 1, 2, 3, 4, 5].map { Admission.needsCPU(t(9, ago: 1, ram: 1, rank: $0), limits) } == [false, false, false, false, false, true, true])
+        #expect([-1, 0, 1, 2].map { Admission.needsCPU(t(9, ago: 1, ram: 1, rank: $0), policy.idle) } == [false, false, true, true])
         #expect([4, 3, 5].map { QueuePolicy.niceness(.busy, rank: $0) } == [20, 15, 20] && QueuePolicy.niceness(.busy, rank: 4, calm: true) == 15 && QueuePolicy.niceness(.busy, rank: 4, besideCalm: true) == 20)
         #expect(QueuePolicy.niceness(.busy, rank: 1) == 15 && QueuePolicy.niceness(.busy, rank: 0) == 10)
     }
@@ -118,7 +145,22 @@ import Testing
         #expect(Admission.givingWay([t(1, ago: 900, ram: 2, rank: 4, uses: 2) { $0.firm = true }, other]).map(\.id) == [2, 1], "one that works outside is the last all the same")
     }
 
+    /// The brake is at 20 while somebody is there and at 15 otherwise. One of theirs was let in at noon, with the lower one, and goes on at 17 %.
+    @Test func thePersonsCommandDoesNotStandStillForOneOfTheirs() {
+        func brake(_ rank: Int, since: Double, _ limits: QueueLimits) -> Double { policy.limits(limits, for: t(1, ago: 9, ram: 1, rank: rank, uses: 1), since: since).brakePct }
+        #expect(brake(1, since: 20, limits) == 15 && brake(4, since: 20, limits) == 20 && brake(4, since: 15, limits) == 15 && brake(-1, since: 20, policy.busy) == 15)
+        #expect(brake(1, since: 20, policy.busy) == 20 && brake(1, since: 15, policy.idle) == 15, "nobody works on its own: as before")
+        #expect([4, 1, 0, 5, -1].map { Courtesy.rank(ofRunning: $0, isOwn: true, .busy) } == [4, 4, 3, 5, -1])
+        #expect([4, 1, 3, 5, -1].map { Courtesy.rank(ofRunning: $0, isOwn: true, .idle) } == [1, 1, 0, 2, -1] && [1, 0, 2].map { Courtesy.rank(ofRunning: $0, isOwn: false, .busy) } == [1, 0, 2])
+    }
+
     // MARK: not for ever
+
+    /// It was told to let others go first. On a machine that always has more to do than it can there would be no end to it.
+    @Test func whoLetsOthersGoFirstDoesSoForAQuarterOfAnHour() {
+        #expect([0, 899_999, 900_000].map { Admission.rank(2, afterMs: $0) } == [2, 2, 1])
+        #expect([0, 1].map { Admission.rank($0, afterMs: 5_000_000) } == [0, 1])
+    }
 
     /// Looks of one command after the other, with the clock that all of them share.
     private struct Line {
@@ -128,7 +170,7 @@ import Testing
         mutating func look(_ id: Int32, _ minutes: Double, isBehind: Bool = true, asked: Int = 1) -> Int {
             let at = CourtesyTests.now + minutes * CourtesyTests.minute, n = tickets.firstIndex { $0.id == id } ?? 0
             tickets[n].rank = each[id, default: Courtesy()].rank(asked, me: id, isBehind: isBehind, among: tickets, head: &head, now: at)
-            tickets[n].beat = at
+            (tickets[n].lineOnly, tickets[n].dueAt, tickets[n].beat) = (each[id]?.isDue == true ? true : nil, each[id]?.dueMs ?? tickets[n].dueAt, at)
             return tickets[n].rank
         }
         mutating func enters(_ id: Int32, _ minutes: Double) {
@@ -137,13 +179,53 @@ import Testing
         }
     }
 
-    @Test func afterTenMinutesTheFirstOfThemHasItsRankBackThenTheNext() {
+    @Test func afterTenMinutesOneOfThemHasATurnThenAnother() {
         var line = Line(tickets: [t(1, ago: 20, ram: 1, rank: 4), t(2, ago: 10, ram: 1, rank: 5), t(9, ago: 1, ram: 1)])
-        func both(_ m: Double) -> [Int] { [line.look(1, m), line.look(2, m, asked: 2)] }
-        #expect(stride(from: 0, to: 10, by: 0.25).allSatisfy { both($0) == [4, 5] })
-        #expect(both(10) == [1, 5], "its rank and its place as if nobody had sent it back")
-        #expect(stride(from: 10.25, to: 20, by: 0.25).allSatisfy { both($0) == [1, 5] }, "the next one waits from there: they do not all come at once")
-        #expect(both(20) == [1, 2])
+        func both(_ from: Double, _ to: Double) -> Set<[Int]> { Set(stride(from: from, to: to, by: 0.25).map { [line.look(1, $0), line.look(2, $0, asked: 2)] }) }
+        #expect(both(0, 10) == [[4, 5]])
+        #expect(both(10, 13) == [[1, 5]], "its rank and its place as if nobody had sent it back, for three minutes")
+        #expect(both(13, 20) == [[4, 5]], "nobody at the machine waits for it any longer, nor do they all come at once")
+        #expect(both(20, 23) == [[4, 2]] && both(23, 30) == [[4, 5]] && both(30, 33) == [[1, 5]], "one that is too big to get in does not have every turn")
+    }
+
+    /// An urgent one of theirs goes first among them, and gets in at once. Every other minute there is one: that is not the turn the big one has been waiting for.
+    @Test func whoComesAndGoesDoesNotTakeTheTurn() {
+        var line = Line(tickets: [t(1, ago: 20, ram: 6, rank: 4)]), ranks: [Int] = []
+        for m in stride(from: 0, to: 11, by: 0.25) {
+            if m.truncatingRemainder(dividingBy: 2) == 1.5 {
+                line.tickets.append(t(100, ago: -m * 60, ram: 1, rank: 3))
+                #expect(line.look(100, m, asked: 0) == 3)
+                line.enters(100, m)
+                line.each[100] = nil
+            }
+            ranks.append(line.look(1, m))
+        }
+        #expect(ranks.firstIndex(of: 1) == 40, "\(ranks)")
+    }
+
+    /// 41 % of 16 GB are free, 30 % kept back: 1.76 GB, and one of theirs that runs has 2.5 GB more to take.
+    @Test func itsTurnIsAPlaceInTheLineAndNothingElse() {
+        func due(_ id: Int32, ram: Double) -> Ticket { t(id, ago: 700, ram: ram) { ($0.lineOnly, $0.front) = (true, Self.now) } }
+        let running = t(1, ago: 30, ram: 3, rank: 4, uses: 0.5)
+        #expect(ask(due(2, ram: 1), running, free: 41) == "room" && ask(t(2, ago: 700, ram: 1), running, free: 41) == "go", "two of them whose turn has come do not get the same gigabyte")
+        #expect(ask(due(2, ram: 3), running, free: 80) == "budget" && ask(due(2, ram: 1), running, free: 80, cpuIdle: 5) == "cpu", "it needs what those need that stand behind")
+        #expect(ask(t(9, ago: 1, ram: 1.5), due(2, ram: 1), running, free: 41) == "behind1", "what is freed is kept for it")
+        #expect(ask(t(9, ago: 1, ram: 1), due(2, ram: 1), running, free: 41) == "go", "there is a place for both as soon as that one ends")
+        #expect(ask(t(9, ago: 1, ram: 1), due(2, ram: 1), running, free: 60) == "behind1", "it can start right now, and it was there first")
+        #expect(ask(t(9, ago: 1, ram: 1), due(2, ram: 9), running, free: 41) == "go", "whoever cannot get in keeps nobody out")
+        #expect(ask(t(9, ago: 1, ram: 1, rank: -1), due(2, ram: 1), running, free: 41) == "go", "nor somebody who does not want to wait for it")
+    }
+
+    /// A session says "this one first": it goes first, and that is all. A person at the machine can let it in on the memory that is there.
+    @Test func whatASessionPutsFirstOnlyGoesFirst() {
+        let running = t(1, ago: 30, ram: 3, uses: 0.5), mine = t(9, ago: 1, ram: 1, rank: -1)
+        for limits in [policy.busy, limits] {
+            #expect(reason(mine, [running], free: 41, limits: limits) == nil)
+            var ahead = mine
+            ahead.lineOnly = true
+            #expect(reason(ahead, [running], free: 41, limits: limits)?.kind == "room")
+            #expect(reason(t(8, ago: 100, ram: 1), [ahead, running], free: 41, limits: limits)?.kind == "behind1")
+        }
     }
 
     /// Whoever gets in by itself starts the next one's ten minutes, too. One that was let in from further back does not: the first of them has not had its turn.
@@ -179,6 +261,9 @@ import Testing
         // The machine slept: its own ticket on the disk looks as if nobody watched over it any more.
         var asleep = Line(tickets: [t(1, ago: 1, ram: 1, rank: 4), t(2, ago: 0, ram: 1, rank: 4)])
         #expect(asleep.look(1, 0) == 4 && asleep.look(1, 4) == 4 && asleep.look(1, 8) == 4 && asleep.look(1, 10) == 1)
+        // A clock that says the line began tomorrow.
+        var tomorrow = Line(head: .init(since: Self.now + 60 * Self.minute, beat: Self.now), tickets: [t(1, ago: 1, ram: 1, rank: 4)])
+        #expect(tomorrow.look(1, 0) == 4 && tomorrow.look(1, 4) == 4 && tomorrow.look(1, 8) == 4 && tomorrow.look(1, 10) == 1)
         // Whoever stands in front of it hangs: it is the first of those that can go.
         var hangs = Line(tickets: [t(7, ago: 900, ram: 1, rank: 4) { $0.beat = 1 }, t(1, ago: 1, ram: 1, rank: 4)])
         #expect(hangs.look(1, 0) == 4 && hangs.look(1, 4) == 4 && hangs.look(1, 8) == 4 && hangs.look(1, 10) == 1)
@@ -264,16 +349,19 @@ import Testing
         for n in jobs.indices where !courtesy { jobs[n].ticket.rank = 1 }
         while now < minutes * Self.minute, jobs.contains(where: { !$0.isIn }), jobs.count(where: { !$0.isIn && $0.ticket.at <= now }) < 80 {
             jobs.removeAll { j in j.ticket.since.map { now - $0 >= j.lasts } ?? false }
-            let held = jobs.reduce(0) { $0 + ($1.ticket.state == .running ? $1.uses : 0) }, machine = MachineState(totalGb: 16, freePct: free - held / 16 * 100, pressure: 1, cpuIdlePct: 50)
+            // It takes what it needs in the first three quarters of a minute, not at once: what is promised twice until then shows afterwards.
+            for n in jobs.indices { if let since = jobs[n].ticket.since { jobs[n].ticket.used = jobs[n].uses * min(1, (now - since) / 45_000); jobs[n].ticket.peak = jobs[n].ticket.used } }
+            let held = jobs.reduce(0) { $0 + ($1.ticket.used ?? 0) }, machine = MachineState(totalGb: 16, freePct: free - held / 16 * 100, pressure: 1, cpuIdlePct: 50)
             out.lowest = min(out.lowest, free - held / 16 * 100)
             for n in jobs.indices where !jobs[n].isIn && jobs[n].ticket.at <= now {
                 let all = jobs.map(\.ticket).filter { $0.at <= now }, isBehind = courtesy && jobs[n].isOwn
                 jobs[n].ticket.beat = now
                 jobs[n].ticket.rank = jobs[n].courtesy.rank(1, me: jobs[n].ticket.id, isBehind: isBehind, among: all, head: &head, now: now)
+                (jobs[n].ticket.lineOnly, jobs[n].ticket.dueAt) = (jobs[n].courtesy.isDue ? true : nil, jobs[n].courtesy.dueMs ?? jobs[n].ticket.dueAt)
                 let me = jobs[n].ticket
                 if Admission.decide(me, among: all, machine: machine, policy: policy, mode: .busy, limits: limits, now: now) == nil {
-                    (jobs[n].ticket.state, jobs[n].ticket.since, jobs[n].ticket.front, jobs[n].ticket.used, jobs[n].ticket.peak, jobs[n].isIn) = (.running, now, nil, jobs[n].uses, jobs[n].uses, true)
-                    if isBehind { jobs[n].courtesy.entered(&head, now: now); jobs[n].ticket.rank = 1 + Courtesy.behind }
+                    (jobs[n].ticket.state, jobs[n].ticket.since, jobs[n].ticket.front, jobs[n].ticket.used, jobs[n].isIn) = (.running, now, nil, 0, true)
+                    if isBehind { jobs[n].courtesy.entered(&head, now: now); (jobs[n].ticket.rank, jobs[n].ticket.lineOnly) = (1 + Courtesy.behind, nil) }
                     let waited = (now - jobs[n].asked) / Self.minute
                     if jobs[n].isOwn { out.own.append(waited) } else { out.others.append(waited) }
                 } else if jobs[n].givesUp, now - me.at >= 9.5 * Self.minute {
@@ -329,6 +417,6 @@ import Testing
         let others = (0..<300).map { job(100 + $0, at: Double($0) * 0.75, ram: 2.5, minutes: 1.4, isOwn: false) }, own = (0..<4).map { job(1 + $0, at: 5, ram: ram, minutes: 3, isOwn: true, givesUp: givesUp) }
         let w = hours(others + own, minutes: 300), waited = w.own.sorted()
         #expect(waited.count == 4 && (waited.last ?? 999) < 50, "\(waited)")
-        #expect((w.others.max() ?? 999) < 15, "and the others go on: \(w.others.max() ?? .nan)")
+        #expect((w.others.max() ?? 999) < 5, "and nobody at the machine waits for long: \(w.others.max() ?? .nan)")
     }
 }

@@ -38,6 +38,8 @@ import Testing
         var overAndFine = 0
         /// Took everything there was, faster than anybody could wait for its turn.
         var ranAway = 0
+        /// Stopped although they took no more than was said for them, or guessed.
+        var honest = 0
         var stops: [Double] = []
     }
 
@@ -57,7 +59,8 @@ import Testing
             let isStray = Double.random(in: 0...1, using: &random) < 0.15, explodes = Double.random(in: 0...1, using: &random) < 0.04
             let target = explodes ? 14 : Double.random(in: 0.1...4, using: &random), perSecond = explodes ? Double.random(in: 3...13, using: &random) : Double.random(in: 0.05...2.5, using: &random)
             let promised = isStray || Double.random(in: 0...1, using: &random) < 0.4 ? nil : explodes ? 2 : max(0.2, target * Double.random(in: 0.5...1.6, using: &random))
-            let isOwn = courtesy && Bool.random(using: &random)
+            // Drawn in any case: with and without it these are the same commands on the same machines.
+            let isOwn = Bool.random(using: &random) && courtesy
             return Command(ticket: Ticket(id: id, rank: (isStray ? 2 : 1) + (isOwn ? Courtesy.behind : 0), at: wants, ram: promised ?? 3, name: "c\(id)", soft: promised == nil ? true : nil, by: isStray ? TicketStore.heir : "hog"),
                            guardian: JobGuard(me: id, askedGb: promised ?? 3, soft: promised == nil, fromNothing: true, startedMs: wants), worksOutside: outside, isStray: isStray, wants: wants,
                            target: target, perSecond: perSecond, lasts: Double.random(in: 10_000...90_000, using: &random),
@@ -83,10 +86,7 @@ import Testing
             // Who waits looks every two seconds, and after a while takes what there is (`QueueRunner.takeWhatThereIs`).
             for n in commands.indices where commands[n].begins == .infinity && commands[n].wants <= ms && ms < 1_500_000 && (commands[n].isStray || Int(ms) % 2000 == Int(commands[n].ticket.id) * 100) {
                 let tickets = commands.filter { $0.isAlive && $0.wants <= ms }.map(\.ticket), others = tickets.filter { $0.id != commands[n].ticket.id }
-                let rank = commands[n].ticket.rank
-                if commands[n].promised == nil, ms - commands[n].wants > 60_000 || Admission.needsOnlyRoom(rank, limits), let spare = Admission.spareGb(others, for: rank, machine: machine, limits: limits, now: ms), spare >= 1 {
-                    commands[n].ticket.ram = max(1, min(3, spare * 0.8))
-                }
+                if commands[n].promised == nil, let less = Admission.instead(of: commands[n].ticket, among: others, machine: machine, limits: limits, afterMinutes: (ms - commands[n].wants) / 60_000, now: ms) { commands[n].ticket.ram = less }
                 if commands[n].isStray || Admission.decide(commands[n].ticket, among: tickets, machine: machine, policy: QueuePolicy(), mode: .idle, limits: limits, now: ms) == nil {
                     (commands[n].begins, commands[n].ticket.state, commands[n].ticket.since) = (ms, .running, ms)
                     commands[n].guardian = JobGuard(me: commands[n].ticket.id, askedGb: commands[n].promised ?? commands[n].ticket.ram, soft: commands[n].promised == nil, guessedGb: 3, fromNothing: true, startedMs: ms)
@@ -137,6 +137,7 @@ import Testing
                     if case .pausedTooLong = reason { out.tooLong += 1 }
                     if case .overAsked = reason { Issue.record("nobody is stopped for taking more than was said") }
                     out.stopped += 1
+                    if commands[n].used <= (commands[n].promised ?? 3) * 1.1 { out.honest += 1 }
                     commands[n].longestPause = commands[n].isPaused ? max(commands[n].longestPause, ms - commands[n].pausedAt) : commands[n].longestPause
                     // It takes a while to end; its ticket says so.
                     (commands[n].goneAt, commands[n].stopped, commands[n].ticket.frozen, commands[n].ticket.leaving) = (ms + commands[n].endsWithin, true, true, ms)

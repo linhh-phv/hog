@@ -9,6 +9,8 @@ public struct QueueControl: Sendable {
         case cancel
         /// Now: before everything else that waits, and as soon as the memory for it is really there (`Admission.needsOnlyRoom`).
         case first
+        /// The same, asked for by a session that works on its own: before everything else that waits, but only that (`Ticket.lineOnly`).
+        case ahead
         /// Go on now, although the machine is still short of memory.
         case resume
     }
@@ -63,6 +65,11 @@ extension TicketStore {
         save(t)
     }
 
-    /// True once per request: reading it takes it away.
-    func takeFlag(_ flag: String, _ id: Int32) -> Bool { unlink(flagFile(flag, id)) == 0 }
+    /// When it was asked for (milliseconds since 1970), once per request: reading it takes it away. `nil` = nobody has asked.
+    func takeFlag(_ flag: String, _ id: Int32) -> Double? {
+        let file = flagFile(flag, id)
+        var s = stat()
+        guard stat(file, &s) == 0, unlink(file) == 0 else { return nil }
+        return Double(s.st_mtimespec.tv_sec) * 1000 + Double(s.st_mtimespec.tv_nsec) / 1e6
+    }
 }

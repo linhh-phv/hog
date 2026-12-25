@@ -19,6 +19,8 @@ public struct Keeper {
         var judge: JobGuard
         /// The brake when the watch began.
         let brakePct: Double
+        /// Of a session that works on its own (`Courtesy`).
+        let isOwn: Bool
         var peak = 0.0
         /// It is on its way out.
         var ending: Ending?
@@ -216,7 +218,7 @@ public struct Keeper {
         wards[t.id] = Ward(ticket: t, tree: CommandTree(ProcessTree(root, alone: alone)), writer: TicketWriter(store),
                            judge: JobGuard(me: t.id, askedGb: max(t.ram, 0.1), soft: true, startedMs: now, stuckMinutes: policy.stuckMinutes,
                                            brakeMs: probe.fake?.brakeMs ?? 3000, graceMs: probe.fake?.graceMs ?? 10_000, leastMs: Self.leastMs, worthGb: probe.fake?.worthGb ?? JobGuard.worthStoppingGb),
-                           brakePct: policy.mode(at: Date()).limits.brakePct)
+                           brakePct: policy.mode(at: Date()).limits.brakePct, isOwn: policy.isUnattended(folders(root.pid)))
         log.later(.init(event: "adopt", ticket: t))
     }
 
@@ -230,8 +232,8 @@ public struct Keeper {
         }
         let used = members.reduce(0) { $0 + $1.gb }, big = members.max { $0.footprintBytes < $1.footprintBytes }
         w.peak = max(w.peak, used)
-        let worksOutside = w.tree.worksOutside(members)
-        (w.ticket.firm, w.ticket.calm) = (worksOutside ? true : nil, w.tree.needsCalm(members, at: now) ? true : nil)
+        let worksOutside = w.tree.worksOutside(members), mode = policy.mode(at: Date())
+        (w.ticket.firm, w.ticket.calm, w.ticket.rank) = (worksOutside ? true : nil, w.tree.needsCalm(members, at: now) ? true : nil, Courtesy.rank(ofRunning: w.ticket.rank, isOwn: w.isOwn, mode.mode))
         // The ticket has to name a process that lives, or whoever reads it takes the command for ended.
         if let big, w.ticket.root?.isAlive != true { w.ticket.root = big.mark; w.writer.save(w.ticket, waitMs: 30) }
         w.ticket.orphans = QueueRunner.orphans(members, of: w.ticket.root)
@@ -244,8 +246,8 @@ public struct Keeper {
             }
         }
         var input = JobGuard.Input(ms: now, usedGb: used, cpuS: members.reduce(0) { $0 + Double($1.cpuNs) / 1e9 }, biggest: big?.name ?? "", biggestGb: big?.gb ?? 0,
-                                   machine: probe.memory(), limits: policy.mode(at: Date()).limits.keeping(brakePct: w.brakePct), cancelAsked: store.cancelAsked(w.ticket.id))
-        input.resumeAsked = w.judge.isPaused && store.takeFlag(QueueControl.Ask.resume.rawValue, w.ticket.id)
+                                   machine: probe.memory(), limits: policy.limits(mode.limits, for: w.ticket, since: w.brakePct), cancelAsked: store.cancelAsked(w.ticket.id))
+        input.resumeAsked = w.judge.isPaused && store.takeFlag(QueueControl.Ask.resume.rawValue, w.ticket.id) != nil
         input.switchedOff = QueueControl(store: store).offUntil() != nil
         (input.worksOutside, input.isFresh) = (worksOutside, w.tree.isFresh)
         (w.ticket.used, w.ticket.peak) = (used, w.peak)

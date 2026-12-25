@@ -213,7 +213,7 @@ final class HogModel: ObservableObject {
             guard let c = commands[id] else { return false }
             let waits = switch ask.what {
             case .cancel: true
-            case .first: if case .waiting = c.state { !c.isWanted } else { false }
+            case .first, .ahead: if case .waiting = c.state { !c.isWanted } else { false }
             case .resume: c.state == .paused
             }
             guard waits, now.timeIntervalSince(ask.at) >= 15 else { return waits }

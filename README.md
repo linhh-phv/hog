@@ -125,7 +125,8 @@ that did not come through the hook, or something big a session left running.
 Limits live in `~/.config/hog/config.json` under `queue`; exit codes, limits and the reasons behind them are in the
 [design](docs/architecture/run-queue-vi.md) (Vietnamese). Two of them are about you: `busyHours` says when you sit at the machine (more is kept
 free then), and `unattended` names folders whose Claude sessions work on their own. While you are there, commands of all other sessions, and those you
-type, go before theirs and need only the memory that is really free. Nothing that runs is stopped for it, and none of theirs waits for ever.
+type, go before theirs and need only the memory that is really free. Nothing is stopped to make room for them. When memory runs short later, commands of the
+sessions in `unattended` give way first; and every ten minutes one of theirs has a turn, so none waits for ever.
 
 ```json
 { "queue": { "busyHours": { "days": [1, 2, 3, 4, 5], "ranges": [["08:00", "18:00"]] }, "unattended": ["~/agents"] } }

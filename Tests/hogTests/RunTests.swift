@@ -336,10 +336,15 @@ import Testing
         #expect(eventually { box.ticket(a)?.state == .waiting })
         let b = try box.start(["run", "--ram", "8", "--", "echo b >> '\(order)'; sleep 0.2"])
         #expect(eventually { box.ticket(b)?.state == .waiting })
-        for j in [a, b] {
-            #expect(try box.start(["queue", "first", "\(j.process.processIdentifier)"]).code() == 0)
-            #expect(eventually { (box.ticket(j)?.rank ?? 0) < 0 })
+        // Pressed a second apart. Which of them sees it first depends on the machine: the time of the click decides.
+        let now = Date()
+        for (j, at) in [(b, now), (a, now.addingTimeInterval(-1))] {
+            let file = box.store.flagFile("first", j.process.processIdentifier), side = file + ".tmp"
+            #expect(FileManager.default.createFile(atPath: side, contents: Data()))
+            try FileManager.default.setAttributes([.modificationDate: at], ofItemAtPath: side)
+            #expect(rename(side, file) == 0)
         }
+        #expect(eventually { [a, b].allSatisfy { (box.ticket($0)?.rank ?? 0) < 0 } } && (box.ticket(b)?.rank ?? 0) < (box.ticket(a)?.rank ?? 0), "\(box.store.all())")
         try box.setMachine(freePct: 90)
         #expect(a.code() == 0 && b.code() == 0)
         #expect(try String(contentsOfFile: order, encoding: .utf8) == "b\na\n")

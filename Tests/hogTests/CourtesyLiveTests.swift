@@ -65,10 +65,56 @@ import Testing
         box.store.save(Courtesy.Head(since: now - Courtesy.turnMs - 60_000, beat: now))
         func ticket() -> Ticket? { box.store.all().first { $0.name == "own" } }
         let mine = try start(box, session: own, "\(hog) run --ram 8 --name own -- /bin/sleep 2")
-        #expect(eventually { ticket()?.why != nil && ticket()?.rank == 1 }, "\(String(describing: ticket()))")
+        #expect(eventually { ticket()?.why != nil && ticket()?.rank == 1 && ticket()?.lineOnly == true && (ticket()?.dueAt ?? 0) >= now }, "\(String(describing: ticket()))")
         if isOff { #expect(try box.start(["queue", "off"]).code() == 0) } else { try box.setMachine(freePct: 80) }
-        #expect(eventually { ticket()?.state == .running && ticket()?.rank == 1 + Courtesy.behind }, "\(String(describing: ticket()))")
+        #expect(eventually { ticket()?.state == .running && ticket()?.rank == 1 + Courtesy.behind && ticket()?.lineOnly == nil }, "\(String(describing: ticket()))")
         #expect(eventually { !mine.isRunning })
         if mine.isRunning { mine.terminate() }
+    }
+
+    /// Two of them have waited long enough, and there is room for one. What the first was let in with is set aside for it, though it has not taken any of it yet.
+    @Test func twoWhoseTurnHasComeDoNotGetTheSameRoom() throws {
+        let (box, own, _) = try sandbox(freePct: 21), now = TicketStore.nowMs()
+        #expect(box.store.prepare())
+        func ticket(_ word: String) -> Ticket? { box.store.all().first { $0.name == word } }
+        var sessions: [Process] = []
+        for word in ["one", "two"] {
+            box.store.save(Courtesy.Head(since: now - Courtesy.turnMs - 60_000, beat: TicketStore.nowMs()))
+            sessions.append(try start(box, session: own, "\(hog) run --ram 4 --name \(word) -- /bin/sleep 3"))
+            #expect(eventually { ticket(word)?.lineOnly == true && ticket(word)?.rank == 1 }, "\(String(describing: ticket(word)))")
+        }
+        // 20 % are kept back: 4.8 GB, and each wants 4.
+        try box.setMachine(freePct: 50)
+        #expect(eventually { ticket("one")?.state == .running || ticket("two")?.state == .running })
+        usleep(600_000)
+        #expect(["one", "two"].filter { ticket($0)?.state == .running }.count == 1, "\(box.store.all())")
+        #expect(eventually(20) { sessions.allSatisfy { !$0.isRunning } })
+        for p in sessions where p.isRunning { p.terminate() }
+    }
+
+    /// Nobody stood in its way, so it got in without a turn: those that come after it wait from there on.
+    @Test func whoGetsInByItselfStartsTheClockAgain() throws {
+        let (box, own, _) = try sandbox(), now = TicketStore.nowMs()
+        #expect(box.store.prepare())
+        box.store.save(Courtesy.Head(since: now - 5 * 60_000, beat: now))
+        let mine = try start(box, session: own, "\(hog) run --ram 1 --name own -- /usr/bin/true")
+        #expect(eventually { !mine.isRunning })
+        #expect((box.store.courtesy()?.since ?? 0) >= now, "\(String(describing: box.store.courtesy()))")
+    }
+
+    /// `hog queue first`: a session that works on its own changes the order and no more; whoever sits at the machine lets it in on the memory that is there. 9.6 GB are, and 8 are set aside for what runs.
+    @Test func aSessionPutsItFirstAndAPersonLetsItIn() throws {
+        let (box, own, _) = try sandbox()
+        let first = try box.start(["run", "--ram", "8", "--", "/bin/sleep", "6"])
+        #expect(eventually { box.ticket(first)?.state == .running })
+        let wanted = try box.start(["run", "--ram", "4", "--", "/usr/bin/true"])
+        #expect(eventually { box.ticket(wanted)?.why?.contains("short") == true })
+        let session = try start(box, session: own, "\(hog) queue first \(wanted.process.processIdentifier)")
+        #expect(eventually { (box.ticket(wanted)?.rank ?? 0) < 0 && box.ticket(wanted)?.lineOnly == true }, "\(String(describing: box.ticket(wanted)))")
+        usleep(300_000)
+        #expect(box.ticket(wanted)?.state == .waiting)
+        #expect(try box.start(["queue", "first", "\(wanted.process.processIdentifier)"]).code() == 0)
+        #expect(wanted.code(within: 4) == 0, "it did not wait for what runs")
+        for p in [session, first.process] where p.isRunning { p.terminate() }
     }
 }
