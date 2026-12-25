@@ -67,15 +67,15 @@ Mở menu ra là trả lời được, theo thứ tự từ trên xuống:
 | `SoftLine` (24) | "macOS và hệ thống", "Chưa gán được": chữ nhạt, không mở được | tooltip nói đó là gì |
 | `MoreLine` | "Tất cả N process" · "N nhóm khác · RAM · CPU" | trang Tất cả |
 | `YoursLine` | "Session của bạn" + đang có gì trong queue | — |
-| `JobLine` | đang chạy (32): ▶ · tên · "Của bạn" · RAM đang dùng · m:ss. Đang nghỉ / đang chờ (44): ⏸ hoặc số thứ tự · tên / dòng phụ · khe cuối dòng (`WaitSlot`) | mở: Việc, Lệnh, Thư mục, PID, phép tính, nút bỏ / dừng |
-| `WaitSlot` | mỗi lúc đúng một thứ, cùng một chỗ rộng 80: nút ("Chạy ngay", "Chạy trước", "Chạy tiếp") · "Thiếu X" · "Đang vào" · đang gửi yêu cầu | |
+| `JobLine` | đang chạy (32): ▶ · tên · "Của bạn" · RAM đang dùng · m:ss. Đang nghỉ / đang chờ (44): ⏸ hoặc số thứ tự · tên / dòng phụ · khe cuối dòng (`WaitSlot`). Job để lúc vắng máy (`untilAway`) đứng cuối, không số: mặt trăng trong vòng tròn, "chờ lúc vắng máy" | mở: Việc, Lệnh, Thư mục, PID, phép tính, nút bỏ / dừng |
+| `WaitSlot` | mỗi lúc đúng một thứ, cùng một chỗ rộng 80: nút ("Chạy ngay", "Chạy trước", "Chạy tiếp") · "Thiếu X" · "Chờ CPU" / "Chờ lượt" · "Đang vào" · đang gửi yêu cầu. Job đang chạy mà vừa bấm dừng: "Đang dừng…" ở đúng chỗ hai con số | |
 | `ShortCard` | dưới job chỉ chờ RAM: thanh còn nhận được / cần, một câu, và thứ dọn một lần là đủ kèm nút "Dọn" | dọn |
-| `Banner` | lý do chung của cả hàng chờ, chữ đầu đậm | — |
-| `CleanLine` (44) | tên · nhãn ("0 client", "orphan") / vì sao · lấy lại bao nhiêu · nút "Dọn" | dòng: mở ra là gì, dọn thì mất gì, PID. Nút: dọn |
+| `Banner` | lý do chung của cả hàng chờ, chữ đầu đậm; ngay dưới đầu khối Queue: queue không đọc được, số đứng yên, hoặc hog keeper không chạy (`QueueTrouble`) | — |
+| `CleanLine` (44) | tên · nhãn ("0 client", "orphan") / vì sao · lấy lại bao nhiêu · nút "Dọn" | dòng: mở ra là gì, dọn thì mất gì, PID. Nút (`CleanButton`): dọn; đang dọn thì "Đang dọn…" thế chỗ con số và nút. Thứ hog không tự đóng được (Claude session, cửa sổ): nút "Cách đóng" |
 | `NoticeLine` (44) | thứ chiếm máy mà không dọn được (Spotlight): tên · nhãn / dòng phụ · số đo | mở: là gì, vì sao không dọn được, cách bớt, "Mở Settings" |
 | `DetailBox`, `KeyValues`, `Rich` | phần mở ra dưới dòng; tên–giá trị; câu có phần in đậm (`MenuPoint.lead`) | chữ chọn được để chép |
-| `AskCard` trong `Sheet` | hộp hỏi: tiêu đề, các ý "**Mất:** …", "Thôi" / nút đỏ | nút đỏ chỉ có ở đây |
-| `ToastBar` | kết quả lần bấm gần nhất, vẽ đè phía trên chân trang | — |
+| `AskCard` trong `Sheet` | hộp hỏi: tiêu đề, các ý "**Mất:** …", "Thôi" / nút đỏ. Thứ chỉ người dùng đóng được: chỉ có "Đóng" | nút đỏ chỉ có ở đây |
+| `ToastBar` | kết quả lần bấm gần nhất, vẽ đè phía trên chân trang, tự tắt sau 3,6 giây | không nhận chuột: cú bấm rơi vào dòng bên dưới |
 | `MenuFoot` | "Cập nhật hh:mm:ss" · Quét lại · Cài đặt | |
 | `PageHead` | đầu các trang con: "‹ Quay lại" bên trái, tên trang bên phải | |
 | `AllPage` | ô tìm + mọi nhóm với cùng `UsageLine`; dòng con mở `EntryPage` của process đó | |
@@ -158,8 +158,12 @@ Số đổi mỗi giây; bố cục thì không.
 
 - **Chiều cao dòng cố định** (`rowOne` / `rowTwo` / `rowSoft`). Chữ dài cắt `…`, không xuống dòng. Dòng phụ của câu trạng thái luôn chiếm một dòng.
 - **Số nằm trong khung rộng cố định**, căn phải, `monospacedDigit`. Thanh đổi độ dài bằng hoạt hình 0,2 s, không đổi kích thước dòng.
-- **Thứ tự "Đang chạy" đứng yên khi menu đang mở** (`HogModel.usageOrder`): chỉ xếp lại lúc mở menu, bấm đầu cột, bấm Quét lại. Số trong dòng vẫn chạy.
+- **Thứ tự "Đang chạy" đứng yên khi menu đang mở** (`UsageOrder`): xếp theo số đang có lúc mở menu, xếp lại **đúng một lần** khi lượt quét của lần mở đó về (Quét lại cũng
+  vậy), và khi bấm đầu cột. Số trong dòng vẫn chạy.
 - **Thứ tự queue đổi là sự kiện thật** (job vào, job lên đầu): hoạt hình theo id; nút của dòng vừa đổi khoá 1 giây (`QueueLocks`).
+- **Có gì xê dịch thì cả khối khoá nút 1 giây** (`MenuLocks`, so `MenuLayout` của hai lần vẽ liền nhau): dòng thêm / bớt / đổi chỗ, khung lý do hay thẻ "Thiếu X" hiện / mất,
+  phần đang mở dài ra. Chỉ số đổi thì không tính; người dùng tự mở một dòng cũng không.
+- **Khung lý do chung** đổi ý thì phải giữ được 3 giây mới hiện / mất (`SteadyReason`). Dòng "Chưa gán được" luôn vẽ, không có số thì "–".
 - **Dòng đang mở nhớ theo id** (`openUsage`, `openClean`, `QueueBoard.opened`): lượt quét mới không đóng nó.
 - **Lượt quét chưa về** (`MenuModel.usage == nil`): khối Đang chạy vẽ sẵn đủ số dòng dạng khung chờ; Queue không chờ lượt quét.
 - **Toast và hộp hỏi vẽ đè**, không đẩy nội dung. Trang con cao bằng trang chính (`HogModel.mainHeight`).
@@ -172,9 +176,11 @@ Số đổi mỗi giây; bố cục thì không.
   nhỏ ở chân, có chỗ riêng nên giờ cập nhật không xê dịch); queue đọc mỗi giây.
 - **Nút cuối dòng job** (`MenuQueue.Slot`, HogCore quyết): job của bạn đứng đầu mà chỉ thiếu RAM thì không có nút, thẻ "Thiếu X" bày sẵn; "Chạy ngay"
   chỉ ở job đứng đầu của phiên tự chạy; các job sau có "Chạy trước"; job đang nghỉ có "Chạy tiếp". Nút làm mất việc ("Dừng…") nằm trong phần mở ra.
+- **"Dọn" nghỉ từ lúc mở menu tới 1 giây sau khi lượt quét mới về** (mọi lượt quét, kể cả Quét lại): bằng chứng "0 client", "rảnh 3 giờ" đang hiện là của lượt trước. Đầu khối ghi
+  "Đang quét máy…" trong lúc đó.
 - Danh sách tự đổi mỗi giây, kể cả đúng lúc người dùng bấm: trạng thái hoặc thứ tự của dòng vừa đổi thì mọi nút của dòng khoá 1 giây.
 - **"Dọn"**: thứ danh mục ghi `losesNothing` thì một chạm; thứ khác hỏi lại bằng `AskCard`. Cả hai đều qua đủ cổng an toàn của `Stopper`; cổng nào
-  không qua, hoặc cần một tiếng "có", thì mở `StopSheet` kèm lý do. Buộc tắt (SIGKILL) luôn là một hộp riêng.
+  không qua, hoặc cần một tiếng "có", thì mở `StopSheet` kèm lý do. Dòng gộp nhiều thứ nhỏ là bấy nhiêu plan (`CleanPlans`): cái nào qua cổng thì dọn, cái bị giữ thì hỏi riêng. Đóng menu là bỏ hộp đang mở. Buộc tắt (SIGKILL) luôn là một hộp riêng.
 - Tắt Queue lúc còn job chờ hoặc đang nghỉ cũng hỏi lại, nói rõ mấy job sẽ chạy ngay.
 - "Đang chạy" ở trang chính: 5 dòng đầu theo cột đang xếp, rồi hai dòng hệ thống, rồi "Tất cả N process" kèm tổng phần không hiện.
 - CPU ở mọi dòng là **% của cả máy** (cộng lại ra ô CPU), không phải % một nhân như Activity Monitor. RAM là footprint.

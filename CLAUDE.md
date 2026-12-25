@@ -18,6 +18,7 @@ implementation has to differ from it, update the design in the same change.
   here too (`QueueOverview`, `QueueButton`, `QueueWatch`, `QueueNews`, `MachineLoad`).
 - `Sources/HogCore/Menu/` — what the menu shows, as one value (`MenuModel`): made from a scan (`MenuScan`, once per scan) and the queue's look (every second: pure, lists no process,
   reads no file). All of the menu's words are here (`MenuText`), in both languages; the app only draws. `MenuModel.sample` gives the scenes the menu was designed around.
+  `MenuSteady` (when lines may change their order, when buttons rest) and `MenuPress` (what a press leads to, and what is said about it) are rules too, with tests: not in the app.
 - `Sources/HogCore/Gate/` — reads shell lines: which commands are heavy (`HeavyScan`), which stop too much (`KillRules`), and what the
   hook answers (`Gate`). Pure except for reading scripts and the queue. It leans towards finding too much.
 - `Sources/hog/` — the CLI. Thin: parses arguments, calls `HogCore`, prints.
