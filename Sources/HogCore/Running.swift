@@ -364,7 +364,7 @@ public struct Overview: Sendable, Equatable {
         }
         let rules = Set(f.rules)
         if rules.contains("cpu-heavy"), let c = fact("cpu.now_pct") { return ("\(Format.percent(c / cores, lang)) CPU", .heavy) }
-        if rules.contains("orphan-busy"), let c = fact("tree.cpu_avg_pct") { return ("\(Format.percent(c / cores, lang)) CPU", .heavy) }
+        if rules.contains("orphan-busy"), let c = fact("tree.cpu_now_pct") { return ("\(Format.percent(c / cores, lang)) CPU", .heavy) }
         if rules.contains("container-crash-loop") { return (t("lỗi lặp lại", "crash loop"), .broken) }
         if rules.contains("container-restart-high") { return (t("hay bị sập", "keeps crashing"), .broken) }
         if rules.contains("container-no-clients") { return (t("không ai dùng", "unused"), .idle) }

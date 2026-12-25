@@ -144,6 +144,7 @@ import Testing
         #expect(try goesOn(renewed(says(.watch, "orphan-tool"), says(.watch, "orphan-tool", "memory-heavy"))))
         #expect(try renewed(says(.watch, "orphan-tool", "dormant-large"), says(.watch, "dormant-large")) == .failure(.changed), "somebody connected to it; that little of it is in RAM says less")
         #expect(try goesOn(renewed(says(.watch, "cpu-heavy"), { $0.findings = [] })), "that it is calm by now is no reason to keep it")
+        #expect(try goesOn(renewed(says(.watch, "orphan-busy"), says(.watch, "orphan-unknown"))) && goesOn(renewed(says(.watch, "orphan-tool"), says(.watch, "orphan-busy"))), "it rests, or works: still nobody there")
         #expect(try goesOn(renewed({ $0.findings = [] }, { $0.findings = [] })), "a person chose it, and hog never said anything about it")
         let job: Change = { $0.items[0].protection = Measured(Protection(level: .soft, rules: ["protect-queue-job"])) }
         #expect(try renewed({ _ in }, job) == .failure(.changed), "a question that nobody has answered")

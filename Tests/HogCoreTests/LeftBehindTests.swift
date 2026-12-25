@@ -179,8 +179,17 @@ import Testing
             let s = scan([p(500, 1, "/Users/me/code/web-app/bin/job", mb: 40, ageH: 20, cpuSec: 20 * 3600 * share)], cpuNow: [500: share * 100])
             let l = try look(s, 500), line = Overview.make(analyzer.analyze(s), catalog: analyzer.catalog).cleanups.first
             #expect(l.finding?.rules == ["orphan-busy"] && l.offered && !l.sure && line?.why == why && line?.whyKind == .heavy, "\(line?.why ?? "-")")
-            #expect(l.finding?.reason.contains("20 hours") == true && l.finding?.reason.contains(String(why.dropLast(4))) == true, "\(l.finding?.reason ?? "-")")
+            #expect(l.finding?.reason.contains("20 hours") == true && l.finding?.reason.contains(String(why.dropLast(4)) + " of the machine's CPU on average") == true, "\(l.finding?.reason ?? "-")")
         }
+        // Hard work that is over: what is left lies still, and nothing may say that it "keeps working", least of all next to a button.
+        let idle = try look(scan([p(500, 1, server, args: known, mb: 900, ageH: 8, cpuSec: 3600)], cpuNow: [500: 0]), 500)
+        #expect(idle.finding?.rules == ["orphan-quiet"] && idle.sure, "\(idle.finding?.rules ?? [])")
+        let trained = try look(scan([p(500, 1, "/Users/me/code/web-app/bin/job", mb: 400, ageH: 24, cpuSec: 10_800)], cpuNow: [500: 0]), 500)
+        #expect(trained.finding?.rules == ["orphan-unknown"], "\(trained.finding?.rules ?? [])")
+        let built = try look(scan([p(500, 1, Self.node, args: "/w/node_modules/.bin/vite", mb: 950, ageH: 10, cpuSec: 3900)], cpuNow: [500: 0]), 500)
+        #expect(built.finding?.rules == ["orphan-tool"], "\(built.finding?.rules ?? [])")
+        #expect(try look(scan([p(500, 1, server, args: known, mb: 900, ageH: 8, cpuSec: 3600)], cpuNow: [500: 40]), 500).finding == nil, "a language server at work has somebody who gives it work")
+        #expect(try look(scan([p(500, 1, "/Users/me/code/web-app/bin/job", mb: 400, ageH: 24, cpuSec: 10_800)]), 500).finding == nil, "only the average is known: neither that it works nor that it rests")
         #expect(try look(scan([p(500, 1, "/Users/me/code/web-app/bin/job", mb: 40, ageH: 20, cpuSec: 20 * 3600)], connectionsOf: [500], cpuNow: [500: 100]), 500).finding?.rules.contains("orphan-busy") != true, "somebody is connected")
     }
 

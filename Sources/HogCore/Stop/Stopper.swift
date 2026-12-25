@@ -275,7 +275,11 @@ public struct Stopper: Sendable {
     static func stillHolds(_ stored: StopPlan, _ fresh: StopPlan) -> Bool {
         if stored.action == .sigkill { return true }
         let signs = Set(stored.rules).subtracting(Overview.noReason)
-        return signs.isEmpty || (stored.isUnsure == true ? signs.isSubset(of: fresh.rules) : fresh.reason != nil && fresh.isUnsure != true)
+        if signs.isEmpty { return true }
+        guard stored.isUnsure == true else { return fresh.reason != nil && fresh.isUnsure != true }
+        // Left behind, at work or at rest: which of the two goes to and fro, and says nothing about who needs it.
+        let now = Set(fresh.rules), left = Overview.ofTheWholeTree
+        return signs.subtracting(now.isDisjoint(with: left) ? [] : left).isSubset(of: now)
     }
 
     // MARK: - Execution

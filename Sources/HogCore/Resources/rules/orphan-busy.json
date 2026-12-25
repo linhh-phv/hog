@@ -16,6 +16,15 @@
         "eq": false
       },
       {
+        "not": {
+          "fact": "catalog.family",
+          "in": [
+            "language-server",
+            "editor"
+          ]
+        }
+      },
+      {
         "fact": "queue.job",
         "eq": false
       },
@@ -30,11 +39,15 @@
       {
         "fact": "tree.cpu_avg_pct",
         "gte": 10
+      },
+      {
+        "fact": "tree.cpu_now_pct",
+        "gte": 5
       }
     ]
   },
   "reason": {
-    "vi": "Thứ đã mở nó (terminal, editor) đã tắt mà nó vẫn dùng đều {tree.cpu_avg_machine} CPU của máy, suốt {age_s}.\nCó thể đó là việc của bạn hay của một session, nên hog không gợi ý dọn.",
-    "en": "Whatever started it (terminal, editor) has closed, and it has used {tree.cpu_avg_machine} of the machine's CPU all the time, for {age_s}.\nIt may be your work or a session's, so hog does not suggest stopping it."
+    "vi": "Thứ đã mở nó (terminal, editor) đã tắt mà nó vẫn đang làm việc: trung bình {tree.cpu_avg_machine} CPU của máy trong {age_s} nó chạy.\nCó thể đó là việc của bạn hay của một session, nên hog không gợi ý dọn.",
+    "en": "Whatever started it (terminal, editor) has closed, and it is still at work: {tree.cpu_avg_machine} of the machine's CPU on average in the {age_s} it has run.\nIt may be your work or a session's, so hog does not suggest stopping it."
   }
 }
