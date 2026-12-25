@@ -246,9 +246,10 @@ struct JobLine: View {
                 .frame(maxHeight: .infinity).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            if slot != .none { slotView.frame(width: Theme.slot, alignment: .trailing) }
+            // What a line is made of follows from its state alone, and the slot keeps its place when there is nothing in it: a button that comes or goes moves no text.
+            if lead != .running { slotView.frame(width: Theme.slot, alignment: .trailing) }
         }
-        .line(subtitle == nil && note == nil && slot == .none ? Theme.rowOne : Theme.rowTwo)
+        .line(lead == .running ? Theme.rowOne : Theme.rowTwo)
     }
 
     @Environment(\.yoursWord) private var yoursWord

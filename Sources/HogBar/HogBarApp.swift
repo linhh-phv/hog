@@ -3,7 +3,7 @@ import HogCore
 import SwiftUI
 
 /// Menu bar app. Besides that it draws itself into files, for comparing with the approved drawing and for the pictures in docs/design:
-/// `HogBar --render <dir> [--scenes <dir>] [--shots <file>] [--lang vi|en] [--tall <points>]` writes a PNG of every scene (a `MenuModel` kept as JSON;
+/// `HogBar --render <dir> [--scenes <dir>] [--shots <file>] [--lang vi|en] [--tall <points>] [--dump]` writes a PNG of every scene (a `MenuModel` kept as JSON;
 /// without `--scenes` the samples of HogCore), light and dark; `--shots` names more pictures, one a line: `name scene light|dark [what is open…]`.
 /// `HogBar --steady <scene> <scene>` lays out two scenes that differ in their numbers only and says how far any line moved: it has to be nothing.
 @main
@@ -66,13 +66,16 @@ enum Renderer {
 
     /// The scenes to draw, by name: the files of a folder, or what HogCore keeps as samples (made-up names, fit for a public repo).
     static func scenes(lang: Lang) -> [(name: String, scene: MenuModel)] {
-        guard let dir = value("--scenes").map({ URL(fileURLWithPath: $0) }) else { return MenuModel.samples(lang).map { ($0.name, $0.model) } }
+        guard let dir = value("--scenes").map({ URL(fileURLWithPath: $0) }) else { return MenuModel.Scene.allCases.map { ($0.rawValue, MenuModel.sample($0, at: sampleNow, lang: lang)) } }
         let files = ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []).filter { $0.pathExtension == "json" }
         return files.sorted { $0.lastPathComponent < $1.lastPathComponent }.compactMap { url in
             guard let data = try? Data(contentsOf: url), let scene = try? MenuModel.load(data) else { print("cannot read \(url.lastPathComponent)"); return nil }
             return (url.deletingPathExtension().lastPathComponent, scene)
         }
     }
+
+    /// Fixed, so that two renders of the samples are the same picture.
+    static let sampleNow = Date(timeIntervalSince1970: 1_793_000_000)
 
     static func model(_ scene: MenuModel, lang: Lang) -> HogModel {
         let model = HogModel(live: false)
@@ -89,6 +92,8 @@ enum Renderer {
         let lang = value("--lang").flatMap(Lang.init(rawValue:)) ?? .vi, scenes = scenes(lang: lang)
         writeCat(dir)
         for (name, scene) in scenes {
+            // `--dump`: the scene itself next to its picture, to be changed and drawn again (`--scenes`, `--steady`).
+            if CommandLine.arguments.contains("--dump") { try? scene.json().write(to: dir.appendingPathComponent("\(name).json")) }
             let model = model(scene, lang: lang)
             write(model, dir, "\(name)-light")
             write(model, dir, "\(name)-dark", dark: true)
@@ -108,18 +113,33 @@ enum Renderer {
 
     static func open(_ what: String, in model: HogModel) {
         let parts = what.split(separator: ":", maxSplits: 1).map(String.init), rest = parts.count > 1 ? parts[1] : ""
+        // By place where the id is not known to whoever writes the list: `w2` the second that waits, `r1`, `p1`; `#3` the third line.
+        func job(_ word: String) -> Int32? {
+            guard let q = model.menu?.queue, let n = Int(word.dropFirst()), n >= 1 else { return Int32(word) }
+            let list = word.hasPrefix("w") ? q.waiting : word.hasPrefix("r") ? q.running : word.hasPrefix("p") ? q.paused : []
+            return n <= list.count ? list[n - 1].id : Int32(word)
+        }
+        func nth<T: Identifiable>(_ word: String, _ list: [T]) -> String where T.ID == String {
+            guard word.hasPrefix("#"), let n = Int(word.dropFirst()), n >= 1, n <= list.count else { return word }
+            return list[n - 1].id
+        }
+        let cleans = (model.menu?.cleanups.map(\.id) ?? []) + (model.menu?.notices.map(\.id) ?? [])
+        func clean(_ word: String) -> String {
+            guard word.hasPrefix("#"), let n = Int(word.dropFirst()), n >= 1, n <= cleans.count else { return word }
+            return cleans[n - 1]
+        }
         switch parts[0] {
         case "meter": model.openMeter = rest
-        case "usage": model.openUsage = rest
-        case "job": model.board.opened = Int32(rest)
-        case "clean": model.openClean = rest
+        case "usage": model.openUsage = nth(rest, model.menu?.usage.map(model.usageRows) ?? [])
+        case "job": model.board.opened = job(rest)
+        case "clean": model.openClean = clean(rest)
         case "sort": model.sort(by: rest == "cpu" ? .cpu : .ram)
         case "toast": model.toast = .init(text: rest.replacingOccurrences(of: "_", with: " "))
         case "page": model.page = rest == "all" ? .all : rest == "settings" ? .settings : .main
         case "ask":
             if rest == "off" { model.question = .turnOff }
-            else if rest.hasPrefix("job:"), let id = Int32(rest.dropFirst(4)) { model.question = .stopJob(id) }
-            else if rest.hasPrefix("clean:") { model.question = .clean(String(rest.dropFirst(6))) }
+            else if rest.hasPrefix("job:"), let id = job(String(rest.dropFirst(4))) { model.question = .stopJob(id) }
+            else if rest.hasPrefix("clean:") { model.question = .clean(clean(String(rest.dropFirst(6)))) }
         default: print("unknown: \(what)")
         }
     }

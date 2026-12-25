@@ -78,6 +78,7 @@ struct MeterTile: View {
 /// Jumps to a part of the page, and says how much is in it: the list may be long, the counts stay in sight.
 struct JumpBar: View {
     struct Item: Identifiable, Equatable { let id: String; let title: String; var count: Int? = nil; var isHot = false }
+    @Environment(\.colorScheme) private var scheme
     let items: [Item]
     let current: String
     let jump: (String) -> Void
@@ -93,12 +94,13 @@ struct JumpBar: View {
                             Text("\(n)").font(.subheadline.weight(.semibold)).monospacedDigit()
                                 .foregroundStyle(item.isHot ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
                                 .padding(.horizontal, 4).frame(minWidth: 16, minHeight: 15)
-                                .background(item.isHot ? AnyShapeStyle(.tint) : AnyShapeStyle(.primary.opacity(0.1)), in: Capsule())
+                                .background(item.isHot ? AnyShapeStyle(Theme.accentFill) : AnyShapeStyle(.primary.opacity(0.1)), in: Capsule())
                         }
                     }
                     .font(.callout).lineLimit(1)
                     .frame(maxWidth: .infinity, minHeight: 24)
-                    .background { if on { RoundedRectangle(cornerRadius: 7, style: .continuous).fill(.background).shadow(color: .black.opacity(0.18), radius: 1, y: 0.5) } }
+                    // Lighter than the bar it lies in, in the dark look too: the window's own background would be darker there.
+                    .background { if on { RoundedRectangle(cornerRadius: 7, style: .continuous).fill(.white.opacity(scheme == .dark ? 0.14 : 0.85)).shadow(color: .black.opacity(0.18), radius: 1, y: 0.5) } }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -121,7 +123,7 @@ struct Tag: View {
         Text(text).font(.caption.weight(.semibold)).lineLimit(1).fixedSize()
             .foregroundStyle(kind == .yours ? AnyShapeStyle(.white) : quiet ? AnyShapeStyle(.secondary) : AnyShapeStyle(kind == .crit ? Theme.crit : Theme.warn))
             .padding(.horizontal, 6).padding(.vertical, 1)
-            .background(kind == .yours ? AnyShapeStyle(.tint) : quiet ? AnyShapeStyle(.primary.opacity(0.1)) : AnyShapeStyle((kind == .crit ? Color.red : Color.orange).opacity(0.16)), in: Capsule())
+            .background(kind == .yours ? AnyShapeStyle(Theme.accentFill) : quiet ? AnyShapeStyle(.primary.opacity(0.1)) : AnyShapeStyle((kind == .crit ? Color.red : Color.orange).opacity(0.16)), in: Capsule())
     }
 }
 
@@ -146,7 +148,7 @@ struct PlaceBadge: View {
         Text(place <= 99 ? "\(place)" : "…").font(.subheadline.weight(.semibold)).monospacedDigit()
             .foregroundStyle(isYours ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
             .frame(width: 20, height: 20)
-            .background { if isYours { Circle().fill(.tint) } else { Circle().strokeBorder(.tertiary, lineWidth: 1.2) } }
+            .background { if isYours { Circle().fill(Theme.accentFill) } else { Circle().strokeBorder(.tertiary, lineWidth: 1.2) } }
     }
 }
 
@@ -156,7 +158,7 @@ struct StateBadge: View {
     var body: some View {
         Image(systemName: isPaused ? "pause.fill" : "play.fill").font(.system(size: 9, weight: .bold)).foregroundStyle(.white)
             .frame(width: 20, height: 20)
-            .background(isPaused ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.tint), in: Circle())
+            .background(isPaused ? Theme.pausedFill : Theme.accentFill, in: Circle())
     }
 }
 
@@ -336,7 +338,7 @@ struct MenuFoot: View {
             ProgressView().controlSize(.mini).opacity(model.scanning ? 1 : 0).accessibilityHidden(!model.scanning)
             Text(model.t("Cập nhật ", "Updated ") + (takenAt?.formatted(date: .omitted, time: .standard) ?? "–")).monospacedDigit().lineLimit(1)
             Spacer()
-            Button { model.refresh() } label: { Image(systemName: "arrow.clockwise") }
+            Button { model.rescan() } label: { Image(systemName: "arrow.clockwise") }
                 .help(model.t("Quét lại", "Scan again")).disabled(model.scanning)
             Button { model.page = .settings } label: { Image(systemName: "gearshape") }
                 .help(model.t("Cài đặt", "Settings"))

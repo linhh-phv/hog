@@ -285,7 +285,7 @@ struct JobBlock: View {
             switch job.slot {
             case .short(let s)?:
                 ShortCard(share: s.askedGb > 0 ? s.roomGb / s.askedGb : 0, text: s.text,
-                          fix: s.fix.map { .init(text: $0.text.rich, button: model.t("Dọn", "Clean"), isEnough: $0.isEnough) } ?? s.holder.map { .init(text: $0.rich) },
+                          fix: s.fix.map { .init(text: $0.text, button: model.t("Dọn", "Clean"), isEnough: $0.isEnough) } ?? s.holder.map { .init(text: $0.rich) },
                           press: { if let id = s.fix?.cleanupId { model.clean(id) } })
             case .held(let words)?:
                 Text(words).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -338,8 +338,8 @@ struct JobBlock: View {
         switch (what, job.state) {
         case (.cancel, .waiting): model.t("Đang bỏ…", "Removing…")
         case (.cancel, _): model.t("Đang dừng…", "Stopping…")
-        case (.first, _), (.ahead, _): model.t("Đang đưa lên…", "Moving up…")
-        case (.resume, _): model.t("Đang chạy tiếp…", "Resuming…")
+        case (.first, _), (.ahead, _): model.t("Đang lên…", "Moving up…")
+        case (.resume, _): model.t("Chạy tiếp…", "Resuming…")
         }
     }
 

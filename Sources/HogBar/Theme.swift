@@ -49,6 +49,9 @@ enum Theme {
     // Darker than the system's green, orange and red in the light look: these are colours of text, and that has to be readable on glass.
     static let ok = ink(light: 0x1A7A36, dark: 0x5FD27C), warn = ink(light: 0xA85400, dark: 0xFFB340), crit = ink(light: 0xC4281C, dark: 0xFF7B70)
 
+    /// The accent colour as a ground for white text (the "Của bạn" tag, a place in the line): as it comes it is too light for that, in both looks.
+    static let accentFill = Color.accentColor.mix(with: .black, by: 0.3), pausedFill = Color.orange.mix(with: .black, by: 0.2)
+
     /// `calm`: nothing on the page asks for anything to be done, so what would be orange is plain.
     static func color(_ l: Level, calm: Bool = false) -> Color {
         switch l { case .ok: ok; case .mid: .secondary; case .warn: calm ? .secondary : warn; case .crit: crit }
