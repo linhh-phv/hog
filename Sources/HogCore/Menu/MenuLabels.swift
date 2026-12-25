@@ -10,7 +10,7 @@ public enum MenuLabel: String, Sendable, CaseIterable {
     case looking, aboutTwoSeconds, nothingToClean, noMatch, search, clearSearch, byRAM, byCPU
     case ramColumnHint, cpuColumnHint, yourSessionHint, resumeHint
     case queueSetting, queueSettingHint, smallOrphans, smallOrphansHint, language, followSystem, openAtLogin, catRuns, catColour, notMeasured, privacy
-    case gone
+    case gone, untilAway, howToClose, close, cleaning
 }
 
 extension MenuText {
@@ -68,6 +68,10 @@ extension MenuText {
         case .catColour: ("Mèo đổi màu khi máy đầy hoặc nóng", "Colour the cat when full or hot")
         case .notMeasured: ("Chưa đo được:", "Not measured:")
         case .privacy: ("hog không gửi dữ liệu đi đâu. Nhật ký dừng: ~/.local/state/hog/actions.jsonl", "hog sends nothing anywhere. Stop log: ~/.local/state/hog/actions.jsonl")
+        case .untilAway: ("chờ lúc vắng máy", "until nobody is here")
+        case .howToClose: ("Cách đóng", "How to close")
+        case .close: ("Đóng", "Close")
+        case .cleaning: ("Đang dọn…", "Cleaning…")
         case .gone: ("Không còn thấy thứ này: có thể nó đã thoát.", "Not there any more: it may have exited.")
         }
         return lang == .vi ? vi : en

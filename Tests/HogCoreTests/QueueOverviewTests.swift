@@ -124,9 +124,9 @@ import Testing
 
     @Test func switchingOffSaysWhatItSetsLoose() throws {
         #expect(make([]).offWarning(.vi) == nil && make([ticket(1, used: 1)]).offWarning(.vi) == nil, "nothing changes for what runs")
-        #expect(make([ticket(1, .waiting), ticket(2, .waiting)]).offWarning(.vi) == "2 lệnh đang chờ sẽ lần lượt chạy ngay, hog chỉ còn can thiệp khi máy sắp cạn hẳn RAM.")
-        #expect(try #require(make([ticket(1, .waiting), ticket(2, frozen: true)]).offWarning(.vi)).hasPrefix("1 lệnh đang chờ và 1 lệnh đang tạm dừng sẽ"))
-        #expect(try #require(make([ticket(2, frozen: true)]).offWarning(.en)).hasPrefix("1 paused command will"))
+        #expect(make([ticket(1, .waiting), ticket(2, .waiting)]).offWarning(.vi) == "2 job đang chờ sẽ lần lượt chạy ngay, hog chỉ còn can thiệp khi máy sắp cạn hẳn RAM.")
+        #expect(try #require(make([ticket(1, .waiting), ticket(2, frozen: true)]).offWarning(.vi)).hasPrefix("1 job đang chờ và 1 job đang nghỉ sẽ"))
+        #expect(try #require(make([ticket(2, frozen: true)]).offWarning(.en)).hasPrefix("1 paused job will"))
     }
 
     @Test func aNameSomebodyTypedStays() {

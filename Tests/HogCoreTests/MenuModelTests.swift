@@ -100,6 +100,16 @@ import Testing
         #expect(empty.status.title == "Scanning" && empty.meters.availableGb == nil && empty.meters.cpuBusyPct == nil && empty.queue.emptyText == "No heavy jobs.", "nothing measured is not a machine that is fine")
     }
 
+    @Test func whatIsTooSmallToMatterCanBeLeftOut() {
+        var scan = scan([])
+        var small = scan.cleanups[0]
+        (small.id, small.itemIds, small.bytes, small.isSmall) = ("small-orphans", ["proc:700:1", "proc:701:1"], 24 << 20, true)
+        scan.cleanups.append(small)
+        let all = MenuModel.make(scan: scan, queue: look([]), at: now, lang: .vi), without = MenuModel.make(scan: scan, queue: look([]), showsSmall: false, at: now, lang: .vi)
+        #expect(all.cleanups.map(\.id) == ["proc:500:1", "small-orphans"] && all.reclaimableBytes == 1867 << 20)
+        #expect(without.cleanups.map(\.id) == ["proc:500:1"] && without.reclaimableBytes == 1843 << 20, "nor counted in what could be freed")
+    }
+
     @Test func sessionsThatWorkAloneAreToldApartByWhereTheyWereOpened() {
         #expect(scan([]).sessions == MenuSessions(all: 2, unattended: 1))
         let s = snapshot(), nobody = MenuScan.make(s, overview: Overview.make(s, catalog: catalog), catalog: catalog, notices: notices, queue: look([]), policy: QueuePolicy())
@@ -130,6 +140,6 @@ import Testing
         #expect(MenuText.queueOff(until: now.addingTimeInterval(41.5 * 60), at: now, .vi) == "Đang tắt, còn 42 phút.")
         #expect(MenuText.hint(.first, owner: .you, position: 3, .vi).hasPrefix("Đưa lên đầu queue; tự chạy") && MenuText.hint(.first, owner: .unattended, position: 1, .vi).hasPrefix("Bỏ hạn mức"))
         let sheet = MenuText.queueOffSheet(look([running, mine]), .vi)
-        #expect(sheet.title == "Tắt queue?" && sheet.confirm == "Tắt" && sheet.points.first?.text.hasPrefix("1 lệnh đang chờ") == true && MenuText.queueOffSheet(look([]), .vi).points.first?.text == "Giờ không có job nào đang chờ.")
+        #expect(sheet.title == "Tắt queue?" && sheet.confirm == "Tắt" && sheet.points.first?.text.hasPrefix("1 job đang chờ") == true && MenuText.queueOffSheet(look([]), .vi).points.first?.text == "Giờ không có job nào đang chờ.")
     }
 }

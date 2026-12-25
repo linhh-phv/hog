@@ -37,9 +37,10 @@ public enum MenuText {
         return mb < 995 ? "\(Int(mb)) MB" : Format.number(v, 1, lang) + " GB"
     }
 
-    /// "8:12", for how long a job has run or waited.
+    /// "8:12", for how long a job has run or waited. From 100 minutes on "1h40": its place on the line holds five characters.
     public static func clock(_ seconds: TimeInterval) -> String {
         let s = seconds.isFinite ? Int(min(max(seconds, 0), 359_999)) : 0
+        if s >= 6000 { return "\(s / 3600)h" + String(format: "%02d", s / 60 % 60) }
         return "\(s / 60):" + String(format: "%02d", s % 60)
     }
 
@@ -315,6 +316,17 @@ public enum MenuText {
         return MenuSheet(title: vi ? "Dừng \(title)?" : "Stop \(title)?", points: points, confirm: vi ? "Dừng" : "Stop")
     }
 
+    /// One line in the queue's part.
+    public static func trouble(_ trouble: QueueTrouble, _ lang: Lang) -> MenuPoint {
+        switch trouble {
+        case .never: MenuPoint(t(lang, "Chưa đọc được queue", "Queue not read yet"), t(lang, "· hog vẫn đang thử.", "· hog keeps trying."))
+        case .old(let at): MenuPoint(t(lang, "Queue đứng từ \(at.formatted(date: .omitted, time: .standard))", "Queue unchanged since \(at.formatted(date: .omitted, time: .standard))"),
+                                     t(lang, "· hog chưa đọc lại được.", "· hog cannot read it."))
+        case .unreadable: MenuPoint(t(lang, "Không đọc được queue", "Cannot read the queue"), t(lang, "· danh sách có thể thiếu job.", "· jobs may be missing here."))
+        case .keeperDown: MenuPoint(t(lang, "hog keeper không chạy", "hog keeper is not running"), t(lang, "· queue vẫn chạy, job ngoài queue không ai canh.", "· the queue goes on; jobs outside it are not watched."))
+        }
+    }
+
     // MARK: what to clean up
 
     public static func tag(_ tag: MenuCleanup.Tag, _ lang: Lang) -> String {
@@ -367,6 +379,9 @@ public enum MenuText {
     public static func cleaned(_ name: String, bytes: Int64?, _ lang: Lang) -> String {
         t(lang, "Đã dọn \(name)", "Cleaned \(name)") + (bytes.map { t(lang, " · lấy lại \(Format.bytes($0, lang)).", " · freed \(Format.bytes($0, lang)).") } ?? ".")
     }
+    public static func cleanedSome(_ done: Int, of all: Int, _ lang: Lang) -> String { t(lang, "Đã dọn \(done) / \(all) process.", "Cleaned \(done) of \(processes(all, lang)).") }
+    public static func unheard(_ lang: Lang) -> String { t(lang, "Job chưa làm theo yêu cầu vừa bấm. Chờ vài giây rồi thử lại.", "The job has not done what was asked. Try again in a few seconds.") }
+    public static func notSent(_ lang: Lang) -> String { t(lang, "Không gửi được yêu cầu tới job này. Thử lại.", "Could not send the request to this job. Try again.") }
     public static func removed(_ title: String, _ lang: Lang) -> String { t(lang, "Đã bỏ \(title) khỏi queue.", "Removed \(title) from the queue.") }
     public static func stopped(_ title: String, usedGb: Double?, _ lang: Lang) -> String {
         t(lang, "Đã dừng \(title)", "Stopped \(title)") + (usedGb.map { t(lang, " · trả \(gb($0, lang)).", " · \(gb($0, lang)) back.") } ?? ".")

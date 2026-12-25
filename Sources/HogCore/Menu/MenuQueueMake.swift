@@ -32,6 +32,8 @@ public enum MenuAdvice {
         func after(_ c: MenuCleanup) -> Double {
             MenuRoom(availableGb: room.availableGb + Double(c.bytes ?? 0) / 1_073_741_824, keptGb: room.keptGb, claimedGb: room.claimedGb, floorGb: room.floorGb).roomGb
         }
+        // What only a person can close is not something the button next to this could clean up.
+        let cleanups = cleanups.filter { !$0.manual }
         let needed = MenuRoom.shown(asked), biggest = cleanups.filter { ($0.bytes ?? 0) >= leastBytes }.max { ($0.bytes ?? 0, $1.id) < ($1.bytes ?? 0, $0.id) }
         guard let fit = cleanups.first(where: { ($0.bytes ?? 0) > 0 && after($0) >= needed }) ?? biggest, let bytes = fit.bytes else { return nil }
         let isEnough = after(fit) >= needed

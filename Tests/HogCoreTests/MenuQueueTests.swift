@@ -224,10 +224,10 @@ import Testing
 
     @Test func oneThatWaitsUntilNobodyIsThereStandsApartFromTheLine() throws {
         var q = overview([ticket(1, .running, ram: 2.4, used: 1.4), ticket(11, ram: 1, ago: 57), ticket(12, ram: 5, ago: 300, name: "xcodebuild -scheme App", tool: "xcodebuild")], machine(freeGb: 6.2))
-        // As the queue lists it once a ticket says so: after all others, and what it waits for is in its own words.
-        q.waiting[1].untilAway = true
-        q.waiting[1].why = "chờ tới lúc không ai ngồi máy"
-        q.waiting.swapAt(0, 1)
+        // Even if it were listed first: what it waits for is in its own words, and the sums are those of the one behind it.
+        #expect(q.waiting.map(\.id) == [12, 11])
+        q.waiting[0].untilAway = true
+        q.waiting[0].why = "chờ tới lúc không ai ngồi máy"
         let m = MenuQueue.make(q, at: now, lang: .vi), away = try #require(m.waiting.first)
         #expect(away.untilAway && away.slot == .button(first) && away.explain.isEmpty && away.notes == ["Chờ tới lúc không ai ngồi máy."] && away.overLimit == nil)
         #expect(m.inLine.map(\.id) == [11] && m.summary == "1 chạy · 2 chờ", "it waits, and it is not in the line")
@@ -236,6 +236,17 @@ import Testing
         let status = MenuStatus.make(availableGb: 6.2, floorGb: 3.2, pressure: .normal, cpuBusyPct: 40, usage: nil, queue: MenuQueue.make({ var only = q; only.waiting.removeLast(); return only }(), at: now, lang: .vi),
                                      cleanups: [], notices: [], lang: .vi)
         #expect(status.detail == "Không cần làm gì.", "nothing waits for memory: \(status)")
+    }
+
+    @Test func aTicketForWhenNobodyIsThereComesOutApartFromTheLine() throws {
+        var away = ticket(12, ram: 5, alone: false, ago: 300, name: "xcodebuild -scheme App", tool: "xcodebuild")
+        (away.untilAway, away.why) = (true, "để lúc không ai ngồi máy: tự chạy từ 19:15")
+        let q = overview([away, ticket(1, .running, ram: 2.4, used: 1.4), ticket(11, ram: 1, ago: 57)], machine(freeGb: 6.2))
+        #expect(q.waiting.map(\.id) == [11, 12] && q.inLine.map(\.id) == [11] && q.waiting.map(\.untilAway) == [false, true], "after the others, though it was asked for first")
+        let m = MenuQueue.make(q, at: now, lang: .vi), job = try #require(m.waiting.last)
+        #expect(m.inLine.map(\.id) == [11] && job.untilAway && job.slot == .button(first) && job.notes == ["Để lúc không ai ngồi máy: tự chạy từ 19:15."])
+        #expect(!m.hasYoursWaiting && m.yours?.waiting == 1, "the number on the jump bar counts the line, and this is not in it")
+        #expect(overview([away], machine(freeGb: 6.2)).inLine.isEmpty)
     }
 
     // MARK: advice

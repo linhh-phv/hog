@@ -324,6 +324,8 @@ public struct MenuQueue: Sendable, Equatable, Codable {
     public var commonReason: MenuPoint?
     /// Coordination is switched off until then.
     public var offUntil: Date?
+    /// The list may not be what the queue is right now, or part of hog is missing (`QueueTrouble`).
+    public var trouble: MenuPoint?
 
     public init(running: [Job] = [], paused: [Job] = [], waiting: [Job] = [], summary: String, yours: Yours? = nil, emptyText: String? = nil, runningHeldGb: Double? = nil,
                 pausedHeldGb: Double? = nil, roomGb: Double? = nil, commonReason: MenuPoint? = nil, offUntil: Date? = nil) {
@@ -335,7 +337,7 @@ public struct MenuQueue: Sendable, Equatable, Codable {
     /// Those that wait for memory, the CPU or their turn: not the ones that wait until nobody is at the machine.
     public var inLine: [Job] { waiting.filter { !$0.untilAway } }
     /// One of the person's own jobs waits: the number on the jump bar is lit.
-    public var hasYoursWaiting: Bool { waiting.contains { $0.owner == .you } }
+    public var hasYoursWaiting: Bool { inLine.contains { $0.owner == .you } }
 }
 
 public struct MenuCleanup: Sendable, Equatable, Codable, Identifiable {

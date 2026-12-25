@@ -31,9 +31,13 @@ extension MenuModel {
     /// first one is back; the queue is shown all the same, and what only a scan knows is left open, not shown as nothing. `lang` goes for the queue's lines; a scan's words are
     /// in the language it was made in.
     /// `showsSmall` false: orphans too small to matter are not listed, and not counted in what could be freed.
-    public static func make(scan: MenuScan?, queue q: QueueOverview, keeperDown: Bool = false, showsSmall: Bool = true, at now: Date, lang: Lang) -> MenuModel {
+    /// `trouble`: the look at the queue is not what it should be; the queue's part says so in a line.
+    public static func make(scan: MenuScan?, queue q: QueueOverview, trouble: QueueTrouble? = nil, keeperDown: Bool = false, showsSmall: Bool = true, at now: Date, lang: Lang) -> MenuModel {
         let cleanups = (scan?.cleanups ?? []).filter { showsSmall || !$0.isSmall }, notices = scan?.notices ?? [], front = MenuQueue.front(q)
-        let queue = MenuQueue.make(q, cleanups: cleanups, sessions: scan?.sessions, keeperDown: keeperDown, at: now, lang: lang)
+        var queue = MenuQueue.make(q, cleanups: cleanups, sessions: scan?.sessions, keeperDown: keeperDown, at: now, lang: lang)
+        queue.trouble = trouble.map { MenuText.trouble($0, lang) }
+        // Nobody knows whether there are none.
+        if trouble?.hidesJobs == true { queue.emptyText = nil }
         let pressure = scan?.overview.pressure ?? SystemReader.pressure(q.machine.pressure.map(Int32.init(clamping:)))
         let status = MenuStatus.make(availableGb: front?.availableGb, floorGb: MenuRoom.shown(q.floorGb), pressure: pressure, cpuBusyPct: scan?.overview.cpuUsed ?? q.machine.cpuIdlePct.map { max(0, 100 - $0) },
                                      usage: scan?.usage, queue: queue, cleanups: cleanups, notices: notices, lang: lang)

@@ -1,0 +1,123 @@
+import Foundation
+import Testing
+@testable import HogCore
+
+/// What a press in the menu leads to and what is said about it; and the line that says that the queue on show is not the queue as it is.
+@Suite struct MenuPressTests {
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    func at(_ s: Double) -> Date { now.addingTimeInterval(s) }
+
+    // MARK: the queue cannot be seen
+
+    @Test func whatIsWrongWithTheQueueIsSaidOnceThereWasTimeForIt() {
+        func find(last: Double?, unreadable: Bool = false, keeper: Bool = false) -> QueueTrouble? { .find(lastLook: last.map(at), since: now, unreadable: unreadable, keeperDown: keeper, at: at(10)) }
+        #expect(find(last: 9) == nil && find(last: 5) == .old(at(5)) && find(last: nil) == .never)
+        #expect(find(last: 9, unreadable: true, keeper: true) == .unreadable && find(last: 9, keeper: true) == .keeperDown && find(last: 5, keeper: true) == .old(at(5)), "the worst of them")
+        #expect(QueueTrouble.find(lastLook: nil, since: now, unreadable: false, keeperDown: false, at: at(4)) == nil)
+        #expect(QueueTrouble.find(lastLook: at(-3600), since: now, unreadable: false, keeperDown: false, at: at(0.1)) == nil, "the machine slept: the look that begins now is not late")
+    }
+
+    @Test func aQueueNobodyCanReadIsNotAnEmptyOne() throws {
+        func menu(_ trouble: QueueTrouble?, _ lang: Lang = .vi) -> MenuQueue { MenuModel.make(scan: nil, queue: QueueOverview(), trouble: trouble, at: now, lang: lang).queue }
+        #expect(menu(nil).trouble == nil && menu(nil).emptyText == "Không có job nặng nào.")
+        for trouble in [QueueTrouble.never, .old(now), .unreadable] {
+            for lang in Lang.allCases { #expect(menu(trouble, lang).emptyText == nil && menu(trouble, lang).trouble?.lead?.isEmpty == false, "\(trouble)") }
+        }
+        #expect(menu(.keeperDown).trouble?.lead == "hog keeper không chạy" && menu(.keeperDown).emptyText != nil, "the queue goes on without it")
+    }
+
+    @Test func aFolderThatCannotBeReadIsNoticed() async throws {
+        let dir = NSTemporaryDirectory() + "hog-unreadable-\(UUID().uuidString)"
+        defer { chmod(dir, 0o700); try? FileManager.default.removeItem(atPath: dir) }
+        let watch = QueueWatch(environment: ["HOG_QUEUE_DIR": dir, "HOG_QUEUE_LOG": dir + "-log", "HOG_QUEUE_POLICY": "{}", "HOG_QUEUE_TEST": #"{"freePct":50,"cpuIdle":90}"#])
+        #expect(await !watch.look(lang: .vi).unreadable, "not there: nobody has queued anything yet")
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        #expect(await !watch.look(lang: .vi).unreadable)
+        chmod(dir, 0)
+        #expect(await watch.look(lang: .vi).unreadable)
+    }
+
+    // MARK: a job
+
+    func command(_ state: QueueOverview.Command.State, wanted: Bool = false) -> QueueOverview.Command {
+        var c = QueueOverview.Command(id: 7, name: "jest", place: "web-app", state: state, askedGb: 2, usedGb: state == .running ? 1.2 : nil, since: now)
+        (c.isWanted, c.tool) = (wanted, "Jest")
+        return c
+    }
+    func queue(_ c: QueueOverview.Command?) -> QueueOverview {
+        var q = QueueOverview()
+        guard let c else { return q }
+        switch c.state { case .running: q.running = [c]; case .paused: q.paused = [c]; case .waiting: q.waiting = [c] }
+        return q
+    }
+    func answer(_ what: QueueControl.Ask, from: QueueOverview.Command.State, to c: QueueOverview.Command?, after s: Double = 1) -> JobRequest.Answer {
+        let job = MenuQueue.job(command(from), in: queue(command(from)), cleanups: [], running: [], keeperDown: false, now: now, .vi)
+        return JobRequest(what, job, at: now).answer(queue(c), at: at(s), .vi)
+    }
+
+    @Test func onceTheJobDidWhatWasAskedTheMenuSaysSo() {
+        let waits = QueueOverview.Command.State.waiting(position: 2)
+        #expect(answer(.cancel, from: waits, to: nil) == .done("Đã bỏ Jest · web-app khỏi queue."))
+        #expect(answer(.cancel, from: .running, to: nil) == .done("Đã dừng Jest · web-app · trả 1,2 GB."))
+        #expect(answer(.first, from: waits, to: command(.running)) == .done("Jest · web-app đang chạy.") && answer(.first, from: waits, to: nil) == .done(nil), "over already: nothing to say")
+        var short = command(.waiting(position: 1), wanted: true)
+        short.reason = .room(asked: 2, free: 6, kept: 4.8, claimed: 0)
+        #expect(answer(.first, from: waits, to: short) == .done("Jest · web-app lên đầu queue. Còn thiếu 800 MB RAM."))
+        #expect(answer(.resume, from: .paused, to: command(.running)) == .done("Jest · web-app chạy tiếp. Máy có thể khựng vì RAM còn thiếu."))
+    }
+
+    @Test func untilThenItIsOnItsWayAndAfterAWhileNobodyHeard() {
+        let waits = QueueOverview.Command.State.waiting(position: 2)
+        for (what, state) in [(QueueControl.Ask.cancel, QueueOverview.Command.State.running), (.cancel, waits), (.first, waits), (.resume, .paused)] {
+            #expect(answer(what, from: state, to: command(state), after: 14) == .pending && answer(what, from: state, to: command(state), after: 15) == .unheard, "\(what)")
+        }
+    }
+
+    // MARK: "Dọn"
+
+    func cleanup(_ ids: [String], manual: Bool = false) -> MenuCleanup {
+        MenuCleanup(id: ids.count > 1 ? "small-orphans" : ids[0], itemIds: ids, name: ids.joined(separator: " + "), tag: .orphan(count: ids.count), tagText: "orphan", detail: "", bytes: 24 << 20, pids: [], what: MenuPoint(nil, ""),
+                    loses: MenuPoint(nil, ""), losesNothing: true, manual: manual)
+    }
+    func plan(_ item: String, _ gate: (String, GateResult)? = nil, action: StopAction = .sigterm) -> StopPlan {
+        StopPlan(planId: item, createdAt: now, expiresAt: at(600), identity: .process(500, startSec: 1, startUsec: 0), action: action, label: item, itemId: item, rules: [], reason: "nobody uses it", evidence: [:], unmeasured: [],
+                 effect: "", steps: [], gates: [GateCheck(gate: "G7", result: .confirm, reason: "agreed")] + (gate.map { [GateCheck(gate: $0.0, result: $0.1, reason: "why")] } ?? []))
+    }
+
+    @Test func everyPartOfALineGoesThroughTheGatesByItself() {
+        let c = cleanup(["adb", "python3", "node"]), all = [plan("adb"), plan("python3", ("G6", .block)), plan("node", ("G2", .confirm))], plans = CleanPlans(c, all)
+        #expect(plans.ready.map(\.label) == ["adb"] && plans.held.map(\.label) == ["python3", "node"], "one that is held keeps the others from nothing, and is not stopped with them")
+        #expect(CleanPlans(c, [plan("adb", action: .manual)]).ready.isEmpty && CleanPlans(c, []) == CleanPlans(c, []) && CleanPlans(c, []).held.isEmpty)
+        #expect(CleanPlans(cleanup(["claude"], manual: true), [plan("claude")]) == CleanPlans(c, []), "what only a person can close is never stopped, whatever its plan says")
+    }
+
+    @Test func oneLineAboutAllOfThem() {
+        let c = cleanup(["adb", "python3"])
+        var both = CleanTally()
+        both.add(plan("adb"), .done("a")); both.add(plan("python3"), .done("b"))
+        #expect(both.words(c, .vi)?.text == "Đã dọn adb + python3 · lấy lại 24 MB." && both.words(c, .vi)?.failed == false && both.next == nil && both.done == 2)
+        var one = CleanTally()
+        one.add(plan("adb"), .done("a")); one.add(plan("python3"), .needsNewPlan(plan("kill python3", action: .sigkill)))
+        #expect(one.words(c, .vi)?.text == "Đã dọn 1 / 2 process." && one.next?.action == .sigkill, "forcing it is a question of its own")
+        var failed = CleanTally()
+        failed.add(plan("adb"), .done("a")); failed.add(plan("python3"), .blocked(GateCheck(gate: "G3", result: .block, reason: "it changed.")))
+        #expect(failed.words(c, .en)?.text == "Cleaned 1 of 2 processes. G3: it changed." && failed.words(c, .en)?.failed == true)
+        var held = CleanTally()
+        held.hold([plan("node", ("G2", .confirm))])
+        #expect(held.words(c, .vi) == nil && held.next?.label == "node", "its sheet says the rest")
+    }
+
+    @Test func whatOnlyAPersonCanCloseIsNoAdviceForAJobThatIsShort() {
+        let room = MenuRoom(availableGb: 4.9, keptGb: 4.0, claimedGb: 0, floorGb: 3.2)
+        var session = cleanup(["claude"], manual: true), watchman = cleanup(["watchman"])
+        (session.bytes, watchman.bytes) = (3 << 30, 1 << 30)
+        #expect(MenuAdvice.fix(room, asked: 1.5, cleanups: [session, watchman], .vi)?.cleanupId == "watchman" && MenuAdvice.fix(room, asked: 1.5, cleanups: [session], .vi) == nil)
+    }
+
+    // MARK: words
+
+    @Test func whatIsWrittenWhereThereIsLittleRoom() {
+        #expect(MenuText.swap(nil, .vi) == "–" && MenuText.swap(0, .vi) == "0 GB" && MenuText.swap(49 << 20, .vi) == "0 GB" && MenuText.swap(700 << 20, .vi) == "700 MB" && MenuText.swap(3 << 30, .en) == "3.0 GB")
+        #expect(MenuText.clock(5999) == "99:59" && MenuText.clock(6000) == "1h40" && MenuText.clock(7500) == "2h05" && MenuText.clock(1e9) == "99h59", "five characters fit")
+    }
+}

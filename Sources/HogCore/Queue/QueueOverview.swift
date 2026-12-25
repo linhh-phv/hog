@@ -171,8 +171,8 @@ public struct QueueOverview: Sendable, Equatable {
     /// What switching the coordination off sets loose at once; `nil` when nothing waits, so there is nothing to ask about.
     public func offWarning(_ lang: Lang) -> String? {
         let vi = lang == .vi
-        let parts = [(waiting.count, vi ? "đang chờ" : "waiting"), (paused.count, vi ? "đang tạm dừng" : "paused")].filter { $0.0 > 0 }
-            .map { n, what in vi ? "\(n) lệnh \(what)" : "\(n) \(what) command\(n == 1 ? "" : "s")" }
+        let parts = [(waiting.count, vi ? "đang chờ" : "waiting"), (paused.count, vi ? "đang nghỉ" : "paused")].filter { $0.0 > 0 }
+            .map { n, what in vi ? "\(n) job \(what)" : "\(n) \(what) job\(n == 1 ? "" : "s")" }
         guard !parts.isEmpty else { return nil }
         return vi ? parts.joined(separator: " và ") + " sẽ lần lượt chạy ngay, hog chỉ còn can thiệp khi máy sắp cạn hẳn RAM."
             : parts.joined(separator: " and ") + " will start right away, one after another. hog then only steps in when memory is about to run out."

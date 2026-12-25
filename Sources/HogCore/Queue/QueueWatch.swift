@@ -13,6 +13,8 @@ public actor QueueWatch {
         public var news: [QueueNews.Item] = []
         /// The always-on part does not answer, though it is installed or a command is left in its care.
         public var keeperDown = false
+        /// The folder with the tickets is there and cannot be read: an empty queue then says nothing.
+        public var unreadable = false
 
         public init(queue: QueueOverview, load: Double?, pressure: Pressure?, news: [QueueNews.Item] = [], keeperDown: Bool = false) {
             self.queue = queue; self.load = load; self.pressure = pressure; self.news = news; self.keeperDown = keeperDown
@@ -51,8 +53,10 @@ public actor QueueWatch {
         let tickets = store.all()
         let queue = QueueOverview.make(tickets: tickets, machine: machine, policy: policy, at: now, offUntil: QueueControl(store: store).offUntil(now: now), lang: lang)
         let load = MachineLoad.level(cpuBusyPct: machine.cpuIdlePct.map { 100 - $0 }, freePct: machine.freePct, brakePct: policy.mode(at: now).limits.brakePct)
-        return Look(queue: queue, load: load, pressure: SystemReader.pressure(machine.pressure.map(Int32.init(clamping:))), news: news(),
+        var look = Look(queue: queue, load: load, pressure: SystemReader.pressure(machine.pressure.map(Int32.init(clamping:))), news: news(),
                     keeperDown: (KeeperPulse.isInstalled() || tickets.contains(where: \.isStray)) && KeeperPulse.living(now: now.timeIntervalSince1970 * 1000) == nil)
+        look.unreadable = access(store.directory, F_OK) == 0 && access(store.directory, R_OK | X_OK) != 0
+        return look
     }
 
     /// The log is read only when it changed; it is small (at most 256 KB) and rewritten when it grows past that.
