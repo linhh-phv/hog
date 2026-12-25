@@ -116,6 +116,21 @@ import Testing
         }
     }
 
+    /// Only one branch of a `case` runs: what the one above it does is not there for it. Behind `esac` any of them may have run, as with `if` and `else`.
+    @Test func aBranchBeginsWithWhatWasThereBefore() {
+        let turn = "hog enter --for $$ --ram 1"
+        for c in ["case $1 in a) \(turn); yarn jest;; b) yarn test;; esac", "case $1 in a) eval \"$(\(turn))\";; b) yarn test;; esac", "case $1 in (a) \(turn);; (b) yarn test;; esac", "case $1 in a) \(turn);;\nb) yarn test\nesac", "f() { case $1 in a) \(turn);; b) yarn test;; esac; }; f b",
+                  "case $1 in a) case $2 in c) \(turn);; d) yarn test;; esac;; b) ls;; esac", "case $1 in a) case $2 in c) \(turn);; esac;; b) yarn test;; esac", "X=test; case $1 in a) X=foo;; b) yarn $X;; esac", "X=test; case $1 in a) unset X;; b) yarn $X;; esac",
+                  "case $1 in a) X=test;; b) Y=1;; esac; yarn $X", "t() { \"$@\"; }; case $1 in a) t() { echo; };; b) t yarn test;; esac", "case $1 in a) t() { \"$@\"; };; b) ls;; esac; t yarn test"] {
+            #expect(hits(c).map(\.what) == ["yarn test"], "\(c): \(hits(c))")
+        }
+        for c in ["\(turn); case $1 in a) yarn jest;; b) yarn test;; esac", "case $1 in a) \(turn);; b) ls;; esac; yarn jest", "case $1 in a) \(turn); yarn jest;; esac", "if a; then \(turn); else ls; fi; yarn jest", "case $1 in a) x=$(case y in b) ls;; esac);; esac"] { #expect(hits(c).isEmpty, "\(c): \(hits(c))") }
+        // Without its end, and with one too many.
+        for c in ["case $1 in a) \(turn);; b) yarn test", "esac; yarn test", "case x in esac; yarn test", "(case x in a) ls;; esac) && yarn test"] { #expect(!hits(c).isEmpty, "\(c)") }
+        // Flags that a script takes away one by one, as every one of them has it.
+        #expect(hits("bash x.sh a b yarn jest", cwd: "/w", files: ["/w/x.sh": "case $1 in a) shift;; esac\ncase $1 in b) shift;; esac\n\"$@\"\n"]).map(\.what) == ["jest"])
+    }
+
     @Test func readsWhatAPackageScriptDoes() {
         let files = ["/w/package.json": #"{"scripts":{"ci":"tsc && jest","dev":"next dev","loop":"npm run loop","preship":"yarn jest","ship":"echo ok"}}"#, "/w/packages/ui/package.json": #"{"scripts":{"all":"jest"}}"#,
                      "/w/packages/ui/src/a.ts": ""]
@@ -300,6 +315,7 @@ import Testing
         "hog run --ram 1 -- bash <<'E'\npkill -f node\nE", "./box heavy --ram 1 -- /bin/bash -s <<'E'\ncd /w\npkill -f node\nE", "hog run -- python3 - <<'E'\nos.system('pkill -f node')\nE",
         "bash -euo pipefail <<'E'\npkill -f node\nE", "hog run -- bash -euo pipefail <<'E'\npkill -f node\nE", "f() { pkill -f node; }\nhog run -- bash <<'E'\nf() { echo; }\nE\nf",
         "f() { pkill -f node; }\nhog run -- bash <<'E'\nf() { echo; }\nf\nE\nf", "f() { pkill -f node; }; bash -c 'f() { echo; }; f'; f", "f() { pkill -f node; }; (f() { echo; }; f); f",
+        "case $1 in a) ls;; b) pkill -f node;; esac", "case $1 in a) P=node;; b) ls;; esac; pkill -f \"$P\"", "case $1 in a) pgrep node;; b) ls;; esac | xargs kill",
         // Another one of the same name was called, not this one: only the trap calls it.
         "f() { pkill -f node; }\ntrap \"$STOP\" EXIT\nbash <<'E'\nf() { echo; }\nf\nE", "f() { pkill -f node; }\ntrap \"$STOP\" EXIT\nhog run -- bash <<'E'\nf() { echo; }\nf\nE", "f() { pkill -f node; }; trap \"$STOP\" EXIT; bash -c 'f() { echo; }; f'",
     ]) func refused(_ c: String) { #expect(!KillRules.check(c).isEmpty, "\(c)") }
@@ -309,6 +325,7 @@ import Testing
         "grep -rn \"pkill -f node\" docs", "git commit -m \"docs: never pkill -f node -9\"", "cat <<'EOF'\npkill -f node\nEOF",
         "kill 123", "kill -9 123 456", "kill -1 123", "kill -0 123", "kill -l", "xcrun simctl shutdown X", "osascript -e 'display notification \"x\"'", "launchctl list", "./box heavy --cancel 123", "hog queue cancel 123",
         "echo shutdown", "git log --grep reboot", "(stop() { \"$@\"; }; stop ls); stop pkill -f node", "bash -c 'stop() { \"$@\"; }; stop ls'; stop pkill -f node",
+        "case $1 in a) P=node; echo \"$P\";; b) pkill -f \"$P\";; esac", "P=web-app/x.js; case $1 in a) P=node;; b) pkill -f \"$P\";; esac", "case $1 in a) pgrep -fl node;; esac; kill 123",
     ]) func allowed(_ c: String) { #expect(KillRules.check(c).isEmpty, "\(c): \(KillRules.check(c))") }
 
     /// What an independent look at the gate got past it, as it was typed there.

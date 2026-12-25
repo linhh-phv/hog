@@ -58,7 +58,9 @@ final class ShellWalk {
 
     struct Shell {
         var cwd: String
-        var vars: [String: Value]
+        private(set) var vars: [String: Value]
+        /// Set or unset since the branch of a `case` began. `nil` = in none.
+        private(set) var touched: Set<String>?
         /// `nil` = a function nobody called.
         var args: [ShellArg]?
         /// `$0`
@@ -88,6 +90,29 @@ final class ShellWalk {
         /// `( … )`, `$(…)`, `bash x.sh`: sees everything, and what it changes stays inside.
         func inside() -> Shell { self }
 
+        init(cwd: String, vars: [String: Value], args: [ShellArg]?) { (self.cwd, self.vars, self.args) = (cwd, vars, args) }
+
+        mutating func set(_ name: String, _ value: Value?) {
+            vars[name] = value
+            touched?.insert(name)
+        }
+
+        /// The same shell where a branch begins.
+        func atBranch() -> Shell {
+            var s = self
+            s.touched = []
+            return s
+        }
+
+        /// What a branch that began as `start` has left counts from here on.
+        mutating func take(_ branch: Shell, since start: Shell) {
+            for name in branch.touched ?? [] { set(name, branch.vars[name]) }
+            if branch.cwd != start.cwd { cwd = branch.cwd }
+            // What a `shift` took away. Of `if` and `else` both take, too.
+            if let before = start.args, let left = branch.args, left.count < before.count { args = args.map { Array($0.dropFirst(before.count - left.count)) } }
+            if branch.leave != start.leave || branch.isExported != start.isExported { (leave, isExported) = (.first([branch.leave, leave].compactMap { $0 }), branch.isExported) }
+        }
+
         func inside(args: [ShellArg], name: String?) -> Shell {
             var s = self
             (s.args, s.name, s.depth) = (args, name, depth + 1)
@@ -97,6 +122,13 @@ final class ShellWalk {
 
     /// `id`: another one of the same name is another function.
     struct Function { var id: Int; var body: [ShellNode]; var shell: Shell }
+
+    /// A `case` that is open: what there was before it, and what its branches have left so far.
+    private struct Fork {
+        let shell: Shell, turn: (Bool, Bool), functions: [String: Function], answers: [String: ShellStream], settings: Int, definitions: Int
+        var isInBranch = false, mark: Int
+        var after: (shell: Shell, turn: (Bool, Bool), functions: [String: Function])
+    }
 
     let scan: HeavyScan
     private(set) var hits: [HeavyHit] = []
@@ -277,7 +309,8 @@ final class ShellWalk {
     }
 
     private func run(_ nodes: [ShellNode], _ sh: inout Shell, _ input: ShellStream) -> ShellStream {
-        var out = ShellStream.nothing, last = ShellStream.nothing
+        var out = ShellStream.nothing, last = ShellStream.nothing, forks: [Fork] = []
+        defer { while !forks.isEmpty { follow(.end, &forks, &sh) } }
         for (n, node) in nodes.enumerated() {
             if sh.library {
                 librarySteps += 1
@@ -309,10 +342,37 @@ final class ShellWalk {
                 // `done | xargs kill`: everything the loop wrote.
                 last = feeds ? out : .nothing
             case .command(let c): last = command(c, &sh, fed)
+            case .fork(let f):
+                follow(f, &forks, &sh)
+                continue
             }
             if !feeds { out += last }
         }
         return out
+    }
+
+    /// `case`: every branch begins with what there was in front of it, whatever the one above has done, a turn it asked for too. Behind `esac` counts what any of them has left, as behind an `if` with its `else`.
+    private func follow(_ f: ShellFork, _ forks: inout [Fork], _ sh: inout Shell) {
+        if f == .begin {
+            forks.append(Fork(shell: sh, turn: (hasTurn, isSettled), functions: functions, answers: answers, settings: settings, definitions: definitions, mark: defined.count, after: (sh, (hasTurn, isSettled), functions)))
+            return
+        }
+        guard var fork = forks.popLast() else { return }
+        if fork.isInBranch {
+            fork.after.shell.take(sh, since: fork.shell)
+            fork.after.turn = (fork.after.turn.0 || hasTurn, fork.after.turn.1 || isSettled)
+            for (name, id) in defined[min(fork.mark, defined.count)...] { if let f = functions[name], f.id == id { fork.after.functions[name] = f } }
+        }
+        // What the functions answered in one branch may be something else in the next.
+        if (fork.settings, fork.definitions) != (settings, definitions) || fork.turn != (hasTurn, isSettled) { answers = fork.answers }
+        if f == .end {
+            (sh, (hasTurn, isSettled), functions) = fork.after
+            if fork.definitions != definitions { answers = [:] }
+            return
+        }
+        (sh, (hasTurn, isSettled), functions) = (fork.shell.atBranch(), fork.turn, fork.functions)
+        (fork.isInBranch, fork.mark) = (true, defined.count)
+        forks.append(fork)
     }
 
     // MARK: - One command
@@ -401,7 +461,7 @@ final class ShellWalk {
             let joined = a.value.parts.contains { if case .array = $0 { true } else { false } }
             value = Value(words: joined ? (old.words ?? []) + (value.words ?? []) : [((old.words ?? []) + (value.words ?? [])).joined()], pids: old.pids + value.pids)
         }
-        sh.vars[a.name] = value
+        sh.set(a.name, value)
         if let words = value.words, words.count == 1 { hear(a.name, words[0], isExported: isExported, &sh) }
         if sh.calls == 0 { settings += 1 }
     }
@@ -514,7 +574,7 @@ final class ShellWalk {
         guard at < t.count else { return isFed ? stdin : .unknown }
         var env = given
         for w in t[..<at] { if let a = ShellText.assignment(w) { env[a.name] = a.value } }
-        if isFed, !stdin.pids.isEmpty { sh.vars["XARGS"] = Value(words: nil, pids: stdin.pids) }
+        if isFed, !stdin.pids.isEmpty { sh.set("XARGS", Value(words: nil, pids: stdin.pids)) }
         let a = isFed ? feed(Array(all[at...]), stdin, flags: t[..<at]) : Array(all[at...])
         let words = a.map(\.text), prog = ShellText.base(words[0]), args = Array(a.dropFirst())
 
@@ -620,18 +680,18 @@ final class ShellWalk {
             guard let name = t.first, ShellText.isName(name) else { return .nothing }
             let items = t.count > 1 && t[1] == "in" ? Array(args.dropFirst(2)) : sh.args ?? []
             let unknown = items.isEmpty || items.allSatisfy { $0.text == "$_" }
-            sh.vars[name] = Value(words: unknown ? nil : items.map(\.text), choices: true, pids: items.reduce(PidList()) { $0 + $1.pids })
+            sh.set(name, Value(words: unknown ? nil : items.map(\.text), choices: true, pids: items.reduce(PidList()) { $0 + $1.pids }))
             if sh.calls == 0 { settings += 1 }
             return .nothing
         case "read", "mapfile", "readarray":
             for name in plain where ShellText.isName(name) {
                 var pids = stdin.pids
                 pids.readLater = true
-                sh.vars[name] = Value(words: nil, pids: pids)
+                sh.set(name, Value(words: nil, pids: pids))
             }
             return .nothing
         case "unset":
-            for name in plain { sh.vars[name] = nil }
+            for name in plain { sh.set(name, nil) }
             return .nothing
         case "shift":
             if let a = sh.args { sh.args = Array(a.dropFirst(plain.first.flatMap { Int($0) }.map { max(0, $0) } ?? 1)) }
