@@ -284,8 +284,8 @@ struct JobBlock: View {
                 .track("job:\(job.id)")
             switch job.slot {
             case .short(let s)?:
-                ShortCard(share: s.askedGb > 0 ? s.roomGb / s.askedGb : 0, text: s.text,
-                          fix: s.fix.map { .init(text: named($0), button: model.t("Dọn", "Clean"), isEnough: $0.isEnough) } ?? s.holder.map { .init(text: $0.rich) },
+                ShortCard(share: s.askedGb > 0 ? s.roomGb / s.askedGb : 0, text: s.text.marked,
+                          fix: s.fix.map { .init(text: $0.text.marked, button: model.t("Dọn", "Clean"), isEnough: $0.isEnough) } ?? s.holder.map { .init(text: $0.rich) },
                           press: { if let id = s.fix?.cleanupId { model.clean(id) } })
             case .held(let words)?:
                 Text(words).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -296,12 +296,6 @@ struct JobBlock: View {
         }
         .yours(yours)
         .padding(.top, 2)
-    }
-
-    /// The sentence about what to clean up, with the name of that thing set off: it is what the button next to it stops.
-    private func named(_ fix: MenuQueue.Fix) -> String {
-        guard let name = model.menu?.cleanups.first(where: { $0.id == fix.cleanupId })?.name, let found = fix.text.range(of: name) else { return fix.text }
-        return fix.text.replacingCharacters(in: found, with: "**\(name)**")
     }
 
     private var lead: JobLine.Lead {

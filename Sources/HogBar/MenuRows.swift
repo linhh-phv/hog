@@ -28,6 +28,11 @@ struct Rich: View {
     }
 }
 
+extension Array where Element == MenuRun {
+    /// A sentence of HogCore that comes in pieces, as `Rich` reads it.
+    var marked: String { map { $0.bold ? "**\($0.text)**" : $0.text }.joined() }
+}
+
 // MARK: Đang chạy
 
 /// A project, an app, the sessions: name · RAM with its share of the machine under it · CPU.
