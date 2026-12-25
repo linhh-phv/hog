@@ -67,6 +67,27 @@ import Testing
     ]
     @Test(arguments: theOthersCases) func theOthers(_ prog: String, _ code: String, _ line: String) { #expect(Self.starts(prog, code) == .init(lines: [line])) }
 
+    /// A name that is given a text or a list of texts, and then run. Whichever of them it has by then.
+    static let namedCases: [(String, String, [String])] = [
+        ("python3", "c = 'pkill -f node'\nos.system(c)", ["pkill -f node"]), ("python3", "cmd = ['pkill', '-f', 'node']\nsubprocess.run(cmd, check=True)", ["pkill -f node"]), ("python3", "cmd = [\n  'pkill',  # it's\n  '-f',\n  'node',\n]\nsubprocess.run(\n  cmd,\n)", ["pkill -f node"]),
+        ("python3", "def f():\n  os.system(C)\nC = 'pkill -f node'", ["pkill -f node"]), ("python3", "c = 'ls'\nif x:\n  c = 'pkill -f node'\nos.system(c)", ["ls", "pkill -f node"]), ("python3", "c = ('pkill '\n  '-f node')\nos.system(c)", ["pkill -f node"]), ("python3", "c = ('pkill', '-f', 'node')\nsubprocess.run(args=c)", ["pkill -f node"]),
+        ("python3", "c = 'pkill -f node'\nprint(f\"{os.popen(c).read()}\")", ["pkill -f node"]),
+        ("node", "const c = 'pkill -f node'; execSync(c, { stdio: 'inherit' })", ["pkill -f node"]), ("node", "const cmd = 'pkill', args = ['-f', 'node']\nspawn(cmd, args, { detached: true })", ["pkill -f node"]), ("node", "go(() => { const c = `pkill -f node`; cp.exec(c, (e) => {}) })", ["pkill -f node"]),
+        ("node", "let c; if (x) { c = 'ls' } else { c = 'pkill -f node' }\nrequire('child_process').exec(c)", ["ls", "pkill -f node"]),
+        ("perl", "my $c = 'pkill -f node'; system($c);", ["pkill -f node"]), ("perl", "my $c = 'pkill -f node';\nsystem $c or die 'x';", ["pkill -f node"]), ("perl", "my @c = qw(pkill -f node); exec @c;", ["pkill -f node"]), ("perl", "my @c = ('pkill', '-f', 'node'); system(@c) == 0 or die;", ["pkill -f node"]),
+        ("perl", "my $c = 'pkill -f node'; my @c = ('ls'); system(@c);", ["ls"]),
+        ("ruby", "c = 'pkill -f node'\nsystem c", ["pkill -f node"]), ("ruby", "CMD = %w[pkill -f node]\nsystem(*CMD)", ["pkill -f node"]), ("ruby", "$c = 'pkill -f node' if x\nspawn($c)", ["pkill -f node"]), ("ruby", "c = <<~E\n  pkill -f node\nE\nsystem(c)", ["  pkill -f node\n"]),
+    ]
+    @Test(arguments: namedCases) func aNameForIt(_ prog: String, _ code: String, _ lines: [String]) { #expect(Self.starts(prog, code) == .init(lines: lines)) }
+
+    /// It is never run, belongs to something else, or has to be worked out.
+    @Test(arguments: [
+        ("python3", "c = 'pkill -f node'\nd = 'ls'\nos.system(d)"), ("python3", "c = 'pkill -f node'\nsubprocess.run(['rg', c])"), ("python3", "c = 'pkill -f node'\nos.system('echo ' + c)"), ("python3", "c = 'pkill -f node'\nsubprocess.run(['hog', 'gate'], input=c)"), ("python3", "o.c = 'pkill -f node'\nos.system(c)"),
+        ("python3", "d['c'] = 'pkill -f node'\nos.system(c)"), ("python3", "show(\n  c='pkill -f node'\n)\nos.system(c)"), ("python3", "if c == 'pkill -f node':\n  os.system(c)"), ("python3", "c = 'pkill -f node'.replace('node', 'web-app/x.js')\nos.system(c)"), ("python3", "c = ['git', 'commit', '-m', 'never pkill -f node']\nsubprocess.run(c)"),
+        ("python3", "c = 'pkill -f web-app/server.js'\nos.system(c)"), ("node", "const s = 'pkill -f node', p = /kill/; console.log(p.exec(s))"), ("node", "const s = 'pkill -f node'; new RegExp('kill').exec(s)"), ("node", "const c = 'pkill -f node'; execFile('rg', [c])"), ("node", "function f(c = 'pkill -f node') {}\nexecSync(c)"),
+        ("perl", "my $c = 'pkill -f node'; print $c; system $d;"), ("ruby", "c = 'pkill -f node'\nsystem 'echo', c"), ("ruby", "system = 'pkill -f node'\nputs system"),
+    ]) func aNameForNothing(_ prog: String, _ code: String) { #expect(!Self.refused(prog, code)) }
+
     static let everyProcessOfTheUserCases: [(String, String, Bool)] = [
         ("python3", "os.kill(-1, 9)", true), ("python3", "os.kill(\n  -1,\n  signal.SIGKILL)", true), ("python3", "os.kill(123, -1)", false), ("python3", "print('os.kill(-1, 9)')", false), ("python3", "skill('x', -1)", false),
         ("node", "process.kill(-1)", true), ("node", "process.kill( -1 , 'SIGKILL')", true), ("node", "process.kill(-10)", false), ("node", "process.kill(-1 * pid)", false), ("node", "// process.kill(-1)", false),
@@ -151,6 +172,7 @@ import Testing
         times("x = 'kill", "\\\"", 60_000), times("kill `", "\\`", 60_000), times("kill ", "`${", 40_000), times("kill", "run(", 60_000), times("kill ", "\"", 100_001), times("kill ", "system(\"", 30_000),
         times("kill ", "/[ ", 30_000), times("kill ", "q{", 45_000), times("kill ", "s{a ", 30_000), times("kill ", " %w[ ", 30_000), times("kill ", " %( ", 30_000), times("kill ", "<<a ", 30_000), times("kill ", "; \n", 33_000), times("kill; system(qw(", "a ", 45_000, "))"),
         times("kill ", "/", 100_000), times("kill ", "run([", 40_000), times("kill ", "{", 100_000), times("kill", " ", 200_000, "x"),
+        times("c = 'kill 1'\n", "system(c)\n", 5_000), times("", "c = 'kill 1'\n", 5_000, times("", "system(c)\n", 1_000)), times("c = ['kill',", "'1',", 10_000, "]\n" + times("", "run(c)\n", 2_000)), times("kill\n", "c = ['kill', ", 10_000),
     ]
     @Test(arguments: endless) func anythingIsReadInNoTime(_ code: String) {
         for prog in ["python3", "node", "perl", "ruby", "osascript"] {
