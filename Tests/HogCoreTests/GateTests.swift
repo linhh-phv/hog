@@ -15,8 +15,10 @@ import Testing
         deinit { try? FileManager.default.removeItem(atPath: dir) }
 
         func gate(freePct: Double = 80, cpuIdle: Double = 100, lang: Lang = .en, files: [String: String] = [:]) -> Gate {
-            Gate(scan: HeavyScan(tools: HeavyScanTests.tools, home: "/Users/me") { files[$0] }, store: store, policy: QueuePolicy(),
-                 probe: MachineProbe(["HOG_QUEUE_TEST": #"{"freePct":\#(freePct),"cpuIdle":\#(cpuIdle)}"#]), log: log, lang: lang, hogPath: "/opt/hog tools/hog")
+            var gate = Gate(scan: HeavyScan(tools: HeavyScanTests.tools, home: "/Users/me") { files[$0] }, store: store, policy: QueuePolicy(),
+                            probe: MachineProbe(["HOG_QUEUE_TEST": #"{"freePct":\#(freePct),"cpuIdle":\#(cpuIdle)}"#]), log: log, lang: lang, hogPath: "/opt/hog tools/hog")
+            gate.simulatorIsOn = { false }  // whatever runs on the machine that runs the tests
+            return gate
         }
 
         func entry(_ command: String, freePct: Double = 80, agent: String? = nil, input: [String: Any]? = nil, tool: String = "Bash", files: [String: String] = [:]) throws -> GateAnswer.Entry {
