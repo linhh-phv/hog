@@ -59,6 +59,9 @@ import Testing
         ("perl", "$ok && system(\"pkill -f node\")", "pkill -f node"), ("perl", "$ok&&system(\"pkill -f node\")", "pkill -f node"), ("perl", "fork && exec \"pkill -f node\"", "pkill -f node"), ("ruby", "File.exist?(\"/x\") && system(\"pkill -f node\")", "pkill -f node"),
         ("ruby", "x && `pkill -f node`", "pkill -f node"), ("perl", "&system(\"pkill -f node\")", "pkill -f node"), ("perl", "$a = $n++ / 2; `pkill -f node`; $b = 1/2", "pkill -f node"), ("perl", "my $x\n=shift; system('pkill -f node');", "pkill -f node"),
         ("perl", "local $/; $s=<F>; system(\"pkill -f node\"); if($s=~/^EXIT/){1}", "pkill -f node"), ("ruby", "w = rect.x / 2; system(\"pkill -f node\"); h = rect.y / 2", "pkill -f node"), ("ruby", "puts(x /2); system(\"pkill -f node\"); puts(y /2)", "pkill -f node"),
+        ("ruby", "[4, 8].each { |x| puts x / 2 }; puts `pkill -f node`; puts 9 / 3", "pkill -f node"), ("ruby", "a = b.inject(:/); system('pkill -f node'); c = d / 2", "pkill -f node"), ("ruby", "puts %(#{`pkill -f node`})", "pkill -f node"),
+        ("perl", "print \"@{[system(\"pkill -f node\")]}\"", "pkill -f node"), ("perl", "print \"-\" x 9; system(\"pkill -f node\")", "pkill -f node"),
+        ("ruby", "h = {re:/\"/}; ok && system(\"pkill -f node\"); g = {re:/\"/}", "pkill -f node"),
         ("osascript", "do shell script \"pkill -f node\"", "pkill -f node"), ("osascript", "-- 5\" high\ndo shell script \"pkill -f node\"", "pkill -f node"), ("osascript", "(* it's 5\" *) do shell script \"pkill -f \\\"node\\\"\" with administrator privileges", "pkill -f \"node\""),
         ("osascript", "do shell script \"kill -9 \" & pid & \" 2>&1\"", "kill -9 $value 2>&1"), ("osascript", "tell application \"Terminal\" to do script \"pkill -f node\"", "pkill -f node"),
     ]
@@ -94,6 +97,7 @@ import Testing
         ("perl", "s/`docker system prune`/`pkill -f <name>`/g"), ("perl", "my $s = $h->{y}; print \"system('pkill -f node')\";"), ("ruby", "a.gsub(/`kill -9 1`/, '')"), ("python3", "print(f\"{n:'>10} system('pkill -f node')\")"),
         ("perl", "print <<EOT;\nnever system('pkill -f node')\nEOT\nprint 1;"), ("perl", "print 1;\n__END__\nsystem('pkill -f node');"), ("perl", "=head1 X\n\nsystem('pkill -f node')\n\n=cut\nprint 1;"), ("ruby", "puts %q{never system('pkill -f node')}"),
         ("ruby", "puts %(never system('pkill -f node'))"), ("ruby", "puts <<~'E'\n  never `pkill -f node`\nE"),
+        ("perl", "print \"@{[ scalar @a ]}\"; print q{system(\"pkill -f node\")}"), ("ruby", "puts %Q(#{exec_id}); puts 'system(\"pkill -f node\")'"), ("ruby", "h = {re:/'/}; puts 'system(\"pkill -f node\")'"),
         ("python3", "print(f\"{n:#x} system('pkill -f node')\")"), ("node", "if (ok) /\"/.test(s);\nconsole.log(\"execSync('pkill -f node')\")"),
     ]
     @Test(arguments: onlyTextCases) func onlyText(_ prog: String, _ code: String) { #expect(Self.starts(prog, code) == .init()) }

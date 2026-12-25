@@ -18,6 +18,8 @@ import Testing
         "./gradlew assembleRelease", "go test ./...", "make -C repo fn-test", "for i in 1 2; do make backup-fuzz N=1; done", "deno test -A", "deno run -A missing.ts", "deno run -A $LA",
         "perl -e 'alarm shift; exec @ARGV' 600 yarn jest", "timeout 600 yarn test", "sleep 1 & yarn test", "bash -lc 'cd x; yarn check'", "x=$(yarn test 2>&1)", "node --max-old-space-size=8192 x.js",
         "eas build --local -p ios", "yarn expo export", "python3 - <<'E'\nimport torch\nE", "python3 -m pytest", "./box heavy --list && yarn test",
+        "bash -euo pipefail <<'E'\nyarn test\nE", "bash -euo pipefail -c 'yarn test'", "zsh -o errexit -c 'yarn test'", "bash -ce 'yarn test'", "bash -cx 'yarn test'", "bash -ceo pipefail 'yarn test'", "bash -c -e 'yarn test'", "bash --norc -lc 'yarn test'", "bash -s -- -n 5 <<'E'\nyarn jest\nE", "bash -s -- a <<'E'\nyarn test\nE", "bash /dev/stdin a <<'E'\nyarn test\nE",
+        "t() { yarn jest \"$@\"; }; hog run --ram 3 -- bash <<'E'\nt a\nE\nt a", "run() { \"$@\"; }; hog run -- bash <<'E'\nrun() { echo; }\nE\nrun yarn jest",
         // The shape that helped to bring a machine down: a script written by a here-document, file names as arguments, in the background.
         "Q=/tmp/qa-x; mkdir -p $Q/kb; cat > $Q/kb/run.sh <<'E'\n#!/bin/bash\ncd /tmp/qa-x/kb && exec nice -n 15 deno run -A --cached-only \"$@\"\nE\nchmod +x $Q/kb/run.sh; nohup $Q/kb/run.sh 19-tests.ts > $Q/log 2>&1 &",
         "cat > /tmp/missing/a.ts <<'E'\nimport { mo } from \"./b.ts\";\nE\ncat > /tmp/missing/b.ts <<'E'\nimport { PGlite } from \"npm:@electric-sql/pglite@0.3\";\nE\ncd /tmp/missing && deno run -A a.ts",
@@ -28,7 +30,7 @@ import Testing
         "F=($(git diff --name-only)); npx eslint $F", "npm ci", "yarn install", "yarn prettier --check .", "make status", "swift --version", "xcodebuild -version", "jest --version", "./box check",
         "bash -n scripts/run-tests.sh", "node tmp/eslint.mjs", "python3 - <<'E'\nimport json\nE", "cat > /tmp/missing/c.ts <<'E'\nconsole.log(1)\nE\ndeno run /tmp/missing/c.ts", "deno check a.ts", "deno fmt",
         "cat <<'E'\nyarn test\nE", "./box heavy --ram 2 -- yarn test", "H=/h; $H/box heavy --ram 2 'cd x && yarn test | tail'", "cd x && nice -n 5 ../box heavy yarn check", "node tools/cli.mjs heavy yarn check",
-        "hog run --ram 2 -- yarn test", "/opt/x/hog run 'cd x && yarn test | tail'", "hog queue", "hog enter --for $$ --ram 2", "hog run --ram 2 -- bash <<'E'\nyarn test\nE",
+        "hog run --ram 2 -- yarn test", "/opt/x/hog run 'cd x && yarn test | tail'", "hog queue", "hog enter --for $$ --ram 2", "hog run --ram 2 -- bash <<'E'\nyarn test\nE", "bash -n <<'E'\nyarn test\nE", "bash -euo pipefail scripts/none.sh", "hog run --ram 2 -- bash -euo pipefail <<'E'\nyarn test\nE", "t() { yarn jest; }; hog run --ram 3 -- bash <<'E'\nt\nE",
     ]
 
     @Test(arguments: heavy) func finds(_ c: String) { #expect(!hits(c).isEmpty, "\(c)") }
@@ -264,6 +266,8 @@ import Testing
         "kill -9 -1", "kill -- -1", "kill -TERM -1", "sudo reboot", "shutdown -h now", "osascript -e 'quit app \"Code\"'", "osascript -e 'tell application \"Safari\" to quit'",
         "osascript -e 'tell app \"System Events\" to shut down'", "killall HogBar", "pkill hog", "launchctl bootout gui/501/io.example.hog.daemon", "bash -c 'pkill -f node'", "hog run -- pkill -f node", "./box heavy -- killall Code",
         "hog run --ram 1 -- bash <<'E'\npkill -f node\nE", "./box heavy --ram 1 -- /bin/bash -s <<'E'\ncd /w\npkill -f node\nE", "hog run -- python3 - <<'E'\nos.system('pkill -f node')\nE",
+        "bash -euo pipefail <<'E'\npkill -f node\nE", "hog run -- bash -euo pipefail <<'E'\npkill -f node\nE", "f() { pkill -f node; }\nhog run -- bash <<'E'\nf() { echo; }\nE\nf",
+        "f() { pkill -f node; }\nhog run -- bash <<'E'\nf() { echo; }\nf\nE\nf",
     ]) func refused(_ c: String) { #expect(!KillRules.check(c).isEmpty, "\(c)") }
 
     @Test(arguments: [

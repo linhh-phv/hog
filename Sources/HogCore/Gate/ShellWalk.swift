@@ -517,9 +517,13 @@ final class ShellWalk {
             text(inner, &quiet)
             // `hog run -- bash <<'E'`: what it is fed is run too. Only for what that stops: `hog run` has its turn, and does not see itself what it is fed.
             if stdin.text != nil {
-                let seen = (hits, disturbing, later, hasTurn, isSettled)
+                let found = (hits, disturbing, later), turn = (hasTurn, isSettled), said = (asked, mumbled, unheard, contradictsItself), known = (functions, killsWhatIsRead)
                 text(inner, &quiet, stdin)
-                (hits, disturbing, later, hasTurn, isSettled) = seen
+                let called = functions.filter(\.value.called).keys
+                ((hits, disturbing, later), (hasTurn, isSettled), (asked, mumbled, unheard, contradictsItself), (functions, killsWhatIsRead)) = (found, turn, said, known)
+                // Its functions are not those of this line, and what these answered in there was for there. But one that was called is not one that nobody calls.
+                for name in called { functions[name]?.called = true }
+                answers = [:]
             }
             return .unknown
         }

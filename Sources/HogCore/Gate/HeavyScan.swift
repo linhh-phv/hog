@@ -63,7 +63,7 @@ public enum Leave: Sendable, Equatable {
     /// hog's own, and those of a wrapper around it, `./hub heavy`. `LAST_ASKED="2026-01-01 10:00"` is a script's own business.
     private static let variables = ["HOG_ASKED": true, "HUB_ASKED": true, "HOG_NO_BUILD": false, "HUB_NO_BUILD": false]
 
-    static func from(_ environment: [String: String]) -> Leave? { first(environment.sorted { $0.key < $1.key }.compactMap { Leave(variable: $0.key, $0.value) }) }
+    public static func from(_ environment: [String: String]) -> Leave? { first(environment.sorted { $0.key < $1.key }.compactMap { Leave(variable: $0.key, $0.value) }) }
 
     /// More than a word: `yes` says nothing. Nor do the gap in hog's own example (`"<what they said>"`) and a variable that hog does not know.
     public static func says(_ s: String) -> Bool { unsaid.replace(s) { _ in " " }.split(whereSeparator: \.isWhitespace).count > 1 }
@@ -254,7 +254,6 @@ extension ShellWalk {
                                                  "info", "cache", "version", "import", "rebuild", "dedupe", "node", "set", "plugin", "constraints", "patch", "store", "prune", "fetch", "root", "bin"]
     private static let npmShort: Set<String> = ["test", "start", "stop", "restart"]
 
-    private static let shellFlagC = Rx(#"^-[a-z]*c$"#)
     private static let scriptEndings = [".sh", ".bash", ".zsh"]
     private static let shebang = Rx(#"^#![^\n]*\b(ba|z|da|k)?sh\b"#)
     private static let swiftProduct = Rx(#"/\.build/.*(debug|release)/"#)
@@ -337,19 +336,31 @@ extension ShellWalk {
         // It is a shell of its own, and so is the turn that it asks for.
         let turn = (hasTurn, isSettled)
         defer { goBack(to: turn) }
-        var k = 0
+        var k = 0, isLine = false, readsInput = false
         while k < args.count, args[k].text.hasPrefix("-") || args[k].text.hasPrefix("+") {
             let flag = args[k].text
+            k += 1
             if flag == "-n" { return }  // only checks the syntax
-            if Self.shellFlagC.test(flag) {
-                var inner = sh.inside(args: Array(args.dropFirst(k + 3)), name: args.dropFirst(k + 2).first?.text)
-                if k + 1 < args.count { text(args[k + 1].text, &inner) }
-                return
+            if flag == "-" || flag == "--" { break }
+            if flag.hasPrefix("--") {
+                if flag == "--rcfile" || flag == "--init-file" { k += 1 }
+                continue
             }
-            k += ["-o", "+o", "-O", "+O", "--rcfile", "--init-file"].contains(flag) ? 2 : 1
+            // Letters stand together, `-ce '…'`, `-ceo pipefail '…'`. For each `o` the name of an option comes first; the line is what stands behind all the flags. Of `-$opts` nobody knows what it says, and in zsh
+            // the name may stick to its letter, `-oshwordsplit`.
+            var letters = flag.dropFirst().allSatisfy { $0.isASCII && $0.isLetter } ? flag.dropFirst() : ""
+            if let o = letters.firstIndex(where: { "oO".contains($0) }), letters[o...].count > 3 { letters = letters[..<o] }
+            if flag.hasPrefix("-") { (isLine, readsInput) = (isLine || letters.contains("c"), readsInput || letters.contains("s")) }
+            k += letters.count { "oO".contains($0) }
         }
-        guard k < args.count else {
-            var inner = sh.inside(args: [], name: nil)
+        if isLine {
+            var inner = sh.inside(args: Array(args.dropFirst(k + 2)), name: args.dropFirst(k + 1).first?.text)
+            if k < args.count { text(args[k].text, &inner) }
+            return
+        }
+        // `bash -s -- a`, `bash /dev/stdin a`: the rest is given to what it reads.
+        guard !readsInput, k < args.count, args[k].text != "/dev/stdin" else {
+            var inner = sh.inside(args: Array(args.dropFirst(readsInput ? k : k + 1)), name: nil)
             text(stdin.text ?? "", &inner)
             return
         }

@@ -28,8 +28,9 @@ enum QueueCommands {
                 let about = Gate.about(request.command)
                 if request.kind == nil { request.kind = about.kind }
                 (request.disturbs, request.isNamed, request.whenAway) = (about.disturbs, about.isNamed, request.whenAway || about.isForLater)
-                // Said in the command itself, about all of it that would be felt; or next to something else that was said, and then the person has to hear of it.
-                if !about.disturbs || request.leave != nil && about.leave?.isAsked == true { request.leave = .first([request.leave, about.leave].compactMap { $0 }) }
+                // Said in the command itself, about all of it that would be felt. Or about a part of it, and the rest builds nothing, as was said too: then the person still has to hear of it.
+                let isLetGo = !about.isNamed && about.leave?.isAsked == true && (request.leave ?? .from(environment)) != nil
+                if !about.disturbs || isLetGo { request.leave = .first([request.leave, about.leave].compactMap { $0 }) }
                 request.disturbs = request.disturbs || saysNothingIsBuilt(request)
                 if request.place == nil { request.place = Gate.place(FileManager.default.currentDirectoryPath) }
                 return runner(environment, lang).run(request)

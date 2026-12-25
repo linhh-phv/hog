@@ -72,14 +72,26 @@ import Testing
 
     /// Two things are said about one command: what the person asked for counts, and they hear of it.
     @Test(arguments: ["HOG_NO_BUILD='only lists the films' HOG => run --asked 'build it now' -- xcodebuild build", "HOG_ASKED='build it now' HOG => run --no-build 'only lists the films' -- xcodebuild build",
-                      "HOG => run --no-build 'only lists the films' -- \"HOG_ASKED='build it now' xcodebuild build\"", "HOG => run --no-build 'only lists the films' -- \"xcodebuild build; HOG_ASKED='build it now' true\"",
+                      "HOG => run --no-build 'only lists the films' -- \"HOG_ASKED='build it now' xcodebuild build\"", "HOG => run --no-build 'only lists the films' -- \"/bin/sh APP build; HOG_ASKED='build it now' true\"",
+                      "HOG_NO_BUILD='only lists the films' HOG => run -- \"/bin/sh APP build; HOG_ASKED='build it now' true\"",
                       "HOG_NO_BUILD='only lists the films' HUB_ASKED='build it now' HOG => run -- xcodebuild build"]) func whatTheyAskedForGoesFirst(_ line: String) throws {
-        let (box, own, _) = try sandbox(untouched: 1)
-        let build = try live.start(box, session: own, "export PATH='\(box.dir)':$PATH; " + line.replacingOccurrences(of: "HOG => run", with: "\(hog) run --ram 1 --name app"))
+        let (box, own, _) = try sandbox(untouched: 1), script = box.dir + "/app.sh"
+        try Data("if [ \"$1\" = build ]; then xcodebuild build; fi\n".utf8).write(to: URL(fileURLWithPath: script))
+        let build = try live.start(box, session: own, "export PATH='\(box.dir)':$PATH; " + line.replacingOccurrences(of: "HOG => run", with: "\(hog) run --ram 1 --name app").replacingOccurrences(of: "APP", with: "'\(script)'"))
         #expect(live.eventually { !build.isRunning } && builds(box) == 1)
         if build.isRunning { build.terminate() }
         let log = ((try? String(contentsOfFile: box.log, encoding: .utf8)) ?? "").split(separator: "\n")
         #expect(log.contains { $0.contains(#""event":"start""#) && $0.contains(#""why":"leave""#) && $0.contains("asked: build it now") }, "\(log)")
+    }
+
+    /// That nothing is built is no word for a build that the line itself names, and what they asked for elsewhere in it is none either.
+    @Test func whatNobodyAskedForWaits() throws {
+        let (box, own, _) = try sandbox(untouched: 1)
+        let build = try live.start(box, session: own, "export PATH='\(box.dir)':$PATH; \(hog) run --ram 1 --name app --no-build 'only lists the films' -- \"xcodebuild build; HOG_ASKED='show it now' true\"")
+        #expect(live.eventually { ticket(box)?.untilAway == true } && builds(box) == 0)
+        #expect(try box.start(["queue", "cancel", "\(ticket(box)?.id ?? 0)"]).code() == 0)
+        #expect(live.eventually { !build.isRunning })
+        if build.isRunning { build.terminate() }
     }
 
     /// A program that hog does not read builds an app in the middle of a command that has its turn. Nobody has asked whether somebody is there, and it cannot wait in the middle of that: nothing is built, and it hears why.
