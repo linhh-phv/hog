@@ -289,6 +289,36 @@ import Testing
         "stop() { pkill -f \"$1\"; }; stop node", "trap 'killall node' EXIT", "osascript <<'E'\ntell application \"Safari\" to quit\nE", "bash -c 'kill $(pgrep node)'", "kill -9 -1 # it's all", "HOG_LIGHT='I know what it does' pkill -f node",
     ]) func refusedNowToo(_ c: String) { #expect(!KillRules.check(c).isEmpty, "\(c)") }
 
+    /// Tried out on what everybody runs (`Everybody`): these find the editor, other sessions and their shells, what the person has open, or the tools that any session may be using.
+    @Test(arguments: [
+        #"pkill -f "Code Helper""#, #"killall "Code Helper (Plugin)""#, "pkill -f vscode", "pkill -f claude-code", "pkill -f native-binary/claude", "pkill -f shell-snapshots", "pkill -f node_modules", "pkill -f bin/node", "pkill -f 'n.de'", "pkill -f 'nod[a-z]'",
+        #"pkill -f "$HOME""#, "pkill -f /Users/me", "pkill -f app", "pkill -fi 'visual studio'", "killall -m '.*'", "killall -m 'nod.*'", "killall iTerm2", "pkill tmux", "killall OrbStack", "killall com.docker.backend", "pkill -f CoreSimulator",
+        "killall launchd_sim", "killall Xcode", "pkill -f GradleDaemon", "killall watchman", "pkill -f jest", "pkill -f metro", "pkill -f 'expo start'", "pkill -f tsserver", "pkill -f playwright", "pkill -f maestro", "pkill -f postgres", "pkill ruby",
+        "pkill -f python3.12", "npx fkill -f node", "kill $(lsof -t -c node)", "lsof -t -c node | xargs kill -9", "pkill -P 1", "pkill -f Applications/Hog.app",
+    ]) func refusedForWhatItFinds(_ c: String) { #expect(!KillRules.check(c).isEmpty, "\(c)") }
+
+    /// All there are, whoever started them.
+    @Test(arguments: [
+        "docker stop $(docker ps -q)", "docker rm -f $(docker ps -aq)", "docker ps -q | xargs docker stop", "docker system prune -a --volumes -f", "docker volume prune -f", "docker container prune -f", "orbctl stop", "orbctl reset",
+        "supabase stop --all", "supabase stop --no-backup", "xcrun simctl shutdown all", "xcrun simctl erase all", "xcrun simctl delete all", "xcrun simctl erase booted", "adb kill-server", "adb disconnect", "tmux kill-server",
+        "launchctl bootout gui/501", "launchctl reboot userspace",
+    ]) func refusedForTakingAllOfThem(_ c: String) { #expect(!KillRules.check(c).isEmpty, "\(c)") }
+
+    @Test(arguments: [
+        #"python3 -c "import os; os.system('pkill -f node')""#, #"node -e "require('child_process').execSync('pkill -f node')""#, "perl -e 'kill 9, -1'", "python3 - <<'E'\nimport subprocess\nsubprocess.run(['pkill', '-f', 'node'])\nE",
+        #"osascript -e 'do shell script "pkill -f node"'"#, #"osascript -e 'tell application "System Events" to keystroke "q" using command down'"#,
+    ]) func refusedInAnotherLanguage(_ c: String) { #expect(!KillRules.check(c).isEmpty, "\(c)") }
+
+    /// One's own children, one's own things by name, and text about all that.
+    @Test(arguments: [
+        "pkill -P $$ node", "pkill -P $$ -f node", "pkill -F /tmp/server.pid node", "pgrep -P $$ node | xargs kill", "killall Dock", "killall SystemUIServer", #"pkill -f "node /Users/me/proj/server.js""#, #"pkill -f "vite --port 5173""#,
+        #"pkill -f "/Users/me/proj/node_modules/.bin/jest""#, #"pkill -u $(id -u) -f "my-unique-server""#, "pkill -USR1 -f my-server.js", "pkill -f 'node .*my-unique-proj'", "killall -9 my-server", "pkill my-server", #"cd /w/my-app && pkill -f "$PWD""#,
+        "docker stop db", "docker stop $(docker ps -q --filter name=my-app)", "docker compose down -v", "docker compose restart", "docker ps -a --format '{{.Names}}' | grep my-app | xargs docker rm", "docker image prune -f", "orbctl stop my-machine",
+        "supabase stop", "xcrun simctl shutdown ABC-1", "xcrun simctl erase ABC-1", "adb -s X shell pkill -f com.example.app", "adb disconnect 10.0.0.2:5555", "tmux kill-session -t mine", "launchctl bootout gui/501/com.example.myagent",
+        #"python3 -c "print('never pkill -f node')""#, "python3 - <<'E'\ntext = text.replace('pkill -f node', 'kill \"$pid\"')\nE", #"node -e "console.log('kill -9 -1')""#, "python3 -c 'import os, signal; os.kill(123, signal.SIGTERM)'",
+        "xcrun simctl spawn booted pkill -f MyApp", "kubectl exec pod -- pkill node", "ssh devbox 'pkill -f node'", "npm run reboot", "yarn shutdown",
+    ]) func onesOwnMayBeStopped(_ c: String) { #expect(KillRules.check(c).isEmpty, "\(c): \(KillRules.check(c))") }
+
     /// `pgrep` only lists. It counts when what it found gets to `kill`.
     @Test(arguments: [
         "kill 123; sleep 1; pgrep -fl node", "kill 123; sleep 1; pgrep -fl 'node' | grep 3000", "kill $PID; pgrep -f node || echo gone",
@@ -322,6 +352,8 @@ import Testing
         let scan = HeavyScan(tools: HeavyScanTests.tools, home: "/h") { ["/w/install.sh": install, "/w/off.sh": "hog queue off"][$0] }
         #expect(scan.look(at: "bash install.sh", cwd: "/w").kills.isEmpty)
         #expect(!scan.look(at: "bash off.sh", cwd: "/w").kills.isEmpty, "the switch is for the person at the machine")
+        let other = HeavyScan(tools: HeavyScanTests.tools, home: "/h") { ["/w/stop.sh": "pkill -x hog\n", "/w/package.json": #"{"scripts":{"stop-hog":"killall HogBar"}}"#][$0] }
+        for c in ["bash stop.sh", "./stop.sh", ". ./stop.sh", "npm run stop-hog"] { #expect(!other.look(at: c, cwd: "/w").kills.isEmpty, "any other script has nothing to do with that: \(c)") }
         #expect(!KillRules.check(install).isEmpty, "typed in a session it is somebody stopping hog")
         #expect(KillRules.check("export HOG_QUEUE_DIR=/tmp/try; hog queue off").isEmpty, "a queue somebody tries out")
         #expect(KillRules.check("launchctl bootout gui/501/hog.my.test").isEmpty && KillRules.check("launchctl bootout gui/501/io.example.worthog").isEmpty)
@@ -329,7 +361,10 @@ import Testing
 
     @Test func howMuchAPatternMatches() {
         for p in ["node", "/node", "^node$", "[n]ode", "(node)", "jest|node", "node.*", "Google Chrome"] { #expect(KillRules.reach(p) == .everybody, "\(p)") }
-        for p in ["", "node-server", "tmp/node/x.sh", "3000", "$P", "node server.js"] { #expect(KillRules.reach(p) == .narrow, "\(p)") }
+        for p in ["", "node-server", "tmp/node/x.sh", "3000", "$P", "node server.js", "my-app/["] { #expect(KillRules.reach(p) == .narrow, "\(p)") }
+        #expect(KillRules.reach("Helper", inLines: false) == .everybody && KillRules.reach("user-data-dir", inLines: false) == .narrow && KillRules.reach("user-data-dir") == .everybody, "without `-f` only the name counts")
+        #expect(KillRules.reach("Cod", inLines: false) == .everybody && KillRules.reach("Cod", inLines: false, whole: true) == .narrow && KillRules.reach("Cod.", inLines: false, whole: true) == .everybody, "with `-x` all of it")
+        #expect(KillRules.reach("xCODE") == .narrow && KillRules.reach("xCODE", ignoresCase: true) == .everybody)
         #expect(KillRules.reach("/") == .anything && KillRules.reach(".*") == .anything && KillRules.reach("hog keeper") == .hog && KillRules.reach("hog-queue-test") == .narrow)
     }
 

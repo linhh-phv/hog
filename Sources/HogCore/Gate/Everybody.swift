@@ -1,0 +1,58 @@
+import Foundation
+
+/// What everybody else runs on a machine like this one, as `ps` shows it: the editor and what is in it, sessions and their shells, what the person has open, and the tools any session may be using right now. A
+/// pattern that finds one of these finds theirs too. Trying it out here says more than a list of forbidden words: `n.de`, `Code Helper` and `shell-snapshots` need no rule of their own.
+enum Everybody {
+    struct Program: Sendable {
+        /// What `killall` and `pkill` without `-f` look at.
+        var name: String
+        /// What `-f` looks at.
+        var line: String
+        var isHog = false
+    }
+
+    static let programs: [Program] = {
+        let home = NSHomeDirectory(), code = "/Applications/Visual Studio Code.app/Contents", helper = code + "/Frameworks/Code Helper"
+        let data = " --user-data-dir=\(home)/Library/Application Support/Code", simulator = "\(home)/Library/Developer/CoreSimulator/Devices/0"
+        func app(_ name: String, _ folder: String = "/Applications") -> Program { Program(name: name, line: "\(folder)/\(name).app/Contents/MacOS/\(name)") }
+        /// A tool of a project: which project is just what a pattern has to say.
+        func tool(_ name: String, _ rest: String = "") -> [Program] { [Program(name: "node", line: "node /-/node_modules/.bin/\(name)\(rest)"), Program(name: name, line: "npm exec \(name)\(rest)")] }
+        func plain(_ line: String) -> Program { Program(name: (line.prefix { $0 != " " } as Substring).split(separator: "/").last.map(String.init) ?? line, line: line) }
+        return [
+            Program(name: "Code", line: code + "/MacOS/Code"),
+            Program(name: "Code Helper", line: helper + ".app/Contents/MacOS/Code Helper --type=gpu-process" + data),
+            Program(name: "Code Helper (Plugin)", line: helper + " (Plugin).app/Contents/MacOS/Code Helper (Plugin) --type=utility" + data),
+            Program(name: "Code Helper (Renderer)", line: helper + " (Renderer).app/Contents/MacOS/Code Helper (Renderer) --type=renderer" + data),
+            Program(name: "Code Helper (GPU)", line: helper + " (GPU).app/Contents/MacOS/Code Helper (GPU)" + data),
+            Program(name: "claude", line: "\(home)/.vscode/extensions/anthropic.claude-code-2.1.0-darwin-arm64/resources/native-binary/claude --output-format stream-json --verbose"),
+            Program(name: "claude", line: "\(home)/.local/share/claude/versions/2.1.0 --resume"),
+            Program(name: "zsh", line: "/bin/zsh -c source \(home)/.claude/shell-snapshots/snapshot-zsh-1.sh && eval"), plain("/bin/bash -l"), plain("/bin/sh -c"),
+            plain("/opt/homebrew/bin/node " + code + "/Resources/app/extensions/node_modules/typescript/lib/tsserver.js --useInferredProjectPerProjectRoot"),
+            app("Google Chrome"), app("Safari"), app("Cursor"), app("Electron"), app("Xcode"), app("Docker"), app("OrbStack"), app("Slack"), app("Terminal", "/System/Applications/Utilities"),
+            app("Finder", "/System/Library/CoreServices"), app("Simulator", "/Applications/Xcode.app/Contents/Developer/Applications"), Program(name: "iTerm2", line: "/Applications/iTerm.app/Contents/MacOS/iTerm2"),
+            Program(name: "OrbStack Helper", line: "/Applications/OrbStack.app/Contents/Frameworks/OrbStack Helper.app/Contents/MacOS/OrbStack Helper vmgr"), plain("/Applications/Docker.app/Contents/MacOS/com.docker.backend run"),
+            Program(name: "launchd_sim", line: "launchd_sim \(simulator)/data/var/run/launchd_bootstrap.plist"),
+            plain("/Library/Developer/PrivateFrameworks/CoreSimulator.framework/XPCServices/com.apple.CoreSimulator.CoreSimulatorService.xpc/Contents/MacOS/com.apple.CoreSimulator.CoreSimulatorService"),
+            plain("tmux new -s main"), plain("screen -S main"), plain("ssh me@host"), plain("git status"), plain("watchman --foreground"), plain("adb -L tcp:5037 fork-server server --reply-fd 4"),
+            plain("java -cp gradle-launcher.jar org.gradle.launcher.daemon.bootstrap.GradleDaemon 8.0"), plain("java -classpath maestro.jar maestro.cli.AppKt test"),
+            plain("postgres -D /opt/homebrew/var/postgres"), plain("redis-server *:6379"), plain("mysqld --basedir=/opt"), plain("mongod --config x.conf"), plain("supabase start"), plain("ollama serve"),
+            plain("ruby /opt/homebrew/bin/pod install"), plain("python3.12 -m pytest"), plain("Python -m http.server"), plain("deno run -A"), plain("bun run dev"), plain("npm run dev"), plain("yarn start"), plain("pnpm dev"),
+            plain("swift-build -c debug"), plain("swift-frontend -frontend -c"), plain("swiftpm-testing-helper"), plain("/Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild build"), plain("cargo build"), plain("rustc --crate-name"), plain("go test ./..."),
+            Program(name: "hog", line: "\(home)/Applications/Hog.app/Contents/MacOS/hog keeper", isHog: true), Program(name: "HogBar", line: "\(home)/Applications/Hog.app/Contents/MacOS/HogBar", isHog: true),
+        ] + [("jest", " --maxWorkers=2"), ("vitest", ""), ("metro", ""), ("tsc", " --noEmit"), ("eslint", " ."), ("vite", ""), ("next", " dev"), ("next-server", ""), ("webpack", " serve"), ("esbuild", " --service"), ("turbo", " run dev"),
+             ("playwright", " test"), ("expo", " start"), ("react-native", " start"), ("storybook", " dev")].flatMap { tool($0.0, $0.1) }
+    }()
+
+    enum Whose { case others, hog }
+
+    /// Whose programs the pattern finds, `nil` = nobody's of these. `whole`: it has to fit all of the name or line (`-x`). What is no pattern at all is looked for as it stands.
+    static func finds(_ pattern: String, inLines: Bool, whole: Bool = false, ignoresCase: Bool = false) -> Whose? {
+        guard pattern.count < 500 else { return nil }
+        let options: NSRegularExpression.Options = ignoresCase ? .caseInsensitive : []
+        let rx = Rx(whole ? "^(?:\(pattern))$" : pattern, options), literal = rx.re == nil ? Rx(NSRegularExpression.escapedPattern(for: pattern), options) : rx
+        let found = programs.filter { literal.test(inLines ? $0.line : $0.name) }
+        return found.isEmpty ? nil : found.allSatisfy(\.isHog) ? .hog : .others
+    }
+
+    static func named(_ name: String) -> Whose? { programs.first { $0.name.lowercased() == name }.map { $0.isHog ? .hog : .others } }
+}

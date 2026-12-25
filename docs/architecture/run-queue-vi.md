@@ -462,12 +462,16 @@ lên trên mặc định của họ, không bao giờ hạ xuống. `hog run` c�
 
 **Dừng quá rộng.** Trên macOS mọi thứ sau mẫu của `pkill` đều là một mẫu nữa: `pkill -f '<mẫu>' -u $(id -u)` khớp cả `--user-data-dir`, đã từng đóng trình soạn thảo cùng mọi phiên trong đó. Từ chối:
 
-- mẫu chung (`node`, `code`, `zsh`…), kể cả viết `node|jest`, `[n]ode`, `/node`, và mẫu gần như khớp mọi thứ (`/`, `.*`);
+- mẫu chung (`node`, `code`, `zsh`…), kể cả viết `node|jest`, `[n]ode`, `/node`, và mẫu gần như khớp mọi thứ (`/`, `.*`). Ngoài vài tên đó thì không kê từ cấm: hog **thử mẫu** trên dòng lệnh mẫu của những thứ người khác đang chạy (`Everybody`: trình soạn thảo và tiến trình phụ, phiên Claude và shell của nó,
+  app đang mở, máy ảo, công cụ mà phiên nào cũng có thể đang dùng như `jest`, `metro`, `tsserver`). Khớp là từ chối, nên `n.de`, `Code Helper`, `shell-snapshots`, `node_modules` không cần luật riêng; mẫu nêu đúng thư mục việc của mình thì không khớp gì trong đó. Con của một tiến trình (`pkill -P $$`) hay danh sách trong file thì
+  không cần xét, trừ `-P 1`;
+- lấy hết thay vì đúng thứ mình bật: `docker stop $(docker ps -q)`, `docker system prune`, `orbctl reset`, `simctl shutdown all`, `adb kill-server`, `tmux kill-server`, `launchctl bootout gui/<uid>`;
+- các lệnh trên nằm trong chương trình Python, Node, Perl, Ruby hay AppleScript viết ngay trên dòng (`python3 -c`, heredoc), khi được gọi thật (`os.system(…)`), không phải chỉ nhắc tên;
 - cờ sau mẫu; chỉ nêu người dùng mà không có mẫu (`pkill -u "$(id -u)"`, `killall -u $USER`), hoặc mẫu là một biến chưa biết giá trị; `pkill -v`; `kill -1` cho tất cả;
 - danh sách tiến trình quá rộng **đi tới** `kill`: `kill $(pgrep node)`, `PIDS=$(pgrep -f node); kill $PIDS`, `ps aux | grep node | awk … | xargs kill`, `while read p; do kill $p; done`. `pgrep` tự nó chỉ liệt kê: `kill 123; pgrep -fl node` thì cho qua;
 - `shutdown` / `reboot`, `osascript … quit` (chữ chỉ để hiện ra, như `display notification "restart xong"`, thì không tính), dừng chính hog.
 
-Nằm trong script, `eval`, hàm hay sau `&` cũng vậy; lời từ chối nói rõ nằm trong script nào. `kill <số>` thì cho qua, trừ khi số đó là hog.
+Nằm trong script, `eval`, hàm hay sau `&` cũng vậy; lời từ chối nói rõ nằm trong script nào. Riêng việc dừng chính hog thì bộ cài và bộ gỡ của nó được phép, script khác thì không. `kill <số>` thì cho qua, trừ khi số đó là hog.
 
 **hog hỏng thì lệnh vẫn chạy.** `hog gate` lỗi thì thoát 1 và không in gì, để lớp sau nó (nếu có) hỏi tiếp; quá 5 giây thì tự thoát, còn kẹt hẳn trong nhân thì Claude Code bỏ nó sau hạn 10 giây. Trong dòng xin lượt, mã 75 (chưa tới lượt) và 130 (bị huỷ) giữ lệnh lại; hog không còn trên máy, hay hỏng
 kiểu khác, thì lệnh chạy như chưa có hog. Hai mã 137 và 143 cũng giữ lệnh lại: có người vừa tắt hog, mà mọi lệnh đang chờ cùng chạy một lúc thì đúng là kiểu sập ở mục 1. Người canh chết lúc còn chờ thì

@@ -396,6 +396,7 @@ extension ShellWalk {
         // `jest@29` → `jest`, `@scope/tool@1` → `@scope/tool`.
         var tool = args[k]
         if let at = sub.lastIndex(of: "@"), at != sub.startIndex, !sub[at...].contains("/") { tool.text = String(sub[..<at]) }
+        if prog.hasSuffix("x") || !said.isDisjoint(with: ["exec", "dlx", "x"]) { refuse(KillRules.reasons(tool.text, rest, .unknown)) }
         judge([tool] + rest, .unknown, &sh)
     }
 
@@ -525,7 +526,7 @@ extension ShellWalk {
         let own = queueing[file] ?? Self.queuesItself.test(line)
         queueing[file] = own
         sh.queued = outer || own
-        naming(ShellText.base(path)) { text(line, &sh, path: file, isLibrary: isLibrary) }
+        naming(ShellText.base(path), isInstaller: Self.isInstaller(line)) { text(line, &sh, path: file, isLibrary: isLibrary) }
         sh.queued = outer
     }
 }

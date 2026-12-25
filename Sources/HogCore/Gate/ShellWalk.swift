@@ -169,11 +169,12 @@ final class ShellWalk {
         return filled <= Self.maxBytes
     }
 
-    /// hog's own installer stops the hog that runs and starts the new one. So a script may stop hog, which launchd starts again; it may
-    /// not stop everybody else.
-    private func refuse(_ reasons: [KillRules.Reason]) {
-        add(scripts == 0 ? reasons : reasons.filter { if case .hogItself = $0 { false } else { true } })
+    /// hog's own installer stops the hog that runs and starts the new one, and the other one removes it for good. Nobody else's script has to do with either.
+    func refuse(_ reasons: [KillRules.Reason]) {
+        add(installers == 0 ? reasons : reasons.filter { if case .hogItself = $0 { false } else { true } })
     }
+    private var installers = 0
+    static func isInstaller(_ script: String) -> Bool { script.contains("HogBar") && script.contains("launchctl") }
 
     /// A file on disk.
     func onDisk(_ path: String) -> Script? {
@@ -193,10 +194,12 @@ final class ShellWalk {
     }
 
     /// Runs `body` and says in which file what it found is.
-    func naming(_ script: String, _ body: () -> Void) {
+    func naming(_ script: String, isInstaller: Bool = false, _ body: () -> Void) {
         let (h, k) = (hits.count, kills.count)
         scripts += 1
+        if isInstaller { installers += 1 }
         body()
+        if isInstaller { installers -= 1 }
         scripts -= 1
         for n in h..<hits.count { hits[n].script = script }
         for n in k..<kills.count { kills[n] = .inside(script, kills[n].bare) }
@@ -487,7 +490,7 @@ final class ShellWalk {
         let own = functions[words[0]] != nil ? function(words[0], args, stdin, &sh) : nil
         if let out = builtin(prog, args, stdin, &sh) { return own ?? out }
 
-        refuse(KillRules.reasons(prog, args, stdin))
+        refuse(KillRules.reasons(prog, args, stdin) + KillRules.inCode(prog, args, stdin))
         if prog == "kill" {
             stopped += words.dropFirst().compactMap { Int32($0) }.filter { $0 > 1 }
             if args.contains(where: \.pids.readLater) { killsWhatIsRead = true }
