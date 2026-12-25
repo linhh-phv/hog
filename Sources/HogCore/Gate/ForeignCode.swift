@@ -461,8 +461,9 @@ struct ForeignCode {
                 case .word(let word):
                     let before = k > 1 ? self[k - 2] : nil
                     last = nil
-                    // Behind a dot it belongs to something.
-                    guard before != .mark(Mark.dot), let key = ForeignCode.key(t, before) else { continue }
+                    // Behind a dot it belongs to something; behind three of them it is all that is in a list, `c = [...c, x]`.
+                    let isSpread = k > 3 && self[k - 3] == .mark(Mark.dot) && self[k - 4] == .mark(Mark.dot)
+                    guard before != .mark(Mark.dot) || isSpread, let key = ForeignCode.key(t, before) else { continue }
                     // `$c[0]` is one of `@c`.
                     last = language == .perl && word.hasPrefix("$") ? "@" + word : key
                     if key == worked?.name || isChanged(k, language) { changed.insert(key) }
