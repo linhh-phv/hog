@@ -436,23 +436,77 @@ struct ForeignCode {
             }
         }
 
-        /// `c = "pkill -f node"`, `cmd = ["pkill", "-f", "node"]`: every text and every list of texts that a name is given, and nothing that has to be worked out.
+        /// `c = "pkill -f node"`, `cmd = ["pkill", "-f", "node"]`: every text and every list of texts that a name is given, and nothing that has to be worked out. A name that anything adds to or takes from is none of
+        /// them, wherever that stands: `cmd += ["--filter", x]` may be what makes it harmless.
         mutating func constants(_ language: Language) -> [String: [Constant]] {
             guard language != .apple else { return [:] }
-            var out: [String: [Constant]] = [:], open: [UInt8] = [], k = 0
+            var out: [String: [Constant]] = [:], changed: Set<String> = [], open: [(mark: UInt8, of: String?)] = [], k = 0
+            // The name in front of a mark, and the one that is given something that has to be worked out.
+            var last: String?, worked: (name: String, depth: Int)?
             while let t = self[k] {
                 k += 1
-                if case .mark(let c) = t {
-                    if Mark.opening.contains(c) { open.append(c) } else if Mark.closing.contains(c) { _ = open.popLast() }
-                    continue
+                switch t {
+                case .mark(let c):
+                    if Mark.opening.contains(c) { open.append((c, c == Mark.bracket ? last : nil)) } else if Mark.closing.contains(c) {
+                        // `c[0] = "x"`
+                        if let name = open.popLast()?.of, isSet(k) { changed.insert(name) }
+                    }
+                    if let w = worked, open.count < w.depth || open.count == w.depth && (c == Mark.line || c == Mark.semicolon) { worked = nil }
+                    last = nil
+                case .text(let s):
+                    // `c = f"{c} --filter x"`: what stands between the braces is not at hand here.
+                    if let w = worked, s.contains(ForeignCode.unknown) { changed.insert(w.name) }
+                    last = nil
+                case .pattern: last = nil
+                case .word(let word):
+                    let before = k > 1 ? self[k - 2] : nil
+                    last = nil
+                    // Behind a dot it belongs to something.
+                    guard before != .mark(Mark.dot), let key = ForeignCode.key(t, before) else { continue }
+                    // `$c[0]` is one of `@c`.
+                    last = language == .perl && word.hasPrefix("$") ? "@" + word : key
+                    if key == worked?.name || isChanged(k, language) { changed.insert(key) }
+                    // Between parentheses it is the name of an argument, `f(c="…")`.
+                    guard self[k] == .mark(Mark.equals), isSet(k), open.last == nil || open.last?.mark == Mark.brace else { continue }
+                    guard let value = constant(from: k + 1, language, isList: language == .perl ? before == .mark(UInt8(ascii: "@")) : nil) else {
+                        worked = (key, open.count)
+                        continue
+                    }
+                    if language == .perl, value.tokens.contains(where: { if case .text(let s) = $0 { s.contains(word) } else { false } }) { changed.insert(key) }
+                    out[key, default: []].append(value)
                 }
-                // Between parentheses it is the name of an argument, `f(c="…")`; behind a dot it belongs to something.
-                guard case .word = t, open.last == nil || open.last == Mark.brace, self[k] == .mark(Mark.equals) else { continue }
-                let before = k > 1 ? self[k - 2] : nil
-                guard before != .mark(Mark.dot), let key = ForeignCode.key(t, before), let value = constant(from: k + 1, language, isList: language == .perl ? before == .mark(UInt8(ascii: "@")) : nil) else { continue }
-                out[key, default: []].append(value)
             }
+            for name in changed { out[name] = nil }
             return out
+        }
+
+        private static let sums = Array("+-*/.|&^%?".utf8)
+        private static let changes: Set<String> = ["append", "extend", "insert", "push", "unshift", "prepend", "concat", "splice", "pop", "shift", "remove", "clear"]
+
+        /// `= x`, `+= x`, `||= x`, but not `== x`, `=> x`, `=~ x`.
+        private mutating func isSet(_ start: Int) -> Bool {
+            var k = start
+            while k < start + 3, case .mark(let c)? = self[k], Self.sums.contains(c) { k += 1 }
+            guard self[k] == .mark(Mark.equals) else { return false }
+            return ![.mark(Mark.equals), .mark(Mark.greater), .mark(UInt8(ascii: "~"))].contains(self[k + 1])
+        }
+
+        /// Whether the name in front of `k` is given more there, or less: `c += …`, `c.push(…)`, `c << …`, `push @c, …`, `$c =~ s/…/…/`.
+        private mutating func isChanged(_ k: Int, _ language: Language) -> Bool {
+            switch self[k] {
+            case .mark(Mark.equals)?: if self[k + 1] == .mark(UInt8(ascii: "~")) { return true }
+            case .mark(Mark.dot)?:
+                if case .word(let w)? = self[k + 1], Self.changes.contains(w) || language == .ruby && self[k + 2] == .mark(UInt8(ascii: "!")) && self[k + 3] != .mark(Mark.equals) { return true }
+                if isSet(k) { return true }
+            case .mark(UInt8(ascii: "<"))?: if self[k + 1] == self[k] { return true }
+            case .mark?: if isSet(k) { return true }
+            // `c <<~E`
+            case .text? where language == .ruby: return true
+            default: break
+            }
+            guard language == .perl, k > 2, self[k - 2] == .mark(UInt8(ascii: "@")) else { return false }
+            if case .word(let w)? = self[k - 3] == .mark(Mark.parenthesis) && k > 3 ? self[k - 4] : self[k - 3] { return Self.changes.contains(w) }
+            return false
         }
 
         /// A text or a list of texts, and then the statement is over. `isList`: it has to be one, or must not.

@@ -90,6 +90,26 @@ import Testing
         ("perl", "my $c = 'pkill -f node'; print $c; system $d;"), ("ruby", "c = 'pkill -f node'\nsystem 'echo', c"), ("ruby", "system = 'pkill -f node'\nputs system"),
     ]) func aNameForNothing(_ prog: String, _ code: String) { #expect(!Self.refused(prog, code)) }
 
+    /// Something is added to it, or it is changed: what it was given first is not what runs. Nobody is refused for half of a line.
+    @Test(arguments: [
+        ("python3", "cmd = ['docker', 'container', 'prune', '-f']\ncmd += ['--filter', 'label=web-app']\nsubprocess.run(cmd)"), ("python3", "cmd = ['pkill', '-u', 'me']\ncmd += ['-f', 'web-app/x.js']\nsubprocess.run(cmd)"), ("python3", "c = 'pkill -f node'\nc += '_modules/web-app/x.js'\nos.system(c)"),
+        ("python3", "c = ['docker', 'container', 'prune', '-f']\nif x:\n  c.append('--filter')\n  c.extend(['label=web-app'])\nsubprocess.run(c)"), ("python3", "c = ['pkill', '-f', 'node']\nc[2] = 'web-app/x.js'\nsubprocess.run(c)"), ("python3", "c = ['pkill', '-f', 'node']\nc[i[0]:] = ['web-app/x.js']\nsubprocess.run(c)"),
+        ("python3", "c = ['docker', 'container', 'prune', '-f']\nc = c + ['--filter', 'label=web-app']\nsubprocess.run(c)"), ("python3", "c = ['docker', 'container', 'prune', '-f']\nc = [\n  *c,\n  '--filter', x]\nsubprocess.run(c)"), ("python3", "c = 'docker container prune -f'\nc = f'{c} --filter label=web-app'\nos.system(c)"),
+        ("python3", "def f():\n  subprocess.run(C)\nC = ['docker', 'container', 'prune', '-f']\nC.insert(4, '--filter=label=web-app')"),
+        ("node", "const a = ['container', 'prune', '-f']; a.push('--filter', 'label=web-app'); spawn('docker', a)"), ("node", "let c = 'docker container prune -f'; c += ' --filter label=web-app'; execSync(c)"), ("node", "let c = 'pkill -f node'; go(() => { c = `${c}_modules/web-app/x.js` }); execSync(c)"),
+        ("node", "let c = 'pkill -f node'; c = c.replace('node', 'web-app/x.js'); execSync(c)"), ("node", "const a = ['-f', 'node']; a[1] = 'web-app/x.js'; spawn('pkill', a)"), ("node", "let c = ['docker', 'container', 'prune', '-f']; c = c.concat(['--filter', x]); execa(c)"),
+        ("perl", "my @c = qw(docker container prune -f); push @c, '--filter', 'label=web-app'; system(@c);"), ("perl", "my @c = qw(docker container prune -f); push(@c, '--filter', 'label=web-app'); exec @c;"), ("perl", "my @c = qw(pkill -f node); $c[2] = 'web-app/x.js'; system(@c);"), ("perl", "my $c = 'docker container prune -f'; $c .= ' --filter label=web-app'; system($c);"),
+        ("perl", "my $c = 'pkill -f node'; $c =~ s/node/web-app.x/; system($c);"), ("perl", "my $c = 'docker container prune -f'; $c = \"$c --filter label=web-app\"; system($c);"),
+        ("ruby", "c = %w[docker container prune -f]\nc << '--filter=label=web-app'\nsystem(*c)"), ("ruby", "c = 'docker container prune -f'\nc <<' --filter label=web-app'\nsystem c"), ("ruby", "c = %w[docker container prune -f]\nc.push '--filter', 'label=web-app' if x\nsystem(*c)"), ("ruby", "c = 'pkill -f node'\nc.sub!('node', 'web-app/x.js')\nsystem c"),
+    ]) func aNameThatIsAddedTo(_ prog: String, _ code: String) { #expect(!Self.refused(prog, code)) }
+
+    /// Another one is, or it is only looked at.
+    @Test(arguments: [
+        ("python3", "c = ['pkill', '-f', 'node']\nd = []\nd += c\nd.append(c[0])\no.c += 'x'\nif c[2] == 'node' and c == d and len(c) >= 2: subprocess.run(c)"), ("python3", "c = 'pkill -f node'\nr = subprocess.run(c, shell=True)\nout.append(c)\nlog += c"), ("python3", "c = 'pkill -f node'\nif x: c = 'ls'\nelse: c = None\nn = 1\nos.system(c)"),
+        ("node", "const c = 'pkill -f node'; let s = ''; s += c; all.push(c); if (c === s || c.length > 3) execSync(c)"), ("node", "const a = ['-f', 'node']; a.map(c => c + 1); b[a[0]] = 1; spawn('pkill', a)"),
+        ("perl", "my $c = 'pkill -f node'; my @c = ('ls'); push @c, $c; push @d, $c; $h{$c} = 1; system($c);"), ("ruby", "c = 'pkill -f node'\nlog << c\nputs c if c != 'x'\nsystem c"),
+    ]) func aNameThatIsNotAddedTo(_ prog: String, _ code: String) { #expect(Self.refused(prog, code)) }
+
     static let everyProcessOfTheUserCases: [(String, String, Bool)] = [
         ("python3", "os.kill(-1, 9)", true), ("python3", "os.kill(\n  -1,\n  signal.SIGKILL)", true), ("python3", "os.kill(123, -1)", false), ("python3", "print('os.kill(-1, 9)')", false), ("python3", "skill('x', -1)", false),
         ("node", "process.kill(-1)", true), ("node", "process.kill( -1 , 'SIGKILL')", true), ("node", "process.kill(-10)", false), ("node", "process.kill(-1 * pid)", false), ("node", "// process.kill(-1)", false),
@@ -184,7 +204,7 @@ import Testing
         times("x = 'kill", "\\\"", 60_000), times("kill `", "\\`", 60_000), times("kill ", "`${", 40_000), times("kill", "run(", 60_000), times("kill ", "\"", 100_001), times("kill ", "system(\"", 30_000),
         times("kill ", "/[ ", 30_000), times("kill ", "q{", 45_000), times("kill ", "s{a ", 30_000), times("kill ", " %w[ ", 30_000), times("kill ", " %( ", 30_000), times("kill ", "<<a ", 30_000), times("kill ", "; \n", 33_000), times("kill; system(qw(", "a ", 45_000, "))"),
         times("kill ", "/", 100_000), times("kill ", "run([", 40_000), times("kill ", "{", 100_000), times("kill", " ", 200_000, "x"),
-        times("c = 'kill 1'\n", "system(c)\n", 5_000), times("", "c = 'kill 1'\n", 5_000, times("", "system(c)\n", 1_000)), times("c = ['kill',", "'1',", 10_000, "]\n" + times("", "run(c)\n", 2_000)), times("kill\n", "c = ['kill', ", 10_000),
+        times("c = 'kill 1'\n", "system(c)\n", 5_000), times("", "c = 'kill 1'\n", 5_000, times("", "system(c)\n", 1_000)), times("c = ['kill',", "'1',", 10_000, "]\n" + times("", "run(c)\n", 2_000)), times("kill\n", "c = ['kill', ", 10_000), times("c = 'kill'\n", "c = c[", 20_000), times("c = 'kill'\n", "c += c\n", 15_000),
     ]
     @Test(arguments: endless) func anythingIsReadInNoTime(_ code: String) {
         for prog in ["python3", "node", "perl", "ruby", "osascript"] {
