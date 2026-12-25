@@ -57,6 +57,8 @@ public struct StopPlan: Codable, Sendable, Equatable {
     public var ownerLabel: String?
     public var itemId: String?
     public var rules: [String]
+    /// The rules saw signs that nobody uses it, and do not call them enough (`Verdict.watch`, `.ask`).
+    public var isUnsure: Bool?
     public var reason: String?
     public var evidence: [String: FactValue]
     public var unmeasured: [String]
@@ -75,7 +77,7 @@ public struct StopPlan: Codable, Sendable, Equatable {
     /// is): another owner (G2), or no suggestion / unmeasured facts (G7). nil = safe to clean up with the others.
     public var askFirst: GateCheck? {
         gates.first { $0.gate == "G2" && $0.result == .confirm }
-            ?? (reason == nil || !unmeasured.isEmpty ? gates.first { $0.gate == "G7" && $0.result == .confirm } : nil)
+            ?? (reason == nil || !unmeasured.isEmpty || isUnsure == true ? gates.first { $0.gate == "G7" && $0.result == .confirm } : nil)
     }
 
     /// `plan_id` = hash of identity + action only (not of measurements, which change every second).

@@ -112,6 +112,38 @@ import Testing
         #expect(alive(child.pid))
     }
 
+    /// Between the look and the click somebody may have come back to it: what was agreed to is checked again, on the machine as it is by then.
+    @Test func whatIsUsedAgainIsNotStopped() throws {
+        let child = try Child("/bin/sleep", ["30"]), (snap, scan) = world(child.pid)
+        typealias Change = (inout Snapshot) -> Void
+        func renewed(_ then: Change = { _ in }, _ now: Change = { _ in }) throws -> Result<StopPlan, Stopper.ReconfirmError> {
+            var (before, after) = (snap, snap)
+            then(&before)
+            now(&after)
+            return stopper.renew(try plan(before, scan), snapshot: after, scan: scan)
+        }
+        func goesOn(_ r: Result<StopPlan, Stopper.ReconfirmError>) -> Bool { if case .success = r { true } else { false } }
+        func says(_ verdict: Verdict, _ rules: String...) -> Change { { ($0.findings[0].verdict, $0.findings[0].rules) = (verdict, rules) } }
+        #expect(try goesOn(renewed()))
+        #expect(try renewed({ _ in }, { $0.findings = [] }) == .failure(.changed), "nothing says any more that nobody uses it")
+        #expect(try renewed({ _ in }, says(.watch, "orphan-quiet")) == .failure(.changed), "hog is no longer sure")
+        #expect(try goesOn(renewed(says(.mayStop, "watchman-no-subscribers", "dormant-large"), says(.mayStop, "watchman-no-subscribers"))), "one reason is enough when hog is sure")
+        #expect(try goesOn(renewed(says(.watch, "orphan-tool"), says(.watch, "orphan-tool", "memory-heavy"))))
+        #expect(try renewed(says(.watch, "orphan-tool", "dormant-large"), says(.watch, "dormant-large")) == .failure(.changed), "somebody connected to it; that little of it is in RAM says less")
+        #expect(try goesOn(renewed(says(.watch, "cpu-heavy"), { $0.findings = [] })), "that it is calm by now is no reason to keep it")
+        #expect(try goesOn(renewed({ $0.findings = [] }, { $0.findings = [] })), "a person chose it, and hog never said anything about it")
+        let job: Change = { $0.items[0].protection = Measured(Protection(level: .soft, rules: ["protect-queue-job"])) }
+        #expect(try renewed({ _ in }, job) == .failure(.changed), "a question that nobody has answered")
+        #expect(try goesOn(renewed(job, job)), "this one was")
+        guard case .failure(.blocked(let g)) = try renewed({ _ in }, { $0.items[0].protection = Measured(Protection(level: .hard, rules: ["protect-foreign"])) }) else { Issue.record("not blocked"); return }
+        #expect(g.gate == "G6")
+        var gone = try plan(snap, scan)
+        gone.identity.startUsec = (gone.identity.startUsec ?? 0) + 1
+        gone.planId = StopPlan.makeId(gone.identity, gone.action)
+        #expect(stopper.renew(gone, snapshot: snap, scan: scan) == .failure(.changed), "another process by now")
+        #expect(alive(child.pid), "looking again stops nothing")
+    }
+
     @Test func g4NeverEscalatesOnItsOwn() throws {
         // Ignores SIGTERM.
         let child = try Child("/bin/sh", ["-c", "trap '' TERM; while :; do sleep 1; done"])

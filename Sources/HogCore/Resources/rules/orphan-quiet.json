@@ -8,16 +8,15 @@
   "when": {
     "all": [
       {
-        "fact": "catalog.id",
-        "ne": ""
+        "fact": "catalog.family",
+        "in": [
+          "language-server",
+          "editor"
+        ]
       },
       {
         "fact": "orphan",
         "eq": true
-      },
-      {
-        "fact": "catalog.detached",
-        "eq": false
       },
       {
         "fact": "queue.job",
@@ -38,6 +37,18 @@
       {
         "any": [
           {
+            "fact": "tree.cpu_now_pct",
+            "exists": false
+          },
+          {
+            "fact": "tree.cpu_now_pct",
+            "lt": 5
+          }
+        ]
+      },
+      {
+        "any": [
+          {
             "fact": "tree.wrote_s",
             "exists": false
           },
@@ -50,7 +61,7 @@
     ]
   },
   "reason": {
-    "vi": "Thứ đã mở nó (terminal, editor) đã tắt mà nó vẫn chạy {age_s}: không ai kết nối, gần như không dùng CPU, tính cả các tiến trình con.",
-    "en": "Whatever started it (terminal, editor) has closed, yet it has run for {age_s}: no connections and almost no CPU, its children included."
+    "vi": "Cửa sổ hay app đã mở nó đã tắt, nên không còn ai dùng được nó nữa. Nó chạy đã {age_s}.",
+    "en": "The window or app that started it has closed, so nobody can use it any more. It has run for {age_s}."
   }
 }

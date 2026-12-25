@@ -18,6 +18,14 @@
       {
         "fact": "footprint_bytes",
         "gte": 104857600
+      },
+      {
+        "fact": "session.commands",
+        "eq": 0
+      },
+      {
+        "fact": "queue.job",
+        "eq": false
       }
     ]
   },

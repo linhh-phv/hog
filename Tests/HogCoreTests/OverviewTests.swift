@@ -79,11 +79,11 @@ import Testing
                                        findings: [finding("a", .watch, ["cpu-heavy"]), finding("b", .mayStop, ["watchman-no-subscribers"], .watchmanShutdown),
                                                   finding("c", .mayStop, ["claude-session-abandoned"], .manual)]), catalog: catalog)
         #expect(o.cleanups.map(\.itemId) == ["b", "c", "a"], "may-stop first, biggest first")
-        #expect(o.cleanups[0].why == "idle 3 hours" && o.cleanups[0].whyKind == .idle && o.cleanups[0].name == "Watchman" && o.cleanups[0].preselected)
+        #expect(o.cleanups[0].why == "up 3 hours" && o.cleanups[0].whyKind == .idle && o.cleanups[0].name == "Watchman" && o.cleanups[0].preselected)
         #expect(o.cleanups[1].why == "idle 2 hours" && o.cleanups[1].manual && !o.cleanups[1].preselected && o.cleanups[1].project == "hub")
         #expect(o.cleanups[2].why == "22 % CPU" && o.cleanups[2].whyKind == .heavy && !o.cleanups[2].preselected)
-        #expect(o.reclaimable == 900_000_000)
-        #expect(o.status.title == "Machine fine" && o.status.detail.contains("3 to clean up"))
+        #expect(o.reclaimable == 500_000_000 && o.cleanups.map(\.isSure) == [true, true, false], "only what hog is sure of is promised")
+        #expect(o.status.title == "Machine fine" && o.status.detail.contains("2 to clean up"))
         let group = try #require(o.groups.first { $0.id == "project:api" })
         #expect(group.entries.first?.cleanup?.itemId == "a", "a suggested item keeps its own line")
     }

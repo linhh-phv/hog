@@ -29,19 +29,24 @@ import Testing
         return s
     }
 
-    /// `wroteAgo`: seconds since the last write, of the processes that have a file open for that.
-    func look(_ s: Scan, _ pid: Int32, wroteAgo: [Int32: Double] = [:]) throws -> (finding: Finding?, item: Item, offered: Bool) {
+    /// `offered`: "Nên dọn" has a line for it. `sure`: with a button. `wroteAgo`: seconds since the last write, of the processes that have a file open for that.
+    func look(_ s: Scan, _ pid: Int32, wroteAgo: [Int32: Double] = [:]) throws -> (finding: Finding?, item: Item, offered: Bool, sure: Bool, bytes: Int64?) {
         var analyzer = analyzer
         analyzer.lastWrite = { [now] pids in pids.compactMap { wroteAgo[$0] }.min().map { now.addingTimeInterval(-$0) } }
         let shot = analyzer.analyze(s), item = try #require(shot.items.first { $0.pids == [pid] })
-        return (shot.findings.first { $0.itemId == item.id }, item, Overview.make(shot, catalog: analyzer.catalog).cleanups.contains { $0.itemId == item.id })
+        let line = Overview.make(shot, catalog: analyzer.catalog).cleanups.first { $0.itemId == item.id }
+        return (shot.findings.first { $0.itemId == item.id }, item, line != nil, line?.isSure == true, line?.bytes)
     }
+
+    /// The language server of a VS Code window that is closed: it talks to that window and to nobody else.
+    static let helper = (exe: "/Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper (Plugin).app/Contents/MacOS/Code Helper (Plugin)", args: "/x/tsserver.js --useNodeIpc")
+    static let node = "/opt/homebrew/bin/node"
 
     /// As a PostgreSQL does that a test suite uses all the time: one process for each visitor, gone when the visitor is, and nothing left in the server's own numbers.
     @Test func aServerIsJudgedTogetherWithWhatItStarts() throws {
-        let server = "/opt/homebrew/bin/adb", known = "-L tcp:5037 fork-server server"
+        let (server, known) = Self.helper
         let forgotten = try look(scan([p(500, 1, server, args: known, cpuSec: 2), p(501, 500, server)]), 500)
-        #expect(forgotten.finding?.rules == ["orphan-quiet"] && forgotten.finding?.verdict == .mayStop && forgotten.offered)
+        #expect(forgotten.finding?.rules == ["orphan-quiet"] && forgotten.finding?.verdict == .mayStop && forgotten.offered && forgotten.sure)
 
         let worked = try look(scan([p(500, 1, server, args: known, cpuSec: 2, childCpuSec: 900), p(501, 500, server)]), 500)
         #expect(worked.finding == nil && !worked.offered, "5 % of a core for five hours, all of it in processes that are over")
@@ -51,6 +56,8 @@ import Testing
         #expect(used.finding == nil && used.item.facts["net.established"] == .int(0) && used.item.facts["tree.established"] == .int(1))
         let unknown = try look(scan([p(500, 1, server, args: known, cpuSec: 2)], connectionsOf: nil), 500)
         #expect(unknown.finding == nil && unknown.item.facts["tree.established"] == .null, "nobody could count the connections: no reason to say there are none")
+        let busy = try look(scan([p(500, 1, server, args: known, cpuSec: 2), p(501, 500, server)], cpuNow: [500: 0, 501: 40]), 500)
+        #expect(busy.finding == nil && busy.item.facts["tree.cpu_now_pct"] == .double(40), "at work right now, whatever the average says")
 
         let writes = try look(scan([p(500, 1, server, args: known, cpuSec: 2), p(501, 500, server)]), 500, wroteAgo: [501: 6, 500: 90_000])
         #expect(writes.finding == nil && !writes.offered && writes.item.facts["tree.wrote_s"] == .int(6), "its journal is six seconds old")
@@ -60,7 +67,7 @@ import Testing
 
     /// The three of one evening: a test suite's database, a loop that a session started on purpose and that sleeps between two looks, and a test that ran in the queue.
     @Test func theThreeThatWereOfferedWhileSomebodyUsedThem() throws {
-        let database = try look(scan([p(500, 1, "/Users/me/code/web-app/node_modules/pg/bin/postgres", mb: 900, cpuSec: 0.8)]), 500)
+        let database = try look(scan([p(500, 1, "/Users/me/code/web-app/node_modules/pg/bin/postgres", mb: 26, cpuSec: 0.8)]), 500)
         #expect(database.finding == nil && database.item.catalogId.value == "postgres", "a database is started to stay, quiet or not")
         let loop = "/opt/homebrew/Frameworks/Python.framework/Versions/3.13/Resources/Python.app/Contents/MacOS/Python"
         let small = try look(scan([p(510, 1, loop, mb: 23, ageH: 25, cpuSec: 78)]), 510, wroteAgo: [510: 97_345])
@@ -70,14 +77,44 @@ import Testing
         #expect(!test.offered && test.item.facts["queue.job"] == .bool(true), "known by whoever watches it: this ticket names no process")
     }
 
+    /// A shell that ends leaves what it put in the background without a parent: that is how a session starts a server, not a sign that nobody wants it. Hog looks once, and a phone that sleeps or a
+    /// tab that was just closed looks the same as nobody.
+    @Test(arguments: [
+        ("/w/node_modules/.bin/react-native start", 900, "Metro, and the phone sleeps"), ("/w/node_modules/.bin/vite --port 5173", 300, "its tab was closed a minute ago"),
+        ("/opt/homebrew/bin/pnpm dev", 200, "a script that runs a server"), ("/w/node_modules/typescript/bin/tsc --watch", 700, "it waits for the next change"),
+    ]) func aToolThatSomebodyMayComeBackToIsNotOffered(args: String, mb: Int64, why: String) throws {
+        let l = try look(scan([p(500, 1, Self.node, args: args, mb: mb, ageH: 10)]), 500)
+        #expect(l.finding?.rules == ["orphan-tool"] && l.finding?.verdict == .watch && l.offered && !l.sure, "\(why)")
+        #expect(l.finding?.reason.contains("may still need it") == true && l.finding?.reason.contains("10 hours") == true)
+        #expect(try look(scan([p(500, 1, Self.node, args: args, mb: mb, ageH: 10)], cpuNow: [500: 140]), 500).finding?.rules.contains("orphan-tool") != true, "at work")
+    }
+
     /// Something that hog has no entry for may be somebody's work that happens to be quiet: it is shown, and that it may be forgotten is as far as hog goes.
     @Test func whatHogDoesNotKnowIsNeverCalledForgotten() throws {
         let server = "/Users/me/code/web-app/bin/server"
         let big = try look(scan([p(500, 1, server, mb: 700, cpuSec: 2)]), 500)
-        #expect(big.finding?.rules == ["orphan-unknown"] && big.finding?.verdict == .watch && big.offered)
+        #expect(big.finding?.rules == ["orphan-unknown"] && big.finding?.verdict == .watch && big.offered && !big.sure)
         #expect(big.finding?.reason.contains("does not know what it is") == true && big.finding?.reason.contains("5 hours") == true, "\(big.finding?.reason ?? "-")")
         #expect(try look(scan([p(500, 1, server, mb: 40, cpuSec: 2)]), 500).finding == nil, "too small to speak of")
         #expect(try look(scan([p(500, 1, server, mb: 700, cpuSec: 2)]), 500, wroteAgo: [500: 60]).finding == nil)
+        // Small itself, and what it has started is not: the line is there, with all of it.
+        let wrapper = try look(scan([p(500, 1, "/opt/homebrew/bin/uv", mb: 20, ageH: 50), p(501, 500, "/opt/homebrew/bin/python3", mb: 3000, ageH: 50)]), 500)
+        #expect(wrapper.finding?.rules == ["orphan-unknown"] && wrapper.offered && wrapper.bytes == 3020 << 20)
+        // A database that is big and idle is told about, too.
+        #expect(try look(scan([p(500, 1, "/opt/homebrew/bin/postgres", mb: 900, ageH: 200)]), 500).finding?.rules == ["orphan-tool"])
+        #expect(try look(scan([p(500, 1, "/opt/homebrew/bin/tmux", mb: 900, ageH: 200)]), 500).finding == nil, "somebody's terminals")
+        #expect(try look(scan([p(500, 1, "/bin/bash", args: "loop.sh", mb: 2, ageH: 20)]), 500).finding == nil, "a loop somebody started")
+    }
+
+    /// Names that only look like it.
+    @Test func aToolIsKnownByItsOwnFolderNotByAWord() {
+        func id(_ args: String) -> String? { analyzer.catalog.match(MatchSubject(exeName: "node", args: "node " + args)) }
+        for other in ["/w/invite-service/server.js", "/w/node_modules/.bin/vitest --watch", "/w/node_modules/vitest/vitest.mjs", "/w/metro-map/worker.js", "/w/src/metro.js", "/w/server.js --mode=vite"] {
+            #expect(id(other) == nil, "\(other)")
+        }
+        for vite in ["/w/node_modules/.bin/vite", "/w/node_modules/.bin/vite --port 1", "node_modules/vite/bin/vite.js", "/w/node_modules/.pnpm/vite@5/node_modules/vite/bin/vite.js dev"] { #expect(id(vite) == "vite-dev", "\(vite)") }
+        for metro in ["/w/node_modules/.bin/react-native start", "/w/node_modules/react-native/cli.js start --port 8081", "/w/node_modules/.bin/expo start", "/w/node_modules/expo/bin/cli start", "/w/node_modules/metro/src/cli.js serve",
+                      "/w/node_modules/.bin/metro serve"] { #expect(id(metro) == "metro", "\(metro)") }
     }
 
     /// 900 watches 901, which runs a test (902); 903 lost its parent on the way and stayed in the group, with a child of its own.
@@ -98,14 +135,31 @@ import Testing
             #expect(!l.offered && l.item.facts["queue.job"] == .bool(true) && l.finding?.verdict != .mayStop, "\(why)")
             #expect(l.item.protection.value?.rules.contains("protect-queue-job") == true && l.item.protection.value?.level == .soft, "\(why): stopping it asks first")
         }
-        #expect(Analyzer.jobPids(scan(job(), queue: [ticket()]), [900: [901], 901: [902], 903: [904]]) == [900, 901, 902, 903, 904])
-        // Nobody's job: it only waits, or the number belongs to somebody else by now.
-        for (t, why) in [(ticket(.waiting), "waits"), (ticket(began: 9, beat: 0), "another process has its PID")] {
-            #expect(try look(scan(job(), cpuNow: busy, queue: [t]), 903).offered, "\(why)")
-        }
+        #expect(Analyzer.jobPids(scan(job(), queue: [ticket()]), [900: [901], 901: [902], 903: [904]]) == [20, 900, 901, 902, 903, 904], "20 started all of it")
+        #expect(try look(scan(job(), cpuNow: busy, queue: [ticket(began: 9, beat: 0)]), 903).offered, "another process has its PID by now")
         #expect(try look(scan(job(began: 9), queue: [ticket(began: 9, beat: 0)]), 903).offered == false, "known by when it began, though its watcher has not written for long")
         let blind = try look(scan(job(), cpuNow: busy, queue: nil), 903)
         #expect(!blind.offered && blind.item.protection.value?.rules.contains("protect-queue-job") == true, "nobody could read the queue: as if it were one")
+    }
+
+    /// Whoever stops a script stops the job that it waits for, and whoever closes a session everything that session has going.
+    @Test func whatAJobRunsOrWaitsInIsInUseAsWell() throws {
+        for state in [Ticket.State.waiting, .running] {
+            let script = [p(600, 1, Self.node, args: "/opt/homebrew/bin/pnpm test", mb: 300), p(900, 600, "/usr/local/bin/hog", mb: 8), p(901, 900, "/bin/bash", ageH: 5)]
+            #expect(try look(scan(script, queue: []), 600).offered && !look(scan(script, queue: [ticket(state)]), 600).offered, "\(state)")
+        }
+        let claude = "/Users/me/.vscode/extensions/anthropic.claude-code/resources/native-binary/claude"
+        func session(_ under: [RawProcess], queue: [Ticket] = []) throws -> Finding? {
+            var s = scan([p(300, 1, claude, mb: 300)] + under, queue: queue)
+            s.sessions = [300: ClaudeSession(pid: 300, sessionId: "s", cwd: "/Users/me/code/web-app", busy: false, statusUpdatedAt: now.addingTimeInterval(-10_800), startedAt: nil,
+                                             procStart: now.addingTimeInterval(-5 * 3600))]
+            let shot = analyzer.analyze(s)
+            return shot.findings.first { $0.itemId == "claude:300" }
+        }
+        #expect(try session([])?.verdict == .mayStop, "three hours without a word, and nothing under it")
+        #expect(try session([p(301, 300, "/bin/zsh", args: "-c source /Users/me/.claude/shell-snapshots/snapshot-zsh-1.sh && ./watch.sh")]) == nil, "it waits for something that runs in the background")
+        #expect(try session([p(302, 300, "/bin/zsh"), p(900, 302, "/usr/local/bin/hog"), p(901, 900, "/bin/bash", ageH: 5)], queue: [ticket(.waiting)]) == nil)
+        #expect(try session([p(303, 300, Self.node, args: "/w/mcp-server.js")])?.verdict == .mayStop, "a helper it always has is no work")
     }
 
     @Test func untouchedMeansOldAndStill() throws {
@@ -145,6 +199,10 @@ import Testing
         #expect(store.save(Ticket(id: 99_999_990, state: .running, at: 0, ram: 1, name: "gone")))
         try Data("{".utf8).write(to: URL(fileURLWithPath: dir + "/77.json"))
         #expect(store.peek()?.map(\.id) == [99_999_990] && store.peek()?.count == 1, "looked at twice, still there")
+        // Somebody is there and says something hog does not understand: that is not the same as nobody.
+        try Data(#"{"id":\#(getpid()),"state":"resting"}"#.utf8).write(to: URL(fileURLWithPath: dir + "/\(getpid()).json"))
+        #expect(store.peek() == nil)
+        unlink(dir + "/\(getpid()).json")
         #expect(store.all().isEmpty && store.peek() == [])
         chmod(dir, 0)
         #expect(store.peek() == nil, "there, and cannot be read")

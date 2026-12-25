@@ -96,10 +96,10 @@ import Testing
         let f = try #require(finding(s, "proc:500:"))
         #expect(f.verdict == .watch && f.rules == ["orphan-unknown"], "somebody's own server: hog does not know what it is for")
         #expect(finding(s, "proc:600:") == nil, "tmux is detached by design")
-        // One that the catalog knows can be called forgotten.
+        // Knowing what it is does not tell that nobody wants it: a dev server is started to be left running.
         var known = scan()
         known.processes[500]?.args = ["node", "/w/node_modules/.bin/vite", "--port", "3000"]
-        #expect(finding(analyzer.analyze(known), "proc:500:").map { $0.verdict == .mayStop && $0.rules == ["orphan-quiet"] } == true)
+        #expect(finding(analyzer.analyze(known), "proc:500:").map { $0.verdict == .watch && $0.rules == ["orphan-tool"] } == true)
     }
 
     @Test func idleSessionSuggestedBusySessionProtected() throws {

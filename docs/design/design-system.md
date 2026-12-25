@@ -120,7 +120,7 @@ không làm cả trang nhảy dưới con trỏ. Mỗi dòng: trạng thái · l
 - Trạng thái: nặng = áp lực đỏ hoặc nhiệt rất nóng; hơi nặng = áp lực vàng; nóng = nhiệt nóng; "ổn, CPU bận" = CPU cả máy ≥ 80 %.
   Dòng phụ: lý do khi không ổn; khi ổn là việc nên làm ("2 thứ nên dọn · lấy lại 683 MB") hoặc "Không có gì cần dọn".
 - "Nên dọn": có thể tắt (chọn sẵn), hỏi trước và ăn nhiều (chưa chọn); thứ chỉ đóng tay (phiên Claude) có "Cách đóng" thay ô chọn.
-  Lý do tối đa 3 chữ ("rảnh 3 giờ", "22 % CPU", "hay bị sập"). Không đưa vào thứ mà app cha bật lại ngay (`respawns: by-parent`, trừ
+  Lý do tối đa 3 chữ ("chạy 3 giờ", "22 % CPU", "hay bị sập"). Không đưa vào thứ mà app cha bật lại ngay (`respawns: by-parent`, trừ
   `may-stop`): tắt không lấy lại được gì (chủ dự án 2026-10-27, tiến trình GPU của VS Code nằm trong "Nên dọn").
   Không có gì → không có khối. Chỉ có thứ đóng tay → không có nút "Dọn".
 - "Dọn N thứ": một hộp xác nhận cho cả nhóm; mỗi thứ vẫn qua đủ cổng an toàn; thứ bị chặn được liệt kê nhưng không chạy; buộc tắt

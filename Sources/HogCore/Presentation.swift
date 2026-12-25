@@ -16,6 +16,7 @@ public enum Presentation {
     public static let factGlossary: [String: String] = [
         "orphan": "orphan", "age_s": "age", "cpu.now_pct": "cpu-pct", "cpu.avg_pct": "cpu-avg",
         "footprint_bytes": "footprint", "resident_ratio": "resident-ratio", "net.established": "net-established", "tree.established": "net-established", "tree.cpu_avg_pct": "cpu-avg", "tree.wrote_s": "last-write",
+        "tree.cpu_now_pct": "cpu-pct", "tree.footprint_bytes": "footprint", "session.commands": "idle-session",
         "net.listen_count": "net-listen", "owner.busy": "idle-session", "owner.idle_s": "idle-session",
         "siblings.same_catalog_other_windows": "siblings", "container.restart_count": "restart-count",
         "container.restart_policy": "container-state", "container.state": "container-state", "container.uptime_s": "age",

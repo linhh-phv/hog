@@ -10,8 +10,8 @@
     "en": "Connects the Mac to an Android phone or emulator, so Android Studio can install and test apps."
   },
   "stop_effect": {
-    "vi": "Không mất gì.\nLần sau bạn dùng lệnh `adb` (hoặc Android Studio cần tới), nó tự bật lại.",
-    "en": "Nothing is lost.\nThe next `adb` command (or Android Studio) starts it again."
+    "vi": "Điện thoại Android đang nối (USB hoặc Wi-Fi) và `adb reverse` mất cho tới khi nối lại.\nLần sau bạn dùng lệnh `adb` (hoặc Android Studio cần tới), nó tự bật lại.",
+    "en": "Connected Android phones (USB or Wi-Fi) and `adb reverse` are gone until you connect again.\nThe next `adb` command (or Android Studio) starts it again."
   },
   "respawns": "on-demand",
   "stop": {
@@ -31,5 +31,6 @@
     "added": "2026-10-26",
     "source": "docs",
     "verified": false
-  }
+  },
+  "detached_by_design": true
 }

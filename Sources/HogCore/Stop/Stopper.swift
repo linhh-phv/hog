@@ -135,6 +135,8 @@ public struct Stopper: Sendable {
         } else if let f = finding, !f.unmeasured.isEmpty {
             gates.append(GateCheck(gate: "G7", result: .confirm, reason: t("Chưa có số đo cho: \(f.unmeasured.joined(separator: ", ")).",
                                                                           "Not measured: \(f.unmeasured.joined(separator: ", ")).")))
+        } else if finding?.verdict != .mayStop {
+            gates.append(GateCheck(gate: "G7", result: .confirm, reason: t("Có dấu hiệu không ai dùng, nhưng hog chưa chắc.", "There are signs that nobody uses it, but hog is not sure.")))
         } else {
             gates.append(GateCheck(gate: "G7", result: .confirm, reason: t("Có bằng chứng đo; vẫn cần người đồng ý.", "Backed by measurements; a person still has to agree.")))
         }
@@ -191,7 +193,7 @@ public struct Stopper: Sendable {
         let created = Date(timeIntervalSince1970: now.timeIntervalSince1970.rounded(.down))
         return StopPlan(planId: StopPlan.makeId(identity, action), createdAt: created, expiresAt: created.addingTimeInterval(StopPlan.lifetime),
                         identity: identity, action: action, label: label, ownerLabel: ownerLabel, itemId: item?.id,
-                        rules: finding?.rules ?? [], reason: finding?.reason, evidence: finding?.evidence ?? [:],
+                        rules: finding?.rules ?? [], isUnsure: finding.map { $0.verdict != .mayStop } == true ? true : nil, reason: finding?.reason, evidence: finding?.evidence ?? [:],
                         unmeasured: finding?.unmeasured ?? [], effect: effect ?? finding?.stop.effect ?? catalogStopping(item)?.effect
                             ?? t("Chưa biết tắt thì ảnh hưởng gì.", "Effect of stopping it is unknown."),
                         steps: steps, gates: gates, previousRestartPolicy: previousPolicy)
@@ -240,15 +242,29 @@ public struct Stopper: Sendable {
         do { stored = try plans.load(planId, now: now) } catch PlanStore.LoadError.expired { return .failure(.expired) } catch {
             return .failure(.notFound)
         }
+        return renew(stored, snapshot: snapshot, scan: scan, itemFor: itemFor, now: now)
+    }
+
+    /// The same for a plan that is at hand: made again on the machine as it is now, it has to stop the same thing for the same reasons. A reason that is gone means that somebody uses it after all; a
+    /// gate that asks now and did not before asks something that nobody has answered.
+    public func renew(_ stored: StopPlan, snapshot: Snapshot, scan: Scan, itemFor: ((Int32) -> Item?)? = nil, now: Date = Date()) -> Result<StopPlan, ReconfirmError> {
         let item: Item? = stored.itemId.flatMap { id in snapshot.items.first { $0.id == id } }
             ?? stored.identity.pid.flatMap { pid in snapshot.items.first { $0.pids.first == pid } ?? itemFor?(pid) }
         var fresh = plan(stored.identity, item: item, snapshot: snapshot, scan: scan, action: stored.action, now: now)
         if stored.action == .sigkill { fresh.gates += stored.gates.filter { $0.gate == "G4" } }
-        guard fresh.planId == stored.planId else { return .failure(.changed) }
+        guard fresh.planId == stored.planId, Self.stillHolds(stored, fresh) else { return .failure(.changed) }
         if let b = fresh.blocked { return .failure(.blocked(b)) }
+        func asking(_ p: StopPlan) -> Set<String> { Set(p.gates.filter { $0.result == .confirm }.map(\.gate)) }
+        guard asking(fresh).isSubset(of: asking(stored)) else { return .failure(.changed) }
         // G3 at plan level: the stored identity must still be the live process.
         if stored.identity.kind == .process, !isAlive(stored.identity) { return .failure(.changed) }
         return .success(fresh)
+    }
+
+    /// Whether what was said when a person agreed is still true. Sure then: sure now, for whichever reason. Only signs then: every one of them is still there.
+    static func stillHolds(_ stored: StopPlan, _ fresh: StopPlan) -> Bool {
+        let signs = Set(stored.rules).subtracting(Overview.noReason)
+        return signs.isEmpty || (stored.isUnsure == true ? signs.isSubset(of: fresh.rules) : fresh.reason != nil && fresh.isUnsure != true)
     }
 
     // MARK: - Execution

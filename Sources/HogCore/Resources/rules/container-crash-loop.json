@@ -12,16 +12,8 @@
         "gte": 10
       },
       {
-        "any": [
-          {
-            "fact": "container.state",
-            "eq": "restarting"
-          },
-          {
-            "fact": "container.uptime_s",
-            "lt": 600
-          }
-        ]
+        "fact": "container.state",
+        "eq": "restarting"
       },
       {
         "fact": "container.connections",

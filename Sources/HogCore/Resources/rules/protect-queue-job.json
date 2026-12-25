@@ -10,7 +10,7 @@
     "eq": true
   },
   "reason": {
-    "vi": "Thuộc một job đang chạy trong queue của hog. Muốn dừng thì dừng cả job ở queue.",
-    "en": "Part of a job that runs in hog's queue. To stop it, stop the job there."
+    "vi": "Có job của queue hog đang chạy hoặc đang chờ trong đó. Muốn dừng thì dừng job ở queue.",
+    "en": "A job of hog's queue runs or waits in it. To stop it, stop the job in the queue."
   }
 }

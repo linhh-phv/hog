@@ -129,8 +129,10 @@ public struct Catalog: Sendable {
     /// calls it, and that is where the memory goes.
     public func isShared(_ s: MatchSubject) -> Bool {
         guard let e = match(s).flatMap({ entries[$0] }) else { return false }
-        return (e.detachedByDesign == true) != (e.respawns == .onDemand)
+        return e.family != Self.buildDaemon && (e.detachedByDesign == true || e.respawns == .onDemand)
     }
+
+    static let buildDaemon = "build-daemon"
 
     /// The best-matching entry id: any clause may match (OR); inside a clause all conditions must hold (AND);
     /// the most specific clause wins; ties break by id for determinism.

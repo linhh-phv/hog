@@ -52,7 +52,7 @@ public struct Analyzer: Sendable {
         var catalogOf: [Int32: String]
         var sessionPids: Set<Int32>
         var children: [Int32: [Int32]]
-        /// Every process that a running job of the queue has going; `nil` = the queue could not be read.
+        /// Every process that a job of the queue has going, and everything such a job runs or waits in; `nil` = the queue could not be read.
         var jobPids: Set<Int32>?
 
         /// A process and everything under it, as the scan saw them.
@@ -81,15 +81,21 @@ public struct Analyzer: Sendable {
         return found
     }
 
-    /// What the running jobs of the queue consist of: whoever watches one, its command with everything under it, and what stayed in the command's process group when the parent in between was gone.
+    /// What the jobs of the queue consist of: whoever watches one, its command with everything under it, and what stayed in the command's process group when the parent in between was gone. And
+    /// everything above them, waiting or not: a script that waits for its turn, the Claude session that asked. Whoever stops that stops the job as well.
     static func jobPids(_ scan: Scan, _ children: [Int32: [Int32]]) -> Set<Int32>? {
         guard let tickets = scan.queue else { return nil }
-        let running = tickets.filter { $0.state == .running }, nowMs = scan.takenAt.timeIntervalSince1970 * 1000
+        let nowMs = scan.takenAt.timeIntervalSince1970 * 1000
         // Not by the number alone: a ticket may be older than whoever has that PID now. A command is known by when it began, whoever watches it by still writing the ticket.
-        let roots = running.compactMap(\.root).filter { r in scan.processes[r.pid].map { $0.startSec == r.sec && $0.startUsec == r.usec } ?? false }.map(\.pid)
-        let watched = running.filter { nowMs - $0.beat < TicketStore.staleBeatMs }
+        let roots = tickets.compactMap(\.root).filter { r in scan.processes[r.pid].map { $0.startSec == r.sec && $0.startUsec == r.usec } ?? false }.map(\.pid)
+        let watched = tickets.filter { nowMs - $0.beat < TicketStore.staleBeatMs }
         let groups = Set(roots), left = scan.processes.values.filter { p in p.pgid.map(groups.contains) ?? false }.map(\.pid)
-        return Set(tree(roots + left + watched.map(\.id) + watched.flatMap { $0.orphans ?? [] }, children))
+        var found = Set(tree(roots + left + watched.map(\.id) + watched.flatMap { $0.orphans ?? [] }, children))
+        for pid in roots + watched.map(\.id) {
+            var above = scan.processes[pid]?.ppid
+            while let p = above, p > 1, found.insert(p).inserted { above = scan.processes[p]?.ppid }
+        }
+        return found
     }
 
     /// An item for any PID — also small processes that are not part of the snapshot's items — with facts and
@@ -293,6 +299,8 @@ public struct Analyzer: Sendable {
         // A server that starts a process for each visitor has neither the connections nor the work itself (a PostgreSQL in the middle of somebody's tests looked abandoned).
         let tree = ctx.tree(pid)
         f["tree.cpu_avg_pct"] = Self.averageCPU(of: tree, scan).map(FactValue.double) ?? .null
+        f["tree.cpu_now_pct"] = scan.cpuNowPct[pid] == nil ? .null : .double(tree.reduce(0) { $0 + (scan.cpuNowPct[$1] ?? 0) })
+        f["tree.footprint_bytes"] = p.footprintBytes == nil ? .null : .int(tree.reduce(0) { $0 + (scan.processes[$1]?.footprintBytes ?? 0) })
         if let net = scan.network {
             let its = Set(tree)
             f["net.established"] = .int(Int64(net.connections.filter { $0.pid == pid }.count))
@@ -314,6 +322,9 @@ public struct Analyzer: Sendable {
         f["exe.macos"] = Ownership.isMacOSExecutable(p.exePath).map(FactValue.bool) ?? .null
 
         // Owner facts: the session for session items and their descendants, else window / app / none.
+        if item.kind == .claudeSession {
+            f["session.commands"] = .int(Int64(tree.filter { Keeper.isSessionCommand(scan.processes[$0]?.args) }.count))
+        }
         let session = item.kind == .claudeSession ? pid : o?.session
         if let s = session, let cs = scan.sessions?[s] {
             f["owner.kind"] = .string("claude-session")

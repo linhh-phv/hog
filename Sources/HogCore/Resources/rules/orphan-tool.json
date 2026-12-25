@@ -1,0 +1,97 @@
+{
+  "id": "orphan-tool",
+  "applies_to": [
+    "process"
+  ],
+  "class": "advice",
+  "verdict": "watch",
+  "when": {
+    "all": [
+      {
+        "fact": "catalog.id",
+        "ne": ""
+      },
+      {
+        "not": {
+          "fact": "catalog.family",
+          "in": [
+            "language-server",
+            "editor"
+          ]
+        }
+      },
+      {
+        "fact": "tree.footprint_bytes",
+        "gte": 52428800
+      },
+      {
+        "any": [
+          {
+            "fact": "catalog.detached",
+            "eq": false
+          },
+          {
+            "all": [
+              {
+                "fact": "catalog.family",
+                "eq": "database"
+              },
+              {
+                "fact": "tree.footprint_bytes",
+                "gte": 524288000
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "fact": "orphan",
+        "eq": true
+      },
+      {
+        "fact": "queue.job",
+        "eq": false
+      },
+      {
+        "fact": "tree.established",
+        "eq": 0
+      },
+      {
+        "fact": "age_s",
+        "gte": 3600
+      },
+      {
+        "fact": "tree.cpu_avg_pct",
+        "lt": 1.0
+      },
+      {
+        "any": [
+          {
+            "fact": "tree.cpu_now_pct",
+            "exists": false
+          },
+          {
+            "fact": "tree.cpu_now_pct",
+            "lt": 5
+          }
+        ]
+      },
+      {
+        "any": [
+          {
+            "fact": "tree.wrote_s",
+            "exists": false
+          },
+          {
+            "fact": "tree.wrote_s",
+            "gte": 3600
+          }
+        ]
+      }
+    ]
+  },
+  "reason": {
+    "vi": "Thứ đã mở nó (terminal, editor) đã tắt. Nó chạy đã {age_s}, lúc này không ai kết nối.\nBạn hay một phiên có thể còn cần tới nó, nên hog không mời dọn.",
+    "en": "Whatever started it (terminal, editor) has closed. It has run for {age_s}, and nobody is connected right now.\nYou or a session may still need it, so hog does not offer to stop it."
+  }
+}
