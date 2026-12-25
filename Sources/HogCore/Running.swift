@@ -158,7 +158,8 @@ public struct Overview: Sendable, Equatable {
             let proc = procOfItem[f.itemId]
             let project = proc?.project.value ?? ownerProject(item.ownerId.value)
             let (why, kind) = shortReason(f, item, lang, cores: Double(max(1, s.host.ncpu)))
-            let name = item.catalogId.value.flatMap { catalog.entries[$0]?.name.text(lang) } ?? proc?.exe.value ?? item.label
+            // All containers are one entry of the catalog: only its own name says which one this is.
+            let name = item.kind == .container ? item.label : item.catalogId.value.flatMap { catalog.entries[$0]?.name.text(lang) } ?? proc?.exe.value ?? item.label
             return Cleanup(itemId: f.itemId, name: shortName(name), project: project, why: why, whyKind: kind,
                            // What an orphan holds is mostly in what it has started.
                            bytes: f.rules.contains("orphan-tool") || f.rules.contains("orphan-unknown") ? item.facts["tree.footprint_bytes"]?.number.map { Int64($0) } ?? item.footprintBytes.value : item.footprintBytes.value,

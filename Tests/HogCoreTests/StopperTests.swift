@@ -135,6 +135,11 @@ import Testing
         let job: Change = { $0.items[0].protection = Measured(Protection(level: .soft, rules: ["protect-queue-job"])) }
         #expect(try renewed({ _ in }, job) == .failure(.changed), "a question that nobody has answered")
         #expect(try goesOn(renewed(job, job)), "this one was")
+        var force = try plan(snap, scan)
+        (force.action, force.planId) = (.sigkill, StopPlan.makeId(force.identity, .sigkill))
+        var atWork = snap
+        atWork.findings = []
+        #expect(goesOn(stopper.renew(force, snapshot: atWork, scan: scan)), "it was asked to end, and works at that")
         guard case .failure(.blocked(let g)) = try renewed({ _ in }, { $0.items[0].protection = Measured(Protection(level: .hard, rules: ["protect-foreign"])) }) else { Issue.record("not blocked"); return }
         #expect(g.gate == "G6")
         var gone = try plan(snap, scan)
