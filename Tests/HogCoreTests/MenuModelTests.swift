@@ -66,7 +66,7 @@ import Testing
         // The person's own job is first in line and 600 MB short; Watchman holds 1,8 GB that nobody uses.
         #expect(m.status == MenuStatus(tone: .act, title: "Job của bạn chờ RAM", detail: "Thiếu 600 MB · dọn Watchman là đủ."))
         #expect(m.meters.availableGb == 4.9 && m.meters.keptGb == 4.0 && m.meters.claimedGb == 0 && m.meters.roomGb == 0.9 && m.queue.roomGb == m.meters.roomGb, "the tile and the queue show one sum")
-        #expect(m.meters.cpuBusyPct == 44.5 && abs((m.usage?.cpuPct ?? 0) - 44.5) < 1e-9 && m.meters.swapBytes == 3 << 30 && m.meters.pressure == .warn && m.meters.totalGb == 16)
+        #expect(m.meters.cpuBusyPct == 50 && m.meters.cpu.word == "vừa" && abs((m.usage?.cpuPct ?? 0) - 44.5) < 1e-9 && m.meters.swapBytes == 3 << 30 && m.meters.pressure == .warn && m.meters.totalGb == 16)
         let usage = try #require(m.usage)
         #expect(usage.rows.first { $0.id == "project:web-app" }?.lines.first?.name == "Jest · node + bash", "called from the folder that keeps the checkouts, shown with its project")
         #expect(usage.rows.first { $0.kind == .sessions }?.name == "Claude Code ×2" && usage.rows.first { $0.kind == .sessions }?.summary == "2 session · 1 tự chạy")
@@ -87,7 +87,14 @@ import Testing
         let m = MenuModel.make(scan: scan, queue: q, at: later, lang: .vi)
         #expect(m.queue.waiting.isEmpty && m.queue.running.count == 2 && m.queue.yours?.text == "1 đang chạy" && m.meters.availableGb == 6.7)
         #expect(m.status.detail == "Job của bạn đang chạy." && m.status.tone == .working, "\(m.status)")
-        #expect(m.usage == scan.usage && m.meters.cpuBusyPct == 44.5, "what runs is of the scan's moment, and so is the number its lines add up to")
+        #expect(m.usage == scan.usage && m.meters.cpuBusyPct == 50, "what runs is of the scan's moment, the tile is of this one")
+        var full = q
+        full.machine.cpuIdlePct = 3
+        let hot = MenuModel.make(scan: scan, queue: full, at: later, lang: .vi)
+        #expect(hot.meters.cpuBusyPct == 97 && hot.meters.cpu.word == "cao" && hot.status.title == MenuText.fullCapacity(.vi), "the tile and the line at the top say what the queue waits for")
+        full.machine.cpuIdlePct = nil
+        #expect(MenuModel.make(scan: scan, queue: full, at: later, lang: .vi).meters.cpuBusyPct == 44.5, "not measured just now: what the scan said")
+        #expect([0.0, 39, 40, 69, 70, 100].map { MenuText.cpuWord(busyPct: $0, .vi) } == ["thấp", "thấp", "vừa", "vừa", "cao", "cao"])
     }
 
     /// The scan may be hours old when the menu opens, and it does not come again while macOS runs out of memory. The queue looks every second.

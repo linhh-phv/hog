@@ -26,7 +26,10 @@ public actor QueueWatch {
     private let log: QueueLog
     private let environment: [String: String]
 
-    private var ticks: SystemReader.CPUTicks?
+    /// What the CPU had done at the last looks, the oldest first.
+    private var ticks: [(at: Date, count: SystemReader.CPUTicks)] = []
+    /// "Now" is the last few seconds: a single one goes up and down with every small command that comes and goes.
+    static let cpuWindowS = 3.0
     private var policy = QueuePolicy()
     private var policyAt: Date?
     private var logStamp: [Int64]?
@@ -46,9 +49,15 @@ public actor QueueWatch {
         if policyAt.map({ now.timeIntervalSince($0) > 60 || now < $0 }) ?? true { (policy, policyAt) = (QueuePolicy.load(environment: environment).policy, now) }
         var machine = probe.full()
         if probe.fake == nil {
-            let before = ticks
-            ticks = SystemReader.cpuTicks()
-            machine.cpuIdlePct = before.flatMap { a in ticks.flatMap { SystemReader.cpuPercent(from: a, to: $0)?.idle } }
+            // A machine that slept, or a clock that was set: what was counted before says nothing about now.
+            ticks.removeAll { now < $0.at || now.timeIntervalSince($0.at) > 5 * Self.cpuWindowS }
+            if let count = SystemReader.cpuTicks() {
+                machine.cpuIdlePct = ticks.first.flatMap { SystemReader.cpuPercent(from: $0.count, to: count)?.idle }
+                ticks.append((now, count))
+                while ticks.count > 1, now.timeIntervalSince(ticks[1].at) >= Self.cpuWindowS { ticks.removeFirst() }
+            } else {
+                machine.cpuIdlePct = nil
+            }
         }
         let tickets = store.all()
         let queue = QueueOverview.make(tickets: tickets, machine: machine, policy: policy, at: now, offUntil: QueueControl(store: store).offUntil(now: now), lang: lang)

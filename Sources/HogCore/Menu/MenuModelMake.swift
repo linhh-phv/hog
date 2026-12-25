@@ -39,7 +39,7 @@ extension MenuModel {
         // Nobody knows whether there are none.
         if trouble?.hidesJobs == true { queue.emptyText = nil }
         let pressure = q.pressure ?? scan?.overview.pressure
-        let status = MenuStatus.make(availableGb: front?.availableGb, floorGb: MenuRoom.shown(q.floorGb), pressure: pressure, cpuBusyPct: scan?.overview.cpuUsed ?? q.machine.cpuIdlePct.map { max(0, 100 - $0) },
+        let status = MenuStatus.make(availableGb: front?.availableGb, floorGb: MenuRoom.shown(q.floorGb), pressure: pressure, cpuBusyPct: q.cpuBusyPct ?? scan?.overview.cpuUsed,
                                      usage: scan?.usage, queue: queue, cleanups: cleanups, notices: notices, lang: lang)
         let meters = MenuMeters.make(overview: scan?.overview, queue: q, front: front, cores: scan?.cores ?? coreCount, isCritical: status.tone == .critical, lang: lang)
         return MenuModel(status: status, meters: meters, usage: scan?.usage, queue: queue, cleanups: cleanups, notices: notices,

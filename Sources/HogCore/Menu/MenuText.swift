@@ -55,7 +55,10 @@ public enum MenuText {
 
     // MARK: the three numbers
 
-    public static func cpuWord(busyPct: Double, _ lang: Lang) -> String { busyPct >= MenuMeters.busyCPUPct ? t(lang, "bận", "busy") : t(lang, "rảnh", "idle") }
+    /// How much is in use, in the words of the tile next to it. Not "rảnh": "66 % rảnh" says the opposite of what is meant.
+    public static func cpuWord(busyPct: Double, _ lang: Lang) -> String {
+        busyPct >= MenuMeters.busyCPUPct ? t(lang, "cao", "high") : busyPct >= 40 ? t(lang, "vừa", "medium") : t(lang, "thấp", "low")
+    }
 
     public static func swapWord(_ level: MenuMeters.Level, _ lang: Lang) -> String {
         switch level {

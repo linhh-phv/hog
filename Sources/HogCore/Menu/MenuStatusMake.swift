@@ -5,8 +5,9 @@ extension MenuMeters {
     /// there is, and what only a scan knows (swap, Memory Used) is not shown as 0. `isCritical`: the line at the top says that the machine is short of memory.
     public static func make(overview o: Overview?, queue q: QueueOverview, front: MenuRoom?, cores: Int, isCritical: Bool, lang: Lang) -> MenuMeters {
         let totalGb = o.map { Double($0.ramTotal) / 1_073_741_824 } ?? q.machine.totalGb
-        // With a scan, its number: the lines below are of that moment, and they add up to it. The queue looks every second, the scan does not.
-        let busy = o?.cpuUsed ?? q.machine.cpuIdlePct.map { max(0, 100 - $0) }
+        // The last look's, like the queue's own lines next to it: the scan may be hours old when the menu opens, and "66 %" above "0 % idle, heavy jobs wait" explains nothing. The lines of what runs
+        // are of the scan's moment; they add up to this when it was taken, and move away from it until the next one.
+        let busy = q.cpuBusyPct ?? o?.cpuUsed
         var m = MenuMeters(totalGb: totalGb, availableGb: front?.availableGb, keptGb: front?.keptGb, claimedGb: front?.claimedGb, roomGb: front?.roomGb, safeFloorGb: MenuRoom.shown(q.floorGb),
                            memoryUsedBytes: o?.ramUsed, pressure: q.pressure ?? o?.pressure, cpuBusyPct: busy, swapBytes: o?.swapUsed)
         if let front {
@@ -31,6 +32,8 @@ extension MenuMeters {
 extension QueueOverview {
     /// As of the last look at the queue, a second ago. A scan's is as old as the scan: right after the menu opens that may be hours.
     var pressure: Pressure? { SystemReader.pressure(machine.pressure.map(Int32.init(clamping:))) }
+    /// The same for the share of the CPU that is in use.
+    var cpuBusyPct: Double? { machine.cpuIdlePct.map { min(100, max(0, 100 - $0)) } }
 }
 
 extension MenuStatus {

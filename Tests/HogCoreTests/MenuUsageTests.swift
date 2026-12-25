@@ -68,7 +68,7 @@ import Testing
             #expect(close(system.lines.compactMap(\.cpuPct).reduce(0, +), system.cpuPct ?? -1), "macOS's own programs with the small ones as one line")
         }
         let meters = MenuMeters.make(overview: moved.overview, queue: queue([job()]), front: nil, cores: 8, isCritical: false, lang: .vi)
-        #expect(close(meters.cpuBusyPct, moved.usage.cpuPct), "the tile is the scan's number, not the last second's")
+        #expect(close(meters.cpuBusyPct, moved.usage.cpuPct), "measured at the same moment, the tile is what the lines add up to")
     }
 
     @Test func aJobGoesToTheProjectItWorksForWithEverythingItStarted() throws {
@@ -134,7 +134,7 @@ import Testing
         let m = MenuMeters.make(overview: o, queue: q, front: front, cores: 8, isCritical: false, lang: .vi)
         #expect(m.totalGb == 16 && m.availableGb == 6.2 && m.keptGb == 3.2 && m.claimedGb == 0.9 && m.roomGb == 2.1 && m.safeFloorGb == 2.4, "nobody at the machine: 20 % kept, the brake at 15 %")
         #expect(m.ram.level == .ok && m.ram.fill == 6.2 / 16 && m.ram.points[1] == MenuPoint("hog quyết theo số này:", "trừ 3,2 GB chừa cho máy, 900 MB job đang chạy đặt trước, còn nhận được 2,1 GB."))
-        #expect(m.cpu.level == .ok && m.cpu.word == "rảnh" && m.cpu.points.first?.lead == "CPU idle 58 %" && m.pressure == .normal)
+        #expect(m.cpu.level == .ok && m.cpu.word == "vừa" && m.cpu.points.first?.lead == "CPU idle 58 %" && m.pressure == .normal)
         #expect(m.swapBytes == o.swapUsed && m.swap.word != nil)
         let low = MenuMeters.make(overview: o, queue: q, front: MenuRoom(availableGb: 2.0, keptGb: 3.2, claimedGb: 0, floorGb: 2.4), cores: 8, isCritical: true, lang: .vi)
         #expect(low.ram.level == .critical && low.roomGb == 0)
