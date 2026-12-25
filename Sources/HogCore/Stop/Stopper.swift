@@ -50,12 +50,15 @@ public struct Stopper: Sendable {
             // A port first when something listens on it (like `lps kill 3000`), else a PID.
             let listeners = (scan.network?.listening ?? [:]).filter { $0.value.contains { $0.port == Int(n) } }.map(\.key)
             if listeners.count > 1 { throw TargetError.ambiguous(target, listeners.sorted().map(String.init)) }
-            let pid = listeners.first ?? n
-            guard let p = scan.processes[pid] else { throw TargetError.notFound(target) }
-            let item = snapshot.items.first { $0.pids.first == pid } ?? itemFor?(pid)
-            return (.process(pid, startSec: p.startSec, startUsec: p.startUsec), item)
+            return try resolve(pid: listeners.first ?? n, in: snapshot, scan: scan, itemFor: itemFor)
         }
         throw TargetError.notFound(target)
+    }
+
+    /// The process with this PID and nothing else: for whoever has a PID in hand, where the same number typed by a person may mean a port.
+    public func resolve(pid: Int32, in snapshot: Snapshot, scan: Scan, itemFor: ((Int32) -> Item?)? = nil) throws -> (identity: StopIdentity, item: Item?) {
+        guard let p = scan.processes[pid] else { throw TargetError.notFound(String(pid)) }
+        return (.process(pid, startSec: p.startSec, startUsec: p.startUsec), snapshot.items.first { $0.pids.first == pid } ?? itemFor?(pid))
     }
 
     func identity(of item: Item, scan: Scan) -> StopIdentity {

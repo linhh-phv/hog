@@ -46,6 +46,19 @@ import Testing
         return stopper.plan(identity, item: item, snapshot: snap, scan: scan)
     }
 
+    @Test func aPIDInHandIsNeverTakenForAPort() throws {
+        let child = try Child("/bin/sleep", ["30"])
+        var (snap, scan) = world(child.pid)
+        // Another program listens on the port that has this PID's number.
+        scan.processes[1] = ProcessReader.read(1)
+        scan.network = .init(listening: [1: [ListenSocket(addr: "*", port: Int(child.pid))]], connections: [])
+        snap.items.append(Item(id: "proc:1:0", kind: .process, label: "listener", pids: [1]))
+        #expect(try stopper.resolve(String(child.pid), in: snap, scan: scan).identity.pid == 1, "typed by a person it is the port")
+        let found = try stopper.resolve(pid: child.pid, in: snap, scan: scan)
+        #expect(found.identity.pid == child.pid && found.item?.label == "test-child")
+        #expect(throws: Stopper.TargetError.self) { try stopper.resolve(pid: 99_999_999, in: snap, scan: scan) }
+    }
+
     @Test func sigtermStopsAnOwnIdleProcess() throws {
         let child = try Child("/bin/sleep", ["30"])
         let (snap, scan) = world(child.pid)
