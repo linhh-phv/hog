@@ -240,7 +240,8 @@ import Testing
         try p.run()
         let tree = CommandTree(ProcessTree(root: p.processIdentifier))
         defer { tree.stop(urgent: false) }
-        #expect(eventually { tree.members().count == 3 })
+        // Not while the last one is still becoming `sleep`: macOS loses the signal then, and the next look stops it again (`leaks`).
+        #expect(eventually { let m = tree.members(); return m.count == 3 && m.last?.name == "sleep" })
         let all = tree.members().map(\.pid)
         #expect(all.first == p.processIdentifier, "parents before their children")
         tree.pause(tree.members())

@@ -338,13 +338,15 @@ import Testing
 
     /// Everything that waited, let go at once, is how a machine goes down.
     @Test func switchedOffTheLineGoesOneAfterTheOther() throws {
-        let box = try Sandbox(freePct: 21), starts = box.dir + "/starts"
-        let jobs = try (0..<3).map { _ in try box.start(["run", "--ram", "3", "--", "/usr/bin/perl", "-MTime::HiRes=time", "-e", "open F, '>>', '\(starts)'; printf F qq(%.3f\\n), time; close F; sleep 1"]) }
+        let box = try Sandbox(freePct: 21), jobs = try (0..<3).map { _ in try box.start(["run", "--ram", "3", "--", "/bin/sleep", "1.5"]) }
         #expect(eventually { box.store.all().filter { $0.state == .waiting }.count == 3 })
         #expect(try box.start(["queue", "off"]).code() == 0)
+        // When hog let each of them in, as their tickets say. How long a program takes to come up after that is up to the machine.
+        var since: [Int32: Double] = [:]
+        #expect(eventually { for t in box.store.all() where t.state == .running { since[t.id] = t.since }; return since.count == 3 }, "\(since)")
         for j in jobs { #expect(j.code() == 0) }
-        let at = try String(contentsOfFile: starts, encoding: .utf8).split(separator: "\n").compactMap { Double($0) }.sorted()
-        #expect(at.count == 3 && zip(at, at.dropFirst()).allSatisfy { $1 - $0 > 0.12 }, "\(at)")
+        let at = since.values.sorted()
+        #expect(zip(at, at.dropFirst()).allSatisfy { $1 - $0 >= 200 }, "five ticks: \(at)")
     }
 
     @Test func twoPutFirstTheLaterOneWins() throws {
