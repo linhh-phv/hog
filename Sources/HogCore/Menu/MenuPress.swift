@@ -33,9 +33,11 @@ public struct JobRequest: Sendable, Equatable {
     /// As it was when the button was pressed: once it is gone nobody else knows its name.
     public var job: MenuQueue.Job
     public var at: Date
+    /// "Bỏ khỏi queue", and not "Dừng": nobody asked whether work may be lost (`QueueButton.losesWork`), so it holds only while the job waits.
+    public var inLineOnly: Bool
     public static let patienceS = 15.0
 
-    public init(_ what: QueueControl.Ask, _ job: MenuQueue.Job, at: Date) { self.what = what; self.job = job; self.at = at }
+    public init(_ what: QueueControl.Ask, _ job: MenuQueue.Job, inLineOnly: Bool = false, at: Date) { self.what = what; self.job = job; self.inLineOnly = inLineOnly; self.at = at }
 
     public enum Answer: Sendable, Equatable {
         case pending
@@ -49,13 +51,14 @@ public struct JobRequest: Sendable, Equatable {
         let silent = now.timeIntervalSince(at) >= Self.patienceS ? Answer.unheard : .pending
         guard let c = (q.paused + q.running + q.waiting).first(where: { $0.id == job.id }) else {
             guard what == .cancel else { return .done(nil) }  // it came to its end by itself
-            if case .waiting = job.state { return .done(MenuText.removed(job.title, lang)) }
+            if inLineOnly { return .done(MenuText.removed(job.title, lang)) }
             return .done(MenuText.stopped(job.title, usedGb: job.usedGb, lang))
         }
         // hog is stopping it. Some need a while to end well: that is no silence. And whatever else was asked of it, there is nothing to say about that any more.
         if c.isLeaving { return what == .cancel ? .pending : .done(nil) }
         switch what {
-        case .cancel: return silent
+        // It was to leave the line, and got in before anybody told it: nobody was asked whether that work may be lost.
+        case .cancel: return inLineOnly && c.stays ? .done(MenuText.gotInFirst(job.title, lang)) : silent
         case .first, .ahead:
             guard case .waiting = c.state else { return .done(MenuText.isRunning(job.title, lang)) }
             return c.isWanted ? .done(MenuText.movedFirst(job.title, shortGb: c.reason?.shortGb(floorGb: q.floorGb), lang)) : silent

@@ -29,12 +29,19 @@ public struct MenuRoom: Sendable, Equatable, Codable {
 public enum MenuText {
     static func t(_ lang: Lang, _ vi: String, _ en: String) -> String { lang == .vi ? vi : en }
 
-    /// An amount of the queue: "600 MB", "1,5 GB". Never traps: a measurement may be NaN.
-    public static func gb(_ v: Double, _ lang: Lang) -> String {
-        guard v.isFinite else { return "–" }
-        let mb = (min(max(v, 0), 1e6) * 1000).rounded()
-        if mb < 1 { return "0 GB" }
-        return mb < 995 ? "\(Int(mb)) MB" : Format.number(v, 1, lang) + " GB"
+    /// An amount of the queue, as every other size is written (`Format.gb`).
+    public static func gb(_ v: Double, _ lang: Lang) -> String { Format.gb(v, lang) }
+
+    /// A sentence the menu did not write itself (a ticket's, the queue's own words) with its amounts written as the menu writes them: "8,0 GB" is "8 GB".
+    static func asWritten(_ text: String) -> String { text.replacing(/(\d)[.,]0 GB\b/) { "\($0.1) GB" } }
+
+    /// The sentence with its numbers as wide as they get. A sentence that breaks into lines is given the height of this one: its numbers change every second, and whether "900 MB" has
+    /// become "1,2 GB" must not push what stands under it. (Digits are all equally wide in the menu.)
+    public static func widest(_ text: String) -> String {
+        func wider(_ word: Substring, _ least: String) -> String { word.count > least.count ? String(word) : least }
+        return text.replacing(/(\d+(?:[.,]\d+)?) (GB|MB|KB)\b/) { wider($0.1, "88,8") + " GB" }
+            .replacing(/(<?\d+(?:[.,]\d+)?) (%|°C)/) { wider($0.1, "888") + " \($0.2)" }
+            .replacing(/\b(\d+:\d\d|\d+h\d\d)\b/) { wider($0.1, "88:88") }
     }
 
     /// "8:12", for how long a job has run or waited. From 100 minutes on "1h40": its place on the line holds five characters.
@@ -283,7 +290,7 @@ public enum MenuText {
     public static func shortCard(_ room: MenuRoom, asked: Double, _ lang: Lang) -> [MenuRun] {
         let vi = lang == .vi
         return [MenuRun(vi ? "Có " : "Has "), MenuRun(gb(room.roomGb, lang), bold: true), MenuRun(vi ? " / cần " : " / needs "), MenuRun(gb(asked, lang), bold: true),
-                MenuRun(vi ? " · đủ là tự chạy." : " · starts as soon as there is enough.")]
+                MenuRun(vi ? " · đủ là tự chạy." : " · starts once it fits.")]
     }
 
     /// "Dọn **watchman** (1,8 GB) là đủ."
@@ -381,7 +388,7 @@ public enum MenuText {
     public static func closeYourself(name: String, effect: [String], _ lang: Lang) -> MenuSheet {
         MenuSheet(title: t(lang, "Tự đóng \(name)", "Close \(name) yourself"), points: effect.map { MenuPoint(nil, $0) }, confirm: "")
     }
-    public static func cores(_ used: Double, of cores: Int, _ lang: Lang) -> String { Format.number(used, 1, lang) + " / \(cores) " + (lang == .vi || cores == 1 ? "core" : "cores") }
+    public static func cores(_ used: Double, of cores: Int, _ lang: Lang) -> String { Format.tenths(used, lang) + " / \(cores) " + (lang == .vi || cores == 1 ? "core" : "cores") }
 
     // MARK: what the menu says after something was done
 
@@ -392,6 +399,7 @@ public enum MenuText {
     public static func unheard(_ lang: Lang) -> String { t(lang, "Job chưa làm theo yêu cầu vừa bấm. Chờ vài giây rồi thử lại.", "The job has not done what was asked. Try again in a few seconds.") }
     public static func notSent(_ lang: Lang) -> String { t(lang, "Không gửi được yêu cầu tới job này. Thử lại.", "Could not send the request to this job. Try again.") }
     public static func removed(_ title: String, _ lang: Lang) -> String { t(lang, "Đã bỏ \(title) khỏi queue.", "Removed \(title) from the queue.") }
+    public static func gotInFirst(_ title: String, _ lang: Lang) -> String { t(lang, "\(title) vừa vào chạy nên hog không dừng.", "\(title) had just started, so hog did not stop it.") }
     public static func stopped(_ title: String, usedGb: Double?, _ lang: Lang) -> String {
         t(lang, "Đã dừng \(title)", "Stopped \(title)") + (usedGb.map { t(lang, " · trả \(gb($0, lang)).", " · \(gb($0, lang)) back.") } ?? ".")
     }

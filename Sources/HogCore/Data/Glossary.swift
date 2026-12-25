@@ -98,10 +98,22 @@ public struct Explanations: Sendable {
 
 /// Human formatting per language: decimal comma in Vietnamese, point in English.
 public enum Format {
-    public static func bytes(_ b: Int64, _ lang: Lang) -> String {
-        let mb = Double(b) / 1_048_576
-        // Three digits at most: "1000 MB" is "1,0 GB".
-        return mb < 999.5 ? number(mb, 0, lang) + " MB" : number(mb / 1024, 1, lang) + " GB"
+    /// The same as `gb`, from what was measured: whatever hog shows a size of goes through that one function.
+    public static func bytes(_ b: Int64, _ lang: Lang) -> String { gb(Double(b) / 1_073_741_824, lang) }
+
+    /// An amount of memory or disk: "600 MB", "1,5 GB", "8 GB". Below 1 GB it is thousandths of a GB, so that amounts add up as they are read: 900 MB and 600 MB short of it are
+    /// 1,5 GB. Three digits at most: its place on a line holds no more. Never traps: a measurement may be NaN.
+    public static func gb(_ v: Double, _ lang: Lang) -> String {
+        guard v.isFinite else { return "–" }
+        let v = min(max(v, 0), 1e6), mb = (v * 1000).rounded()
+        if mb < 1 { return "0 GB" }
+        return mb < 995 ? "\(Int(mb)) MB" : tenths(v, lang) + " GB"
+    }
+
+    /// One digit after the point, and none where that would be a 0: "1,5", "8".
+    public static func tenths(_ x: Double, _ lang: Lang) -> String {
+        let s = number(x, 1, lang)
+        return s.hasSuffix(",0") || s.hasSuffix(".0") ? String(s.dropLast(2)) : s
     }
 
     public static func duration(_ seconds: Int64, _ lang: Lang) -> String {

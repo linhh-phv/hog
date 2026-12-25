@@ -18,10 +18,12 @@ public struct QueueControl: Sendable {
     public var store: TicketStore
     public init(store: TicketStore = .standard()) { self.store = store }
 
+    /// `inLineOnly`, for `cancel`: whoever asks saw it wait, and means "out of the line" (`CancelRequest`). It may have got in since: then it is not stopped.
     @discardableResult
-    public func ask(_ what: Ask, _ id: Int32) -> Bool {
+    public func ask(_ what: Ask, _ id: Int32, inLineOnly: Bool = false) -> Bool {
         // Just ended: a request left behind would hit whoever gets this number next.
         guard knows(id) else { return false }
+        if what == .cancel, inLineOnly { return store.askCancel(id, .init(seen: .waiting)) }
         // Written in any case: a keeper that was only slow must not pause it again.
         if what == .resume { store.wakeIfNobodyWatches(id) }
         return store.setFlag(what.rawValue, id)
@@ -54,7 +56,35 @@ public struct QueueControl: Sendable {
     var switchFile: String { store.directory + "/off" }
 }
 
+/// What a `<pid>.cancel` file may say. An empty one, as the command line and other tools write it, says: stop it, whatever it is doing. A reader that does not know of this only
+/// sees that the file is there, and does just that.
+struct CancelRequest: Codable, Equatable {
+    /// The command as whoever asked saw it. `waiting`: it was to leave the line, and nobody said that work may be lost.
+    var seen: Ticket.State?
+}
+
 extension TicketStore {
+    /// Written aside and renamed: a reader that found the file still empty would stop what was only to leave the line.
+    func askCancel(_ id: Int32, _ request: CancelRequest) -> Bool {
+        guard id > 1, let data = try? JSONEncoder().encode(request) else { return false }
+        let side = "\(directory)/.\(id).cancel.tmp", fd = open(side, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW, 0o600)
+        guard fd >= 0 else { return false }
+        let written = data.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
+        close(fd)
+        guard written == data.count, rename(side, flagFile(QueueControl.Ask.cancel.rawValue, id)) == 0 else { unlink(side); return false }
+        return true
+    }
+
+    /// The same question once it runs. `inLine`: it was asked to leave the line and has got in since, so it stays. The file stays too: a later request takes its place, and taking
+    /// it away here could take that one.
+    func cancelAskedOfRunning(_ id: Int32) -> (stop: Bool, inLine: Bool) {
+        guard cancelAsked(id) else { return (false, false) }
+        // There, and it cannot be read right now: nobody knows which of the two it is. The next look asks again.
+        guard let data = FileManager.default.contents(atPath: flagFile(QueueControl.Ask.cancel.rawValue, id)) else { return (false, false) }
+        let inLine = data.count < 1024 && (try? JSONDecoder().decode(CancelRequest.self, from: data))?.seen == .waiting
+        return (!inLine, inLine)
+    }
+
     func flagFile(_ flag: String, _ id: Int32) -> String { "\(directory)/\(id).\(flag)" }
 
     @discardableResult

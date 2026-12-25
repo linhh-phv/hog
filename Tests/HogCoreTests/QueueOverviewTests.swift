@@ -62,6 +62,7 @@ import Testing
                 return o.headline(lang)
             }
             #expect(Set(lines).count == 4 && lines.allSatisfy { $0.count <= 30 }, "\(lines)")
+            #expect(lines.allSatisfy { $0.contains("job") && !$0.contains("lệnh") }, "called what the menu calls them: \(lines)")
         }
     }
 

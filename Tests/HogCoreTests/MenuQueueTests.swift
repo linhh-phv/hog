@@ -51,12 +51,12 @@ import Testing
         let waiting = [ticket(11, ram: 1, ago: 57), ticket(12, ram: 1.5, ago: 53), ticket(13, ram: 3, ago: 50), ticket(14, ram: 5, ago: 40)]
         let q = menu(running + waiting, machine(freeGb: 6.2))
         #expect(q.summary == "3 chạy · 4 chờ" && q.runningHeldGb.map(MenuRoom.shown) == 3.8 && q.roomGb == 0 && q.yours?.text == "chưa có job nào" && !q.hasYoursWaiting)
-        #expect(q.commonReason == MenuPoint("Chưa còn chỗ", "· khả dụng 6,2 GB − chừa cho máy 4,8 GB − job đang chạy đặt trước 3,0 GB."))
+        #expect(q.commonReason == MenuPoint("Chưa còn chỗ", "· khả dụng 6,2 GB − chừa cho máy 4,8 GB − job đang chạy đặt trước 3 GB."))
         #expect(q.waiting[0].slot == .button(first) && q.waiting[0].owner == .unattended && q.waiting[0].title == "swift test · photo-app", "first in line, and the queue's share keeps it out: pressing does something")
-        #expect(q.waiting[0].explain.map(\.text) == ["khả dụng 6,2 GB − chừa 4,8 GB cho macOS và app − 3,0 GB job đang chạy đã đặt trước = chưa còn chỗ", "· thiếu 1,0 GB."])
+        #expect(q.waiting[0].explain.map(\.text) == ["khả dụng 6,2 GB − chừa 4,8 GB cho macOS và app − 3 GB job đang chạy đã đặt trước = chưa còn chỗ", "· thiếu 1 GB."])
         let big = q.waiting[3]
-        #expect(big.overLimit == "vượt hạn mức 8,0 GB" && big.slot == .button(first) && big.explain.first == MenuPoint("Vượt hạn mức job nặng.", "đang chạy 6,8 GB + job này 5,0 GB = 11,8 GB > 8,0 GB"))
-        #expect(big.explain.last?.text == "8,0 GB là phần hog dành cho job nặng lúc có người ngồi máy. Bấm Chạy trước thì bỏ hạn mức này.")
+        #expect(big.overLimit == "vượt hạn mức 8 GB" && big.slot == .button(first) && big.explain.first == MenuPoint("Vượt hạn mức job nặng.", "đang chạy 6,8 GB + job này 5 GB = 11,8 GB > 8 GB"))
+        #expect(big.explain.last?.text == "8 GB là phần hog dành cho job nặng lúc có người ngồi máy. Bấm Chạy trước thì bỏ hạn mức này.")
         #expect(q.running[0].explain == [MenuPoint("Đang giữ 1,1 GB", "(xin 2,4 GB). Xong là trả RAM cho queue.")] && q.running[0].rootPid == 1001 && q.running[0].buttons == [QueueButton(ask: .cancel, losesWork: true)])
         #expect(q.running[0].stop?.title == "Dừng swift test · photo-app?" && q.running[0].stop?.points.map(\.text) == ["0:30 đã chạy. Phải chạy lại từ đầu.", "trả 1,1 GB RAM cho queue.", "Đây là job của một session tự chạy: session đó nhận lỗi và có thể chạy lại."])
     }
@@ -71,12 +71,12 @@ import Testing
         guard case .short(let card)? = mine.slot else { Issue.record("\(String(describing: mine.slot))"); return }
         #expect(card.shortGb == 0.6 && card.roomGb == 0.9 && card.askedGb == 1.5 && card.text.plain == "Có 900 MB / cần 1,5 GB · đủ là tự chạy.")
         #expect(card.fix?.cleanupId == "watchman" && card.fix?.isEnough == true && card.fix?.text.plain == "Dọn watchman (1,8 GB) là đủ.")
-        #expect(mine.explain.map(\.text) == ["khả dụng 4,9 GB − chừa 4,0 GB cho macOS và app = còn nhận được 900 MB", "· thiếu 600 MB."])
-        #expect(mine.notes == ["Chừa 4,0 GB thay vì 4,8 GB vì job số 1 đã chờ hơn 1 phút.", "Job của bạn chỉ trừ phần job của chính bạn đã đặt trước."])
+        #expect(mine.explain.map(\.text) == ["khả dụng 4,9 GB − chừa 4 GB cho macOS và app = còn nhận được 900 MB", "· thiếu 600 MB."])
+        #expect(mine.notes == ["Chừa 4 GB thay vì 4,8 GB vì job số 1 đã chờ hơn 1 phút.", "Job của bạn chỉ trừ phần job của chính bạn đã đặt trước."])
         #expect(q.roomGb == 0.9 && q.commonReason == nil, "there is something to give, only not enough for this one")
         let theirs = q.waiting[1]
         #expect(theirs.slot == .button(first) && theirs.notes.contains("Memory pressure cao: session tự chạy chừa thêm 1,6 GB."), "\(theirs.notes)")
-        #expect(menu(tickets, machine(freeGb: 4.9, pressure: 2), lang: .en).waiting[0].notes == ["4.0 GB kept instead of 4.8 GB: the first job has waited over a minute.", "Your job only counts what your own running jobs reserved."])
+        #expect(menu(tickets, machine(freeGb: 4.9, pressure: 2), lang: .en).waiting[0].notes == ["4 GB kept instead of 4.8 GB: the first job has waited over a minute.", "Your job only counts what your own running jobs reserved."])
     }
 
     @Test func yoursFourAndTheHeadOfTheLineIsBig() throws {
@@ -207,7 +207,7 @@ import Testing
         t.why = "CPU chỉ còn rảnh 5 % — chờ việc đang chạy nhả bớt"
         let q = menu([ticket(1, .running, ram: 2, used: 2), t], machine(freeGb: 12, cpuIdle: 5))
         #expect(q.waiting[0].wait == .cpu(idle: 5) && q.waiting[0].slot == .button(first))
-        #expect(q.waiting[0].explain.first == MenuPoint("RAM đủ.", "khả dụng 12,0 GB − chừa 4,8 GB cho macOS và app = còn nhận được 7,2 GB") && q.waiting[0].explain.last?.text == "· đủ.")
+        #expect(q.waiting[0].explain.first == MenuPoint("RAM đủ.", "khả dụng 12 GB − chừa 4,8 GB cho macOS và app = còn nhận được 7,2 GB") && q.waiting[0].explain.last?.text == "· đủ.")
         #expect(q.waiting[0].notes == ["CPU chỉ còn rảnh 5 % — chờ việc đang chạy nhả bớt."] && q.commonReason == MenuPoint("CPU đang kín", "· còn rảnh 5 %, job nặng chờ."))
     }
 
@@ -233,7 +233,7 @@ import Testing
         #expect(q.waiting[0].title == "swift test · web-app" && q.waiting[0].note == "--filter Cart" && q.waiting[0].owner == nil && q.waiting[0].folder == "web-app/fix-login")
         #expect(q.waiting[1].title == "all tests · web-app" && q.waiting[1].note == nil && q.waiting[1].command == "web-app: all tests")
         #expect(q.running[0].title == "Chạy test" && q.running[0].project == nil && q.running[0].folder == nil && q.running[0].usedGb == nil && q.running[0].rootPid == nil)
-        #expect(q.running[0].explain == [MenuPoint("Đang chạy", "(xin 2,0 GB). Xong là trả RAM cho queue.")] && q.runningHeldGb == nil, "what nobody measured is not 0")
+        #expect(q.running[0].explain == [MenuPoint("Đang chạy", "(xin 2 GB). Xong là trả RAM cho queue.")] && q.runningHeldGb == nil, "what nobody measured is not 0")
         #expect(q.yours?.running == 0 && q.yours?.waiting == 0, "nobody said whose they are: not counted as the person's")
         #expect(q.running[0].stop?.points.count == 1, "nothing is said about what stopping gives back, or whose it is")
     }

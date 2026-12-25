@@ -26,7 +26,8 @@ Mở menu ra là trả lời được, theo thứ tự từ trên xuống:
    phần mở ra hoặc tooltip, không chen vào con số.
 4. **Một thước đo RAM.** Ô RAM ghi số queue dùng để quyết ("RAM khả dụng 6,2 / 16 GB"); mọi chỗ khác dùng cùng từ "khả dụng" và cùng số đó.
    "Memory Used" của Activity Monitor chỉ có trong phần giải thích.
-5. **Số cộng ra đúng.** Cột CPU cộng lại bằng ô CPU của lúc quét; sau đó ô CPU đi theo từng giây như queue, cột đứng yên tới lần quét sau. "thiếu X" = cần − còn nhận được, tính bằng đúng số đang hiện. Phép tính do HogCore làm
+5. **Số cộng ra đúng, và chỉ có một cách viết.** Mọi dung lượng qua một hàm (`Format.gb`): "600 MB", "1,5 GB", tròn thì "8 GB" chứ không "8,0 GB". Dưới 1 GB là phần nghìn của GB, nên 900 MB và thiếu
+   600 MB cộng lại đúng 1,5 GB; vì vậy lệch với Activity Monitor (1 GB = 1024 MB) khoảng 2 % ở các số dưới 1 GB. Cột CPU cộng lại bằng ô CPU của lúc quét; sau đó ô CPU đi theo từng giây như queue, cột đứng yên tới lần quét sau; "thiếu X" = cần − còn nhận được, tính bằng đúng số đang hiện. Phép tính do HogCore làm
    (`MenuModel`, `MenuRoom`), giao diện chỉ vẽ.
 6. **Cam và tam giác cảnh báo chỉ khi có việc nên làm.** Máy chạy hết công suất vì chủ máy muốn vậy thì vẽ trung tính (`MenuStatus.Tone.working`
    ⇒ `calm`): biểu tượng đồng hồ, chữ thường, thanh và nhãn màu xám. Cam khi có thứ nên dọn giúp được việc đang chờ; đỏ khi RAM dưới mức an toàn.
@@ -60,7 +61,7 @@ Mở menu ra là trả lời được, theo thứ tự từ trên xuống:
 | --- | --- | --- |
 | `StatusLine` | biểu tượng trong vòng tròn + câu trạng thái + một dòng phụ (luôn một dòng) | — |
 | `MeterTile` ×3 (`Shares` 1,25 : 1 : 1) | RAM khả dụng · CPU · Swap: nhãn, chữ mức, số, thanh | mở phần giải thích ngay dưới ba ô (viền màu nhấn ở ô đang mở) |
-| `JumpBar` | Đang chạy · Queue *n* · Nên dọn *n*; số của Queue tô màu nhấn khi có job của bạn đang chờ | cuộn tới khối đó |
+| `JumpBar` | Đang chạy · Queue *n* · Nên dọn *n*; số của Queue tô màu nhấn khi có job của bạn đang chờ | cuộn tới khối đó. Chữ luôn chiếm chỗ của kiểu đậm, số luôn chiếm chỗ hai chữ số: bấm hay thêm job đều không làm chữ xê |
 | `ModuleHead`, `SubHead` | tên khối + một điều về cả khối ("3 chạy · 7 chờ", "còn nhận được 1,2 GB") | — |
 | `ColumnHeads` | đầu cột RAM / CPU, cột đang xếp có ▾ | xếp danh sách theo cột đó |
 | `UsageLine` (32) | ▸ · icon · tên · nhãn · RAM + thanh tỉ lệ so với cả máy · CPU | mở: gồm những gì (`PartLine`), nên hiểu sao, nút "Dọn" khi dọn được |
@@ -74,12 +75,13 @@ Mở menu ra là trả lời được, theo thứ tự từ trên xuống:
 | `CleanLine` (44) | tên · nhãn ("0 client", "orphan") / vì sao · lấy lại bao nhiêu · nút "Dọn" | dòng: mở ra là gì, dọn thì mất gì, PID. Nút (`CleanButton`): dọn; đang dọn thì "Đang dọn…" thế chỗ con số và nút. Thứ hog không tự đóng được (Claude session, cửa sổ): nút "Cách đóng" |
 | `NoticeLine` (44) | thứ chiếm máy mà không dọn được (Spotlight): tên · nhãn / dòng phụ · số đo | mở: là gì, vì sao không dọn được, cách bớt, "Mở Settings" |
 | `DetailBox`, `KeyValues`, `Rich` | phần mở ra dưới dòng; tên–giá trị; câu có phần in đậm (`MenuPoint.lead`) | chữ chọn được để chép |
-| `AskCard` trong `Sheet` | hộp hỏi: tiêu đề, các ý "**Mất:** …", "Thôi" / nút đỏ. Thứ chỉ người dùng đóng được: chỉ có "Đóng" | nút đỏ chỉ có ở đây |
+| `AskCard` trong `Sheet` | hộp hỏi: tiêu đề, các ý "**Mất:** …", "Thôi" / nút đỏ. Thứ chỉ người dùng đóng được: chỉ có "Đóng" | nút đỏ chỉ có ở đây; bấm ra ngoài thẻ là đóng, không bao giờ là đồng ý |
 | `ToastBar` | kết quả lần bấm gần nhất, vẽ đè phía trên chân trang, tự tắt sau 3,6 giây | không nhận chuột: cú bấm rơi vào dòng bên dưới |
 | `MenuFoot` | "Cập nhật hh:mm:ss" · Quét lại · Cài đặt | |
 | `PageHead` | đầu các trang con: "‹ Quay lại" bên trái, tên trang bên phải | |
 | `AllPage` | ô tìm + mọi nhóm với cùng `UsageLine`; dòng con mở `EntryPage` của process đó | |
-| `EntryPage`, `StopSheet`, `GateList` | chi tiết một process, "Chép thông tin", dừng qua các cổng an toàn (chỉ vào từ trang Tất cả) | |
+| `EntryPage` | chi tiết một process, "Chép thông tin", "Dừng…" (chỉ vào từ trang Tất cả) | |
+| `StopSheet` | hộp hỏi khi một cổng an toàn cần câu trả lời, hoặc khi dừng từ trang process: cùng `AskCard`, chữ ở `MenuText.stop`. Thuộc ai, để ý gì, hog thấy gì, nếu dừng thì sao. Cổng nào chặn thì chỉ nói vì sao, không có nút dừng. Cổng đã qua thì không liệt kê: không có gì để quyết | |
 | `SettingsPage` | `SettingRow`: Queue, orphan nhỏ · ngôn ngữ, mở cùng máy, mèo · phiên bản + Thoát | |
 
 Mọi câu, nhãn và cách viết số lấy từ HogCore (`MenuModel`, `MenuText`), đã theo `vi` / `en`.
@@ -157,6 +159,7 @@ Chưa nằm trong bảng: kính thật đổi màu theo hình nền phía sau, n
 Số đổi mỗi giây; bố cục thì không.
 
 - **Chiều cao dòng cố định** (`rowOne` / `rowTwo` / `rowSoft`). Chữ dài cắt `…`, không xuống dòng. Dòng phụ của câu trạng thái luôn chiếm một dòng.
+- **Câu có số thì cao bằng chính nó lúc các số rộng nhất** (`Rich`, `Banner`, đo theo `MenuText.widest`): "900 MB" thành "12,3 GB" không làm câu rớt thêm một dòng.
 - **Số nằm trong khung rộng cố định**, căn phải, `monospacedDigit`. Thanh đổi độ dài bằng hoạt hình 0,2 s, không đổi kích thước dòng.
 - **Thứ tự "Đang chạy" đứng yên khi menu đang mở** (`UsageOrder`): xếp theo số đang có lúc mở menu, xếp lại **đúng một lần** khi lượt quét của lần mở đó về (Quét lại cũng
   vậy), và khi bấm đầu cột. Số trong dòng vẫn chạy.
@@ -171,7 +174,12 @@ Số đổi mỗi giây; bố cục thì không.
 - **Dòng đang mở nhớ theo id** (`openUsage`, `openClean`, `QueueBoard.opened`): lượt quét mới không đóng nó.
 - **Lượt quét chưa về** (`MenuModel.usage == nil`): khối Đang chạy vẽ sẵn đủ số dòng dạng khung chờ; Queue không chờ lượt quét.
 - **Toast và hộp hỏi vẽ đè**, không đẩy nội dung. Trang con cao bằng trang chính (`HogModel.mainHeight`).
-- **Kiểm tự động:** `HogBar --steady <cảnh A> <cảnh B>` dựng hai cảnh cùng dòng, khác mọi con số, đo khung từng dòng (`View.track`): lệch phải bằng 0.
+- **Kiểm tự động:** `HogBar --steady <cảnh A> <cảnh B> [thứ đang mở…] [--lang vi|en]` dựng hai cảnh cùng dòng, khác mọi con số, đo khung từng dòng (`View.track`): lệch phải bằng 0.
+
+## VoiceOver
+
+Mỗi dòng đọc thành một câu trọn ý (`MenuText.spoken`): "Jest · web-app, của bạn, đứng thứ 2, cần 1,5 GB, chờ 3 phút, thiếu 600 MB." Không đọc giây: câu đổi mỗi giây thì không bao giờ đọc hết. Dòng mở được
+thì kèm "đang mở" / "đang đóng". Nút đọc là chữ trên nút rồi tới thứ nó tác động ("Chạy trước: Jest · web-app"), kèm gợi ý bấm thì được gì (chính là tooltip). Nút chỉ có hình luôn có cả tooltip lẫn nhãn.
 
 ## Luật dùng
 
@@ -191,6 +199,9 @@ Số đổi mỗi giây; bố cục thì không.
 - Đọc và ghi queue đều ngoài luồng chính, không liệt kê process (macOS có lúc treo việc đó cả phút khi máy nghẽn).
 - Bấm nút xong, chỗ của nút hiện "Đang dừng…" / "Đang đưa lên…" cùng kích thước. Không gửi được, hoặc 15 s sau job vẫn chưa làm theo: báo ở `ToastBar`.
 - Thông báo của macOS khi hog tự cho nghỉ, dừng hẳn, hoặc chặn một job (người bấm dừng thì không báo lại); bấm vào thì mở menu (`QueueNotifier`, luật ở `QueueDigest`).
+- **Lượt quét treo** (macOS giữ một câu hỏi về process lúc máy nghẹt): sau 30 giây "Quét lại" bấm được, lượt mới chạy và kết quả lượt cũ bị bỏ (`ScanTurns`). Tối đa ba lượt chưa về cùng lúc. Đầu khối Nên dọn
+  ghi "macOS chưa trả lời"; "Dọn" vẫn nghỉ vì chưa có bằng chứng mới.
+- **"Bỏ khỏi queue" không bao giờ dừng job đang chạy**: job vừa kịp vào chạy thì nó chạy tiếp, `ToastBar` báo một câu.
 - "Chưa đo được" (Docker tắt, VS Code không trả lời…) nằm trong Cài đặt.
 - Ảnh `HogBar --render` (off-screen) **không vẽ được kính**: bộ ghép hình của macOS vẽ nó. Khi render, `Theme.offscreen` thay kính bằng
   nền phẳng và nút kính bằng nút viền, nên ảnh trong [menu/](menu/) chỉ để xem **bố cục**; chất liệu thật xem trên app.

@@ -52,7 +52,9 @@ import Testing
     }
     func answer(_ what: QueueControl.Ask, from: QueueOverview.Command.State, to c: QueueOverview.Command?, after s: Double = 1) -> JobRequest.Answer {
         let job = MenuQueue.job(command(from), in: queue(command(from)), cleanups: [], running: [], keeperDown: false, now: now, .vi)
-        return JobRequest(what, job, at: now).answer(queue(c), at: at(s), .vi)
+        // As the menu asks it: what waits is taken out of the line, what runs is stopped.
+        let waits = if case .waiting = from { true } else { false }
+        return JobRequest(what, job, inLineOnly: what == .cancel && waits, at: now).answer(queue(c), at: at(s), .vi)
     }
 
     @Test func onceTheJobDidWhatWasAskedTheMenuSaysSo() {
@@ -109,7 +111,7 @@ import Testing
         let c = cleanup(["adb", "python3"])
         var both = CleanTally()
         both.add(plan("adb"), .done("a")); both.add(plan("python3"), .done("b"))
-        #expect(both.words(c, .vi)?.text == "Đã dọn adb + python3 · lấy lại 24 MB." && both.words(c, .vi)?.failed == false && both.next == nil && both.done == 2)
+        #expect(both.words(c, .vi)?.text == "Đã dọn adb + python3 · lấy lại 23 MB." && both.words(c, .vi)?.failed == false && both.next == nil && both.done == 2)
         var one = CleanTally()
         one.add(plan("adb"), .done("a")); one.add(plan("python3"), .needsNewPlan(plan("kill python3", action: .sigkill)))
         #expect(one.words(c, .vi)?.text == "Đã dọn 1 / 2 process." && one.next?.action == .sigkill, "forcing it is a question of its own")
@@ -131,7 +133,101 @@ import Testing
     // MARK: words
 
     @Test func whatIsWrittenWhereThereIsLittleRoom() {
-        #expect(MenuText.swap(nil, .vi) == "–" && MenuText.swap(0, .vi) == "0 GB" && MenuText.swap(49 << 20, .vi) == "0 GB" && MenuText.swap(700 << 20, .vi) == "700 MB" && MenuText.swap(3 << 30, .en) == "3.0 GB")
+        #expect(MenuText.swap(nil, .vi) == "–" && MenuText.swap(0, .vi) == "0 GB" && MenuText.swap(49 << 20, .vi) == "0 GB" && MenuText.swap(700 << 20, .vi) == "684 MB" && MenuText.swap(3 << 30, .en) == "3 GB")
         #expect(MenuText.clock(5999) == "99:59" && MenuText.clock(6000) == "1h40" && MenuText.clock(7500) == "2h05" && MenuText.clock(1e9) == "99h59", "five characters fit")
+    }
+
+    // MARK: out of the line, and in already
+
+    @Test func outOfTheLineStopsNothingThatRuns() throws {
+        let dir = NSTemporaryDirectory() + "hog-line-\(UUID().uuidString)", store = TicketStore(directory: dir), control = QueueControl(store: store), me = getpid()
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        #expect(store.prepare() && store.save(Ticket(id: me, at: 1, ram: 1, name: "x")) && store.cancelAskedOfRunning(me) == (false, false))
+        #expect(control.ask(.cancel, me, inLineOnly: true) && store.cancelAsked(me), "while it waits, and for a hog that does not read what the file says, it is a request like any other")
+        #expect(store.cancelAskedOfRunning(me) == (false, true), "it got in meanwhile: it stays")
+        #expect(control.ask(.cancel, me) && store.cancelAskedOfRunning(me) == (true, false), "\"Dừng\", from here or the command line: it goes")
+        #expect(control.ask(.cancel, me, inLineOnly: true) && store.askCancel(me) && store.cancelAskedOfRunning(me) == (true, false), "and so with the file another tool writes")
+        for text in ["", "stop", #"{"seen":"running"}"#, #"{"seen":"asleep"}"#, "{}"] {
+            try Data(text.utf8).write(to: URL(fileURLWithPath: dir + "/\(me).cancel"))
+            #expect(store.cancelAskedOfRunning(me) == (true, false), "\(text)")
+        }
+        try Data(#"{"seen":"waiting","later":1}"#.utf8).write(to: URL(fileURLWithPath: dir + "/\(me).cancel"))
+        #expect(store.cancelAskedOfRunning(me) == (false, true), "with something a later hog adds")
+        chmod(dir + "/\(me).cancel", 0)
+        #expect(store.cancelAskedOfRunning(me) == (false, false), "it cannot be read right now: asked again at the next look")
+        store.drop(me)
+        let left = try FileManager.default.contentsOfDirectory(atPath: dir)
+        #expect(!store.cancelAsked(me) && left.isEmpty && !control.ask(.cancel, me, inLineOnly: true))
+    }
+
+    @Test func theMenuSaysThatItGotInFirst() {
+        func answer(_ change: (inout QueueOverview.Command) -> Void, inLineOnly: Bool = true) -> JobRequest.Answer {
+            let from = command(.waiting(position: 1)), job = MenuQueue.job(from, in: queue(from), cleanups: [], running: [], keeperDown: false, now: now, .vi)
+            var c = command(.running)
+            change(&c)
+            return JobRequest(.cancel, job, inLineOnly: inLineOnly, at: now).answer(queue(c), at: at(1), .vi)
+        }
+        #expect(answer { $0.stays = true } == .done("Jest · web-app vừa vào chạy nên hog không dừng."))
+        #expect(answer { _ in } == .pending, "its own hog has not said yet whether it goes on")
+        #expect(answer { $0.isLeaving = true } == .pending, "an older hog stops it all the same")
+        #expect(answer({ $0.stays = true }, inLineOnly: false) == .pending, "it stayed once, and now it is to stop")
+        #expect(MenuText.gotInFirst("Jest", .en) == "Jest had just started, so hog did not stop it.")
+    }
+
+    /// The ticket is a contract: what is new in it is optional, both ways.
+    @Test func aTicketSaysThatItStaysOnlyWhenItDoes() throws {
+        var t = Ticket(id: 7, state: .running, at: 1, ram: 1, name: "x")
+        #expect(!String(decoding: try JSONEncoder().encode(t), as: UTF8.self).contains("stays"))
+        t.stays = 5
+        #expect(try JSONDecoder().decode(Ticket.self, from: JSONEncoder().encode(t)).stays == 5)
+    }
+
+    // MARK: the sheet of one plan
+
+    @Test func theSheetSaysWhatThereIsToDecideAndNoMore() {
+        func sheet(_ change: (inout StopPlan) -> Void, _ lang: Lang = .vi) -> MenuSheet {
+            var p = plan("vite", ("G1", .pass))
+            (p.reason, p.effect, p.ownerLabel) = ("Vite rảnh 3 giờ.", "Trang đang mở mất kết nối.\nChạy lại là có.", "web-app")
+            change(&p)
+            return MenuText.stop(p, lang)
+        }
+        let usual = sheet { _ in }
+        #expect(usual == MenuSheet(title: "Dừng vite?", points: [MenuPoint("Thuộc:", "web-app · PID 500"), MenuPoint("hog thấy:", "Vite rảnh 3 giờ."), MenuPoint("Nếu dừng:", "Trang đang mở mất kết nối."), MenuPoint(nil, "Chạy lại là có.")], confirm: "Dừng"))
+        let theirs = sheet { $0.gates.append(GateCheck(gate: "G2", result: .confirm, reason: "Của session khác.")) }
+        #expect(theirs.confirm == "Vẫn dừng" && theirs.points.contains(MenuPoint("Để ý:", "Của session khác.")))
+        #expect(sheet { $0.reason = nil }.points.contains(MenuPoint("Để ý:", "agreed")), "nothing measured: said plainly")
+        let blocked = sheet { $0.gates.append(GateCheck(gate: "G6", result: .block, reason: "Được bảo vệ cứng.")) }
+        #expect(blocked == MenuSheet(title: "Không dừng được vite", points: [MenuPoint("Thuộc:", "web-app · PID 500"), MenuPoint("Vì sao:", "Được bảo vệ cứng.")], confirm: ""), "nothing to agree to")
+        let forced = sheet { $0.action = .sigkill; $0.gates = [GateCheck(gate: "G4", result: .confirm, reason: "Còn sống sau 10 giây SIGTERM.")] }
+        #expect(forced.title == "Buộc tắt vite?" && forced.confirm == "Buộc tắt" && forced.points.contains { $0.lead == "Có thể mất:" })
+        let manual = sheet({ $0.action = .manual; $0.steps = ["Run `brew services stop x`."]; $0.ownerLabel = nil }, .en)
+        #expect(manual.confirm == "" && manual.points.last == MenuPoint("How:", "Run brew services stop x.") && manual.points.first == MenuPoint("Part of:", "no session or window · PID 500"))
+    }
+
+    // MARK: read out
+
+    @Test func aLineIsReadAsOneSentence() {
+        #expect(MenuText.spoken(name: "web-app", flag: "RAM cao", bytes: 8 << 30, cpuPct: 3, .vi) == "web-app, RAM cao, RAM 8 GB, CPU 3 %.")
+        #expect(MenuText.spoken(name: "macOS", bytes: nil, cpuPct: nil, .en) == "macOS, RAM not measured, CPU not measured.")
+        let run = command(.running), job = MenuQueue.job(run, in: queue(run), cleanups: [], running: [], keeperDown: false, now: now, .vi)
+        #expect(MenuText.spoken(job, at: at(492), .vi) == "Jest · web-app, đang chạy 8 phút, đang dùng 1,2 GB RAM." && MenuText.spoken(job, at: at(492), .vi) == MenuText.spoken(job, at: at(493), .vi), "no seconds: it is not begun anew")
+        var wait = MenuQueue.job(command(.waiting(position: 2)), in: queue(command(.waiting(position: 2))), cleanups: [], running: [], keeperDown: false, now: now, .vi)
+        (wait.owner, wait.slot) = (.you, .short(.init(shortGb: 0.6, roomGb: 1.4, askedGb: 2, text: [])))
+        #expect(MenuText.spoken(wait, at: at(5), .vi) == "Jest · web-app, của bạn, đứng thứ 2, cần 2 GB, chờ chưa tới 1 phút, thiếu 600 MB.")
+        #expect(MenuText.spoken(wait, at: at(180), .en) == "Jest · web-app, yours, number 2 in line, needs 2 GB, waiting for 3 minutes, 600 MB short.")
+        wait.untilAway = true
+        #expect(!MenuText.spoken(wait, at: at(5), .vi).contains("đứng thứ"))
+        #expect(MenuText.spoken(cleanup(["adb", "python3"]), .vi) == "adb + python3, orphan, lấy lại 23 MB.")
+    }
+
+    @Test func aButtonSaysWhatItIsFor() {
+        #expect(MenuText.spoken(button: "Chạy trước", of: "Jest · web-app") == "Chạy trước: Jest · web-app" && MenuText.spoken(button: "Dừng…", of: "Jest") == "Dừng: Jest")
+        #expect(MenuText.hint(.cancel, owner: nil, position: nil, losesWork: false, .vi).hasPrefix("Bỏ job khỏi queue") && MenuText.hint(.cancel, owner: nil, position: nil, losesWork: true, .vi).hasPrefix("Dừng job này"))
+        #expect(MenuText.cleanHint(cleanup(["adb"]), .vi) == "Dọn: không mất gì." && MenuText.cleanHint(cleanup(["claude"], manual: true), .vi).hasPrefix("Chỉ bạn"))
+        #expect(MenuText.spokenJump(queue: 1, .en) == "Queue, 1 job waiting" && MenuText.spokenJump(cleanups: 3, .vi) == "Nên dọn, 3 thứ" && MenuText.spoken(isOpen: true, .vi) == "đang mở")
+    }
+
+    @Test func whatOthersWroteIsWrittenTheSameWay() {
+        #expect(MenuText.asWritten("cần 9,0 GB, còn 10.0 GB, chừa 4,8 GB") == "cần 9 GB, còn 10 GB, chừa 4,8 GB" && MenuText.asWritten("v2.0 build") == "v2.0 build")
     }
 }

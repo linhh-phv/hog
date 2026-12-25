@@ -44,6 +44,7 @@ struct MeterTile: View {
     let value: String
     var unit: String? = nil
     let fraction: Double?
+    var help = ""
     let isOpen: Bool
     let press: () -> Void
 
@@ -57,7 +58,8 @@ struct MeterTile: View {
                 }
                 .font(.subheadline)
                 HStack(alignment: .firstTextBaseline, spacing: 3) {
-                    Text(value).font(.title3.weight(.semibold)).monospacedDigit()
+                    // "8" keeps the place that ",0" would take, so what stands after it does not move.
+                    Text(isWhole ? "\(Text(value))\(Text(",0").foregroundStyle(.clear))" : "\(Text(value))").font(.title3.weight(.semibold)).monospacedDigit()
                     if let unit { Text(unit).font(.subheadline.weight(.medium)).foregroundStyle(.secondary) }
                 }
                 .lineLimit(1).padding(.top, 1)
@@ -69,15 +71,18 @@ struct MeterTile: View {
             .overlay { if isOpen { RoundedRectangle(cornerRadius: Theme.rTile, style: .continuous).strokeBorder(Theme.accentInk, lineWidth: 1.5) } }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plain).help(help)
         .accessibilityLabel(label)
         .accessibilityValue([value, unit, word].compactMap { $0 }.joined(separator: " "))
     }
+
+    /// A number with a unit after it, and no digit after its point.
+    private var isWhole: Bool { unit != nil && !value.isEmpty && value.allSatisfy(\.isNumber) }
 }
 
 /// Jumps to a part of the page, and says how much is in it: the list may be long, the counts stay in sight.
 struct JumpBar: View {
-    struct Item: Identifiable, Equatable { let id: String; let title: String; var count: Int? = nil; var isHot = false }
+    struct Item: Identifiable, Equatable { let id: String; let title: String; var count: Int? = nil; var isHot = false; var spoken = "" }
     @Environment(\.colorScheme) private var scheme
     let items: [Item]
     let current: String
@@ -89,11 +94,12 @@ struct JumpBar: View {
                 let on = item.id == current
                 Button { jump(item.id) } label: {
                     HStack(spacing: 4) {
-                        Text(item.title).fontWeight(on ? .semibold : .regular).foregroundStyle(on ? .primary : .secondary)
+                        // As wide as when it is the one that is on, and the count as wide as two digits: neither a press nor another job in the queue moves the words.
+                        Text(item.title).fontWeight(.semibold).hidden().overlay { Text(item.title).fontWeight(on ? .semibold : .regular).foregroundStyle(on ? .primary : .secondary) }
                         if let n = item.count {
                             Text("\(n)").font(.subheadline.weight(.semibold)).monospacedDigit()
                                 .foregroundStyle(item.isHot ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
-                                .padding(.horizontal, 4).frame(minWidth: 16, minHeight: 15)
+                                .padding(.horizontal, 4).frame(minWidth: 23, minHeight: 15)
                                 .background(item.isHot ? AnyShapeStyle(Theme.accentFill) : AnyShapeStyle(.primary.opacity(0.1)), in: Capsule())
                         }
                     }
@@ -104,6 +110,7 @@ struct JumpBar: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(item.spoken.isEmpty ? item.title : item.spoken).accessibilityAddTraits(on ? .isSelected : [])
             }
         }
         .padding(2)
@@ -181,7 +188,7 @@ struct ModuleHead<Trailing: View>: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
-            Text(title).font(.headline)
+            Text(title).font(.headline).accessibilityAddTraits(.isHeader)
             Spacer(minLength: 4)
             trailing.font(.subheadline).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
         }
@@ -201,6 +208,7 @@ struct SubHead: View {
             if let trailing { Text(trailing).fontWeight(.medium).foregroundStyle(.secondary).monospacedDigit() }
         }
         .font(.subheadline).lineLimit(1)
+        .accessibilityElement(children: .combine).accessibilityAddTraits(.isHeader)
         .padding(.horizontal, 6).padding(.top, 7).padding(.bottom, 2)
     }
 }
@@ -245,13 +253,18 @@ struct Banner: View {
 
     var body: some View {
         let quiet = calm && level == .warn
-        Text("\(Text(lead).fontWeight(.semibold).foregroundStyle(quiet ? AnyShapeStyle(.primary) : AnyShapeStyle(Theme.color(level)))) \(rest)")
-            .font(.callout).monospacedDigit().fixedSize(horizontal: false, vertical: true)
+        // As `Rich`: as high as with its numbers at their widest.
+        words(MenuText.widest(lead), MenuText.widest(rest), quiet).hidden().overlay(alignment: .topLeading) { words(lead, rest, quiet) }
+            .font(.callout).monospacedDigit()
             .padding(.horizontal, 8).padding(.vertical, 6)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(quiet ? AnyShapeStyle(.primary.opacity(0.1)) : AnyShapeStyle((level == .crit ? Color.red : Color.orange).opacity(0.16)),
                         in: RoundedRectangle(cornerRadius: Theme.rRow, style: .continuous))
             .padding(.vertical, 2)
+    }
+
+    private func words(_ lead: String, _ rest: String, _ quiet: Bool) -> some View {
+        Text("\(Text(lead).fontWeight(.semibold).foregroundStyle(quiet ? AnyShapeStyle(.primary) : AnyShapeStyle(Theme.color(level)))) \(rest)").fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -270,11 +283,14 @@ struct LineButton: View {
     let title: String
     var isProminent = false
     var help: String? = nil
+    /// What it does that to, for VoiceOver: next to its line that can be seen, read out it cannot.
+    var of: String? = nil
     let press: () -> Void
 
     var body: some View {
         Button(title, action: press).glassButton(prominent: isProminent).buttonBorderShape(.capsule).controlSize(.small).font(.callout.weight(.medium))
             .help(help ?? "")
+            .accessibilityLabel(of.map { MenuText.spoken(button: title, of: $0) } ?? title)
     }
 }
 
@@ -285,6 +301,9 @@ extension View {
             .background { if isPressable { HoverGround() } }
     }
 
+    /// A line that opens, for VoiceOver: one sentence, and whether it is open.
+    func spoken(_ sentence: String, isOpen: Bool) -> some View { modifier(SpokenLine(sentence: sentence, isOpen: isOpen)) }
+
     /// The ground of one of the three numbers: glass like a module, with smaller corners.
     @MainActor @ViewBuilder func tile() -> some View {
         let shape = RoundedRectangle(cornerRadius: Theme.rTile, style: .continuous)
@@ -294,6 +313,15 @@ extension View {
     /// The person's own command stands on the accent colour, the whole line: seen before anything is read.
     func yours(_ isYours: Bool) -> some View {
         background { if isYours { RoundedRectangle(cornerRadius: Theme.rRow, style: .continuous).fill(Color.accentColor.opacity(Theme.yoursShare)) } }
+    }
+}
+
+private struct SpokenLine: ViewModifier {
+    @EnvironmentObject var model: HogModel
+    let sentence: String
+    let isOpen: Bool
+    func body(content: Content) -> some View {
+        content.accessibilityLabel(sentence).accessibilityValue(MenuText.spoken(isOpen: isOpen, model.lang))
     }
 }
 
@@ -354,9 +382,9 @@ struct MenuFoot: View {
             Text(model.t("Cập nhật ", "Updated ") + (takenAt?.formatted(date: .omitted, time: .standard) ?? "–")).monospacedDigit().lineLimit(1)
             Spacer()
             Button { model.rescan() } label: { Image(systemName: "arrow.clockwise") }
-                .help(model.t("Quét lại", "Scan again")).disabled(model.scanning)
+                .help(MenuText.label(.scanAgain, model.lang)).accessibilityLabel(MenuText.label(.scanAgain, model.lang)).disabled(!model.canScan)
             Button { model.page = .settings } label: { Image(systemName: "gearshape") }
-                .help(model.t("Cài đặt", "Settings"))
+                .help(MenuText.label(.settings, model.lang)).accessibilityLabel(MenuText.label(.settings, model.lang))
         }
         .glassButton().buttonBorderShape(.circle).controlSize(.small)
         .font(.subheadline).foregroundStyle(.secondary)

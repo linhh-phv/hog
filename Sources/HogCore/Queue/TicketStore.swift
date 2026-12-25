@@ -54,7 +54,7 @@ public struct TicketStore: Sendable {
     public func drop(_ id: Int32) {
         unlink(file(id))
         clearFlags(id)
-        unlink("\(directory)/.\(id).tmp")
+        for side in ["tmp", "cancel.tmp"] { unlink("\(directory)/.\(id).\(side)") }
     }
 
     /// Every ticket whose owner is still alive; the others are removed.

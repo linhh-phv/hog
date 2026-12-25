@@ -36,8 +36,7 @@ private struct SampleScene {
     static let totalGb = 16.0, floorGb = 3.2, cores = 8
 
     func t(_ vi: String, _ en: String) -> String { lang == .vi ? vi : en }
-    /// Below 1 GB the design counts in round megabytes ("700 MB"), and so do these.
-    static func bytes(_ gb: Double) -> Int64 { gb < 1 ? Int64((gb * 1000).rounded()) * 1_048_576 : Int64(gb * 1_073_741_824) }
+    static func bytes(_ gb: Double) -> Int64 { Int64((gb * 1_073_741_824).rounded()) }
 
     // MARK: the scenes
 
@@ -288,5 +287,17 @@ private struct SampleScene {
         let status = MenuStatus.make(availableGb: all.availableGb, floorGb: Self.floorGb, pressure: pressure, cpuBusyPct: cpu, usage: usage, queue: queue, cleanups: cleanups, notices: notices, lang: lang)
         return MenuModel(status: status, meters: meters, usage: usage, queue: queue, cleanups: cleanups, notices: notices,
                          reclaimableBytes: cleanups.isEmpty ? nil : reclaimable, processCount: processes, selfBytes: 22 << 20, takenAt: now)
+    }
+}
+
+extension StopPlan {
+    /// A question of a gate, for the pictures (`HogBar --render`, `ask:stop`). Of nothing that is there: it is expired from the start.
+    public static func sample(_ lang: Lang) -> StopPlan {
+        func t(_ vi: String, _ en: String) -> String { MenuText.t(lang, vi, en) }
+        let then = Date(timeIntervalSince1970: 0)
+        return StopPlan(planId: "sample", createdAt: then, expiresAt: then, identity: .process(48_213, startSec: 1, startUsec: 0), action: .sigterm, label: "Vite", ownerLabel: "web-app", itemId: nil, rules: [],
+                        reason: t("Vite đã rảnh 3 giờ, không trang nào kết nối.", "Vite has been idle for 3 hours and no page is connected."), evidence: [:], unmeasured: [],
+                        effect: t("Trang đang mở mất kết nối.\nChạy lại lệnh dev là có lại.", "Open pages lose their connection.\nRun the dev command again to get it back."), steps: [],
+                        gates: [GateCheck(gate: "G1", result: .pass, reason: ""), GateCheck(gate: "G2", result: .confirm, reason: t("Thuộc một cửa sổ VS Code.", "It belongs to a VS Code window."))])
     }
 }

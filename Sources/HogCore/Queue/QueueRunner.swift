@@ -655,8 +655,11 @@ public struct QueueRunner {
                     }
                 }
 
+                let cancel = store.cancelAskedOfRunning(me.id)
+                // Said once: whoever asked is waiting for an answer.
+                if cancel.inLine, me.stays == nil { me.stays = now; writer.save(me) }
                 var input = JobGuard.Input(ms: now, usedGb: used, cpuS: members.reduce(0) { $0 + Double($1.cpuNs) / 1e9 }, biggest: big?.name ?? "", biggestGb: big?.gb ?? 0,
-                                           machine: probe.memory(), limits: policy.limits(mode.limits, for: me, since: brakePct), cancelAsked: store.cancelAsked(me.id))
+                                           machine: probe.memory(), limits: policy.limits(mode.limits, for: me, since: brakePct), cancelAsked: cancel.stop)
                 // Standing still it could not even clean up.
                 input.resumeAsked = isPaused && (justTold || store.takeFlag(QueueControl.Ask.resume.rawValue, me.id) != nil)
                 input.switchedOff = QueueControl(store: store).offUntil() != nil

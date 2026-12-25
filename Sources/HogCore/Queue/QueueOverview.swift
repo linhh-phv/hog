@@ -30,6 +30,8 @@ public struct QueueOverview: Sendable, Equatable {
         public var isWanted = false
         /// hog is stopping it: it is listed with those that run until it is gone, and nothing about it can be pressed any more.
         public var isLeaving = false
+        /// It was asked to leave the line, had got in by then, and goes on (`Ticket.stays`).
+        public var stays = false
         /// Why it waits, worked out from the tickets and the machine as they are now (`Admission.decide`). `nil` = it is about to get in, or it does not wait.
         public var reason: WaitReason?
         /// The sum the queue does for it, short or not; `nil` = free memory is not measured, or it does not wait.
@@ -142,7 +144,7 @@ public struct QueueOverview: Sendable, Equatable {
         let (name, kind) = CommandWords.read(t.name, lang)
         let waits = if case .waiting = state { true } else { false }
         return Command(id: t.id, kind: kind, name: name, isDescribed: !t.isStray && CommandWords.isDescription(t.name), place: t.place, state: state, askedGb: t.ram, usedGb: t.used.map { $0 + (t.elsewhere ?? 0) }, isOver: t.over == true, rescued: t.isStray, isOutside: t.firm == true,
-                       since: Date(timeIntervalSince1970: (waits ? t.at : t.since ?? t.at) / 1000), why: waits ? t.why : nil, isWanted: waits && t.rank < 0 && t.lineOnly != true, isLeaving: t.leaving != nil,
+                       since: Date(timeIntervalSince1970: (waits ? t.at : t.since ?? t.at) / 1000), why: waits ? t.why : nil, isWanted: waits && t.rank < 0 && t.lineOnly != true, isLeaving: t.leaving != nil, stays: t.stays != nil,
                        project: t.project, tool: t.tool, unattended: t.unattended, rootPid: waits ? nil : t.root?.pid, needsCalm: t.needsCalm)
     }
 
@@ -152,15 +154,15 @@ public struct QueueOverview: Sendable, Equatable {
         let vi = lang == .vi
         if offUntil != nil { return vi ? "Đang tạm ngưng điều phối" : "Coordination is off" }
         switch full {
-        case .memory?: return vi ? "Chưa đủ RAM cho job nặng mới" : "Not enough memory for more"
-        case .cpu?: return vi ? "CPU đang kín, job nặng chờ" : "CPU is busy, new ones wait"
-        case .disk?: return vi ? "Ổ đĩa sắp đầy, job nặng chờ" : "Disk nearly full, others wait"
-        case .held?: return vi ? "Hết chỗ, job nặng chờ" : "No room left, new ones wait"
+        case .memory?: return vi ? "Chưa đủ RAM cho job nặng mới" : "Not enough RAM for a heavy job"
+        case .cpu?: return vi ? "CPU đang kín, job nặng chờ" : "CPU is busy, heavy jobs wait"
+        case .disk?: return vi ? "Ổ đĩa sắp đầy, job nặng chờ" : "Disk nearly full, jobs wait"
+        case .held?: return vi ? "Hết chỗ, job nặng chờ" : "No room left, heavy jobs wait"
         case nil: break
         }
-        if alone { return vi ? "Có job xin chạy một mình" : "One asked to run alone" }
+        if alone { return vi ? "Có job xin chạy một mình" : "A job asked to run alone" }
         guard let roomGb else { return vi ? "Chưa đo được còn bao nhiêu chỗ" : "Free room not measured" }
-        return vi ? "Còn chỗ cho \(QueueText.gb(roomGb, lang)) nữa" : "Room for \(QueueText.gb(roomGb, lang)) more"
+        return vi ? "Còn chỗ cho \(Format.gb(roomGb, lang)) nữa" : "Room for \(Format.gb(roomGb, lang)) more"
     }
 
     /// "còn 42 phút": until hog coordinates again; `nil` while it does.

@@ -51,30 +51,30 @@ struct MenuView: View {
     }
 
     @ViewBuilder private var sheets: some View {
-        let cancel = model.t("Thôi", "Cancel")
+        let cancel = MenuText.label(.cancel, model.lang), ask = { model.question = nil }
         // One after the other are two questions: the second begins like the first, with buttons that rest for a moment.
-        if let plan = model.stopPlan { Sheet { StopSheet(plan: plan) }.id(plan.planId) }
+        if let plan = model.stopPlan { Sheet(close: { if !model.stopRunning { model.stopPlan = nil } }) { StopSheet(plan: plan) }.id(plan.planId) }
         switch model.question {
         case .stopJob(let id)?:
             if let job = model.menu?.queue.job(id) {
-                Sheet {
+                Sheet(close: ask) {
                     AskCard(title: job.stop?.title ?? model.t("Dừng \(job.title)?", "Stop \(job.title)?"), points: (job.stop?.points ?? []).map(\.rich), cancel: cancel,
-                            confirm: job.stop?.confirm ?? model.t("Dừng", "Stop"), isBusy: model.board.locked.contains(id), onCancel: { model.question = nil }, onConfirm: { model.confirmStopJob(id) })
+                            confirm: job.stop?.confirm ?? model.t("Dừng", "Stop"), isBusy: model.board.locked.contains(id), onCancel: ask, onConfirm: { model.confirmStopJob(id) })
                 }
             }
         case .clean(let id)?:
             if let c = model.menu?.cleanups.first(where: { $0.id == id }) {
-                Sheet {
+                Sheet(close: ask) {
                     AskCard(title: c.sheet?.title ?? model.t("Dừng \(c.name)?", "Stop \(c.name)?"), points: (c.sheet?.points ?? [c.loses]).map(\.rich),
-                            cancel: c.manual ? MenuText.label(.close, model.lang) : cancel, confirm: c.manual ? nil : c.sheet?.confirm ?? model.t("Dừng", "Stop"), onCancel: { model.question = nil }, onConfirm: { model.runClean(id) })
+                            cancel: c.manual ? MenuText.label(.close, model.lang) : cancel, confirm: c.manual ? nil : c.sheet?.confirm ?? model.t("Dừng", "Stop"), onCancel: ask, onConfirm: { model.runClean(id) })
                 }
             }
         case .turnOff?:
-            Sheet {
+            Sheet(close: ask) {
                 AskCard(title: model.t("Tắt queue?", "Switch the queue off?"),
                         points: [model.board.queue.offWarning(model.lang) ?? model.t("Giờ không còn job nào đang chờ.", "No job waits any more."),
                                  model.t("Sau 1 giờ hog tự bật lại.", "After an hour hog switches it on again.")],
-                        cancel: cancel, confirm: model.t("Tắt", "Switch off"), onCancel: { model.question = nil }, onConfirm: { model.setCoordinating(false) })
+                        cancel: cancel, confirm: model.t("Tắt", "Switch off"), onCancel: ask, onConfirm: { model.setCoordinating(false) })
             }
         case nil: EmptyView()
         }
@@ -88,6 +88,8 @@ extension MenuQueue {
 /// A confirmation over the menu: dimmed backdrop + a card. The card is opaque (window background) with glass only at its
 /// edge: clear glass let the page's text show through and mix with the card's (user 2026-10-27).
 struct Sheet<Content: View>: View {
+    /// A press next to the card: the question goes away, and that is never a yes.
+    let close: () -> Void
     @ViewBuilder let content: Content
     /// It comes up under the pointer: the second click of a double click, or one meant for what was there before, must not be the answer.
     @State private var isReady = Theme.offscreen
@@ -96,7 +98,8 @@ struct Sheet<Content: View>: View {
     var body: some View {
         ZStack(alignment: .top) {
             Color.black.opacity(0.4)
-                .contentShape(Rectangle()).onTapGesture {}  // the page under it is not clickable while the sheet is open
+                .contentShape(Rectangle()).onTapGesture { if isReady { close() } }  // the page under it is not clickable while the sheet is open
+                .accessibilityHidden(true)  // the card has a button for it
             Group {
                 if Theme.offscreen {
                     content.padding(Theme.s4).background(Color(nsColor: .windowBackgroundColor), in: .rect(cornerRadius: Theme.rSheet))
@@ -106,7 +109,10 @@ struct Sheet<Content: View>: View {
                         .glassEffect(.regular, in: .rect(cornerRadius: Theme.rSheet))
                 }
             }
+            // A press on the card that hits no button does nothing: it must not reach what is behind.
+            .contentShape(.rect(cornerRadius: Theme.rSheet)).onTapGesture {}
             .allowsHitTesting(isReady)
+            .accessibilityElement(children: .contain).accessibilityAddTraits(.isModal)
             .shadow(color: .black.opacity(0.25), radius: 14, y: 6)
             .padding(Theme.s3).padding(.top, 48)
         }
@@ -322,7 +328,7 @@ struct AllPage: View {
             TextField(model.t("Tìm theo tên process, app, project", "Search processes, apps, projects"), text: $model.search).textFieldStyle(.plain)
             if !model.search.isEmpty {
                 Button { model.search = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary) }.buttonStyle(.plain)
-                    .accessibilityLabel(model.t("Xoá", "Clear"))
+                    .help(MenuText.label(.clearSearch, model.lang)).accessibilityLabel(MenuText.label(.clearSearch, model.lang))
             }
         }
         .padding(.horizontal, 10).frame(height: 30).searchField()
@@ -330,7 +336,7 @@ struct AllPage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 ModuleHead(title: model.t("Mọi thứ đang chạy", "Everything that runs")) {
-                    ColumnHeads(isByCPU: model.sort == .cpu, ramHelp: "", cpuHelp: "") { model.sort(by: $0 ? .cpu : .ram) }
+                    ColumnHeads(isByCPU: model.sort == .cpu, ramHelp: MenuText.label(.ramColumnHint, model.lang), cpuHelp: MenuText.label(.cpuColumnHint, model.lang)) { model.sort(by: $0 ? .cpu : .ram) }
                 }
                 let rows = usage.map(rows) ?? []
                 ForEach(rows) { UsageBlock(row: $0, total: m?.meters.totalGb ?? 1, opensLines: true) }
@@ -338,7 +344,8 @@ struct AllPage: View {
                 if let usage, query.isEmpty {
                     if let s = usage.system { UsageBlock(row: s, total: m?.meters.totalGb ?? 1, opensLines: true) }
                     if let u = usage.unassigned {
-                        SoftLine(symbol: u.symbol, name: u.name, ram: "–", cpu: u.cpuPct.map { MenuText.percent($0, model.lang) } ?? "–", help: u.hint ?? "")
+                        SoftLine(symbol: u.symbol, name: u.name, ram: "–", cpu: u.cpuPct.map { MenuText.percent($0, model.lang) } ?? "–", help: u.hint ?? "",
+                                 spoken: MenuText.spoken(name: u.name, bytes: nil, cpuPct: u.cpuPct, model.lang))
                     }
                 }
             }
@@ -375,13 +382,13 @@ struct SettingsPage: View {
                     }
                     SettingRow(title: model.t("Hiện orphan process nhỏ", "Show small orphan processes"),
                                detail: model.t("Cả những thứ dưới 50 MB. Tắt thì mục Nên dọn chỉ còn thứ đáng dọn.", "Including those under 50 MB. Off: Clean up only lists what is worth it.")) {
-                        Toggle("", isOn: $model.showsSmall).toggleStyle(.switch)
+                        Toggle(model.t("Hiện orphan process nhỏ", "Show small orphan processes"), isOn: $model.showsSmall).toggleStyle(.switch)
                     }
                 }
                 .padding(.horizontal, Theme.s2).module()
                 VStack(spacing: 0) {
                     SettingRow(title: model.t("Ngôn ngữ", "Language")) {
-                        Picker("", selection: $model.langSetting) {
+                        Picker(model.t("Ngôn ngữ", "Language"), selection: $model.langSetting) {
                             Text(model.t("Theo máy", "System")).tag(HogModel.LangSetting.system.rawValue)
                             Text("Tiếng Việt").tag(HogModel.LangSetting.vi.rawValue)
                             Text("English").tag(HogModel.LangSetting.en.rawValue)
@@ -389,10 +396,10 @@ struct SettingsPage: View {
                         .pickerStyle(.menu).fixedSize()
                     }
                     SettingRow(title: model.t("Mở cùng máy", "Open at login")) {
-                        Toggle("", isOn: Binding(get: { model.launchAtLogin }, set: { model.setLaunchAtLogin($0) })).toggleStyle(.switch)
+                        Toggle(model.t("Mở cùng máy", "Open at login"), isOn: Binding(get: { model.launchAtLogin }, set: { model.setLaunchAtLogin($0) })).toggleStyle(.switch)
                     }
-                    SettingRow(title: model.t("Mèo chạy theo tải máy", "The cat runs with the load")) { Toggle("", isOn: $model.catRuns).toggleStyle(.switch) }
-                    SettingRow(title: model.t("Mèo đổi màu khi máy đầy hoặc nóng", "Colour the cat when full or hot")) { Toggle("", isOn: $model.coloredIcon).toggleStyle(.switch) }
+                    SettingRow(title: model.t("Mèo chạy theo tải máy", "The cat runs with the load")) { Toggle(model.t("Mèo chạy theo tải máy", "The cat runs with the load"), isOn: $model.catRuns).toggleStyle(.switch) }
+                    SettingRow(title: model.t("Mèo đổi màu khi máy đầy hoặc nóng", "Colour the cat when full or hot")) { Toggle(model.t("Mèo đổi màu khi máy đầy hoặc nóng", "Colour the cat when full or hot"), isOn: $model.coloredIcon).toggleStyle(.switch) }
                 }
                 .padding(.horizontal, Theme.s2).module()
                 HStack(alignment: .center, spacing: 10) {
@@ -421,55 +428,14 @@ struct SettingsPage: View {
 
 // MARK: Stop sheets
 
+/// The question about one plan (`MenuText.stop`), drawn like every other question of the menu.
 struct StopSheet: View {
     @EnvironmentObject var model: HogModel
     let plan: StopPlan
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Theme.s2) {
-            Text(plan.action == .manual ? model.t("Cách tắt \(plan.label)", "How to stop \(plan.label)")
-                 : model.t("Dừng \(plan.label)?", "Stop \(plan.label)?")).font(.headline)
-            Text((plan.ownerLabel.map { model.t("Thuộc ", "Owned by ") + $0 } ?? model.t("Không thuộc phiên hay cửa sổ nào", "Not part of a session or window"))
-                 + (plan.identity.pid.map { " · PID \($0)" } ?? ""))
-                .font(.caption).foregroundStyle(.secondary)
-            if let r = plan.reason { Points(text: r).font(.callout) }
-            Points(text: plan.effect).font(.callout).foregroundStyle(.secondary)
-            if plan.action == .manual {
-                Text(plan.steps.joined(separator: "\n").replacingOccurrences(of: "`", with: "")).font(.callout).fixedSize(horizontal: false, vertical: true)
-            } else {
-                GateList(gates: plan.gates)
-            }
-            HStack(spacing: Theme.s2) {
-                Spacer()
-                if model.stopRunning { ProgressView().controlSize(.small) }
-                Button(plan.action == .manual || plan.blocked != nil ? model.t("Đóng", "Close") : model.t("Huỷ", "Cancel")) { model.stopPlan = nil }
-                    .keyboardShortcut(.cancelAction).glassButton()
-                if plan.blocked == nil && plan.action != .manual {
-                    let unsure = plan.gates.contains { $0.result == .confirm && ($0.gate == "G2" || $0.gate == "G4") }
-                    Button(plan.action == .sigkill ? model.t("Buộc tắt", "Force stop")
-                           : (unsure ? model.t("Vẫn dừng", "Stop anyway") : model.t("Dừng", "Stop"))) { model.confirmStop() }
-                        .glassButton(prominent: true, tint: Theme.stopFill).disabled(model.stopRunning)
-                }
-            }
-            .padding(.top, 4)
-        }
-    }
-}
-
-struct GateList: View {
-    @EnvironmentObject var model: HogModel
-    let gates: [GateCheck]
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            ForEach(gates, id: \.gate) { g in
-                let (symbol, color): (String, Color) = switch g.result {
-                case .pass: ("checkmark.circle.fill", .green)
-                case .confirm: ("questionmark.circle.fill", .orange)
-                case .block: ("xmark.circle.fill", .red)
-                }
-                Label(g.reason, systemImage: symbol).foregroundStyle(color)
-            }
-        }
-        .font(.caption)
+        let sheet = MenuText.stop(plan, model.lang)
+        AskCard(title: sheet.title, points: sheet.points.map(\.rich), cancel: MenuText.label(sheet.confirm.isEmpty ? .close : .cancel, model.lang), confirm: sheet.confirm.isEmpty ? nil : sheet.confirm,
+                isBusy: model.stopRunning, onCancel: { model.stopPlan = nil }, onConfirm: { model.confirmStop() })
     }
 }

@@ -32,6 +32,10 @@ final class HogModel: ObservableObject {
     @Published var snapshot: Snapshot?
     @Published var overview: Overview?
     @Published var scanning = false
+    /// "Quét lại" does something: no scan is on its way, or the one that is hangs (`ScanTurns`).
+    @Published private(set) var canScan = true
+    @Published private(set) var scanLate = false
+    private var scans = ScanTurns()
     @Published var page: Page = .main {
         didSet {
             if case .entry = page { back = oldValue == .all ? .all : .main } else if page != .main { back = .main }
@@ -205,6 +209,7 @@ final class HogModel: ObservableObject {
             refresh()
             return menu(open: true)
         }
+        showScan(at: Date())
         lookAtQueue()
     }
 
@@ -310,7 +315,8 @@ final class HogModel: ObservableObject {
     /// A button on a job's line. What loses work asks once more first.
     func press(_ b: QueueButton, _ id: Int32) {
         guard !board.rests(id) else { return }
-        if b.losesWork { question = .stopJob(id) } else { ask(b.ask, id) }
+        // By the button and not by the job as it is by now: what the button said is what the person agreed to.
+        if b.losesWork { question = .stopJob(id) } else { ask(b.ask, id, inLineOnly: b.ask == .cancel) }
     }
 
     /// The person agreed to stop it.
@@ -320,13 +326,13 @@ final class HogModel: ObservableObject {
     }
 
     /// Writing is off the main thread too: while the machine swaps, one small file may take seconds.
-    private func ask(_ what: QueueControl.Ask, _ id: Int32) {
+    private func ask(_ what: QueueControl.Ask, _ id: Int32, inLineOnly: Bool = false) {
         if toast?.failed == true { toast = nil }
         guard let job = menu?.queue.job(id) else { return }
-        board.asked[id] = JobRequest(what, job, at: Date())
+        board.asked[id] = JobRequest(what, job, inLineOnly: inLineOnly, at: Date())
         let control = control
         Task { @MainActor in
-            let (isSent, isThere) = await Task.detached { (control.ask(what, id), control.knows(id)) }.value
+            let (isSent, isThere) = await Task.detached { (control.ask(what, id, inLineOnly: inLineOnly), control.knows(id)) }.value
             // Over by itself in that very moment: the next look says so, and nothing went wrong.
             guard !isSent, isThere else { return }
             board.asked[id] = nil
@@ -390,10 +396,11 @@ final class HogModel: ObservableObject {
         catalog = .load(.standard("catalog"))
     }
 
-    /// Menu opened: show the last scan at once and scan again in the background.
+    /// Menu opened: show the last scan at once and scan again in the background. Not while one is on its way, unless that one hangs.
     func refresh() {
-        guard !scanning else { return }
-        scanning = true
+        guard let turn = scans.begin(at: Date()) else { return }
+        (scanning, scanAgain) = (true, false)
+        showScan(at: Date())
         blocks.scanning(true, at: Date())
         applyLocks(at: Date())
         let analyzer = self.analyzer, catalog = self.catalog, notices = self.notices, queue = self.queue
@@ -403,7 +410,10 @@ final class HogModel: ObservableObject {
             // Here, not on the main thread: it walks through every process of the scan, and asks the disk where the sessions' folders are.
             let menuScan = MenuScan.make(snapshot, overview: overview, catalog: catalog, notices: notices, queue: queue, policy: QueuePolicy.load().policy)
             await MainActor.run {
-                let now = Date()
+                let now = Date(), counts = self.scans.end(turn)
+                self.showScan(at: now)
+                // Another one began because this one hung: what it brings now is old.
+                guard counts else { return }
                 (self.scan, self.snapshot, self.overview, self.menuScan) = (scan, snapshot, overview, menuScan)
                 self.scanning = false
                 self.usageOrder.scanned(menuScan.usage, by: self.sort)
@@ -413,6 +423,12 @@ final class HogModel: ObservableObject {
                 if self.scanAgain { self.scanAgain = false; self.refresh() }
             }
         }
+    }
+
+    private func showScan(at now: Date) {
+        let (can, late) = (scans.canBegin(at: now), scans.isLate(at: now))
+        if canScan != can { canScan = can }
+        if scanLate != late { scanLate = late }
     }
 
     /// Shows a scene as it is (`--render`): what HogCore made of a machine at some moment, kept in a file.

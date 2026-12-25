@@ -10,7 +10,7 @@ public enum MenuLabel: String, Sendable, CaseIterable {
     case looking, aboutTwoSeconds, nothingToClean, noMatch, search, clearSearch, byRAM, byCPU
     case ramColumnHint, cpuColumnHint, yourSessionHint, resumeHint
     case queueSetting, queueSettingHint, smallOrphans, smallOrphansHint, language, followSystem, openAtLogin, catRuns, catColour, notMeasured, privacy
-    case gone, untilAway, howToClose, close, cleaning
+    case gone, untilAway, howToClose, close, cleaning, scanStuck, meterHint
 }
 
 extension MenuText {
@@ -72,6 +72,8 @@ extension MenuText {
         case .howToClose: ("Cách đóng", "How to close")
         case .close: ("Đóng", "Close")
         case .cleaning: ("Đang dọn…", "Cleaning…")
+        case .scanStuck: ("macOS chưa trả lời", "macOS has not answered")
+        case .meterHint: ("Bấm để xem số này nghĩa là gì", "Press to see what this number means")
         case .gone: ("Không còn thấy thứ này: có thể nó đã thoát.", "Not there any more: it may have exited.")
         }
         return lang == .vi ? vi : en
@@ -81,7 +83,7 @@ extension MenuText {
     public static func waits(askedGb: Double, for seconds: TimeInterval, note: String?, _ lang: Lang) -> String {
         ([t(lang, "cần \(gb(askedGb, lang))", "needs \(gb(askedGb, lang))"), t(lang, "chờ \(clock(seconds))", "waiting \(clock(seconds))")] + (note.map { [$0] } ?? [])).joined(separator: " · ")
     }
-    /// "cần 5,0 GB · vượt hạn mức 8,0 GB": instead of the time, for a job that is over the limit.
+    /// "cần 5 GB · vượt hạn mức 8 GB": instead of the time, for a job that is over the limit.
     public static func waits(askedGb: Double, overLimit: String, _ lang: Lang) -> String { t(lang, "cần \(gb(askedGb, lang))", "needs \(gb(askedGb, lang))") + " · " + overLimit }
 
     /// Next to "Đang chạy · giữ chỗ" and "Đang nghỉ": "giữ 3,8 GB".
@@ -101,11 +103,11 @@ extension MenuText {
         }
     }
 
-    /// What a pointer resting on a job's button is told. `position`: in the line; `nil` for one that runs or is paused.
-    public static func hint(_ ask: QueueControl.Ask, owner: JobOwner?, position: Int?, _ lang: Lang) -> String {
+    /// What a pointer resting on a job's button is told. `position`: in the line; `nil` for one that stands in none. `losesWork`: it has begun (`QueueButton`).
+    public static func hint(_ ask: QueueControl.Ask, owner: JobOwner?, position: Int?, losesWork: Bool = false, _ lang: Lang) -> String {
         switch ask {
         case .resume: label(.resumeHint, lang)
-        case .cancel: position == nil ? t(lang, "Dừng job này. Phải chạy lại từ đầu.", "Stops this job. It starts over.") : t(lang, "Bỏ job khỏi queue. Chưa chạy nên không mất gì.", "Takes the job out of the queue. It has not run, so nothing is lost.")
+        case .cancel: losesWork ? t(lang, "Dừng job này. Phải chạy lại từ đầu.", "Stops this job. It starts over.") : t(lang, "Bỏ job khỏi queue. Chưa chạy nên không mất gì.", "Takes the job out of the queue. It has not run, so nothing is lost.")
         case .first, .ahead:
             owner == .you ? t(lang, "Đưa lên đầu queue; tự chạy khi còn nhận được đủ RAM", "To the front of the queue; starts when there is room")
                 : position == 1 ? t(lang, "Bỏ hạn mức, điều kiện CPU và phần đặt trước; chạy ngay khi đủ RAM", "Skips the limit, the CPU and the reservations; starts as soon as RAM allows")

@@ -151,14 +151,14 @@ import Testing
 
     @Test func linesWithNumbersInThem() {
         #expect(MenuText.waits(askedGb: 1.5, for: 492, note: "./... -race", .vi) == "cần 1,5 GB · chờ 8:12 · ./... -race" && MenuText.waits(askedGb: 1.5, for: 5, note: nil, .en) == "needs 1.5 GB · waiting 0:05")
-        #expect(MenuText.waits(askedGb: 5, overLimit: "vượt hạn mức 8,0 GB", .vi) == "cần 5,0 GB · vượt hạn mức 8,0 GB")
+        #expect(MenuText.waits(askedGb: 5, overLimit: "vượt hạn mức 8 GB", .vi) == "cần 5 GB · vượt hạn mức 8 GB")
         #expect(MenuText.holding(3.8, .vi) == "giữ 3,8 GB" && MenuText.roomFor(0.9, .vi) == "còn nhận được 900 MB" && MenuText.roomFor(0, .en) == "room for 0 GB")
         #expect(MenuText.shortSlot(0.6, .vi) == ("Thiếu", "600 MB") && MenuText.shortSlot(0.6, .en) == ("600 MB", "short"))
         #expect(MenuText.working(.cancel, isWaiting: true, .vi) == "Đang bỏ…" && MenuText.working(.cancel, isWaiting: false, .vi) == "Đang dừng…" && MenuText.working(.first, isWaiting: true, .en) == "Moving up…")
         #expect(MenuText.pid(40122, owner: .you, .vi) == "PID 40122 · session của bạn" && MenuText.pid(40122, owner: nil, .vi) == "PID 40122" && MenuText.pids([84521, 34381]) == "PID 84521, 34381")
         #expect(MenuText.more(processes: 213, .vi) == "Tất cả 213 process" && MenuText.more(processes: 213, .en) == "All 213 processes" && MenuText.all(processes: 1, .en) == "1 process")
-        #expect(MenuText.rest(.init(count: 5, bytes: 2 << 30, cpuPct: 3), .vi) == "5 nhóm khác · 2,0 GB · 3 %" && MenuText.rest(.init(count: 1, bytes: 300 << 20, cpuPct: 0.4), .en) == "1 more group · 300 MB · <1 %")
-        #expect(MenuText.ofTotal(16, .vi) == "/ 16 GB" && MenuText.usesRAM(22 << 20, .vi) == "Tự dùng 22 MB RAM" && MenuText.updated("10:52:07", .en) == "Updated 10:52:07")
+        #expect(MenuText.rest(.init(count: 5, bytes: 2 << 30, cpuPct: 3), .vi) == "5 nhóm khác · 2 GB · 3 %" && MenuText.rest(.init(count: 1, bytes: 300 << 20, cpuPct: 0.4), .en) == "1 more group · 293 MB · <1 %")
+        #expect(MenuText.ofTotal(16, .vi) == "/ 16 GB" && MenuText.usesRAM(22 << 20, .vi) == "Tự dùng 21 MB RAM" && MenuText.updated("10:52:07", .en) == "Updated 10:52:07")
         #expect(MenuText.queueOff(until: now.addingTimeInterval(41.5 * 60), at: now, .vi) == "Đang tắt, còn 42 phút.")
         #expect(MenuText.hint(.first, owner: .you, position: 3, .vi).hasPrefix("Đưa lên đầu queue; tự chạy") && MenuText.hint(.first, owner: .unattended, position: 1, .vi).hasPrefix("Bỏ hạn mức"))
         let sheet = MenuText.queueOffSheet(look([running, mine]), .vi)

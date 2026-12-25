@@ -161,7 +161,10 @@ import Testing
         #expect(Format.bytes(1_380_000_000, .vi) == "1,3 GB")
         #expect(Format.bytes(1_380_000_000, .en) == "1.3 GB")
         #expect(Format.bytes(6_300_000, .vi) == "6 MB")
-        #expect(Format.bytes(999 << 20, .vi) == "999 MB" && Format.bytes(1000 << 20, .vi) == "1,0 GB" && Format.bytes(1023 << 20, .en) == "1.0 GB", "three digits at most: its place holds no more")
+        #expect(Format.bytes(1000 << 20, .vi) == "977 MB" && Format.bytes(1020 << 20, .vi) == "1 GB" && Format.bytes(1023 << 20, .en) == "1 GB", "three digits at most: its place holds no more")
+        #expect(Format.bytes(8 << 30, .vi) == "8 GB" && Format.bytes(8 << 30, .en) == "8 GB" && Format.bytes(0, .vi) == "0 GB")
+        for lang in Lang.allCases { for gb in [0.3, 0.7, 0.994, 0.996, 1, 1.04, 7.96, 8.1, 12] { #expect(Format.bytes(Int64(gb * 1_073_741_824), lang) == Format.gb(gb, lang), "one amount, written one way") } }
+        #expect(Format.gb(.nan, .vi) == "–" && Format.gb(-1, .vi) == "0 GB" && Format.tenths(9.96, .vi) == "10" && Format.tenths(0.5, .en) == "0.5")
         #expect(Format.duration(934_563, .vi) == "11 ngày")
         #expect(Format.duration(934_563, .en) == "11 days")
         #expect(Format.duration(7_200, .vi) == "2 giờ")
