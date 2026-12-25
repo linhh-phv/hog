@@ -84,10 +84,12 @@ public enum KillRules {
         }
     }
 
+    private static let containerTools: Set<String> = ["docker", "podman", "orbctl", "orb", "supabase", "simctl", "adb", "tmux"]
     private static let session = Rx(#"^(gui|user|login)/[^/]+/?$"#)
 
     /// `docker stop $(docker ps -q)`, `simctl shutdown all`, `adb kill-server`: not what the caller started, but all there is. `given`: a list of all of them.
     private static func allOfThem(_ prog: String, _ t: [String], given: Bool) -> Bool {
+        guard containerTools.contains(prog) else { return false }
         let words = t.filter { !$0.hasPrefix("-") }, first = words.first ?? "", second = words.dropFirst().first ?? ""
         switch prog {
         case "docker", "podman":
@@ -104,18 +106,21 @@ public enum KillRules {
 
     // MARK: - In the code of another language
 
-    private static let interpreter = Rx(#"^(python[\d.]*|node|bun|deno|perl|ruby|osascript)$"#)
+    private static let interpreters: Set<String> = ["node", "bun", "deno", "perl", "ruby", "osascript"]
+    private static let stops = ["kill", "shutdown", "reboot"]
     /// `os.system('pkill -f node')`, `execSync("…")`, `subprocess.run(['pkill', …`, `do shell script "…"`. Text that only names a command stands in no call like that.
     private static let started = Rx(#"(?:system|exec|execSync|execFile|execFileSync|spawn|spawnSync|run|call|Popen|check_output|check_call|shell script)\s*\(?\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|`([^`]*)`|\[([^\]]*)\])"#)
     private static let killsAll = Rx(#"\bkill\b\s*\(?\s*['"]?(?:-1\b|-?\w+['"]?\s*,\s*-1\b)"#)
 
     /// What a program given on the line (`-c`, `-e`, a here-document) starts by itself. Files are not read for it.
     static func inCode(_ prog: String, _ args: [ShellArg], _ stdin: ShellStream) -> [Reason] {
-        guard interpreter.test(prog) else { return [] }
+        guard interpreters.contains(prog) || prog.hasPrefix("python") else { return [] }
         let t = args.map(\.text), at = t.firstIndex { ["-c", "-e", "-E", "--eval", "eval"].contains($0) }
-        guard let code = at.map({ t.dropFirst($0 + 1).joined(separator: "\n") }) ?? (t.allSatisfy({ $0.hasPrefix("-") }) ? stdin.text : nil), code.contains("kill") || code.contains("shutdown") || code.contains("reboot") else { return [] }
-        let lines = started.all(code).compactMap { g in g[1] ?? g[2] ?? g[3] ?? g[4].map { $0.replacingOccurrences(of: ",", with: " ") } }
-        return (prog != "osascript" && killsAll.test(code) ? [.everything("\(prog) … kill -1")] : []) + lines.flatMap { check($0.replacingOccurrences(of: "\\\"", with: "\"")) }
+        guard let code = at.map({ t.dropFirst($0 + 1).joined(separator: "\n") }) ?? (t.allSatisfy({ $0.hasPrefix("-") }) ? stdin.text : nil), stops.contains(where: code.contains) else { return [] }
+        // A document of a hundred thousand lines may be on its way through here: only the lines that name one of these are looked at.
+        let some = code.split(separator: "\n").filter { line in line.count < 2000 && stops.contains { line.contains($0) } }.prefix(200).joined(separator: "\n")
+        let lines = started.all(some).compactMap { g in g[1] ?? g[2] ?? g[3] ?? g[4].map { $0.replacingOccurrences(of: ",", with: " ") } }
+        return (prog != "osascript" && killsAll.test(some) ? [.everything("\(prog) … kill -1")] : []) + lines.flatMap { check($0.replacingOccurrences(of: "\\\"", with: "\"")) }
     }
 
     /// Processes named by the output of something else, given to `kill`.

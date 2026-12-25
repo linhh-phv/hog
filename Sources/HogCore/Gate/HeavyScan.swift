@@ -54,8 +54,8 @@ public enum Leave: Sendable, Equatable {
     /// From a variable; another tool that shares the queue may have its own (`<NAME>_ASKED`). `nil` = that is none of them, or says nothing.
     init?(variable name: String, _ value: String) {
         func ends(_ end: String) -> Bool { name.hasSuffix(end) && name.count > end.count && name.dropLast(end.count).allSatisfy { $0.isASCII && $0.isUppercase } }
-        guard Self.says(value) else { return nil }
-        if ends("_ASKED") { self = .asked(value) } else if ends("_NO_BUILD") { self = .noBuild(value) } else { return nil }
+        // The name first: every variable of every script comes by here, and some hold megabytes.
+        if ends("_ASKED"), Self.says(value) { self = .asked(value) } else if ends("_NO_BUILD"), Self.says(value) { self = .noBuild(value) } else { return nil }
     }
 
     static func from(_ environment: [String: String]) -> Leave? { environment.sorted { $0.key < $1.key }.lazy.compactMap { Leave(variable: $0.key, $0.value) }.first }
@@ -526,7 +526,7 @@ extension ShellWalk {
         let own = queueing[file] ?? Self.queuesItself.test(line)
         queueing[file] = own
         sh.queued = outer || own
-        naming(ShellText.base(path), isInstaller: Self.isInstaller(line)) { text(line, &sh, path: file, isLibrary: isLibrary) }
+        naming(ShellText.base(path), isInstaller: isInstaller(file, line)) { text(line, &sh, path: file, isLibrary: isLibrary) }
         sh.queued = outer
     }
 }

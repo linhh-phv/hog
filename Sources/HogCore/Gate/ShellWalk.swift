@@ -173,8 +173,14 @@ final class ShellWalk {
     func refuse(_ reasons: [KillRules.Reason]) {
         add(installers == 0 ? reasons : reasons.filter { if case .hogItself = $0 { false } else { true } })
     }
-    private var installers = 0
-    static func isInstaller(_ script: String) -> Bool { script.contains("HogBar") && script.contains("launchctl") }
+    private var installers = 0, installs: [String: Bool] = [:]
+    /// Asked once for each file: a script may be started a thousand times. Only what is on disk can be one.
+    func isInstaller(_ file: String, _ script: String) -> Bool {
+        if let known = installs[file] { return known }
+        let `is` = files[file] == nil && script.contains("HogBar") && script.contains("launchctl")
+        installs[file] = `is`
+        return `is`
+    }
 
     /// A file on disk.
     func onDisk(_ path: String) -> Script? {

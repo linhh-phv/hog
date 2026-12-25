@@ -211,6 +211,7 @@ import Testing
         _ = hits("for x in 1 2 3 4 5 6 7 8; do " + String(repeating: "echo $x $(", count: 15) + "echo $x" + String(repeating: ")", count: 15) + "; done")
         _ = hits(String(repeating: "npx ", count: 5000) + "jest"); _ = hits(String(repeating: "perl 5 ", count: 5000) + "jest")
         _ = hits(String(repeating: "echo a line of text that is only shown\n", count: 5000))
+        _ = KillRules.check("python3 - <<'E'\n" + String(repeating: "run('kill it', system(\"x\"))\n", count: 5000) + "E")
         #expect(Date().timeIntervalSince(start) < 5)
     }
 
