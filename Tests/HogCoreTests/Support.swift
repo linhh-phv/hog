@@ -85,3 +85,6 @@ enum SampleSnapshot {
         )
     }
 }
+
+/// The CPU time this thread has used, for a limit on how long something may take: on the clock that says more about what else the machine is doing, and a busy one failed the test.
+func workedS() -> Double { Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1e9 }

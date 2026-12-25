@@ -78,9 +78,9 @@ import Testing
     @Test func codeInCodeInCode() {
         func nested(_ n: Int) -> String { (0..<n).reduce("system(q{pkill -f node})") { c, _ in "system(q{perl -e 'x' - <<E\n\(c)\nE\n})" } }
         #expect(Self.refused("perl", nested(0)) && Self.refused("python3", "os.system(\"\"\"python3 -c 'import os; os.system(\\\"pkill -f node\\\")'\"\"\")"))
-        let start = Date()
+        let start = workedS()
         _ = Self.refused("perl", nested(24))
-        #expect(Date().timeIntervalSince(start) < 3, "\(Date().timeIntervalSince(start)) s")
+        #expect(workedS() - start < 3, "\(workedS() - start) s")
     }
 
     // MARK: - What it only speaks of
@@ -147,10 +147,10 @@ import Testing
     ]
     @Test(arguments: endless) func anythingIsReadInNoTime(_ code: String) {
         for prog in ["python3", "node", "perl", "ruby", "osascript"] {
-            let start = Date()
+            let start = workedS()
             _ = ForeignCode(prog, [], stdin: code)?.starts()
             _ = ForeignCode(prog, [], stdin: code)?.bare(keeping: ["app"])
-            #expect(Date().timeIntervalSince(start) < 4, "\(prog) \(code.prefix(20)): \(Date().timeIntervalSince(start)) s, a debug build")
+            #expect(workedS() - start < 4, "\(prog) \(code.prefix(20)): \(workedS() - start) s, a debug build")
         }
     }
 }
