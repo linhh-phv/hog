@@ -321,7 +321,9 @@ public struct Analyzer: Sendable {
             f["net.listen_count"] = .null
         }
         (f["tree.wrote_s"], f["tree.partner"]) = (.null, .null)  // `analyze` asks for them where they matter
-        f["tree.sessions"] = .int(Int64(tree.filter(ctx.sessionPids.contains).count))
+        // By its file, or by its program: with a folder of its own for its settings there is no file where hog looks.
+        let sessions = tree.filter { ctx.sessionPids.contains($0) || ctx.catalogOf[$0] == Self.sessionEntry }.count
+        f["tree.sessions"] = sessions == 0 && scan.sessions == nil ? .null : .int(Int64(sessions))
         f["queue.job"] = ctx.jobPids.map { .bool($0.contains(pid)) } ?? .null
         f["self.ancestor"] = .bool(ctx.selfSet.contains(pid))
         // Same VS Code window as hog's caller: "the window containing it" (design 6.2, 8 G1).
@@ -398,6 +400,9 @@ public struct Analyzer: Sendable {
         return min(1, Double(rs) / Double(fp))
     }
 
+    /// What the catalog calls a Claude Code session.
+    static let sessionEntry = "claude-code-session"
+
     /// launchd's label for something opened in Finder, from the Dock or with `open`: "application.com.vendor.app.123.456".
     static func isOpenedApp(_ label: String) -> Bool { label.hasPrefix("application.") }
 
@@ -438,7 +443,7 @@ public struct Analyzer: Sendable {
 
     func label(pid: Int32, p: RawProcess, catalogId: String?, ownership: ProcessOwnership?, scan: Scan) -> String {
         if let id = catalogId, let name = catalog.entries[id]?.name.text(lang) {
-            if id == "claude-code-session", let project = ownership?.project { return "\(name) — \(project)" }
+            if id == Self.sessionEntry, let project = ownership?.project { return "\(name) — \(project)" }
             return name
         }
         let exe = p.exePath.map { ($0 as NSString).lastPathComponent } ?? "pid \(pid)"

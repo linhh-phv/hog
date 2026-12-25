@@ -24,6 +24,9 @@
     },
     {
       "exe": "claude"
+    },
+    {
+      "exe_path_contains": "/.local/share/claude/versions/"
     }
   ],
   "provenance": {

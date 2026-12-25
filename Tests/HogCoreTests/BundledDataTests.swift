@@ -136,6 +136,7 @@ import Testing
         #expect(catalog.match(MatchSubject(exeName: "Code Helper", args: "Code Helper --type=utility --utility-sub-type=node.mojom.NodeService", vscodeRole: "file-watcher")) == "vscode-file-watcher")
         #expect(catalog.match(MatchSubject(exeName: "Code Helper", args: "Code Helper --type=gpu-process")) == "vscode-gpu")
         #expect(catalog.match(MatchSubject(exeName: "claude", exePath: "/Users/me/.vscode/extensions/anthropic.claude-code-2.1.300-darwin-arm64/resources/native-binary/claude")) == "claude-code-session")
+        #expect(catalog.match(MatchSubject(exeName: "2.1.300", exePath: "/Users/me/.local/share/claude/versions/2.1.300")) == "claude-code-session", "installed by itself, its program is called like its version")
         #expect(catalog.match(MatchSubject(exeName: "watchman", exePath: "/opt/homebrew/bin/watchman")) == "watchman")
         #expect(catalog.match(MatchSubject(containerImage: "mongo:7")) == "docker-container")
         #expect(catalog.match(MatchSubject(exeName: "node", args: "node server.js")) == nil)

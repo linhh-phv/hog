@@ -25,7 +25,7 @@ import Testing
         var s = Scan(takenAt: now, home: "/Users/me", selfPid: 20, selfUid: 501, system: RawSystem(memTotalBytes: 17_179_869_184, ncpu: 8, pageSize: 16384),
                      processes: Dictionary(uniqueKeysWithValues: all.map { ($0.pid, $0) }), cpuNowPct: cpuNow, launchd: [:],
                      network: connectionsOf.map { .init(listening: [:], connections: $0.map { .init(pid: $0, localPort: 5432, remotePort: 50_000) }) })
-        s.queue = queue
+        (s.queue, s.sessions) = (queue, [:])
         return s
     }
 
@@ -94,6 +94,14 @@ import Testing
         var s = scan([p(500, 1, server, args: "--inspect-port=0", mb: 900), p(501, 500, claude, mb: 300)], cpuNow: [500: 0, 501: 0])
         s.sessions = [501: ClaudeSession(pid: 501, sessionId: "s", cwd: "/Users/me/code/web-app", busy: true, statusUpdatedAt: now, startedAt: nil, procStart: now.addingTimeInterval(-5 * 3600))]
         #expect(try !look(s, 500).sure)
+        // Whether there is one has to be known: from its file, or from the program itself where that file lies somewhere else.
+        s.sessions = [:]
+        let elsewhere = try look(s, 500)
+        #expect(!elsewhere.sure && elsewhere.item.facts["tree.sessions"] == .int(1), "started with a folder of its own for its settings")
+        s = scan([p(500, 1, server, args: known, mb: 900)], cpuNow: [500: 0])
+        s.sessions = nil
+        let blind = try look(s, 500)
+        #expect(!blind.offered && blind.item.facts["tree.sessions"] == .null, "nobody could look: that is not the same as none")
     }
 
     @Test func seesWhoIsAtTheOtherEnd() throws {

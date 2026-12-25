@@ -43,8 +43,9 @@ public struct ExternalSensors: Sendable {
               let e = Command.run(lsof, ["-nP", "-iTCP", "-sTCP:ESTABLISHED", "-F", "pn"]) else {
             return Sensed(value: nil, status: SensorStatus(name: "lsof", status: .error, tookMs: 0, note: "could not start lsof"))
         }
-        // lsof exits 1 when nothing matched; that is a valid empty result.
-        if l.timedOut || e.timedOut { return Sensed(value: nil, status: failed("lsof", l.timedOut ? l : e)) }
+        // It exits 1 when nothing matched, and that is a valid empty result. Killed on the way, or stopped by an error, it has counted nothing: "no connections" would make things look forgotten.
+        func isComplete(_ r: Command.Result) -> Bool { !r.timedOut && (r.status == 0 || r.status == 1 && (!r.stdout.isEmpty || r.stderr.isEmpty)) }
+        for r in [l, e] where !isComplete(r) { return Sensed(value: nil, status: failed("lsof", r)) }
         return Sensed(value: Network(listening: LsofParser.listening(l.stdout), connections: LsofParser.established(e.stdout)),
                       status: SensorStatus(name: "lsof", status: .ok, tookMs: l.tookMs + e.tookMs))
     }
@@ -154,8 +155,11 @@ public struct ExternalSensors: Sendable {
     public func claudeSessions() -> Sensed<[Int32: ClaudeSession]> {
         let dir = URL(fileURLWithPath: home).appendingPathComponent(".claude/sessions")
         let started = Date()
-        guard let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) else {
-            return Sensed(value: nil, status: SensorStatus(name: "claude", status: .unavailable, tookMs: 0, note: "no ~/.claude/sessions"))
+        let files: [URL]
+        do { files = try FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) } catch {
+            // Without Claude Code there is no folder: then there are no sessions, and that is known.
+            let isMissing = (error as? CocoaError)?.code == .fileReadNoSuchFile
+            return Sensed(value: isMissing ? [:] : nil, status: SensorStatus(name: "claude", status: .unavailable, tookMs: 0, note: isMissing ? "no ~/.claude/sessions" : "cannot list ~/.claude/sessions"))
         }
         var sessions: [Int32: ClaudeSession] = [:]
         var unreadable = 0

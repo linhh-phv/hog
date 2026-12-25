@@ -405,7 +405,7 @@ Quy tắc là **dữ liệu** (`rules/<id>.json`). Ngôn ngữ cố ý nhỏ: kh
   `/usr/lib`, `/usr/share`, `/Library/Apple`; **không** gồm `/usr/local` — nơi công cụ của user như `/usr/local/go/bin/go` hay Node cài
   bằng pkg nằm).
   Từ 2026-12-25: `tree.established`, `tree.cpu_avg_pct` (kết nối và CPU trung bình của tiến trình **cùng mọi thứ dưới nó**, tính cả tiến trình con đã xong: `ri_child_user_time`), `tree.cpu_now_pct` và
-  `tree.footprint_bytes` (CPU lúc này và RAM của cả cây đó: `uv` 20 MB mở một Python 3 GB thì dòng của nó phải nói 3 GB), `session.commands` (số lệnh mà phiên Claude đang có chạy, kể cả chạy nền), `tree.sessions` (số phiên Claude nằm trong cây đó), `tree.partner` (ngoài cây đó còn
+  `tree.footprint_bytes` (CPU lúc này và RAM của cả cây đó: `uv` 20 MB mở một Python 3 GB thì dòng của nó phải nói 3 GB), `session.commands` (số lệnh mà phiên Claude đang có chạy, kể cả chạy nền), `tree.sessions` (số phiên Claude nằm trong cây đó, biết qua file phiên **hoặc** qua chương trình khớp mục `claude-code-session`: phiên có thư mục cấu hình riêng thì không để file ở chỗ hog nhìn; `null` khi không thấy phiên nào mà cũng không đọc được thư mục phiên), `tree.partner` (ngoài cây đó còn
   ai đang nói chuyện, hay nối vào được, không: language server mở qua một script trung gian thì mồ côi mà vẫn trả lời editor. `true` khi có process ngoài cây cầm đầu kia của một pipe hay unix socket, kể cả đầu mà chính cây đó cũng giữ một bản (phải nhìn mọi process, đo được 5–6 ms với 909 process); và khi cây đó đang **nghe** một cổng hay
   unix socket. `null` khi không xem được, hoặc nó đang mở một FIFO hay terminal: đầu kia có thể có người mà macOS không nói. Socket tới daemon của macOS (`/var/run/`) không tính), `tree.wrote_s` (giây từ lần cuối một file mà cây đó đang mở để ghi đổi nội dung; `null` khi không mở file nào để ghi; chỉ đọc cho
   thứ sắp được gợi ý, vì phải hỏi macOS từng file đang mở), `queue.job` (thuộc
@@ -596,7 +596,8 @@ App: bấm "Dừng…" ─┐                 CLI: hog stop <pid | cổng | item
                                  chỉ chạy nếu trạng thái hiện tại vẫn khớp kế hoạch (G3)
                         → quét lại, dựng lại kế hoạch (`Stopper.renew`): lý do đã nói lúc đồng ý không còn,
                           hoặc có cổng mới phải hỏi → không làm gì, báo "đã đổi"
-                          (kế hoạch buộc tắt giữ danh sách cổng đã được trả lời ở kế hoạch SIGTERM: `agreed`)
+                          (kế hoạch buộc tắt giữ danh sách câu hỏi đã được trả lời ở kế hoạch SIGTERM: `agreed`;
+                          so theo từng lý do đứng sau cổng, `because`, không chỉ theo tên cổng: "thuộc cửa sổ" ≠ "có job của queue")
                         → thực thi → G4/G5 → đọc lại để xác nhận kết quả → G8
 ```
 

@@ -143,7 +143,7 @@ import Testing
             (root.ppid, root.exePath, root.uid) = (0, "/sbin/launchd", 0)
             return FreshLook(Scan(takenAt: Date().addingTimeInterval(7200), home: "/Users/me", selfPid: 20, selfUid: getuid(), system: RawSystem(memTotalBytes: 17_179_869_184, ncpu: 8, pageSize: 16384),
                                   processes: [1: root, 20: hog, child.pid: p], cpuNowPct: [child.pid: 0], launchd: [:],
-                                  network: .init(listening: [:], connections: (0..<connections).map { .init(pid: child.pid, localPort: 5432, remotePort: 50_000 + $0) })), analyzer)
+                                  network: .init(listening: [:], connections: (0..<connections).map { .init(pid: child.pid, localPort: 5432, remotePort: 50_000 + $0) }), sessions: [:]), analyzer)
         }
         let shown = look(0), (identity, item) = try stopper.resolve("\(child.pid)", in: shown.snapshot, scan: shown.scan), agreed = stopper.plan(identity, item: item, snapshot: shown.snapshot, scan: shown.scan)
         #expect(agreed.rules == ["orphan-quiet"] && agreed.blocked == nil && agreed.askFirst == nil, "\(agreed.gates)")
