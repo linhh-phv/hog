@@ -104,6 +104,9 @@ public struct Overview: Sendable, Equatable {
     public var selfBytes: Int64?
     /// Sensors that could not measure, in words ("Docker — the engine is stopped"), and data-file warnings.
     public var notes: [String]
+    /// Share of the whole machine's CPU that belongs to none of the groups: the kernel itself, and programs that were over before anybody looked. With it the groups add up to `cpuUsed`.
+    /// `nil` when macOS's own part is not known: then all of that is in the `system` group.
+    public var cpuUnassigned: Double?
 
     /// Groups on the main page before "Tất cả N tiến trình".
     public static let mainGroups = 5
@@ -273,11 +276,13 @@ public struct Overview: Sendable, Equatable {
             g.entries = g.entries.map { e in var e = e; e.cpu = e.cpu.map { $0 / cores }; return e }
             return g
         }
-        let systemCPU = (s.cpu.top.value?.first { $0.id == "system" }?.pct).map { $0 / cores }
+        let systemCPU = (s.cpu.systemPct ?? s.cpu.restPct ?? s.cpu.top.value?.first { $0.id == "system" }?.pct).map { $0 / cores }
         if s.memory.unreadableProcessCount > 0 || systemCPU != nil {
             list.append(Group(id: "system", kind: .system, name: t("macOS và hệ thống", "macOS and system"),
                               summary: t("hog không đọc được từng tiến trình", "hog cannot read each process"),
-                              bytes: 0, cpu: systemCPU, entries: [], processCount: s.memory.unreadableProcessCount))
+                              bytes: 0, cpu: systemCPU, entries: (s.cpu.system ?? []).map {
+                                  Entry(id: $0.id, name: $0.label, detail: "", bytes: nil, cpu: $0.pct / cores, pids: [], itemId: nil, unknown: false, cleanup: nil, summary: nil, stopEffect: nil, orphaned: false)
+                              }, processCount: s.memory.unreadableProcessCount))
         }
 
         let reclaimable = cleanups.compactMap(\.bytes).reduce(0, +)
@@ -286,7 +291,8 @@ public struct Overview: Sendable, Equatable {
                         cpuUsed: s.cpu.usedPct, swapUsed: s.memory.swapUsedBytes.value, compressed: s.memory.compressedStoredBytes.value,
                         thermal: s.cpu.thermal.value, heat: s.heat, cleanups: cleanups, reclaimable: reclaimable, groups: list,
                         processCount: s.processes.count + s.memory.unreadableProcessCount, takenAt: s.takenAt,
-                        selfBytes: s.hog.selfFootprintBytes.value, notes: notes(s))
+                        selfBytes: s.hog.selfFootprintBytes.value, notes: notes(s),
+                        cpuUnassigned: s.cpu.systemPct == nil ? nil : s.cpu.restPct.map { $0 / cores })
     }
 
     /// The worst of memory pressure, heat and CPU, as one phrase plus a line.

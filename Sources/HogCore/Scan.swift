@@ -16,6 +16,8 @@ public struct Scan: Sendable {
     public var cpuNowPct: [Int32: Double]
     /// The same of the programs each has started that ended between the two samples (`CPUAccounting`). Only where there was any.
     public var cpuFinishedPct: [Int32: Double] = [:]
+    /// CPU % of the processes hog cannot read itself, macOS's own (`ExternalSensors.othersCPU`); `nil` when that is not known.
+    public var othersCpuPct: [Int32: (name: String, pct: Double)]?
     /// When the second CPU sample was read (`cpuTimeNs` is from then); `nil` in fast mode.
     public var cpuSampledAt: Date?
     /// CPU hog itself used between the two machine samples, its finished commands (`lsof`, `launchctl`…) included,
@@ -112,7 +114,11 @@ public struct Scanner: Sendable {
         var before: [Int32: RawProcess] = [:], second: [Int32: RawProcess] = [:]
         var sampledAt = Date()
         var elapsed = cpuInterval
+        var others: [Int32: (name: String, pct: Double)]?, ps: SensorStatus?
         if !fast {
+            // Around the window, not in it: it is hog's own, and takes longer than all the rest.
+            let othersBefore = ext.othersCPU(), othersStart = Date()
+            ps = othersBefore.status
             ticks0 = SystemReader.cpuTicks()
             usage0 = (Date(), Self.ownCPUSeconds())
             before = Self.readAll(includeArgs: false)
@@ -123,6 +129,17 @@ public struct Scanner: Sendable {
             elapsed = sampledAt.timeIntervalSince(windowStart)
             ticks1 = SystemReader.cpuTicks()
             usage1 = (Date(), Self.ownCPUSeconds())
+            if let was = othersBefore.value {
+                let after = ext.othersCPU(), ns = Date().timeIntervalSince(othersStart) * 1e9
+                ps = after.status
+                others = after.value.map { now in
+                    now.reduce(into: [:]) { out, p in
+                        // One that has started since counts whole; a number may have gone to somebody else.
+                        let before = was[p.key].flatMap { $0.name == p.value.name && $0.cpuNs <= p.value.cpuNs ? $0.cpuNs : nil } ?? 0
+                        if p.value.cpuNs > before { out[p.key] = (p.value.name, min(Double(p.value.cpuNs - before) / ns, 100) * 100) }
+                    }
+                }
+            }
         }
 
         var processes = first
@@ -148,7 +165,7 @@ public struct Scanner: Sendable {
         // Cheap (a few ms, no command): read in `--fast` too, after the CPU window like the other native numbers.
         let heat = HeatReader.read(table: smcKeys)
         sensors.append(heat.status)
-        sensors += [launchd?.status, network?.status, sessions?.status, docker?.status].compactMap { $0 }
+        sensors += [launchd?.status, network?.status, sessions?.status, docker?.status, ps].compactMap { $0 }
         if fast {
             sensors.append(SensorStatus(name: "vscode", status: .skipped, tookMs: 0, note: "--fast"))
             sensors.append(SensorStatus(name: "watchman", status: .skipped, tookMs: 0, note: "--fast"))
@@ -168,6 +185,7 @@ public struct Scanner: Sendable {
                 guard !fast else { return }
                 $0.cpuSampledAt = sampledAt
                 $0.cpuFinishedPct = finished
+                $0.othersCpuPct = others
                 $0.hogCpuPct = Self.cpuPercent(from: usage0, to: usage1)
             }
     }

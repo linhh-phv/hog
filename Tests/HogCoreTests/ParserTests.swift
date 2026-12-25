@@ -148,6 +148,17 @@ import Testing
         #expect(r.tookMs < 30_000, "a busy machine takes its time, but it is not the minute the command would take")
     }
 
+    @Test func nobodyWaitsLongerThanSaidForAChild() {
+        var pid: pid_t = 0, status: Int32 = 0
+        let args: [UnsafeMutablePointer<CChar>?] = [strdup("sleep"), strdup("60"), nil]
+        defer { args.forEach { free($0) } }
+        #expect(posix_spawn(&pid, "/bin/sleep", nil, nil, args, environ) == 0)
+        let start = Date()
+        #expect(!Command.ended(pid, within: 0.05, &status) && Date().timeIntervalSince(start) < 30, "still there: it is not waited for")
+        kill(pid, SIGKILL)
+        #expect(Command.ended(pid, within: 30, &status) && status & 0x7f == SIGKILL)
+    }
+
     @Test func aReaderToldToStopStillTakesWhatWasWritten() {
         var ends: [Int32] = [0, 0]
         #expect(pipe(&ends) == 0)

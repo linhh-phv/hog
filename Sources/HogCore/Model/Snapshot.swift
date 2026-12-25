@@ -114,10 +114,17 @@ public struct CPUInfo: Codable, Sendable, Equatable {
     /// without an app grouped by name, and `system` — CPU the machine used that no readable process accounts for (root
     /// processes such as WindowServer, kernel_task). `null` when per-process CPU was not measured (`--fast`).
     public var top: Measured<[CPUUser]>
+    /// What macOS's own programs used, those that run as other users (% of one core), and the biggest of them. Left out when hog could not find out: then it is part of `restPct`.
+    public var systemPct: Double?
+    public var system: [CPUUser]?
+    /// What nobody accounts for: the kernel itself, and programs that were over before anybody looked and whose parent is not readable.
+    public var restPct: Double?
 
     public init(userPct: Measured<Double> = nil, sysPct: Measured<Double> = nil, idlePct: Measured<Double> = nil,
-                load: Measured<[Double]> = nil, thermal: Measured<ThermalState> = nil, top: Measured<[CPUUser]> = nil) {
+                load: Measured<[Double]> = nil, thermal: Measured<ThermalState> = nil, top: Measured<[CPUUser]> = nil,
+                systemPct: Double? = nil, system: [CPUUser]? = nil, restPct: Double? = nil) {
         self.userPct = userPct; self.sysPct = sysPct; self.idlePct = idlePct; self.load = load; self.thermal = thermal; self.top = top
+        self.systemPct = systemPct; self.system = system; self.restPct = restPct
     }
 
     /// Share of the whole machine in use (100 − idle); `nil` in fast mode.

@@ -81,20 +81,16 @@ public enum Command {
 
         var timedOut = false
         var status: Int32 = 0
-        let deadline = Date().addingTimeInterval(timeout)
-        while true {
-            let w = waitpid(pid, &status, WNOHANG)
-            if w == pid || w == -1 { break }
-            if Date() >= deadline {
-                timedOut = true
-                kill(-pid, SIGTERM)
-                let hard = Date().addingTimeInterval(1)
-                while waitpid(pid, &status, WNOHANG) == 0 && Date() < hard { usleep(20_000) }
-                kill(-pid, SIGKILL)
-                waitpid(pid, &status, 0)
-                break
+        if !ended(pid, within: timeout, &status) {
+            timedOut = true
+            kill(-pid, SIGTERM)
+            let polite = ended(pid, within: 1, &status)
+            kill(-pid, SIGKILL)  // it, or who is left of its group
+            // One that macOS itself holds up (state `U`: listing all processes while a simulator opens an app) is gone only when macOS lets go of it, a minute later perhaps. Nobody waits for that.
+            if !polite, !ended(pid, within: 1, &status) {
+                status = SIGKILL
+                Thread.detachNewThread { var s: Int32 = 0; while waitpid(pid, &s, 0) == -1, errno == EINTR {} }
             }
-            usleep(10_000)
         }
         // Readers finish once every writer in the group is gone; a stray holder in another group may keep the pipe
         // open, so after 1 s they are told to stop, and the fds are closed only once they have (a reader still blocked
@@ -108,6 +104,16 @@ public enum Command {
         return Result(status: out.overflowed || err.overflowed ? 1 : exit, stdout: String(decoding: out.data, as: UTF8.self),
                       stderr: String(decoding: err.data, as: UTF8.self) + (out.overflowed || err.overflowed ? "\n(hog: output over \(maxOutput) bytes, stopped)" : ""),
                       timedOut: timedOut, tookMs: Int(Date().timeIntervalSince(started) * 1000), startedAt: started)
+    }
+
+    /// Waits at most `limit` seconds for a child to end; `false` when it is still there.
+    static func ended(_ pid: pid_t, within limit: TimeInterval, _ status: inout Int32) -> Bool {
+        let hard = Date().addingTimeInterval(limit)
+        while waitpid(pid, &status, WNOHANG) == 0 {
+            guard Date() < hard else { return false }
+            usleep(10_000)
+        }
+        return true
     }
 
     /// Output kept per stream; a command that writes more is killed (hog must not eat memory: QA 2026-10-26).

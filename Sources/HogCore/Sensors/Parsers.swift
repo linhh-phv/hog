@@ -248,3 +248,32 @@ public enum WatchmanParser {
         return subs.count
     }
 }
+
+/// `ps -axo pid=,ppid=,uid=,time=,comm=`: one line for each process, `  123     1     0   1:23.45 /usr/libexec/some thing`.
+public enum PsParser {
+    public struct Process: Sendable, Equatable {
+        public var name: String
+        public var cpuNs: UInt64
+    }
+
+    /// Those of other users than `uid`. Without what `parent` has started: that `ps` itself runs as root too.
+    static func others(_ text: String, except uid: UInt32, parent: Int32 = getpid()) -> [Int32: Process] {
+        var out: [Int32: Process] = [:]
+        for line in text.split(separator: "\n") {
+            let f = line.split(maxSplits: 4, omittingEmptySubsequences: true, whereSeparator: \.isWhitespace)
+            guard f.count == 5, let pid = Int32(f[0]), Int32(f[1]) != parent, let owner = UInt32(f[2]), owner != uid, let ns = nanoseconds(f[3]) else { continue }
+            out[pid] = Process(name: (String(f[4]).trimmingCharacters(in: .whitespaces) as NSString).lastPathComponent, cpuNs: ns)
+        }
+        return out
+    }
+
+    /// `1:23.45`, `125:01.20`, `2:05:01.20`, with a comma where the language writes one.
+    static func nanoseconds(_ s: Substring) -> UInt64? {
+        var total = 0.0
+        for part in s.split(separator: ":", omittingEmptySubsequences: false) {
+            guard let v = Double(part.replacingOccurrences(of: ",", with: ".")), v.isFinite, v >= 0 else { return nil }
+            total = total * 60 + v
+        }
+        return total < 1e9 ? UInt64(total * 1e9) : nil
+    }
+}

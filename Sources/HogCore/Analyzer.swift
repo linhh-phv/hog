@@ -148,7 +148,7 @@ public struct Analyzer: Sendable {
         }
 
         var owners = buildOwners(scan: scan, own: own)
-        let cpuTop = cpuTop(scan: scan, own: own, owners: owners)
+        let cpuTop = cpuTop(scan: scan, own: own, owners: owners), unread = Self.unread(scan)
         let findingItems = Set(findings.map(\.itemId))
         let processes = buildProcesses(scan: scan, own: own, catalogOf: catalogOf, itemOfPid: itemOfPid, mustInclude: findingItems)
         if !full {
@@ -175,7 +175,8 @@ public struct Analyzer: Sendable {
                            uptimeS: Measured(scan.system.uptimeS)),
             memory: memory,
             cpu: CPUInfo(userPct: Measured(scan.cpu?.user), sysPct: Measured(scan.cpu?.sys), idlePct: Measured(scan.cpu?.idle),
-                         load: Measured(scan.system.load), thermal: Measured(scan.system.thermal), top: Measured(cpuTop)),
+                         load: Measured(scan.system.load), thermal: Measured(scan.system.thermal), top: Measured(cpuTop),
+                         systemPct: unread.systemPct, system: unread.system, restPct: unread.restPct),
             heat: scan.heat,
             headline: Headline(level: .ok, text: "", glossaryIds: []),
             sensors: scan.sensors, owners: owners, processes: processes, items: items, findings: findings,
@@ -529,6 +530,23 @@ public struct Analyzer: Sendable {
         let age = (scan.cpuSampledAt ?? scan.takenAt).timeIntervalSince(start)
         return age >= 1 ? Double(ns) / 1e9 / age * 100 : nil
     }
+
+    /// The CPU that no process hog can read has used, in % of one core: by macOS's own programs, biggest first, and by whom nobody knows. Together with what `processes` say it is all the machine did.
+    static func unread(_ scan: Scan) -> (systemPct: Double?, system: [CPUUser]?, restPct: Double?) {
+        guard let idle = scan.cpu?.idle, !scan.cpuNowPct.isEmpty else { return (nil, nil, nil) }
+        let used = max(0, 100 - idle) * Double(scan.system.ncpu), left = max(0, used - scan.cpuNowPct.keys.reduce(0) { $0 + (scan.cpuPct($1) ?? 0) })
+        guard let others = scan.othersCpuPct else { return (nil, nil, left) }
+        var byName: [String: CPUUser] = [:]
+        for (_, p) in others {
+            var u = byName[p.name] ?? CPUUser(id: "system:" + p.name, label: p.name, pct: 0, count: 0)
+            (u.pct, u.count) = (u.pct + p.pct, u.count + 1)
+            byName[p.name] = u
+        }
+        // Two clocks: `ps` looked a little earlier and later than hog did.
+        let system = min(left, byName.values.reduce(0) { $0 + $1.pct })
+        return (system, Array(byName.values.filter { $0.pct >= 1 }.sorted { ($0.pct, $0.id) > ($1.pct, $1.id) }.prefix(maxSystem)), left - system)
+    }
+    static let maxSystem = 8
 
     /// A process this busy (% of one core) becomes an item whatever its size.
     static let significantCPUPct: Double = 50

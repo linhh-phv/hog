@@ -49,6 +49,19 @@ public struct ExternalSensors: Sendable {
                       status: SensorStatus(name: "lsof", status: .ok, tookMs: l.tookMs + e.tookMs))
     }
 
+    // MARK: ps
+
+    /// CPU time of the processes hog may not read: macOS runs its own as other users, and only `ps` is allowed to look at those. It does not know the kernel either. macOS may take a minute to list
+    /// all processes while a simulator opens an app; then there is no answer.
+    public func othersCPU(except uid: UInt32 = getuid()) -> Sensed<[Int32: PsParser.Process]> {
+        // Not the first `ps` there is: only the one that macOS came with may look.
+        guard let r = Command.run("/bin/ps", ["-axo", "pid=,ppid=,uid=,time=,comm="], timeout: 1.5) else {
+            return Sensed(value: nil, status: SensorStatus(name: "ps", status: .error, tookMs: 0, note: "could not start ps"))
+        }
+        guard r.status == 0, !r.timedOut else { return Sensed(value: nil, status: failed("ps", r)) }
+        return Sensed(value: PsParser.others(r.stdout, except: uid), status: SensorStatus(name: "ps", status: .ok, tookMs: r.tookMs))
+    }
+
     // MARK: launchd
 
     public func launchdJobs() -> Sensed<[Int32: String]> {
