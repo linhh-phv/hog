@@ -58,7 +58,7 @@ import Testing
             #expect(layout(other) == layout(same), "\(lang)")
         }
         let cpu = { MenuText.commonReason(.cpu(idle: $0), .vi)! }
-        #expect(MenuLayout.shape(cpu(3).text) == MenuLayout.shape(cpu(0.4).text) && MenuLayout.shape("còn nhận được 900 MB.") == MenuLayout.shape("còn nhận được 1,2 GB."))
+        #expect(MenuLayout.shape(cpu(3).text) == MenuLayout.shape(cpu(0.4).text) && MenuLayout.shape("còn nhận được 0,9 GB.") == MenuLayout.shape("còn nhận được 1,2 GB."))
         #expect(MenuLayout.shape("Chưa còn chỗ") != MenuLayout.shape("CPU đang kín"))
     }
 
@@ -142,7 +142,7 @@ import Testing
 
     /// A sentence gets the height it has with its numbers at their widest, so two that differ in their numbers only are given the same.
     @Test func aSentenceIsAsWideWithOneNumberAsWithAnother() {
-        for (a, b) in [("Có 900 MB / cần 1,5 GB", "Có 12,3 GB / cần 8 GB"), ("còn rảnh <1 %, chờ", "còn rảnh 100 %, chờ"), ("Nhiệt 95 °C", "Nhiệt 101 °C"), ("**0:07** đã chạy", "**1h40** đã chạy"), ("**0 GB** left", "**7.9 GB** left")] {
+        for (a, b) in [("Có 0,9 GB / cần 1,5 GB", "Có 12,3 GB / cần 8 GB"), ("còn rảnh <1 %, chờ", "còn rảnh 100 %, chờ"), ("Nhiệt 95 °C", "Nhiệt 101 °C"), ("**0:07** đã chạy", "**1h40** đã chạy"), ("**0 GB** left", "**7.9 GB** left")] {
             #expect(MenuText.widest(a) == MenuText.widest(b), "\(a)")
             #expect(MenuText.widest(a).count >= max(a.count, b.count) && MenuText.widest(b).count >= b.count)
         }

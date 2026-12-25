@@ -239,7 +239,7 @@ struct EntryPage: View {
                 let f = e.itemId.flatMap { id in model.snapshot?.findings.first { $0.itemId == id } }
                 VStack(alignment: .leading, spacing: Theme.s2) {
                     if let f {
-                        Part(title: e.cleanup != nil ? model.t("Vì sao nên dọn", "Why clean it up") : model.t("hog thấy", "hog noticed")) {
+                        Part(title: e.cleanup?.isSure == true ? model.t("Vì sao nên dọn", "Why clean it up") : model.t("hog thấy", "hog noticed")) {
                             Points(text: f.reason)
                         }
                     }

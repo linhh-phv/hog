@@ -452,8 +452,11 @@ final class HogModel: ObservableObject {
         var made = MenuModel.make(scan: menuScan, queue: queue, trouble: trouble, keeperDown: keeperDown, showsSmall: showsSmall, at: now, lang: lang)
         made.queue.commonReason = reason.add(made.queue.commonReason, at: now)
         if menu != made { menu = made }
-        // A question about something that is gone would come up again by itself with a later scan.
-        if case .clean(let id)? = question, !made.cleanups.contains(where: { $0.id == id }) { question = nil }
+        // A question about something that is gone would come up again by itself with a later scan; and there is nothing left to ask about something that is in use again.
+        if case .clean(let id)? = question, !made.cleanups.offered.contains(where: { $0.id == id }) {
+            question = nil
+            toast = Toast(text: made.cleanups.first { $0.id == id }.map { MenuText.notCleaned($0.name, lang) } ?? MenuText.label(.gone, lang), failed: true)
+        }
         let top = made.usage.map { Array(usageRows($0).prefix(UsageModule.shown)) } ?? []
         blocks.add(MenuLayout(made, chosen: .init(meter: openMeter, usage: openUsage, clean: openClean, job: board.opened, sort: sort), top: top, shown: UsageModule.shown), at: now)
         showLocks(at: now)
@@ -517,13 +520,19 @@ final class HogModel: ObservableObject {
     private func execute(_ plan: StopPlan) {
         guard let scan else { return }
         stopRunning = true
-        let stopper = self.stopper
+        let stopper = self.stopper, analyzer = self.analyzer, lang = lang
         Task.detached {
-            let outcome = stopper.execute(plan, scan: scan)
+            let result = FreshLook.take(after: scan, analyzer).carryOut(plan, stopper)
             await MainActor.run {
                 self.stopRunning = false
                 // The menu was closed meanwhile: what is left to ask belongs to a page nobody looks at.
                 guard self.menuOpen else { self.stopPlan = nil; return }
+                let outcome: Stopper.Outcome
+                switch result {
+                case .success(let o): outcome = o
+                case .failure(.blocked(let g)): outcome = .blocked(g)
+                case .failure: (self.stopPlan, self.page) = (nil, .main); self.toast = Toast(text: MenuText.notCleaned(plan.label, lang), failed: true); self.refresh(); return
+                }
                 switch outcome {
                 case .done(let m): self.stopPlan = nil; self.toast = Toast(text: m); self.page = .main; self.refresh()
                 case .needsNewPlan(let k): self.stopPlan = k  // G4: a new plan, a new "yes"
@@ -554,10 +563,11 @@ final class HogModel: ObservableObject {
             return
         }
         cleaning = id
-        let stopper = self.stopper, lang = lang
+        let stopper = self.stopper, analyzer = self.analyzer, lang = lang
         Task.detached {
             var tally = CleanTally()
-            for plan in plans.ready { tally.add(plan, stopper.execute(plan, scan: scan)) }
+            let look = FreshLook.take(after: scan, analyzer)
+            for plan in plans.ready { tally.add(plan, look.carryOut(plan, stopper)) }
             tally.hold(plans.held)
             let result = tally
             await MainActor.run {
@@ -567,7 +577,7 @@ final class HogModel: ObservableObject {
                     if self.stopPlan == nil, self.question == nil { self.stopPlan = result.next }
                     if let words = result.words(c, lang) { self.toast = Toast(text: words.text, failed: words.failed) }
                 }
-                if result.done > 0 { self.refresh() }
+                if result.done > 0 || result.hasChanged { self.refresh() }
             }
         }
     }

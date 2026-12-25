@@ -69,9 +69,9 @@ import Testing
         #expect(mine.id == 21 && mine.owner == .you && mine.title == "Go test · api" && mine.note == "./... -race" && q.hasYoursWaiting && q.yours?.text == "1 đang chờ")
         #expect(mine.wait?.kind == "room" && mine.buttons == [QueueButton(ask: .cancel, losesWork: false)] && mine.stop == nil)
         guard case .short(let card)? = mine.slot else { Issue.record("\(String(describing: mine.slot))"); return }
-        #expect(card.shortGb == 0.6 && card.roomGb == 0.9 && card.askedGb == 1.5 && card.text.plain == "Có 900 MB / cần 1,5 GB · đủ là tự chạy.")
+        #expect(card.shortGb == 0.6 && card.roomGb == 0.9 && card.askedGb == 1.5 && card.text.plain == "Có 0,9 GB / cần 1,5 GB · đủ là tự chạy.")
         #expect(card.fix?.cleanupId == "watchman" && card.fix?.isEnough == true && card.fix?.text.plain == "Dọn watchman (1,8 GB) là đủ.")
-        #expect(mine.explain.map(\.text) == ["khả dụng 4,9 GB − chừa 4 GB cho macOS và app = còn nhận được 900 MB", "· thiếu 600 MB."])
+        #expect(mine.explain.map(\.text) == ["khả dụng 4,9 GB − chừa 4 GB cho macOS và app = còn nhận được 0,9 GB", "· thiếu 0,6 GB."])
         #expect(mine.notes == ["Chừa 4 GB thay vì 4,8 GB vì job số 1 đã chờ hơn 1 phút.", "Job của bạn chỉ trừ phần job của chính bạn đã đặt trước."])
         #expect(q.roomGb == 0.9 && q.commonReason == nil, "there is something to give, only not enough for this one")
         let theirs = q.waiting[1]
@@ -95,7 +95,7 @@ import Testing
     @Test func cleanupOneJobRunsAndNobodyWaits() {
         let q = menu([ticket(1, .running, ram: 1.2, used: 0.7, ago: 26, name: "jest src/features/editor", tool: "Jest")], machine(freeGb: 7.4))
         #expect(q.summary == "1 chạy" && q.waiting.isEmpty && q.roomGb == nil && q.emptyText == nil && q.running[0].slot == nil && q.running[0].note == "src/features/editor")
-        #expect(q.running[0].explain == [MenuPoint("Đang giữ 700 MB", "(xin 1,2 GB). Xong là trả RAM cho queue.")])
+        #expect(q.running[0].explain == [MenuPoint("Đang giữ 717 MB", "(xin 1,2 GB). Xong là trả RAM cho queue.")])
     }
 
     @Test func tightBelowTheFloorAJobIsPaused() throws {

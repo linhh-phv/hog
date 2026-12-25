@@ -77,9 +77,10 @@ extension MenuCleanup {
             let losesNothing = entry?.losesNothing == true && c.verdict == .mayStop && !c.manual
             let port = process?.net.listen.map(\.port).min().map { " port \($0)" } ?? ""
             let name = c.name + (c.project.map { " · " + $0 } ?? "")
-            let summary = entry?.summary.text(lang)?.split(separator: "\n").first.map(String.init)
-            let what = isOrphan && tag != .noClients ? MenuText.orphan(lang) : MenuPoint(entry?.name.text(lang) ?? c.name, [summary, finding?.reason].compactMap { $0 }.joined(separator: " "))
-            let loses = isUnsure ? MenuText.unsure(lang) : losesNothing ? MenuPoint(MenuText.losesNothing(lang), effect.dropFirst().joined(separator: " "))
+            let summary = entry?.summary.text(lang)?.split(separator: "\n").first.map(String.init), reason = finding.map { $0.reason.replacingOccurrences(of: "\n", with: " ") }
+            // What speaks for it, in the words of the rules: they also say when it is not enough.
+            let what = isOrphan && tag != .noClients ? MenuText.orphan(reason, lang) : MenuPoint(entry?.name.text(lang) ?? c.name, [isUnsure ? nil : summary, reason].compactMap { $0 }.joined(separator: " "))
+            let loses = isUnsure ? MenuText.stopYourself(container: item?.kind == .container ? item?.label : nil, lang) : losesNothing ? MenuPoint(MenuText.losesNothing(lang), effect.dropFirst().joined(separator: " "))
                 : entry?.loses?.text(lang).map { MenuPoint(MenuText.losesLead(lang), $0) } ?? MenuPoint(nil, effect.first ?? "")
             let sheet = losesNothing || isUnsure ? nil : c.manual ? MenuText.closeYourself(name: name, effect: effect, lang)
                 : MenuText.stopCleanup(name: name, loses: entry?.loses?.text(lang), keeps: entry?.keeps?.text(lang), effect: effect, lang)
@@ -95,7 +96,7 @@ extension MenuCleanup {
         return out + [MenuCleanup(id: "small-orphans", itemIds: all.flatMap(\.itemIds), name: names.prefix(2).joined(separator: " + ") + (names.count > 2 ? " +\(names.count - 2)" : ""), tag: tag,
                                   tagText: MenuText.tag(tag, lang), detail: (whys.count == 1 ? whys.map { $0 } : []).joined() + (whys.count == 1 ? " · " : "") + MenuText.veryLight(lang),
                                   bytes: all.reduce(0) { $0 + ($1.bytes ?? 0) }, pids: all.flatMap(\.pids), what: what,
-                                  loses: losesNothing ? (all.first?.loses ?? MenuPoint(MenuText.losesNothing(lang), "")) : MenuPoint(nil, lang == .vi ? "Việc chúng đang làm dở, nếu có, sẽ dừng." : "Whatever they are in the middle of, if anything, stops."),
+                                  loses: losesNothing ? (all.first?.loses ?? MenuPoint(MenuText.losesNothing(lang), "")) : MenuText.smallLoss(lang),
                                   losesNothing: losesNothing, sheet: losesNothing ? nil : MenuText.stopCleanup(name: what.lead ?? "", loses: nil, keeps: nil, effect: [], lang), isSmall: true)]
     }
 }

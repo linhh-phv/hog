@@ -204,6 +204,12 @@ public struct MenuUsage: Sendable, Equatable, Codable {
         }
     }
 
+    /// The line that stands for a thing of "Nên dọn": it leads to the page of that process. `nil`: it is no process (a container), or gone by now.
+    public func place(of c: MenuCleanup) -> (row: String, line: String)? {
+        for row in rows { if let line = row.lines.first(where: { l in l.entry.map { $0.itemId == c.id || !Set($0.pids).isDisjoint(with: c.pids) } == true }) { return (row.id, line.id) } }
+        return nil
+    }
+
     public struct Rest: Sendable, Equatable { public var count: Int, bytes: Int64, cpuPct: Double }
 
     /// What the rows after the first `n` use together: "5 nhóm khác · 2,1 GB · 3 %".
@@ -352,7 +358,7 @@ public struct MenuCleanup: Sendable, Equatable, Codable, Identifiable {
     public var tag: Tag
     /// "0 client", "orphan ×2".
     public var tagText: String
-    /// "file watcher · rảnh 3 giờ".
+    /// "file watcher · chạy 3 giờ".
     public var detail: String
     public var bytes: Int64?
     public var pids: [Int32]

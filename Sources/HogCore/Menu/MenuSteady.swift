@@ -122,7 +122,7 @@ public struct MenuLocks: Sendable, Equatable {
         layout = new
     }
 
-    /// A scan began or came back. From the one to a moment after the other nothing is cleaned away: "0 client" and "rảnh 3 giờ" are of the scan before, maybe hours old.
+    /// A scan began or came back. From the one to a moment after the other nothing is cleaned away: "0 client" is of the scan before, maybe hours old.
     public mutating func scanning(_ on: Bool, at now: Date) {
         if isScanning, !on { scanned = now }
         isScanning = on

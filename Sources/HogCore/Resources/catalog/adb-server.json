@@ -27,7 +27,6 @@
       "listens_port": 5037
     }
   ],
-  "loses_nothing": true,
   "provenance": {
     "added": "2026-10-26",
     "source": "docs",

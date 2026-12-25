@@ -18,12 +18,14 @@ import Testing
                               net: ProcessNet(listen: port.map { [ListenSocket(addr: "*", port: $0)] } ?? []), catalogId: Measured(catalogId), itemId: Measured(id)),
                 Item(id: id, kind: kind, label: exe, catalogId: catalogId, pids: [pid], footprintBytes: Measured(mb << 20), facts: ["age_s": .int(Int64(ageS))]))
     }
-    func cleanups(_ things: [(ProcessRecord, Item)], _ findings: [Finding], _ lang: Lang = .vi) -> [MenuCleanup] {
+    func snapshot(_ things: [(ProcessRecord, Item)], _ findings: [Finding], _ lang: Lang = .vi) -> Snapshot {
         var s = SampleSnapshot.make()
         (s.lang, s.host.ncpu, s.owners) = (lang, 8, [])
         (s.processes, s.items, s.findings) = (things.map(\.0), things.map(\.1), findings)
-        return MenuCleanup.make(s, overview: Overview.make(s, catalog: catalog), catalog: catalog, lang: lang)
+        return s
     }
+    func cleanups(_ s: Snapshot) -> [MenuCleanup] { MenuCleanup.make(s, overview: Overview.make(s, catalog: catalog), catalog: catalog, lang: s.lang) }
+    func cleanups(_ things: [(ProcessRecord, Item)], _ findings: [Finding], _ lang: Lang = .vi) -> [MenuCleanup] { cleanups(snapshot(things, findings, lang)) }
     var watchman: (ProcessRecord, Item) { thing(500, "watchman", mb: 1843, catalogId: "watchman", ageS: 10_800) }
     var vite: (ProcessRecord, Item) { thing(600, "node", mb: 410, catalogId: "vite-dev", orphan: true, project: "design-kit", port: 5173) }
     var adb: (ProcessRecord, Item) { thing(700, "adb", mb: 14, catalogId: "adb-server", orphan: true) }
@@ -31,19 +33,19 @@ import Testing
 
     @Test func watchmanWithNoClientsIsCleanedAtOnePress() throws {
         let c = try #require(cleanups([watchman], [finding("proc:500:1", ["watchman-no-subscribers"], .mayStop, reason: "Watchman đã chạy 3 giờ mà không công cụ nào dùng tới nó.", stop(.watchmanShutdown, .onDemand))]).first)
-        #expect(c.id == "proc:500:1" && c.itemIds == ["proc:500:1"] && c.pids == [500] && c.name == "Watchman" && c.tag == .noClients && c.tagText == "0 client" && c.detail == "file watcher · rảnh 3 giờ")
+        #expect(c.id == "proc:500:1" && c.itemIds == ["proc:500:1"] && c.pids == [500] && c.name == "Watchman" && c.tag == .noClients && c.tagText == "0 client" && c.detail == "file watcher · chạy 3 giờ")
         #expect(c.losesNothing && c.sheet == nil && !c.manual && !c.isSmall && c.bytes == 1843 << 20)
         #expect(c.loses == MenuPoint("Dọn: không mất gì.", "Lần sau có công cụ cần, nó tự bật lại và quét lại thư mục một lần. macOS chỉ tự bật lại nó khi nó bị lỗi, không phải khi bạn tắt."))
         #expect(c.what == MenuPoint("Watchman", "Báo cho các công cụ lập trình (Metro, Jest…) biết file nào vừa được sửa. Watchman đã chạy 3 giờ mà không công cụ nào dùng tới nó."))
         let asked = try #require(cleanups([watchman], [finding("proc:500:1", ["watchman-no-subscribers"], .ask, stop(.watchmanShutdown, .onDemand))]).first)
-        #expect(asked.unsure == "chưa chắc" && !asked.losesNothing && asked.sheet == nil && c.unsure == nil, "the same signs, but it belongs to somebody who may be at work")
+        #expect(asked.unsure == "chưa chắc" && !asked.losesNothing && asked.sheet == nil && c.unsure == nil && asked.what == MenuPoint("Watchman", "Không ai dùng tới nó."), "the same signs, but it belongs to somebody who may be at work")
         #expect(cleanups([watchman], [finding("proc:500:1", ["memory-heavy"], .watch, stop(.watchmanShutdown, .onDemand))]).isEmpty, "big is no reason by itself")
         #expect(cleanups([watchman], [finding("proc:500:1", ["watchman-no-subscribers"], .mayStop, stop(.watchmanShutdown, .onDemand))], .en).first?.tagText == "0 clients")
     }
 
     @Test func aDevServerSomebodyLeftIsAskedAboutAndSaysWhatIsLost() throws {
         let c = try #require(cleanups([vite], [finding("proc:600:1", ["orphan-quiet"])]).first)
-        #expect(c.name == "Vite dev server · design-kit" && c.tag == .orphan(count: 1) && c.tagText == "orphan" && c.detail == "dev server port 5173 · rảnh 15 giờ" && c.what == MenuText.orphan(.vi))
+        #expect(c.name == "Vite dev server · design-kit" && c.tag == .orphan(count: 1) && c.tagText == "orphan" && c.detail == "dev server port 5173 · chạy 15 giờ" && c.what == MenuPoint("Orphan process", "· không ai dùng tới nó."))
         #expect(!c.losesNothing && c.loses == MenuPoint("Dọn thì mất:", "trang xem thử ở localhost ngắt kết nối."))
         let sheet = try #require(c.sheet)
         #expect(sheet.title == "Dừng Vite dev server · design-kit?" && sheet.confirm == "Dừng")
@@ -51,15 +53,14 @@ import Testing
         #expect(cleanups([vite], [finding("proc:600:1", ["orphan-quiet"])], .en).first?.sheet?.points.map(\.lead) == ["Lost:", "Kept:", nil])
     }
 
-    @Test func smallOrphansAreOneLineAndOnlyWhatTheCatalogNamesLosesNothing() throws {
+    @Test func smallOrphansAreOneLineAndAskFirst() throws {
         let both = cleanups([adb, python], [finding("proc:700:1", ["orphan-quiet"]), finding("proc:701:1", ["orphan-quiet"])])
         let c = try #require(both.first)
         #expect(both.count == 1 && c.id == "small-orphans" && c.itemIds == ["proc:700:1", "proc:701:1"] && c.pids == [700, 701] && c.name == "adb + python3" && c.tag == .orphan(count: 2) && c.tagText == "orphan ×2")
-        #expect(c.isSmall && c.bytes == 24 << 20 && c.detail == "rảnh 15 giờ · rất nhẹ" && c.what.lead == "2 orphan process")
-        #expect(!c.losesNothing && c.sheet?.title == "Dừng 2 orphan process?", "hog does not know the Python program: it asks")
+        #expect(c.isSmall && c.bytes == 24 << 20 && c.detail == "chạy 15 giờ · rất nhẹ" && c.what.lead == "2 orphan process")
+        #expect(!c.losesNothing && c.sheet?.title == "Dừng 2 orphan process?" && c.loses == MenuText.smallLoss(.vi), "hog does not know the Python program: it asks")
         let alone = try #require(cleanups([adb], [finding("proc:700:1", ["orphan-quiet"])]).first)
-        #expect(alone.losesNothing && alone.isSmall && alone.id == "proc:700:1" && alone.name == "adb server" && alone.sheet == nil)
-        #expect(alone.loses == MenuPoint("Dọn: không mất gì.", "Lần sau bạn dùng lệnh `adb` (hoặc Android Studio cần tới), nó tự bật lại."))
+        #expect(!alone.losesNothing && alone.isSmall && alone.id == "proc:700:1" && alone.name == "adb server" && alone.sheet?.points.count == 2, "a phone that is connected to it loses its connection")
         let big = cleanups([vite, adb, python], [finding("proc:600:1", ["orphan-quiet"]), finding("proc:700:1", ["orphan-quiet"]), finding("proc:701:1", ["orphan-quiet"])])
         #expect(big.map(\.id) == ["proc:600:1", "small-orphans"] && !big[0].isSmall, "one worth its own line stays apart")
     }
@@ -69,12 +70,26 @@ import Testing
         let server = thing(900, "server", mb: 700, orphan: true, project: "api", port: 8080), found = finding("proc:900:1", ["orphan-unknown"], .watch, reason: "hog chưa biết nó là gì.")
         let all = cleanups([watchman, server], [finding("proc:500:1", ["watchman-no-subscribers"], .mayStop, stop(.watchmanShutdown, .onDemand)), found]), c = try #require(all.last)
         #expect(all.map(\.id) == ["proc:500:1", "proc:900:1"] && all.offered.map(\.id) == ["proc:500:1"], "the sure ones first")
-        #expect(c.unsure == "chưa chắc" && c.sheet == nil && !c.losesNothing && !c.isSmall && c.tagText == "orphan" && c.loses == MenuText.unsure(.vi) && c.what.text.contains("hog chưa biết nó là gì."))
+        #expect(c.unsure == "chưa chắc" && c.sheet == nil && !c.losesNothing && !c.isSmall && c.tagText == "orphan" && c.loses == MenuText.stopYourself(.vi) && c.what == MenuPoint("Orphan process", "· hog chưa biết nó là gì."))
         #expect(!c.stopsAtOnce([]) && MenuText.spoken(c, .vi).contains("chưa chắc") && !MenuText.spoken(c, .vi).contains("lấy lại"))
         // It is no help to a job that waits for memory either: nobody says that it may be stopped.
         let room = MenuRoom(availableGb: 4, keptGb: 3.2, claimedGb: 0, floorGb: 2.4)
         #expect(MenuAdvice.fix(room, asked: 1, cleanups: [c], .vi) == nil && MenuAdvice.fix(room, asked: 1, cleanups: all, .vi)?.cleanupId == "proc:500:1")
         #expect(cleanups([server], [found], .en).first?.unsure == "not sure")
+    }
+
+    /// Not offered, and not a dead end either: whoever knows better gets to the page that can stop it.
+    @Test func whatHogIsNotSureOfLeadsToWhereItCanBeStopped() throws {
+        let server = thing(900, "server", mb: 700, orphan: true, project: "api"), container = Item(id: "ctr:abc", kind: .container, label: "web-app-db", catalogId: "docker-container", pids: [])
+        var s = snapshot([watchman, server], [finding("proc:500:1", ["watchman-no-subscribers"], .mayStop, stop(.watchmanShutdown, .onDemand)), finding("proc:900:1", ["orphan-unknown"], .watch),
+                                              finding("ctr:abc", ["container-no-clients"], .watch, reason: "Container chạy đã 3 ngày.\nKhông ai kết nối.", stop(.dockerContainer, .supervisor))])
+        s.items.append(container)
+        let all = cleanups(s), usage = MenuUsage.make(s, overview: Overview.make(s, catalog: catalog), queue: QueueOverview(), cleanups: all, lang: .vi)
+        #expect(all.map(\.id) == ["proc:500:1", "proc:900:1", "ctr:abc"])
+        let at = try #require(usage.place(of: all[1])), line = usage.rows.first { $0.id == at.row }?.lines.first { $0.id == at.line }
+        #expect(line?.pids == [900] && line?.entry?.itemId == "proc:900:1" && usage.place(of: all[0])?.row == "cleanup:proc:500:1")
+        #expect(usage.place(of: all[2]) == nil && all[2].name == "web-app-db" && all[2].loses.text == "chạy docker stop web-app-db.", "no page of the menu shows a container")
+        #expect(all[2].what == MenuPoint("Container Docker", "Container chạy đã 3 ngày. Không ai kết nối."), "one line, whatever the rules wrote")
     }
 
     @Test func whatOnlyAPersonCanCloseSaysHowAndOffersNoButton() throws {
@@ -104,7 +119,7 @@ import Testing
 
     @Test func theCatalogNamesWhatLosesNothingOneByOne() {
         #expect(catalog.warnings.isEmpty, "\(catalog.warnings)")
-        #expect(catalog.entries.values.filter { $0.losesNothing == true }.map(\.id).sorted() == ["adb-server", "watchman"])
+        #expect(catalog.entries.values.filter { $0.losesNothing == true }.map(\.id).sorted() == ["watchman"])
         for e in catalog.entries.values {
             let missing = (e.loses?.missingLanguages ?? []) + (e.keeps?.missingLanguages ?? [])
             #expect(missing.isEmpty, "\(e.id)")
@@ -146,8 +161,8 @@ import Testing
 
     @Test func whatTheMenuSaysAfterwards() {
         #expect(MenuText.cleaned("watchman", bytes: 1843 << 20, .vi) == "Đã dọn watchman · lấy lại 1,8 GB." && MenuText.cleaned("watchman", bytes: nil, .en) == "Cleaned watchman.")
-        #expect(MenuText.removed("Jest · web-app", .vi) == "Đã bỏ Jest · web-app khỏi queue." && MenuText.isRunning("Jest · web-app", .en) == "Jest · web-app is running.")
-        #expect(MenuText.movedFirst("Jest · web-app", shortGb: 0.6, .vi) == "Jest · web-app lên đầu queue. Còn thiếu 600 MB RAM." && MenuText.movedFirst("Jest · web-app", shortGb: 0, .vi) == "Jest · web-app lên đầu queue.")
+        #expect(MenuText.removed("Jest · web-app", .vi) == "Jest · web-app không còn trong queue." && MenuText.isRunning("Jest · web-app", .en) == "Jest · web-app is running.")
+        #expect(MenuText.movedFirst("Jest · web-app", shortGb: 0.6, .vi) == "Jest · web-app lên đầu queue. Còn thiếu 0,6 GB RAM." && MenuText.movedFirst("Jest · web-app", shortGb: 0, .vi) == "Jest · web-app lên đầu queue.")
         #expect(MenuText.resumed("swift build · web-app", .vi) == "swift build · web-app chạy tiếp. Máy có thể khựng vì RAM còn thiếu." && MenuText.stopped("Jest · web-app", usedGb: 1.1, .vi) == "Đã dừng Jest · web-app · trả 1,1 GB.")
     }
 }

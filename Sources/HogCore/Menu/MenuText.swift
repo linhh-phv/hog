@@ -29,8 +29,9 @@ public struct MenuRoom: Sendable, Equatable, Codable {
 public enum MenuText {
     static func t(_ lang: Lang, _ vi: String, _ en: String) -> String { lang == .vi ? vi : en }
 
-    /// An amount of the queue, as every other size is written (`Format.gb`).
-    public static func gb(_ v: Double, _ lang: Lang) -> String { Format.gb(v, lang) }
+    /// What the queue adds up and compares: tenths of a GB, always GB, so that the numbers on the page add up as they are read (1,5 needed, 0,9 left, 0,6 short). What a process or a job holds is
+    /// measured, and written like every other size (`Format.gb`).
+    public static func gb(_ v: Double, _ lang: Lang) -> String { v.isFinite ? Format.tenths(min(max(v, 0), 1e6), lang) + " GB" : "–" }
 
     /// A sentence the menu did not write itself (a ticket's, the queue's own words) with its amounts written as the menu writes them: "8,0 GB" is "8 GB".
     static func asWritten(_ text: String) -> String { text.replacing(/(\d)[.,]0 GB\b/) { "\($0.1) GB" } }
@@ -236,13 +237,13 @@ public enum MenuText {
     public static func runs(usedGb: Double?, askedGb: Double, _ lang: Lang) -> MenuPoint {
         let vi = lang == .vi
         guard let usedGb else { return MenuPoint(vi ? "Đang chạy" : "Running", vi ? "(xin \(gb(askedGb, lang))). Xong là trả RAM cho queue." : "(asked for \(gb(askedGb, lang))). It frees its RAM for the queue when done.") }
-        return vi ? MenuPoint("Đang giữ \(gb(usedGb, lang))", "(xin \(gb(askedGb, lang))). Xong là trả RAM cho queue.")
-            : MenuPoint("Holding \(gb(usedGb, lang))", "(asked for \(gb(askedGb, lang))). It frees its RAM for the queue when done.")
+        return vi ? MenuPoint("Đang giữ \(Format.gb(usedGb, lang))", "(xin \(gb(askedGb, lang))). Xong là trả RAM cho queue.")
+            : MenuPoint("Holding \(Format.gb(usedGb, lang))", "(asked for \(gb(askedGb, lang))). It frees its RAM for the queue when done.")
     }
 
     /// `floorGb`: `nil` = RAM is not below that now. It was paused all the same, because it had been, or because the job itself was growing faster than what is left: the ticket does not say which.
     public static func isPaused(usedGb: Double?, floorGb: Double?, _ lang: Lang) -> MenuPoint {
-        let vi = lang == .vi, held = usedGb.map { vi ? " RAM nó giữ (\(gb($0, lang))) macOS nén lại được." : " macOS can compress the RAM it holds (\(gb($0, lang)))." } ?? ""
+        let vi = lang == .vi, held = usedGb.map { vi ? " RAM nó giữ (\(Format.gb($0, lang))) macOS nén lại được." : " macOS can compress the RAM it holds (\(Format.gb($0, lang)))." } ?? ""
         let why = floorGb.map { vi ? "vì RAM khả dụng xuống dưới mức an toàn \(gb($0, lang))." : "because RAM available fell below the \(gb($0, lang)) safety floor." } ?? (vi ? "để máy không cạn RAM." : "so that the machine does not run out of RAM.")
         return vi ? MenuPoint("hog cho nghỉ (SIGSTOP)", why + " Không mất gì: tự chạy tiếp từ đúng chỗ dừng khi đủ RAM." + held)
             : MenuPoint("Paused by hog (SIGSTOP)", why + " Nothing is lost: it goes on where it stopped once there is enough RAM." + held)
@@ -301,7 +302,7 @@ public enum MenuText {
     }
 
     public static func holder(title: String, usedGb: Double, _ lang: Lang) -> MenuPoint {
-        MenuPoint(title, t(lang, "đang dùng \(gb(usedGb, lang)), xong là trả.", "is using \(gb(usedGb, lang)) and frees it when done."))
+        MenuPoint(title, t(lang, "đang dùng \(Format.gb(usedGb, lang)), xong là trả.", "is using \(Format.gb(usedGb, lang)) and frees it when done."))
     }
 
     public static func owner(_ owner: JobOwner, _ lang: Lang) -> String {
@@ -323,7 +324,7 @@ public enum MenuText {
     public static func stopJob(title: String, ranFor seconds: TimeInterval, usedGb: Double?, owner: JobOwner?, _ lang: Lang) -> MenuSheet {
         let vi = lang == .vi
         var points = [vi ? MenuPoint("Mất:", "\(clock(seconds)) đã chạy. Phải chạy lại từ đầu.") : MenuPoint("Lost:", "\(clock(seconds)) of work; it starts over.")]
-        if let usedGb { points.append(vi ? MenuPoint("Được:", "trả \(gb(usedGb, lang)) RAM cho queue.") : MenuPoint("Gained:", "\(gb(usedGb, lang)) of RAM back to the queue.")) }
+        if let usedGb { points.append(vi ? MenuPoint("Được:", "trả \(Format.gb(usedGb, lang)) RAM cho queue.") : MenuPoint("Gained:", "\(Format.gb(usedGb, lang)) of RAM back to the queue.")) }
         switch owner {
         case .you?: points.append(MenuPoint(nil, vi ? "Đây là job của bạn." : "This is your job."))
         case .unattended?: points.append(MenuPoint(nil, vi ? "Đây là job của một session tự chạy: session đó nhận lỗi và có thể chạy lại." : "This job belongs to an unattended session: it gets an error and may retry."))
@@ -355,21 +356,24 @@ public enum MenuText {
         }
     }
 
-    /// Under something that hog will not offer to stop: why not, and where a person who knows better can.
-    public static func unsure(_ lang: Lang) -> MenuPoint {
-        lang == .vi ? MenuPoint("Chưa chắc là bỏ quên:", "bạn biết nó là gì và không cần nữa thì dừng nó ở trang \"Tất cả process\".")
-            : MenuPoint("Maybe still needed:", "if you know what it is and do not need it, stop it on the page \"All processes\".")
+    /// Under something that hog will not offer to stop: where a person who knows better can. A container is on no page of the menu.
+    public static func stopYourself(container: String? = nil, _ lang: Lang) -> MenuPoint {
+        let lead = t(lang, "Chắc là không cần nữa thì:", "Sure that you do not need it?")
+        if let container { return MenuPoint(lead, t(lang, "chạy docker stop \(container).", "Run docker stop \(container).")) }
+        return MenuPoint(lead, t(lang, "bấm Xem process rồi dừng nó ở trang đó.", "Press Show process and stop it on that page."))
     }
     public static func losesNothing(_ lang: Lang) -> String { t(lang, "Dọn: không mất gì.", "Cleaning loses nothing.") }
     public static func losesLead(_ lang: Lang) -> String { t(lang, "Dọn thì mất:", "Cleaning loses:") }
     public static func cannotLead(_ lang: Lang) -> String { t(lang, "Không dọn được:", "Cannot be cleaned:") }
     public static func tipLead(_ lang: Lang) -> String { t(lang, "Cách bớt hẳn:", "To stop it for good:") }
-    public static func orphan(_ lang: Lang) -> MenuPoint {
-        MenuPoint("Orphan process", t(lang, "· process cha đã thoát, không còn ai điều khiển.", "· its parent exited; nothing controls it."))
+    /// What the tag "orphan" means, and what the rules saw of it.
+    public static func orphan(_ reason: String?, _ lang: Lang) -> MenuPoint {
+        MenuPoint("Orphan process", "· " + (reason.flatMap { $0.isEmpty ? nil : $0.uncapitalizedFirst } ?? t(lang, "process cha đã thoát, không còn ai điều khiển.", "its parent exited; nothing controls it.")))
     }
     public static func smallOrphans(_ n: Int, _ lang: Lang) -> MenuPoint {
         MenuPoint(t(lang, "\(n) orphan process", "\(n) orphan processes"), t(lang, "· process cha đã thoát, không ai kết nối, gần như không dùng CPU.", "· their parents exited, nothing connects to them, and they use next to no CPU."))
     }
+    public static func smallLoss(_ lang: Lang) -> MenuPoint { MenuPoint(nil, t(lang, "Việc chúng đang làm dở, nếu có, sẽ dừng.", "Whatever they are in the middle of, if anything, stops.")) }
     public static func veryLight(_ lang: Lang) -> String { t(lang, "rất nhẹ", "very light") }
     /// What a family of the catalog is called in a line: a term a developer knows, not a translation of it.
     public static func family(_ family: String?) -> String? {
@@ -401,12 +405,16 @@ public enum MenuText {
         t(lang, "Đã dọn \(name)", "Cleaned \(name)") + (bytes.map { t(lang, " · lấy lại \(Format.bytes($0, lang)).", " · freed \(Format.bytes($0, lang)).") } ?? ".")
     }
     public static func cleanedSome(_ done: Int, of all: Int, _ lang: Lang) -> String { t(lang, "Đã dọn \(done) / \(all) process.", "Cleaned \(done) of \(processes(all, lang)).") }
+    /// Between the look and the press it changed: somebody uses it again, or it is another process by now. `nil`: one of several, and the line does not say which.
+    public static func notCleaned(_ name: String?, _ lang: Lang) -> String {
+        t(lang, "\(name ?? "Có process") vừa thay đổi, có thể đang được dùng lại, nên hog không dừng.", "\(name ?? "One of them") has just changed and may be in use again, so hog did not stop it.")
+    }
     public static func unheard(_ lang: Lang) -> String { t(lang, "Job chưa làm theo yêu cầu vừa bấm. Chờ vài giây rồi thử lại.", "The job has not done what was asked. Try again in a few seconds.") }
     public static func notSent(_ lang: Lang) -> String { t(lang, "Không gửi được yêu cầu tới job này. Thử lại.", "Could not send the request to this job. Try again.") }
-    public static func removed(_ title: String, _ lang: Lang) -> String { t(lang, "Đã bỏ \(title) khỏi queue.", "Removed \(title) from the queue.") }
+    public static func removed(_ title: String, _ lang: Lang) -> String { t(lang, "\(title) không còn trong queue.", "\(title) is no longer in the queue.") }
     public static func gotInFirst(_ title: String, _ lang: Lang) -> String { t(lang, "\(title) vừa vào chạy nên hog không dừng.", "\(title) had just started, so hog did not stop it.") }
     public static func stopped(_ title: String, usedGb: Double?, _ lang: Lang) -> String {
-        t(lang, "Đã dừng \(title)", "Stopped \(title)") + (usedGb.map { t(lang, " · trả \(gb($0, lang)).", " · \(gb($0, lang)) back.") } ?? ".")
+        t(lang, "Đã dừng \(title)", "Stopped \(title)") + (usedGb.map { t(lang, " · trả \(Format.gb($0, lang)).", " · \(Format.gb($0, lang)) back.") } ?? ".")
     }
     public static func isRunning(_ title: String, _ lang: Lang) -> String { t(lang, "\(title) đang chạy.", "\(title) is running.") }
     public static func movedFirst(_ title: String, shortGb: Double?, _ lang: Lang) -> String {

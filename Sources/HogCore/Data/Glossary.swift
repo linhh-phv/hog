@@ -101,13 +101,13 @@ public enum Format {
     /// The same as `gb`, from what was measured: whatever hog shows a size of goes through that one function.
     public static func bytes(_ b: Int64, _ lang: Lang) -> String { gb(Double(b) / 1_073_741_824, lang) }
 
-    /// An amount of memory or disk: "600 MB", "1,5 GB", "8 GB". Below 1 GB it is thousandths of a GB, so that amounts add up as they are read: 900 MB and 600 MB short of it are
-    /// 1,5 GB. Three digits at most: its place on a line holds no more. Never traps: a measurement may be NaN.
+    /// An amount of memory or disk that was measured: "717 MB", "1,5 GB", "8 GB". 1 GB is 1024 MB, as in Activity Monitor: the same process has the same number there. Three digits at most: its place
+    /// on a line holds no more. Never traps: a measurement may be NaN. What the queue adds up is written another way (`MenuText.gb`).
     public static func gb(_ v: Double, _ lang: Lang) -> String {
         guard v.isFinite else { return "–" }
-        let v = min(max(v, 0), 1e6), mb = (v * 1000).rounded()
+        let v = min(max(v, 0), 1e6), mb = (v * 1024).rounded()
         if mb < 1 { return "0 GB" }
-        return mb < 995 ? "\(Int(mb)) MB" : tenths(v, lang) + " GB"
+        return mb < 1000 ? "\(Int(mb)) MB" : tenths(v, lang) + " GB"
     }
 
     /// One digit after the point, and none where that would be a 0: "1,5", "8".

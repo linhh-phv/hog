@@ -413,4 +413,6 @@ public struct Overview: Sendable, Equatable {
 
 extension String {
     public var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
+    /// To go on with a sentence. A short form ("CPU") stays as it is.
+    public var uncapitalizedFirst: String { dropFirst().first?.isUppercase == true ? self : prefix(1).lowercased() + dropFirst() }
 }

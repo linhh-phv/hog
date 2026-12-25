@@ -59,12 +59,12 @@ import Testing
 
     @Test func onceTheJobDidWhatWasAskedTheMenuSaysSo() {
         let waits = QueueOverview.Command.State.waiting(position: 2)
-        #expect(answer(.cancel, from: waits, to: nil) == .done("Đã bỏ Jest · web-app khỏi queue."))
+        #expect(answer(.cancel, from: waits, to: nil) == .done("Jest · web-app không còn trong queue."))
         #expect(answer(.cancel, from: .running, to: nil) == .done("Đã dừng Jest · web-app · trả 1,2 GB."))
         #expect(answer(.first, from: waits, to: command(.running)) == .done("Jest · web-app đang chạy.") && answer(.first, from: waits, to: nil) == .done(nil), "over already: nothing to say")
         var short = command(.waiting(position: 1), wanted: true)
         short.reason = .room(asked: 2, free: 6, kept: 4.8, claimed: 0)
-        #expect(answer(.first, from: waits, to: short) == .done("Jest · web-app lên đầu queue. Còn thiếu 800 MB RAM."))
+        #expect(answer(.first, from: waits, to: short) == .done("Jest · web-app lên đầu queue. Còn thiếu 0,8 GB RAM."))
         #expect(answer(.resume, from: .paused, to: command(.running)) == .done("Jest · web-app chạy tiếp. Máy có thể khựng vì RAM còn thiếu."))
     }
 
@@ -111,16 +111,45 @@ import Testing
         let c = cleanup(["adb", "python3"])
         var both = CleanTally()
         both.add(plan("adb"), .done("a")); both.add(plan("python3"), .done("b"))
-        #expect(both.words(c, .vi)?.text == "Đã dọn adb + python3 · lấy lại 23 MB." && both.words(c, .vi)?.failed == false && both.next == nil && both.done == 2)
+        #expect(both.words(c, .vi)?.text == "Đã dọn adb + python3 · lấy lại 24 MB." && both.words(c, .vi)?.failed == false && both.next == nil && both.done == 2)
         var one = CleanTally()
         one.add(plan("adb"), .done("a")); one.add(plan("python3"), .needsNewPlan(plan("kill python3", action: .sigkill)))
         #expect(one.words(c, .vi)?.text == "Đã dọn 1 / 2 process." && one.next?.action == .sigkill, "forcing it is a question of its own")
         var failed = CleanTally()
         failed.add(plan("adb"), .done("a")); failed.add(plan("python3"), .blocked(GateCheck(gate: "G3", result: .block, reason: "it changed.")))
         #expect(failed.words(c, .en)?.text == "Cleaned 1 of 2 processes. G3: it changed." && failed.words(c, .en)?.failed == true)
+        var kept = CleanTally(), alone = CleanTally()
+        kept.add(plan("adb"), .success(.done("a"))); kept.add(plan("python3"), .failure(.changed)); alone.add(plan("adb"), .failure(.changed))
+        #expect(kept.hasChanged && kept.done == 1 && kept.words(c, .vi)?.failed == true && kept.words(c, .vi)?.text == "Đã dọn 1 / 2 process. Có process vừa thay đổi, có thể đang được dùng lại, nên hog không dừng.")
+        #expect(alone.words(cleanup(["adb"]), .en)?.text == "adb has just changed and may be in use again, so hog did not stop it.")
+        alone.add(plan("adb"), .failure(.blocked(GateCheck(gate: "G6", result: .block, reason: "it is protected."))))
+        #expect(alone.words(cleanup(["adb"]), .en)?.text == "G6: it is protected." && !both.hasChanged)
         var held = CleanTally()
         held.hold([plan("node", ("G2", .confirm))])
         #expect(held.words(c, .vi) == nil && held.next?.label == "node", "its sheet says the rest")
+    }
+
+    /// Between the scan the menu shows and the press, somebody has opened the window again. The program is the test's own; what the scan says of it is made up.
+    @Test func whoeverCameBackToItKeepsIt() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("hog-look-\(UUID().uuidString)"), bundled = { (k: String) in DataSource(bundledDirectory: DataSource.standard(k).bundledDirectory, localDirectory: nil) }
+        defer { try? FileManager.default.removeItem(at: dir) }
+        var analyzer = Analyzer(catalog: .load(bundled("catalog")), rules: .load(bundled("rules")), explain: .load(bundled("explain")), lang: .en)
+        analyzer.lastWrite = { _ in nil }
+        let child = try Child("/bin/sleep", ["30"]), stopper = Stopper(catalog: analyzer.catalog, plans: PlanStore(directory: dir), log: ActionLog(file: dir.appendingPathComponent("a.jsonl")), lang: .en, dockerSocket: { nil })
+        func look(_ connections: Int) -> FreshLook {
+            var p = ProcessReader.read(child.pid), hog = RawProcess(pid: 20), root = RawProcess(pid: 1)
+            (p.ppid, p.exePath, p.args, p.cwd, p.footprintBytes) = (1, "/opt/homebrew/bin/node", ["node", "/x/node_modules/typescript/lib/tsserver.js"], "/Users/me/code/web-app", 300 << 20)
+            (hog.ppid, hog.exePath, hog.uid) = (1, "/usr/local/bin/hog", getuid())
+            (root.ppid, root.exePath, root.uid) = (0, "/sbin/launchd", 0)
+            return FreshLook(Scan(takenAt: Date().addingTimeInterval(7200), home: "/Users/me", selfPid: 20, selfUid: getuid(), system: RawSystem(memTotalBytes: 17_179_869_184, ncpu: 8, pageSize: 16384),
+                                  processes: [1: root, 20: hog, child.pid: p], cpuNowPct: [child.pid: 0], launchd: [:],
+                                  network: .init(listening: [:], connections: (0..<connections).map { .init(pid: child.pid, localPort: 5432, remotePort: 50_000 + $0) })), analyzer)
+        }
+        let shown = look(0), (identity, item) = try stopper.resolve("\(child.pid)", in: shown.snapshot, scan: shown.scan), agreed = stopper.plan(identity, item: item, snapshot: shown.snapshot, scan: shown.scan)
+        #expect(agreed.rules == ["orphan-quiet"] && agreed.blocked == nil && agreed.askFirst == nil, "\(agreed.gates)")
+        #expect(look(1).carryOut(agreed, stopper) == .failure(.changed) && kill(child.pid, 0) == 0, "somebody is connected to it by now")
+        guard case .success(.done) = look(0).carryOut(agreed, stopper) else { Issue.record("still nobody: it goes"); return }
+        child.process.waitUntilExit()
     }
 
     @Test func whatOnlyAPersonCanCloseIsNoAdviceForAJobThatIsShort() {
@@ -133,7 +162,7 @@ import Testing
     // MARK: words
 
     @Test func whatIsWrittenWhereThereIsLittleRoom() {
-        #expect(MenuText.swap(nil, .vi) == "–" && MenuText.swap(0, .vi) == "0 GB" && MenuText.swap(49 << 20, .vi) == "0 GB" && MenuText.swap(700 << 20, .vi) == "684 MB" && MenuText.swap(3 << 30, .en) == "3 GB")
+        #expect(MenuText.swap(nil, .vi) == "–" && MenuText.swap(0, .vi) == "0 GB" && MenuText.swap(49 << 20, .vi) == "0 GB" && MenuText.swap(700 << 20, .vi) == "700 MB" && MenuText.swap(3 << 30, .en) == "3 GB")
         #expect(MenuText.clock(5999) == "99:59" && MenuText.clock(6000) == "1h40" && MenuText.clock(7500) == "2h05" && MenuText.clock(1e9) == "99h59", "five characters fit")
     }
 
@@ -187,15 +216,17 @@ import Testing
     @Test func theSheetSaysWhatThereIsToDecideAndNoMore() {
         func sheet(_ change: (inout StopPlan) -> Void, _ lang: Lang = .vi) -> MenuSheet {
             var p = plan("vite", ("G1", .pass))
-            (p.reason, p.effect, p.ownerLabel) = ("Vite rảnh 3 giờ.", "Trang đang mở mất kết nối.\nChạy lại là có.", "web-app")
+            (p.reason, p.effect, p.ownerLabel) = ("Vite chạy đã 3 giờ.", "Trang đang mở mất kết nối.\nChạy lại là có.", "web-app")
             change(&p)
             return MenuText.stop(p, lang)
         }
         let usual = sheet { _ in }
-        #expect(usual == MenuSheet(title: "Dừng vite?", points: [MenuPoint("Thuộc:", "web-app · PID 500"), MenuPoint("hog thấy:", "Vite rảnh 3 giờ."), MenuPoint("Nếu dừng:", "Trang đang mở mất kết nối."), MenuPoint(nil, "Chạy lại là có.")], confirm: "Dừng"))
+        #expect(usual == MenuSheet(title: "Dừng vite?", points: [MenuPoint("Thuộc:", "web-app · PID 500"), MenuPoint("hog thấy:", "Vite chạy đã 3 giờ."), MenuPoint("Nếu dừng:", "Trang đang mở mất kết nối."), MenuPoint(nil, "Chạy lại là có.")], confirm: "Dừng"))
         let theirs = sheet { $0.gates.append(GateCheck(gate: "G2", result: .confirm, reason: "Của session khác.")) }
         #expect(theirs.confirm == "Vẫn dừng" && theirs.points.contains(MenuPoint("Để ý:", "Của session khác.")))
         #expect(sheet { $0.reason = nil }.points.contains(MenuPoint("Để ý:", "agreed")), "nothing measured: said plainly")
+        let unsure = sheet { $0.isUnsure = true }
+        #expect(unsure.confirm == "Vẫn dừng" && unsure.points.contains(MenuPoint("Để ý:", "agreed")), "only signs: said before the button")
         let blocked = sheet { $0.gates.append(GateCheck(gate: "G6", result: .block, reason: "Được bảo vệ cứng.")) }
         #expect(blocked == MenuSheet(title: "Không dừng được vite", points: [MenuPoint("Thuộc:", "web-app · PID 500"), MenuPoint("Vì sao:", "Được bảo vệ cứng.")], confirm: ""), "nothing to agree to")
         let forced = sheet { $0.action = .sigkill; $0.gates = [GateCheck(gate: "G4", result: .confirm, reason: "Còn sống sau 10 giây SIGTERM.")] }
@@ -213,11 +244,11 @@ import Testing
         #expect(MenuText.spoken(job, at: at(492), .vi) == "Jest · web-app, đang chạy 8 phút, đang dùng 1,2 GB RAM." && MenuText.spoken(job, at: at(492), .vi) == MenuText.spoken(job, at: at(493), .vi), "no seconds: it is not begun anew")
         var wait = MenuQueue.job(command(.waiting(position: 2)), in: queue(command(.waiting(position: 2))), cleanups: [], running: [], keeperDown: false, now: now, .vi)
         (wait.owner, wait.slot) = (.you, .short(.init(shortGb: 0.6, roomGb: 1.4, askedGb: 2, text: [])))
-        #expect(MenuText.spoken(wait, at: at(5), .vi) == "Jest · web-app, của bạn, đứng thứ 2, cần 2 GB, chờ chưa tới 1 phút, thiếu 600 MB.")
-        #expect(MenuText.spoken(wait, at: at(180), .en) == "Jest · web-app, yours, number 2 in line, needs 2 GB, waiting for 3 minutes, 600 MB short.")
+        #expect(MenuText.spoken(wait, at: at(5), .vi) == "Jest · web-app, của bạn, đứng thứ 2, cần 2 GB, chờ chưa tới 1 phút, thiếu 0,6 GB.")
+        #expect(MenuText.spoken(wait, at: at(180), .en) == "Jest · web-app, yours, number 2 in line, needs 2 GB, waiting for 3 minutes, 0.6 GB short.")
         wait.untilAway = true
         #expect(!MenuText.spoken(wait, at: at(5), .vi).contains("đứng thứ"))
-        #expect(MenuText.spoken(cleanup(["adb", "python3"]), .vi) == "adb + python3, orphan, lấy lại 23 MB.")
+        #expect(MenuText.spoken(cleanup(["adb", "python3"]), .vi) == "adb + python3, orphan, lấy lại 24 MB.")
     }
 
     @Test func aButtonSaysWhatItIsFor() {

@@ -80,14 +80,45 @@ public struct CleanPlans: Sendable, Equatable {
     }
 }
 
+/// The machine looked at once more, right before something is stopped: what the menu shows is as old as its last scan, and whoever has come back to a thing since then keeps it.
+public struct FreshLook: Sendable {
+    public var scan: Scan
+    public var snapshot: Snapshot
+    private let analyzer: Analyzer
+
+    /// The windows of VS Code stay those of the scan before: asking for them takes longer than all the rest, and they say whose a thing is, not whether it is in use.
+    public static func take(after old: Scan, _ analyzer: Analyzer) -> FreshLook {
+        var scanner = Scanner(cpuInterval: 0.5)
+        scanner.windows = old.vscode
+        return FreshLook(scanner.scan(), analyzer)
+    }
+
+    public init(_ scan: Scan, _ analyzer: Analyzer) { self.scan = scan; self.analyzer = analyzer; snapshot = analyzer.analyze(scan) }
+
+    /// Stops it if everything that was said about it when a person agreed still holds (`Stopper.renew`).
+    public func carryOut(_ plan: StopPlan, _ stopper: Stopper) -> Result<Stopper.Outcome, Stopper.ReconfirmError> {
+        stopper.renew(plan, snapshot: snapshot, scan: scan, itemFor: { analyzer.item(forPid: $0, in: scan) }).map { stopper.execute($0, scan: scan) }
+    }
+}
+
 /// What came of them, for the one line that is said about it.
 public struct CleanTally: Sendable, Equatable {
     public private(set) var done = 0
     public private(set) var failure: String?
+    /// One of them was left alone: what spoke for stopping it is no longer so.
+    public private(set) var hasChanged = false
     /// What still wants an answer: it did not go when asked to (G4), or a gate held it back from the start.
     public private(set) var next: StopPlan?
 
     public init() {}
+
+    public mutating func add(_ plan: StopPlan, _ result: Result<Stopper.Outcome, Stopper.ReconfirmError>) {
+        switch result {
+        case .success(let outcome): add(plan, outcome)
+        case .failure(.blocked(let g)): add(plan, .blocked(g))
+        case .failure: hasChanged = true
+        }
+    }
 
     public mutating func add(_ plan: StopPlan, _ outcome: Stopper.Outcome) {
         switch outcome {
@@ -107,6 +138,7 @@ public struct CleanTally: Sendable, Equatable {
         if done > 0, done >= of { return (MenuText.cleaned(c.name, bytes: c.bytes, lang), false) }
         let some = done > 0 ? MenuText.cleanedSome(done, of: of, lang) : nil
         if let failure { return ([some, failure].compactMap { $0 }.joined(separator: " "), true) }
+        if hasChanged { return ([some, MenuText.notCleaned(of > 1 ? nil : c.name, lang)].compactMap { $0 }.joined(separator: " "), true) }
         return some.map { ($0, false) }
     }
 }

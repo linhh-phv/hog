@@ -24,11 +24,11 @@ import Testing
     @Test func theLineAtTheTopSaysWhatTheDesignSays() {
         #expect(scene(.idle).status == MenuStatus(tone: .ok, title: "Máy rảnh", detail: "Không cần làm gì."))
         #expect(scene(.busy).status == MenuStatus(tone: .working, title: "Máy chạy hết công suất", detail: "Queue chờ RAM. Không cần làm gì."))
-        #expect(scene(.yoursFirst).status == MenuStatus(tone: .act, title: "Job của bạn chờ RAM", detail: "Thiếu 600 MB · dọn watchman là đủ."))
+        #expect(scene(.yoursFirst).status == MenuStatus(tone: .act, title: "Job của bạn chờ RAM", detail: "Thiếu 0,6 GB · dọn watchman là đủ."))
         #expect(scene(.yoursFourth).status == MenuStatus(tone: .working, title: "Máy đang chạy job", detail: "Job của bạn chờ RAM · thiếu 3,8 GB."))
         #expect(scene(.cleanup).status == MenuStatus(tone: .ok, title: "Máy ổn", detail: "Dọn được 2,2 GB · Spotlight đang ăn CPU."))
         #expect(scene(.tight).status == MenuStatus(tone: .critical, title: "Máy thiếu RAM", detail: "hog đang cho 1 job nghỉ · dọn được 1,8 GB."))
-        #expect(scene(.yoursFirst, .en).status == MenuStatus(tone: .act, title: "Your job is waiting for RAM", detail: "600 MB short · stopping watchman is enough."))
+        #expect(scene(.yoursFirst, .en).status == MenuStatus(tone: .act, title: "Your job is waiting for RAM", detail: "0.6 GB short · stopping watchman is enough."))
         #expect(scene(.tight, .en).status.detail == "hog paused 1 job · 1.8 GB can be freed.")
     }
 
@@ -53,9 +53,9 @@ import Testing
     @Test func aJobSomebodyWaitsForSaysWhatItIsShortOfAndWhatWouldHelp() throws {
         let first = try #require(scene(.yoursFirst).queue.waiting.first)
         guard case .short(let card)? = first.slot else { Issue.record("\(String(describing: first.slot))"); return }
-        #expect(first.owner == .you && card.shortGb == 0.6 && card.roomGb == 0.9 && card.text.plain == "Có 900 MB / cần 1,5 GB · đủ là tự chạy." && card.text.filter(\.bold).map(\.text) == ["900 MB", "1,5 GB"])
+        #expect(first.owner == .you && card.shortGb == 0.6 && card.roomGb == 0.9 && card.text.plain == "Có 0,9 GB / cần 1,5 GB · đủ là tự chạy." && card.text.filter(\.bold).map(\.text) == ["900 MB", "1,5 GB"])
         #expect(card.fix?.cleanupId == "watchman" && card.fix?.isEnough == true && card.fix?.text.plain == "Dọn watchman (1,8 GB) là đủ." && card.fix?.text.filter(\.bold) == [MenuRun("watchman", bold: true)])
-        #expect(first.explain.map(\.text) == ["khả dụng 4,9 GB − chừa 4 GB cho macOS và app = còn nhận được 900 MB", "· thiếu 600 MB."])
+        #expect(first.explain.map(\.text) == ["khả dụng 4,9 GB − chừa 4 GB cho macOS và app = còn nhận được 0,9 GB", "· thiếu 0,6 GB."])
         #expect(first.notes == ["Chừa 4 GB thay vì 4,8 GB vì job số 1 đã chờ hơn 1 phút.", "Job của bạn chỉ trừ phần job của chính bạn đã đặt trước."])
 
         let tight = try #require(scene(.tight).queue.waiting.first)
@@ -92,7 +92,8 @@ import Testing
     }
 
     @Test func numbersReadTheSameEverywhere() {
-        #expect(MenuText.gb(0.6, .vi) == "600 MB" && MenuText.gb(1.5, .vi) == "1,5 GB" && MenuText.gb(1.5, .en) == "1.5 GB" && MenuText.gb(0, .vi) == "0 GB" && MenuText.gb(0.024, .vi) == "24 MB")
+        #expect(MenuText.gb(0.6, .vi) == "0,6 GB" && MenuText.gb(1.5, .vi) == "1,5 GB" && MenuText.gb(1.5, .en) == "1.5 GB" && MenuText.gb(0, .vi) == "0 GB" && MenuText.gb(0.024, .vi) == "0 GB")
+        #expect(Format.gb(0.6, .vi) == "614 MB" && Format.gb(0.7, .en) == "717 MB" && Format.bytes(700 << 20, .vi) == "700 MB" && Format.bytes(1003 << 20, .vi) == "1 GB" && Format.gb(1.5, .vi) == "1,5 GB", "measured: as Activity Monitor says it")
         #expect(MenuText.gb(.nan, .vi) == "–" && MenuText.gb(-1, .vi) == "0 GB" && MenuText.gb(0.996, .vi) == "1 GB")
         #expect(MenuText.clock(492) == "8:12" && MenuText.clock(5) == "0:05" && MenuText.clock(-3) == "0:00" && MenuText.clock(.infinity) == "0:00")
         #expect(MenuText.percent(18, .vi) == "18 %" && MenuText.percent(2, .vi) == "2 %" && MenuText.percent(3.5, .vi) == "4 %" && MenuText.percent(1.4, .en) == "1 %" && MenuText.percent(99.6, .vi) == "100 %")

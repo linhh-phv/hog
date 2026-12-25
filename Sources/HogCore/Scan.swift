@@ -67,6 +67,8 @@ public struct Scanner: Sendable {
     public var cpuInterval: TimeInterval
     /// Which SMC keys are the CPU and GPU temperatures of each chip.
     public var smcKeys: SMCKeyTable
+    /// The windows of VS Code as somebody asked for them a moment ago: then it is not asked again, which takes longer than all the rest.
+    public var windows: CodeStatusParser.Status?
     /// Where the queue keeps its tickets. Only ever looked at from here.
     public var tickets: TicketStore = .standard()
 
@@ -105,7 +107,7 @@ public struct Scanner: Sendable {
         q.async(group: group) { sessions = ext.claudeSessions() }
         q.async(group: group) { docker = ext.docker() }
         if !fast {
-            if vscodeRunning {
+            if vscodeRunning, windows == nil {
                 q.async(group: group) { vscode = ext.vscode(main: mainIdentity) }
             }
             q.async(group: group) { watchman = ext.watchman() }
@@ -174,14 +176,14 @@ public struct Scanner: Sendable {
             sensors.append(SensorStatus(name: "vscode", status: .skipped, tookMs: 0, note: "--fast"))
             sensors.append(SensorStatus(name: "watchman", status: .skipped, tookMs: 0, note: "--fast"))
         } else {
-            sensors.append(vscode?.status ?? SensorStatus(name: "vscode", status: .skipped, tookMs: 0, note: "VS Code is not running"))
+            sensors.append(vscode?.status ?? SensorStatus(name: "vscode", status: .skipped, tookMs: 0, note: windows != nil && vscodeRunning ? "from the scan before" : "VS Code is not running"))
             if let w = watchman?.status { sensors.append(w) }
         }
 
         return Scan(takenAt: started, home: external.home, system: SystemReader.read(),
                     cpu: ticks0.flatMap { a in ticks1.flatMap { SystemReader.cpuPercent(from: a, to: $0) } }.map { CPUSplit(user: $0.user, sys: $0.sys, idle: $0.idle) },
                     processes: processes, cpuNowPct: cpuNow, launchd: launchd?.value, network: network?.value,
-                    vscode: vscode?.value ?? (vscodeRunning ? CodeStatusParser.fallback(processes) : nil), sessions: sessions?.value, watchman: watchman?.value,
+                    vscode: vscode?.value ?? (vscodeRunning ? windows ?? CodeStatusParser.fallback(processes) : nil), sessions: sessions?.value, watchman: watchman?.value,
                     containers: docker?.value, sensors: sensors.sorted { $0.name < $1.name })
             .with {
                 $0.queue = tickets.peek()

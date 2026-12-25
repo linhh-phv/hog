@@ -10,7 +10,7 @@ public enum MenuLabel: String, Sendable, CaseIterable {
     case looking, aboutTwoSeconds, nothingToClean, noMatch, search, clearSearch, byRAM, byCPU
     case ramColumnHint, cpuColumnHint, yourSessionHint, resumeHint
     case queueSetting, queueSettingHint, smallOrphans, smallOrphansHint, language, followSystem, openAtLogin, catRuns, catColour, notMeasured, privacy
-    case gone, untilAway, howToClose, close, cleaning, unsure, scanStuck, meterHint
+    case gone, untilAway, howToClose, close, cleaning, unsure, showProcess, lookingAtMachine, scanStuck, meterHint
 }
 
 extension MenuText {
@@ -73,6 +73,8 @@ extension MenuText {
         case .close: ("Đóng", "Close")
         case .cleaning: ("Đang dọn…", "Cleaning…")
         case .unsure: ("chưa chắc", "not sure")
+        case .showProcess: ("Xem process", "Show process")
+        case .lookingAtMachine: ("Đang xem máy…", "Looking at the machine…")
         case .scanStuck: ("macOS chưa trả lời", "macOS has not answered")
         case .meterHint: ("Bấm để xem số này nghĩa là gì", "Press to see what this number means")
         case .gone: ("Không còn thấy thứ này: có thể nó đã thoát.", "Not there any more: it may have exited.")
@@ -88,7 +90,7 @@ extension MenuText {
     public static func waits(askedGb: Double, overLimit: String, _ lang: Lang) -> String { t(lang, "cần \(gb(askedGb, lang))", "needs \(gb(askedGb, lang))") + " · " + overLimit }
 
     /// Next to "Đang chạy · giữ chỗ" and "Đang nghỉ": "giữ 3,8 GB".
-    public static func holding(_ heldGb: Double, _ lang: Lang) -> String { t(lang, "giữ \(gb(heldGb, lang))", "holding \(gb(heldGb, lang))") }
+    public static func holding(_ heldGb: Double, _ lang: Lang) -> String { t(lang, "giữ \(Format.gb(heldGb, lang))", "holding \(Format.gb(heldGb, lang))") }
     /// Next to "Đang chờ": "còn nhận được 900 MB".
     public static func roomFor(_ roomGb: Double, _ lang: Lang) -> String { t(lang, "còn nhận được \(gb(roomGb, lang))", "room for \(gb(roomGb, lang))") }
 

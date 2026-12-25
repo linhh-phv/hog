@@ -168,7 +168,7 @@ struct UsageModule: View {
                     .redacted(reason: .placeholder).disabled(true)
                 SoftLine(symbol: "display", name: MenuText.systemName(lang), ram: "–", cpu: "–", spoken: MenuText.spoken(name: MenuText.systemName(lang), bytes: nil, cpuPct: nil, lang))
                 unassigned
-                MoreLine(title: model.t("Đang xem máy…", "Looking at the machine…"), rest: "") {}.disabled(true)
+                MoreLine(title: MenuText.label(model.scanLate ? .scanStuck : .lookingAtMachine, lang), rest: "") {}.disabled(true)
             }
         }
         .padding(.horizontal, Theme.s2).padding(.top, Theme.s2).padding(.bottom, 2)
@@ -252,11 +252,11 @@ struct QueueModule: View {
             }
             if q.isEmpty, let text = q.emptyText { EmptyLine(text: text) }
             if !q.paused.isEmpty {
-                SubHead(title: model.t("Đang nghỉ", "Paused"), trailing: q.pausedHeldGb.map { model.t("giữ ", "holding ") + MenuText.gb($0, lang) })
+                SubHead(title: model.t("Đang nghỉ", "Paused"), trailing: q.pausedHeldGb.map { model.t("giữ ", "holding ") + Format.gb($0, lang) })
                 ForEach(q.paused) { JobBlock(job: $0) }
             }
             if !q.running.isEmpty {
-                SubHead(title: model.t("Đang chạy · giữ chỗ", "Running · holding room"), trailing: q.runningHeldGb.map { model.t("giữ ", "holding ") + MenuText.gb($0, lang) })
+                SubHead(title: model.t("Đang chạy · giữ chỗ", "Running · holding room"), trailing: q.runningHeldGb.map { model.t("giữ ", "holding ") + Format.gb($0, lang) })
                 ForEach(q.running) { JobBlock(job: $0) }
             }
             if !q.waiting.isEmpty {
@@ -282,7 +282,7 @@ struct JobBlock: View {
         let lang = model.lang, open = board.opened == job.id, yours = job.owner == .you
         VStack(alignment: .leading, spacing: 0) {
             JobLine(lead: lead, title: job.title, isYours: yours, subtitle: subtitle, note: job.state == .running ? nil : job.overLimit,
-                    memory: job.state == .running ? (job.usedGb.map { MenuText.gb($0, lang) } ?? "–") : nil,
+                    memory: job.state == .running ? (job.usedGb.map { Format.gb($0, lang) } ?? "–") : nil,
                     time: job.state == .running ? MenuText.clock(board.at.timeIntervalSince(job.since)) : nil,
                     slot: slot, isLocked: board.rests(job.id), isOpen: open, spoken: MenuText.spoken(job, at: board.at, lang),
                     open: { withAnimation(.easeOut(duration: 0.15)) { board.opened = open ? nil : job.id } },
@@ -371,7 +371,7 @@ struct CleanModule: View {
                 if model.scanning, !m.cleanups.isEmpty { Text(MenuText.label(model.scanLate ? .scanStuck : .looking, lang)) } else if let bytes = m.reclaimableBytes, !m.cleanups.isEmpty { Text(MenuText.frees(bytes, lang)) }
             }
             if m.isPending {
-                EmptyLine(text: model.t("Đang xem máy…", "Looking at the machine…"))
+                EmptyLine(text: MenuText.label(model.scanLate ? .scanStuck : .lookingAtMachine, lang))
             } else if m.cleanups.isEmpty && m.notices.isEmpty {
                 EmptyLine(text: model.t("Không có orphan process hay thứ nào để không.", "No orphan or idle processes."))
             }
@@ -385,6 +385,13 @@ struct CleanModule: View {
                         Rich(c.what.rich)
                         if !(c.loses.lead ?? "").isEmpty || !c.loses.text.isEmpty { Rich(c.loses.rich) }
                         if !c.pids.isEmpty { Text("PID " + c.pids.map(String.init).joined(separator: ", ")).foregroundStyle(.tertiary).monospacedDigit() }
+                        // hog does not offer to stop it: the page of the process does, for whoever knows better.
+                        if c.unsure != nil, let at = m.usage?.place(of: c) {
+                            HStack {
+                                Spacer()
+                                LineButton(title: MenuText.label(.showProcess, lang), of: c.name) { model.page = .entry(group: at.row, entry: at.line) }
+                            }
+                        }
                     }
                 }
             }

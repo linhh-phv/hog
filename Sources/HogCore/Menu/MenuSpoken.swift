@@ -20,7 +20,7 @@ extension MenuText {
 
     /// "Jest · web-app, của bạn, đứng thứ 2, cần 1,5 GB, chờ 3 phút, thiếu 600 MB."
     public static func spoken(_ job: MenuQueue.Job, at now: Date, _ lang: Lang) -> String {
-        let time = span(now.timeIntervalSince(job.since), lang), used = job.usedGb.map { t(lang, "đang dùng \(gb($0, lang)) RAM", "using \(gb($0, lang)) of RAM") }
+        let time = span(now.timeIntervalSince(job.since), lang), used = job.usedGb.map { t(lang, "đang dùng \(Format.gb($0, lang)) RAM", "using \(Format.gb($0, lang)) of RAM") }
         let yours = job.owner == .you ? t(lang, "của bạn", "yours") : nil
         switch job.state {
         case .running where job.isLeaving: return sentence(of: [job.title, yours, t(lang, "đang dừng", "being stopped")])
@@ -29,7 +29,7 @@ extension MenuText {
         case .waiting(let place):
             let state: String? = switch job.slot {
             case .short(let s)?: t(lang, "thiếu \(gb(s.shortGb, lang))", "\(gb(s.shortGb, lang)) short")
-            case .held(let words)?: words.lowercasedFirst
+            case .held(let words)?: words.uncapitalizedFirst
             case .starting?: t(lang, "đang vào", "starting")
             case .button?, nil: nil
             }
@@ -38,7 +38,7 @@ extension MenuText {
         }
     }
 
-    /// "watchman, 0 client, file watcher · rảnh 3 giờ, lấy lại 1,8 GB."
+    /// "watchman, 0 client, file watcher · chạy 3 giờ, lấy lại 1,8 GB."
     public static func spoken(_ c: MenuCleanup, _ lang: Lang) -> String { sentence(of: [c.name, c.tagText, c.detail, c.unsure ?? c.bytes.map { frees($0, lang) }]) }
     public static func spoken(_ n: MenuNotice, _ lang: Lang) -> String { sentence(of: [n.name, n.tagText, n.measure, n.detail]) }
 
@@ -56,8 +56,4 @@ extension MenuText {
     public static func cleanHint(_ c: MenuCleanup, _ lang: Lang) -> String {
         c.manual ? t(lang, "Chỉ bạn đóng được: xem cách đóng.", "Only you can close it: shows how.") : c.losesNothing ? losesNothing(lang) : t(lang, "Hỏi lại trước khi dừng, vì có thể mất việc.", "Asks before it stops it: work may be lost.")
     }
-}
-
-private extension String {
-    var lowercasedFirst: String { prefix(1).lowercased() + dropFirst() }
 }

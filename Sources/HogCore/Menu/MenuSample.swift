@@ -94,10 +94,10 @@ private struct SampleScene {
         case .cleanup:
             (pressure, usedGb, availableGb, swapGb, tempC, fanPct, processes) = (.normal, 11.6, 7.4, 0.4, 71, 22, 201)
             groups = [code(4.0, 2), chrome(2.1, 1), watchmanRow(), project("photo-app", 0.7, 6, [("Jest · node + worker", 0.7, 6)]), workspace(1.8, 1), sessions(3, 0.6, 1), spotlightRow(0.3, 18),
-                      devServerRow(), discord()]
+                      languageServerRow(), discord()]
             (system, unassigned, sessions) = ((2.3, 2), 0, 4)
             running = [Job(pid: 41877, tool: "Jest", project: "photo-app", note: "editor", ram: 1.2, sec: 26, used: 0.7, folder: "worktrees/photo-app/release-1-0-2", command: "jest src/features/editor")]
-            cleanups = [watchman(), devServer(), somebodysServer()]
+            cleanups = [watchman(), languageServer(), devServer()]
             notices = [spotlight()]
         case .tight:
             (pressure, usedGb, availableGb, swapGb, tempC, fanPct, processes, saysWhy) = (.critical, 15.7, 2.9, 5.2, 97, 83, 216, true)
@@ -158,42 +158,39 @@ private struct SampleScene {
         let c = watchman()
         return Group(kind: .tool, name: c.name, ram: 1.8, cpu: 0, summary: t("file watcher · 0 client", "file watcher · 0 clients"), advice: c.what, lines: [("watchman", 1.8, 0)], flag: .cleanable, cleanupId: c.id)
     }
-    func devServerRow() -> Group {
-        let c = devServer()
-        return Group(kind: .tool, name: c.name, ram: 0.41, cpu: 0, summary: c.detail, advice: c.what, lines: [("node · vite", 0.41, 0)], flag: .cleanable, cleanupId: c.id)
+    func languageServerRow() -> Group {
+        let c = languageServer()
+        return Group(kind: .tool, name: c.name, ram: 0.41, cpu: 0, summary: c.detail, advice: c.what, lines: [("node · tsserver", 0.41, 0)], flag: .cleanable, cleanupId: c.id)
     }
 
     // MARK: what to clean up
 
     func watchman() -> MenuCleanup {
-        MenuCleanup(id: "watchman", name: "watchman", tag: .noClients, tagText: MenuText.tag(.noClients, lang), detail: t("file watcher · rảnh 3 giờ", "file watcher · idle for 3 hours"), bytes: Self.bytes(1.8), pids: [33182],
+        MenuCleanup(id: "watchman", name: "watchman", tag: .noClients, tagText: MenuText.tag(.noClients, lang), detail: t("file watcher · chạy 3 giờ", "file watcher · up 3 hours"), bytes: Self.bytes(1.8), pids: [33182],
                     what: MenuPoint("watchman", t("là file watcher dùng chung của Jest và Metro. Một lượt Jest đã đăng ký nhầm cả thư mục gốc nên footprint (RAM process thật sự chiếm) phình lên 1,8 GB.",
                                                   "is the file watcher that Jest and Metro share. One run of Jest has made it watch the whole root folder, so its footprint (the RAM it really takes) has grown to 1.8 GB.")),
                     loses: MenuPoint(MenuText.losesNothing(lang), t("Tự bật lại khi có tool cần.", "It starts again when a tool needs it.")), losesNothing: true)
     }
-    func devServer() -> MenuCleanup {
-        MenuCleanup(id: "dev-server", name: "Vite · design-kit", tag: .orphan(count: 1), tagText: MenuText.tag(.orphan(count: 1), lang), detail: t("dev server port 5173 · bỏ 15 giờ", "dev server on port 5173 · left for 15 hours"),
-                    bytes: Self.bytes(0.41), pids: [71204],
-                    what: MenuPoint("Orphan process", t("· process cha (terminal đã mở nó) đã thoát, không còn ai điều khiển. 0 kết nối tới port 5173 suốt 15 giờ.",
-                                                        "· its parent (the terminal that started it) exited; nothing controls it. No connection to port 5173 for 15 hours.")),
-                    loses: MenuPoint(MenuText.losesLead(lang), t("trang xem thử ở localhost:5173. Code không mất.", "the preview at localhost:5173. No code is lost.")), losesNothing: false,
-                    sheet: MenuSheet(title: t("Dừng Vite dev server?", "Stop the Vite dev server?"),
-                                     points: [MenuPoint(t("Mất:", "Lost:"), t("trang xem thử ở localhost:5173 ngắt kết nối.", "the preview at localhost:5173 goes away.")),
-                                              MenuPoint(t("Không mất:", "Kept:"), t("code và file đã lưu.", "code and saved files.")),
-                                              MenuPoint(nil, t("Cần lại thì chạy yarn dev trong design-kit.", "To get it back, run yarn dev in design-kit."))],
-                                     confirm: t("Dừng", "Stop")))
+    func languageServer() -> MenuCleanup {
+        let effect = [t("Thứ đã mở nó đã tắt, nên tắt nó thì không ai bật lại: trả lại RAM nó đang giữ.", "Whatever started it has closed, so nothing starts it again: stopping it gives its memory back."),
+                      t("Mở lại dự án thì app tự bật bản mới khi cần.", "Open the project again and the app starts a new one when needed.")], name = "TypeScript server · design-kit"
+        return MenuCleanup(id: "language-server", name: name, tag: .orphan(count: 1), tagText: MenuText.tag(.orphan(count: 1), lang), detail: t("language server · chạy 15 giờ", "language server · up 15 hours"),
+                           bytes: Self.bytes(0.41), pids: [71204],
+                           what: MenuText.orphan(t("Cửa sổ hay app đã mở nó đã tắt, nên không còn ai dùng được nó nữa. Nó chạy đã 15 giờ.",
+                                                   "The window or app that started it has closed, so nobody can use it any more. It has run for 15 hours."), lang),
+                           loses: MenuPoint(nil, effect[0]), losesNothing: false, sheet: MenuText.stopCleanup(name: name, loses: nil, keeps: nil, effect: effect, lang))
     }
-    func somebodysServer() -> MenuCleanup {
-        MenuCleanup(id: "unknown-server", name: "node · api", tag: .orphan(count: 1), tagText: MenuText.tag(.orphan(count: 1), lang), detail: t("rảnh 5 giờ", "idle for 5 hours"), bytes: Self.bytes(0.6), pids: [66120],
-                    what: MenuPoint("node", t("Thứ đã mở nó (terminal, editor) đã tắt, và 5 giờ qua không thấy ai dùng nó. hog chưa biết nó là gì, nên không chắc là bỏ quên.",
-                                              "Whatever started it (terminal, editor) has closed, and in 5 hours nothing was seen using it. hog does not know what it is, so it cannot say that it is forgotten.")),
-                    loses: MenuText.unsure(lang), losesNothing: false, unsure: MenuText.label(.unsure, lang))
+    func devServer() -> MenuCleanup {
+        MenuCleanup(id: "dev-server", name: "Vite dev server · web-admin", tag: .orphan(count: 1), tagText: MenuText.tag(.orphan(count: 1), lang), detail: t("dev server port 5173 · chạy 5 giờ", "dev server port 5173 · up 5 hours"),
+                    bytes: Self.bytes(0.6), pids: [66120],
+                    what: MenuText.orphan(t("Thứ đã mở nó (terminal, editor) đã tắt. Nó chạy đã 5 giờ, lúc này không ai kết nối. Bạn hay một phiên có thể còn cần tới nó, nên hog không mời dọn.",
+                                            "Whatever started it (terminal, editor) has closed. It has run for 5 hours, and nobody is connected right now. You or a session may still need it, so hog does not offer to stop it."), lang),
+                    loses: MenuText.stopYourself(lang), losesNothing: false, unsure: MenuText.label(.unsure, lang))
     }
     func small() -> MenuCleanup {
-        MenuCleanup(id: "small-orphans", name: "adb + Python", tag: .orphan(count: 2), tagText: MenuText.tag(.orphan(count: 2), lang), detail: t("rảnh 15 giờ · rất nhẹ", "idle for 15 hours · very light"), bytes: Self.bytes(0.024),
-                    pids: [84521, 34381],
-                    what: MenuPoint(t("2 orphan process", "2 orphan processes"), t("· process cha đã thoát, không ai kết nối, gần như không dùng CPU.", "· their parents exited, nothing connects to them, and they use next to no CPU.")),
-                    loses: MenuPoint(MenuText.losesNothing(lang), t("adb tự bật lại khi bạn gọi lệnh adb.", "adb starts again when you call adb.")), losesNothing: true, isSmall: true)
+        MenuCleanup(id: "small-orphans", name: "TypeScript + Pylance", tag: .orphan(count: 2), tagText: MenuText.tag(.orphan(count: 2), lang), detail: t("chạy 15 giờ · rất nhẹ", "up 15 hours · very light"), bytes: Self.bytes(0.024),
+                    pids: [84521, 34381], what: MenuText.smallOrphans(2, lang), loses: MenuText.smallLoss(lang), losesNothing: false,
+                    sheet: MenuText.stopCleanup(name: MenuText.smallOrphans(2, lang).lead ?? "", loses: nil, keeps: nil, effect: [], lang), isSmall: true)
     }
     func spotlight() -> MenuNotice {
         MenuNotice(id: "spotlight", name: "Spotlight", tagText: MenuText.flag(.cpuHigh, lang), measure: t("1,4 / 8 core", "1.4 / 8 cores"), detail: t("đang index · tự xong", "indexing · ends by itself"),
@@ -301,9 +298,9 @@ extension StopPlan {
     public static func sample(_ lang: Lang) -> StopPlan {
         func t(_ vi: String, _ en: String) -> String { MenuText.t(lang, vi, en) }
         let then = Date(timeIntervalSince1970: 0)
-        return StopPlan(planId: "sample", createdAt: then, expiresAt: then, identity: .process(48_213, startSec: 1, startUsec: 0), action: .sigterm, label: "Vite", ownerLabel: "web-app", itemId: nil, rules: [],
-                        reason: t("Vite đã rảnh 3 giờ, không trang nào kết nối.", "Vite has been idle for 3 hours and no page is connected."), evidence: [:], unmeasured: [],
+        return StopPlan(planId: "sample", createdAt: then, expiresAt: then, identity: .process(48_213, startSec: 1, startUsec: 0), action: .sigterm, label: "Vite dev server", ownerLabel: nil, itemId: nil, rules: ["orphan-tool"], isUnsure: true,
+                        reason: t("Thứ đã mở nó (terminal, editor) đã tắt. Nó chạy đã 5 giờ, lúc này không ai kết nối.", "Whatever started it (terminal, editor) has closed. It has run for 5 hours, and nobody is connected right now."), evidence: [:], unmeasured: [],
                         effect: t("Trang đang mở mất kết nối.\nChạy lại lệnh dev là có lại.", "Open pages lose their connection.\nRun the dev command again to get it back."), steps: [],
-                        gates: [GateCheck(gate: "G1", result: .pass, reason: ""), GateCheck(gate: "G2", result: .confirm, reason: t("Thuộc một cửa sổ VS Code.", "It belongs to a VS Code window."))])
+                        gates: [GateCheck(gate: "G1", result: .pass, reason: ""), GateCheck(gate: "G7", result: .confirm, reason: t("Có dấu hiệu không ai dùng, nhưng hog chưa chắc.", "There are signs that nobody uses it, but hog is not sure."))])
     }
 }

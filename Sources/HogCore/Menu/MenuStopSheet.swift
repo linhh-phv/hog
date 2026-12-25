@@ -8,7 +8,7 @@ extension MenuText {
         // One point a line, the first of them with the word that says what they are about.
         func points(_ lead: String, _ text: String) -> [MenuPoint] { Format.points(text).enumerated().map { MenuPoint($0 == 0 ? lead : nil, $1) } }
         // "A person has to agree" is what this question is; it is said only when hog has nothing measured to go by.
-        let isRoutine = p.reason != nil && p.unmeasured.isEmpty
+        let isRoutine = p.reason != nil && p.unmeasured.isEmpty && p.isUnsure != true
         let held = p.gates.filter { $0.result == .block }.map { MenuPoint(t(lang, "Vì sao:", "Why:"), $0.reason) }
         let looks = p.gates.filter { $0.result == .confirm && !($0.gate == "G7" && isRoutine) }.map { MenuPoint(t(lang, "Để ý:", "Note:"), $0.reason) }
 
@@ -23,7 +23,7 @@ extension MenuText {
             if isManual { all += p.steps.enumerated().map { MenuPoint($0 == 0 ? t(lang, "Cách tắt:", "How:") : nil, $1.replacingOccurrences(of: "`", with: "")) } }
         }
 
-        let isUnsure = p.gates.contains { $0.result == .confirm && ($0.gate == "G2" || $0.gate == "G4") }
+        let isUnsure = p.isUnsure == true || p.gates.contains { $0.result == .confirm && ($0.gate == "G2" || $0.gate == "G4") }
         return switch (isBlocked, p.action) {
         case (true, _): MenuSheet(title: t(lang, "Không dừng được \(p.label)", "hog cannot stop \(p.label)"), points: all, confirm: "")
         case (_, .manual): MenuSheet(title: t(lang, "Cách tắt \(p.label)", "How to stop \(p.label)"), points: all, confirm: "")
