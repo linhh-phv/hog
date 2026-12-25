@@ -11,7 +11,7 @@ import Testing
     @Test func catalogLoadsWithoutWarnings() {
         #expect(catalog.warnings.isEmpty, "\(catalog.warnings)")
         #expect(catalog.entries.count == 32)
-        #expect(catalog.entries.values.filter { $0.detachedByDesign == true }.map(\.id).sorted() == ["gradle-daemon", "mongod", "mysqld", "postgres", "redis-server", "screen", "tmux-server"])
+        #expect(catalog.entries.values.filter { $0.detachedByDesign == true }.map(\.id).sorted() == ["adb-server", "gradle-daemon", "mongod", "mysqld", "postgres", "redis-server", "screen", "tmux-server"])
     }
 
     @Test func servicesEverySessionUsesBelongToNoCommand() {

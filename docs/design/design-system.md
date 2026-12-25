@@ -188,11 +188,14 @@ thì kèm "đang mở" / "đang đóng". Nút đọc là chữ trên nút rồi 
   nhỏ ở chân, có chỗ riêng nên giờ cập nhật không xê dịch); queue đọc mỗi giây.
 - **Nút cuối dòng job** (`MenuQueue.Slot`, HogCore quyết): job của bạn đứng đầu mà chỉ thiếu RAM thì không có nút, thẻ "Thiếu X" bày sẵn; "Chạy ngay"
   chỉ ở job đứng đầu của phiên tự chạy; các job sau có "Chạy trước"; job đang nghỉ có "Chạy tiếp". Nút làm mất việc ("Dừng…") nằm trong phần mở ra.
-- **"Dọn" nghỉ từ lúc mở menu tới 1 giây sau khi lượt quét mới về** (mọi lượt quét, kể cả Quét lại): bằng chứng "0 client", "rảnh 3 giờ" đang hiện là của lượt trước. Đầu khối ghi
+- **"Dọn" nghỉ từ lúc mở menu tới 1 giây sau khi lượt quét mới về** (mọi lượt quét, kể cả Quét lại): bằng chứng "0 client" đang hiện là của lượt trước. Đầu khối ghi
   "Đang quét máy…" trong lúc đó.
+- **Bấm Dọn hay Dừng thì hog nhìn lại máy trước khi làm** (`Stopper.renew`, khoảng 1–2 giây, nút hiện "Đang dọn…"): lý do không còn, hoặc có điều mới phải hỏi, thì không dừng gì và `ToastBar` nói vậy.
 - Danh sách tự đổi mỗi giây, kể cả đúng lúc người dùng bấm: trạng thái hoặc thứ tự của dòng vừa đổi thì mọi nút của dòng khoá 1 giây.
 - **"Dọn"**: thứ danh mục ghi `losesNothing` thì một chạm; thứ khác hỏi lại bằng `AskCard`. Cả hai đều qua đủ cổng an toàn của `Stopper`; cổng nào
   không qua, hoặc cần một tiếng "có", thì mở `StopSheet` kèm lý do. Dòng gộp nhiều thứ nhỏ là bấy nhiêu plan (`CleanPlans`): cái nào qua cổng thì dọn, cái bị giữ thì hỏi riêng. Đóng menu là bỏ hộp đang mở. Buộc tắt (SIGKILL) luôn là một hộp riêng.
+- **Thứ "chưa chắc"** (có dấu hiệu không ai dùng mà hog không dám kết luận) nằm cuối "Nên dọn", không có nút dọn, không tính vào "lấy lại …". Mở dòng ra thì nói hog thấy gì, và nút "Xem process" dẫn tới trang của nó:
+  ai chắc là không cần thì dừng ở đó, sau một hộp hỏi nói rõ là hog chưa chắc.
 - Tắt Queue lúc còn job chờ hoặc đang nghỉ cũng hỏi lại, nói rõ mấy job sẽ chạy ngay.
 - "Đang chạy" ở trang chính: 5 dòng đầu theo cột đang xếp, rồi hai dòng hệ thống, rồi "Tất cả N process" kèm tổng phần không hiện.
 - CPU ở mọi dòng là **% của cả máy** (cộng lại ra ô CPU), không phải % một nhân như Activity Monitor. RAM là footprint.

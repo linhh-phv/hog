@@ -24,11 +24,23 @@
     },
     {
       "exe": "node",
+      "args_contains": "expo/bin/cli start"
+    },
+    {
+      "exe": "node",
       "args_contains": "react-native start"
     },
     {
       "exe": "node",
-      "args_contains": "metro"
+      "args_contains": "react-native/cli.js start"
+    },
+    {
+      "exe": "node",
+      "args_contains": "/metro/src/"
+    },
+    {
+      "exe": "node",
+      "args_contains": "bin/metro "
     }
   ],
   "loses": {

@@ -20,7 +20,11 @@
   "match": [
     {
       "exe": "node",
-      "args_contains": "vite"
+      "args_contains": "/vite/bin/"
+    },
+    {
+      "exe": "node",
+      "args_contains": "bin/vite "
     }
   ],
   "loses": {

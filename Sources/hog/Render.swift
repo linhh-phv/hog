@@ -71,12 +71,12 @@ struct Render {
 
         if !o.cleanups.isEmpty {
             out.append("")
-            out.append(bold(t("Nên dọn", "Clean up")) + dim(t(" (lấy lại \(bytes(o.reclaimable)))", " (frees \(bytes(o.reclaimable)))")))
+            out.append(bold(t("Nên dọn", "Clean up")) + (o.reclaimable > 0 ? dim(t(" (lấy lại \(bytes(o.reclaimable)))", " (frees \(bytes(o.reclaimable)))")) : ""))
             let nameW = min(22, o.cleanups.map(\.name.count).max() ?? 8) + 1
             let projW = min(16, o.cleanups.map { $0.project?.count ?? 0 }.max() ?? 0) + 1
             for c in o.cleanups {
                 let why = switch c.whyKind { case .idle: yellow(pad(c.why, 13)); case .heavy: red(pad(c.why, 13)); case .broken: red(pad(c.why, 13)) }
-                let how = (c.manual ? t("cách đóng: ", "how to close: ") : "") + "hog stop \(c.itemId)"
+                let how = c.manual ? t("cách đóng: ", "how to close: ") + "hog stop \(c.itemId)" : c.isSure ? "hog stop \(c.itemId)" : t("chưa chắc: ", "not sure: ") + "hog explain \(c.itemId)"
                 out.append("  " + pad(trunc(c.name, nameW - 1), nameW) + dim(pad(trunc(c.project ?? "", projW - 1), projW)) + why
                            + padLeft(bytes(c.bytes), 8) + "   " + dim(how))
             }

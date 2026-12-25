@@ -19,7 +19,7 @@ public struct Overview: Sendable, Equatable {
         public var itemId: String
         public var name: String
         public var project: String?
-        /// ≤ 3 words: "rảnh 3 giờ", "88 % CPU", "1,2 GB".
+        /// ≤ 3 words: "chạy 3 giờ", "88 % CPU", "1,2 GB".
         public var why: String
         public var whyKind: WhyKind
         public var bytes: Int64?
@@ -28,6 +28,8 @@ public struct Overview: Sendable, Equatable {
         public var manual: Bool
         /// Checked at first: things hog would stop (may-stop) and that it can stop itself.
         public var preselected: Bool
+        /// Only these are offered, and counted in what could be freed; the others are told about.
+        public var isSure: Bool { verdict == .mayStop }
     }
     public enum WhyKind: String, Sendable, Equatable { case idle, heavy, broken }
 
@@ -96,7 +98,7 @@ public struct Overview: Sendable, Equatable {
     /// Degrees and fans (SMC); every value may be unmeasured.
     public var heat: HeatInfo
     public var cleanups: [Cleanup]
-    /// Sum of RAM of the cleanups (what "Dọn" would give back).
+    /// Sum of RAM of the cleanups hog is sure of (what "Dọn" would give back).
     public var reclaimable: Int64
     public var groups: [Group]
     public var processCount: Int
@@ -160,7 +162,9 @@ public struct Overview: Sendable, Equatable {
             let project = proc?.project.value ?? ownerProject(item.ownerId.value)
             let (why, kind) = shortReason(f, item, lang, cores: Double(max(1, s.host.ncpu)))
             let name = item.catalogId.value.flatMap { catalog.entries[$0]?.name.text(lang) } ?? proc?.exe.value ?? item.label
-            return Cleanup(itemId: f.itemId, name: shortName(name), project: project, why: why, whyKind: kind, bytes: item.footprintBytes.value,
+            return Cleanup(itemId: f.itemId, name: shortName(name), project: project, why: why, whyKind: kind,
+                           // What an orphan holds is mostly in what it has started.
+                           bytes: f.rules.contains("orphan-tool") || f.rules.contains("orphan-unknown") ? item.facts["tree.footprint_bytes"]?.number.map { Int64($0) } ?? item.footprintBytes.value : item.footprintBytes.value,
                            verdict: f.verdict, manual: f.stop.strategy == .manual, preselected: f.verdict == .mayStop && f.stop.strategy != .manual)
         }
         .sorted { a, b in
@@ -285,7 +289,7 @@ public struct Overview: Sendable, Equatable {
                               }, processCount: s.memory.unreadableProcessCount))
         }
 
-        let reclaimable = cleanups.compactMap(\.bytes).reduce(0, +)
+        let reclaimable = cleanups.filter(\.isSure).compactMap(\.bytes).reduce(0, +)
         return Overview(status: status(s, cleanups: cleanups, reclaimable: reclaimable, groups: list),
                         ramUsed: s.memory.usedBytes.value, ramTotal: s.host.memTotalBytes, pressure: s.memory.pressure.value,
                         cpuUsed: s.cpu.usedPct, swapUsed: s.memory.swapUsedBytes.value, compressed: s.memory.compressedStoredBytes.value,
@@ -309,9 +313,9 @@ public struct Overview: Sendable, Equatable {
         if thermal >= .serious { reasons.append(t("đang nóng", "running hot")) }
         if busy { reasons.append(t("CPU bận", "CPU busy")) }
         let why = (reasons.isEmpty ? [] : [reasons.joined(separator: t(" và ", " and ")).capitalizedFirst]) + (cpuHint.map { [$0] } ?? [])
-        let todo = cleanups.isEmpty ? t("Không có gì cần dọn", "Nothing to clean up")
-            : t("\(cleanups.count) thứ nên dọn · lấy lại \(Format.bytes(reclaimable, lang))",
-                "\(cleanups.count) to clean up · frees \(Format.bytes(reclaimable, lang))")
+        let sure = cleanups.filter(\.isSure).count, unsure = cleanups.count - sure
+        let todo = sure > 0 ? t("\(sure) thứ nên dọn · lấy lại \(Format.bytes(reclaimable, lang))", "\(sure) to clean up · frees \(Format.bytes(reclaimable, lang))")
+            : unsure > 0 ? t("\(unsure) thứ chưa chắc còn ai dùng", "\(unsure) that may be forgotten") : t("Không có gì cần dọn", "Nothing to clean up")
         if pressure == .critical || thermal == .critical {
             return Status(tone: .critical, title: t("Máy nặng", "Machine struggling"), detail: why.joined(separator: " · "))
         }
@@ -336,11 +340,13 @@ public struct Overview: Sendable, Equatable {
     static func isLeftBehind(_ f: Finding, _ item: Item) -> Bool {
         if item.facts["queue.job"] == .bool(true) { return false }
         if item.protection.value?.level == .hard, f.stop.strategy != .manual { return false }
-        guard Set(f.rules).isSubset(of: ["cpu-heavy", "memory-heavy"]) else { return true }
+        guard Set(f.rules).isSubset(of: noReason) else { return true }
         if item.facts["orphan"] == .bool(true) { return true }
         return f.rules.contains("cpu-heavy") && item.facts["owner.busy"] != .bool(true) && (item.facts["age_s"]?.number ?? 0) >= stuckAfterS && (item.facts["cpu.avg_pct"]?.number ?? 0) >= stuckCPUPct
     }
 
+    /// These say what it takes, not whether anybody needs it.
+    static let noReason: Set<String> = ["cpu-heavy", "memory-heavy"]
     /// Working this hard (% of one core, on average) for this long is more likely something that hangs than something that works.
     static let stuckAfterS = 1800.0, stuckCPUPct = 50.0
 
@@ -363,7 +369,8 @@ public struct Overview: Sendable, Equatable {
             return (t("rảnh ", "idle ") + Format.duration(Int64(idle), lang), .idle)
         }
         if let age = fact("age_s"), !rules.contains("memory-heavy") || rules.count > 1 {
-            return (t("rảnh ", "idle ") + Format.duration(Int64(age), lang), .idle)
+            // Not how long nobody has used it: hog looked once.
+            return (t("chạy ", "up ") + Format.duration(Int64(age), lang), .idle)
         }
         if let b = item.footprintBytes.value { return (Format.bytes(b, lang), .heavy) }
         return (t("nên xem", "check"), .heavy)

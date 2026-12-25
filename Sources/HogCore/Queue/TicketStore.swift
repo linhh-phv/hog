@@ -79,11 +79,15 @@ public struct TicketStore: Sendable {
         return t
     }
 
-    /// What the folder says, and nothing is done about it: unlike `all()` it removes no ticket and takes none over. For a scan, which only looks. `nil` = the folder is there and
-    /// cannot be read; without a folder nobody has used the queue.
+    /// What the folder says, and nothing is done about it: unlike `all()` it removes no ticket and takes none over. For a scan, which only looks. `nil` = the folder, or the ticket of somebody
+    /// who is there, cannot be read; without a folder nobody has used the queue.
     public func peek() -> [Ticket]? {
-        if let names = try? FileManager.default.contentsOfDirectory(atPath: directory) { return names.compactMap(read) }
-        return access(directory, F_OK) != 0 && errno == ENOENT ? [] : nil
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: directory) else { return access(directory, F_OK) != 0 && errno == ENOENT ? [] : nil }
+        var found: [Ticket] = []
+        for name in names where name.hasSuffix(".json") {
+            if let t = read(name) { found.append(t) } else if let id = Int32(name.dropLast(5)), Self.alive(id), access(file(id), F_OK) == 0 { return nil }
+        }
+        return found
     }
 
     /// Written in `by` when nobody watches a command any more: its ticket goes under the command's own PID until the keeper takes over.
