@@ -145,22 +145,27 @@ struct ForeignCode {
     func starts() -> Starts {
         let s = Array(text.utf8), names = names
         var found = Starts(), read = Tokens(reader: Reader(s, language))
-        let constants = read.constants(language)
+        let constants = read.constants(language), own = read.declared(among: names, language)
         var room = 300_000
-        go(through: &read, names, constants, &room, &found)
+        go(through: &read, names, own, constants, &room, &found)
         guard read.reader.isSure, !read.reader.isDoubtful else { return guess(s, names) }
         // What a text puts together: `${execSync("…")}`.
         for gap in read.reader.gaps {
             var inside = Tokens(gap, language)
-            go(through: &inside, names, constants, &room, &found)
+            go(through: &inside, names, own, constants, &room, &found)
         }
         return found
     }
 
-    private func go(through read: inout Tokens, _ names: Set<String>, _ constants: [String: [Constant]], _ room: inout Int, _ found: inout Starts) {
+    /// `own`: functions of the code itself. What such a one does with a text it is given nobody knows from its name, so only a text that stands right there counts.
+    private func go(through read: inout Tokens, _ names: Set<String>, _ own: Set<String>, _ constants: [String: [Constant]], _ room: inout Int, _ found: inout Starts) {
         var k = 0
         while let t = read[k] {
-            if case .word(let name) = t, name == "kill" || names.contains(name) { look(name, &read, k, constants, &room, &found) }
+            if case .word(let name) = t, name == "kill" || names.contains(name) {
+                // `subprocess.run(c)` is still that one, whatever else is called `run`.
+                let isOwn = own.contains(name) && (k == 0 || read[k - 1] != .mark(Mark.dot) || k > 1 && [.word("self"), .word("this")].contains(read[k - 2]))
+                look(name, &read, k, isOwn ? [:] : constants, &room, &found)
+            }
             k += 1
         }
     }
@@ -480,6 +485,41 @@ struct ForeignCode {
             for name in changed { out[name] = nil }
             return out
         }
+
+        /// Which of the names the code gives to a function of its own: `def run(c):`, `function run(c) {`, `const run = async (c) => …`. Not in Perl: `system(…)` stays what it is there, `sub system` or not.
+        mutating func declared(among names: Set<String>, _ language: Language) -> Set<String> {
+            guard language != .apple, language != .perl else { return [] }
+            // For every parenthesis that is open: the name that a function with these arguments would have.
+            var out: Set<String> = [], open: [String?] = [], start: (at: Int, name: String)?, k = 0
+            while let t = self[k] {
+                k += 1
+                switch t {
+                case .mark(Mark.parenthesis):
+                    open.append(start?.at == k - 1 ? start?.name : nil)
+                case .mark(Mark.closing[0]):
+                    // `(c): void => …`
+                    if let name = open.popLast() ?? nil, isArrow(k) || self[k] == .mark(Mark.colon) { out.insert(name) }
+                case .word(let name) where names.contains(name):
+                    let before = k > 1 ? self[k - 2] : nil
+                    guard language == .js else {
+                        if before == .word("def") { out.insert(name) }
+                        continue
+                    }
+                    if before == .word("function") { out.insert(name) }
+                    guard before != .mark(Mark.dot), self[k] == .mark(Mark.equals) else { continue }
+                    let at = self[k + 1] == .word("async") ? k + 2 : k + 1
+                    switch self[at] {
+                    case .word(let w)?: if w == "function" || isArrow(at + 1) { out.insert(name) }
+                    case .mark(Mark.parenthesis)?: start = (at, name)
+                    default: break
+                    }
+                default: break
+                }
+            }
+            return out
+        }
+
+        private mutating func isArrow(_ k: Int) -> Bool { self[k] == .mark(Mark.equals) && self[k + 1] == .mark(Mark.greater) }
 
         private static let sums = Array("+-*/.|&^%?".utf8)
         private static let changes: Set<String> = ["append", "extend", "insert", "push", "unshift", "prepend", "concat", "splice", "pop", "shift", "remove", "clear"]

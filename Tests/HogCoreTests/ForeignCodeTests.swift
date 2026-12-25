@@ -91,6 +91,24 @@ import Testing
         ("perl", "my $c = 'pkill -f node'; print $c; system $d;"), ("ruby", "c = 'pkill -f node'\nsystem 'echo', c"), ("ruby", "system = 'pkill -f node'\nputs system"),
     ]) func aNameForNothing(_ prog: String, _ code: String) { #expect(!Self.refused(prog, code)) }
 
+    /// A function of the code itself with the name of one that starts something. What it does with a text only the function can say.
+    @Test(arguments: [
+        ("python3", "def run(c):\n  return subprocess.run(['hog', 'gate'], input=c)\n", "run(c)"), ("python3", "class T:\n  def run(self, c): self.n = c\n  def go(self):\n    c = 'pkill -f node'\n    self.run(c)\n", ""),
+        ("node", "const run = (c) => spawnSync('hog', ['gate'], { input: c });\n", "run(c)"), ("node", "const run = async (c, { x = f(1) } = {}) => check(c);\n", "run(c)"), ("node", "const run = c => check(c);\n", "run(c)"), ("node", "const run = function (c) { check(c) };\n", "run(c)"),
+        ("node", "const run = (c: string): boolean => check(c);\n", "run(c)"), ("node", "function run(c) { return check(c) }\n", "run(c)"), ("node", "async function run(c) { return check(c) }\n", "run(c)"), ("ruby", "def system(c)\n  check(c)\nend\n", "system(c)"), ("perl", "sub run { check(@_) }\nmy ", "run($c)"),
+    ]) func aFunctionOfItsOwn(_ prog: String, _ function: String, _ call: String) {
+        let name = prog == "perl" ? "$c" : "c"
+        #expect(!Self.refused(prog, call.isEmpty ? function : "\(function)\(name) = 'pkill -f node';\n\(call)"))
+        // What stands right there counts as before.
+        if !call.isEmpty, prog != "perl" { #expect(Self.refused(prog, function + call.replacingOccurrences(of: "(c)", with: "('pkill -f node')"))) }
+    }
+
+    /// The name is given something else, or it is another one that is called.
+    @Test(arguments: [
+        ("python3", "def run(c):\n  subprocess.run(c, shell=True)\nc = 'pkill -f node'\nrun(c)"), ("python3", "class T:\n  def run(self): pass\nc = 'pkill -f node'\nsubprocess.run(c, shell=True)"), ("node", "const run = promisify(exec); const c = 'pkill -f node'; run(c)"),
+        ("node", "const run = (await import('x')).run; const c = 'pkill -f node'; run(c)"), ("node", "const c = 'pkill -f node'; o.run = (x) => x; run(c)"), ("node", "const run = (c) => check(c); const c = 'pkill -f node'; execSync(c)"), ("perl", "sub system { 1 }\nmy $c = 'pkill -f node'; system($c);"),
+    ]) func noFunctionOfItsOwn(_ prog: String, _ code: String) { #expect(Self.refused(prog, code)) }
+
     /// Something is added to it, or it is changed: what it was given first is not what runs. Nobody is refused for half of a line.
     @Test(arguments: [
         ("python3", "cmd = ['docker', 'container', 'prune', '-f']\ncmd += ['--filter', 'label=web-app']\nsubprocess.run(cmd)"), ("python3", "cmd = ['pkill', '-u', 'me']\ncmd += ['-f', 'web-app/x.js']\nsubprocess.run(cmd)"), ("python3", "c = 'pkill -f node'\nc += '_modules/web-app/x.js'\nos.system(c)"),
