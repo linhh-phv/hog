@@ -88,6 +88,12 @@ import Testing
         #expect(group.entries.first?.cleanup?.itemId == "a", "a suggested item keeps its own line")
     }
 
+    @Test func aContainerIsCalledByItsOwnName() {
+        let items = ["web-app-db", "queue"].map { Item(id: "ctr:" + $0, kind: .container, label: $0, catalogId: "docker-container", pids: []) }
+        let findings = items.map { Finding(itemId: $0.id, verdict: .watch, confidence: .low, rules: ["container-no-clients"], reason: "r", evidence: [:], unmeasured: [], stop: StopAdvice(strategy: .dockerContainer, respawns: nil, effect: "e")) }
+        #expect(Set(Overview.make(snapshot([], items: items, findings: findings), catalog: catalog).cleanups.map(\.name)) == ["web-app-db", "queue"])
+    }
+
     @Test func statusWords() {
         func status(_ p: Pressure, _ t: ThermalState, idle: Double = 90) -> Overview.Status {
             Overview.make(snapshot([proc(1, "x", mb: 10)], pressure: p, thermal: t, idle: idle), catalog: catalog).status

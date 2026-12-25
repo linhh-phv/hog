@@ -264,8 +264,10 @@ public struct Stopper: Sendable {
         return .success(fresh)
     }
 
-    /// Whether what was said when a person agreed is still true. Sure then: sure now, for whichever reason. Only signs then: every one of them is still there.
+    /// Whether what was said when a person agreed is still true. Sure then: sure now, for whichever reason. Only signs then: every one of them is still there. What was asked to end already and is to be
+    /// made to (SIGKILL) was judged before that: how hard it works at ending says nothing about who needs it.
     static func stillHolds(_ stored: StopPlan, _ fresh: StopPlan) -> Bool {
+        if stored.action == .sigkill { return true }
         let signs = Set(stored.rules).subtracting(Overview.noReason)
         return signs.isEmpty || (stored.isUnsure == true ? signs.isSubset(of: fresh.rules) : fresh.reason != nil && fresh.isUnsure != true)
     }
