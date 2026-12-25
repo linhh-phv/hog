@@ -184,7 +184,10 @@ public struct QueueRunner {
     }
 
     /// They said to run it: that goes for all of it, also for what hog does not see in it.
-    func isAsked(_ request: RunRequest) -> Bool { if case .asked? = leave(request) { true } else { false } }
+    func isAsked(_ request: RunRequest) -> Bool { leave(request)?.isAsked == true }
+
+    /// What was said about it, if that lets it run now. What its caller leaves for later waits all the same when nothing is built this time.
+    private func spares(_ request: RunRequest) -> Leave? { leave(request).flatMap { $0.isAsked || !request.whenAway ? $0 : nil } }
 
     /// Would whoever sits at the machine feel it, and is that theirs to say? Not for what their own sessions run, unless those leave it for later themselves. A session that says they asked for it says that they
     /// will feel it, whatever hog sees in it: then they hear of it (`QueueNews`).
@@ -194,7 +197,7 @@ public struct QueueRunner {
     /// Something was said about it: then it runs, and that is written down here, because it gets no ticket.
     private func surprise(_ request: RunRequest, in outer: Ticket, for pid: Int32) -> Int32? {
         guard outer.mayBeFelt != true, isTheirsToSay(request, folders(pid)), QueueControl(store: store).offUntil() == nil, let present = policy.presence(at: Date(), untouchedS: probe.untouchedS()) else { return nil }
-        if let said = leave(request) {
+        if let said = spares(request) {
             log.append(.init(event: QueueLog.Entry.leave, ticket: card(request), note: said.note, kind: request.kind, why: QueueLog.Entry.leave))
             return nil
         }
@@ -273,7 +276,7 @@ public struct QueueRunner {
 
         init(_ request: RunRequest, _ folders: [String], _ runner: QueueRunner) {
             self.folders = folders
-            let isTheirs = runner.isTheirsToSay(request, folders), isLeft = runner.leave(request) != nil
+            let isTheirs = runner.isTheirsToSay(request, folders), isLeft = runner.spares(request) != nil
             (isForLater, isSpared) = (isTheirs && !isLeft, isTheirs && isLeft)
             mayBeFelt = isForLater || runner.isAsked(request)
         }

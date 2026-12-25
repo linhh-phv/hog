@@ -1,0 +1,546 @@
+import Foundation
+
+/// Code in another language that a command hands to its program: `python3 -c`, `node -e`, `osascript -e`, a here-document. Read only as far as it takes to tell what it starts from text that speaks of it, such as
+/// a script that writes another one. Python, JavaScript and AppleScript are read from end to end, their texts and comments told from their code. Where that does not come out even, and for Perl and Ruby, which
+/// nobody but they themselves can read, every place that looks like a call counts.
+struct ForeignCode {
+    enum Language { case python, js, perl, ruby, apple }
+
+    struct Starts: Equatable {
+        /// Lines for a shell; a program and its arguments are one too.
+        var lines: [String] = []
+        /// `os.kill(-1, 9)`: every process of the user.
+        var killsAll = false
+    }
+
+    let text: String
+    let language: Language
+
+    /// `nil`: the program is none of these, or its code is in a file.
+    init?(_ prog: String, _ args: [String], stdin: String?) {
+        switch prog {
+        case "node", "bun", "deno": language = .js
+        case "perl": language = .perl
+        case "ruby": language = .ruby
+        case "osascript": language = args.contains { $0.lowercased() == "javascript" } ? .js : .apple
+        default:
+            guard prog.hasPrefix("python") else { return nil }
+            language = .python
+        }
+        var code: [String] = [], first: String?, k = 0
+        while k < args.count, first == nil {
+            let a = args[k]
+            k += 1
+            if a.hasPrefix("--eval=") {
+                code.append(String(a.dropFirst(7)))
+            } else if Self.announcesCode(a, prog) {
+                if k < args.count { code.append(args[k]) }
+                k += 1
+                // The rest is given to the code.
+                if language == .python { break }
+            } else if Self.takesValue(a, language) {
+                k += 1
+            } else if a == "-" || a == "-m" || !a.hasPrefix("-") {
+                first = a
+            }
+        }
+        guard let all = code.isEmpty ? (first == nil || first == "-" ? stdin : nil) : code.joined(separator: "\n") else { return nil }
+        text = all
+    }
+
+    private static func announcesCode(_ a: String, _ prog: String) -> Bool {
+        switch prog {
+        case "deno": return a == "eval"
+        case "node", "bun": return ["-e", "-p", "-pe", "--eval", "--print"].contains(a)
+        case "osascript": return a == "-e"
+        default:
+            // Letters may stand together, `-ne`, `-Ic`; behind some of them stands a name.
+            guard a.hasPrefix("-"), let last = a.last, let second = a.dropFirst().first, a.dropFirst().allSatisfy({ $0.isLetter || $0.isNumber }), !"MmIi".contains(second) || prog.hasPrefix("python") else { return false }
+            return (prog == "perl" ? "eE" : prog == "ruby" ? "e" : "c").contains(last)
+        }
+    }
+
+    private static func takesValue(_ a: String, _ language: Language) -> Bool {
+        switch language {
+        case .python: ["-W", "-X"].contains(a)
+        case .js: ["-r", "--require", "--import", "--loader", "-l"].contains(a)
+        case .perl: a == "-I"
+        case .ruby: ["-I", "-r"].contains(a)
+        case .apple: ["-l", "-s"].contains(a)
+        }
+    }
+
+    // MARK: - What it starts
+
+    private static let python: Set<String> = ["system", "popen", "run", "call", "Popen", "check_output", "check_call", "getoutput", "getstatusoutput", "create_subprocess_shell", "create_subprocess_exec", "spawn", "spawnl", "spawnlp", "spawnv", "spawnvp",
+                                              "posix_spawn", "posix_spawnp", "execl", "execlp", "execv", "execve", "execvp", "execvpe", "sh", "shell", "bash"]
+    private static let js: Set<String> = ["exec", "execSync", "execFile", "execFileSync", "spawn", "spawnSync", "run", "Command", "execa", "execaSync", "execaCommand", "execaCommandSync", "doShellScript", "$", "sh", "shell", "bash"]
+    private static let perl: Set<String> = ["system", "exec", "qx"]
+    private static let ruby: Set<String> = ["system", "exec", "spawn", "popen", "popen2", "popen2e", "popen3", "capture2", "capture2e", "capture3"]
+    /// `do shell script "…"`, `do script "…"`.
+    private static let apple: Set<String> = ["script"]
+
+    private var names: Set<String> {
+        switch language {
+        case .python: Self.python
+        case .js: Self.js
+        case .perl: Self.perl
+        case .ruby: Self.ruby
+        case .apple: Self.apple
+        }
+    }
+
+    /// Of these the program itself knows how they are to be read.
+    private var isLikePerl: Bool { language == .perl || language == .ruby }
+
+    func starts() -> Starts {
+        let s = Array(text.utf8), names = names
+        if !isLikePerl {
+            var found = Starts(), read = Tokens(reader: Reader(s, language)), k = 0
+            while let t = read[k] {
+                if case .word(let name) = t, name == "kill" || names.contains(name) { look(name, &read, k, &found) }
+                k += 1
+            }
+            if read.reader.isSure { return found }
+        }
+        return guess(s, names)
+    }
+
+    /// Every place with one of the names, read from there on. No place reads far, and all of them together only so much: the session waits.
+    private func guess(_ s: [UInt8], _ names: Set<String>) -> Starts {
+        var found = Starts(), k = 0, left = 2_000_000
+        func look(from at: Int) -> Int {
+            let far = min(s.count, at + 8000)
+            var read = Tokens(reader: Reader(s, language, from: at, to: far))
+            if case .word(let name)? = read[0] { self.look(name, &read, 0, &found) }
+            // A text without an end was looked for up to there.
+            left -= (read.reader.isSure ? read.reader.i : far) - at
+            return read.reader.i
+        }
+        while k < s.count, left > 0 {
+            let c = s[k]
+            if Reader.isLetter(c, language) {
+                let start = k
+                while k < s.count, Reader.isLetter(s[k], language) { k += 1 }
+                // `$system` is a variable.
+                guard k - start < 30, start == 0 || !Mark.sigils.contains(s[start - 1]) else { continue }
+                let name = String(decoding: s[start..<k], as: UTF8.self)
+                if name == "kill" || names.contains(name) { _ = look(from: start) }
+            } else if isLikePerl, c == Mark.tick || c == Mark.percent && k + 1 < s.count && s[k + 1] == UInt8(ascii: "x") {
+                k = max(k + 1, look(from: k))
+            } else {
+                k += 1
+            }
+        }
+        return found
+    }
+
+    private func look(_ name: String, _ read: inout Tokens, _ k: Int, _ found: inout Starts) {
+        if name == "kill" {
+            guard let given = read.given(from: k + 1, language, isLoose: isLikePerl) else { return }
+            // Perl and Ruby name the signal first: `kill 9, -1`.
+            if (isLikePerl ? given.dropFirst() : given.prefix(1)).contains([.mark(Mark.dash), .word("1")]) { found.killsAll = true }
+            return
+        }
+        let before = k > 0 ? read[k - 1] : nil
+        switch language {
+        case .python where before == .word("def"), .js where before == .word("function"): return
+        // A pattern that is tried on a text.
+        case .js where name == "exec" && before == .mark(Mark.dot) && k > 1 && read[k - 2] == .pattern: return
+        case .js where name == "$":
+            if case .text(let line)? = read[k + 1] { found.lines.append(line) }
+            return
+        case .apple where before != nil && before != .word("shell") && before != .word("do"): return
+        default: break
+        }
+        guard let given = read.given(from: k + 1, language, isLoose: language == .apple), let line = line(given) else { return }
+        found.lines.append(line)
+    }
+
+    /// What only the running program knows.
+    private static let unknown = "$value"
+
+    /// The line a call comes to: the one it is given, or the program and its arguments one by one.
+    private func line(_ given: [[Token]]) -> String? {
+        var words: [String] = [], listed: [String] = []
+        for argument in given {
+            var a = argument[...]
+            if let name = keyword(a) {
+                // Where it runs, with which environment: no part of the line.
+                guard words.isEmpty, ["args", "cmd", "command"].contains(name) else { continue }
+                a = a.dropFirst(2)
+            }
+            if a.first == .mark(Mark.brace) {
+                // In Ruby that is the environment.
+                if language == .js { words += list(inside: a) }
+            } else if let list = list(a) {
+                words += list
+                // Alone it is all of the line, and the rest says how to run it.
+                if words.count == list.count { break }
+                listed += list
+            } else {
+                words.append(text(of: a) ?? Self.unknown)
+            }
+        }
+        words = Array(words.drop { $0 == Self.unknown })
+        guard let first = words.first else { return nil }
+        // `execvp("x", ["x", "-f"])`: the name once more.
+        if words.count > 1, words[1] == first { words.remove(at: 1) }
+        return first.contains(where: \.isWhitespace) ? ([first] + listed).joined(separator: " ") : words.map { $0 == Self.unknown ? $0 : ShellText.quote($0) }.joined(separator: " ")
+    }
+
+    /// `cwd="/"`, `chdir: "/"`.
+    private func keyword(_ a: ArraySlice<Token>) -> String? {
+        let mark = language == .python ? Mark.equals : Mark.colon
+        guard language == .python || language == .ruby, a.count > 2, case .word(let name) = a[a.startIndex], a[a.startIndex + 1] == .mark(mark), a[a.startIndex + 2] != .mark(mark) else { return nil }
+        return name
+    }
+
+    /// `{ args: ["-f", "x"], cwd: "/" }`.
+    private func list(inside object: ArraySlice<Token>) -> [String] {
+        for k in object.indices.dropLast(2) where (object[k] == .word("args") || object[k] == .word("cmd")) && object[k + 1] == .mark(Mark.colon) {
+            if let found = list(object[(k + 2)...]) { return found }
+        }
+        return []
+    }
+
+    /// `["pkill", "-f", name]`, also two of them with a `+` between.
+    private func list(_ a: ArraySlice<Token>) -> [String]? {
+        var k = a.startIndex + (a.first == .mark(Mark.star) ? 1 : 0), depth = 0, item = a[k..<k], out: [String] = []
+        guard k < a.endIndex, a[k] == .mark(Mark.bracket) || language == .python && a[k] == .mark(Mark.parenthesis) else { return nil }
+        func end() {
+            if !item.isEmpty { out.append(text(of: item) ?? Self.unknown) }
+            item = a[(k + 1)..<(k + 1)]
+        }
+        while k < a.endIndex {
+            defer { k += 1 }
+            if case .mark(let c) = a[k] {
+                if Mark.opening.contains(c) {
+                    depth += 1
+                    if depth == 1 { item = a[(k + 1)..<(k + 1)]; continue }
+                } else if Mark.closing.contains(c) {
+                    depth -= 1
+                    if depth == 0 { end(); continue }
+                } else if depth == 1, c == Mark.comma {
+                    end()
+                    continue
+                } else if depth == 0, c != Mark.plus { break }
+            } else if depth == 0 { break }
+            if depth > 0 { item = a[item.startIndex...k] }
+        }
+        return out
+    }
+
+    private static let gap = Rx(#"%(\(\w+\))?[sdr]\b"#), brace = Rx(#"\{[^{}]*\}"#)
+
+    /// The text an argument comes to, with `$value` for what is put in between. Of several that are not put together, `"a" if x else "b"`, the first. `nil` = there is none in it.
+    private func text(of a: ArraySlice<Token>) -> String? {
+        let joint = language == .perl ? Mark.dot : language == .apple ? Mark.and : Mark.plus
+        var out = "", hasText = false, joins = false, depth = 0
+        loop: for k in a.indices {
+            switch a[k] {
+            case .text(let s):
+                if hasText, !joins, k > a.startIndex, case .text = a[k - 1] {} else if hasText, !joins { break loop }
+                (hasText, joins) = (true, false)
+                let filled = s.contains("%") ? Self.gap.replace(s) { _ in Self.unknown } : s
+                out += k + 2 < a.endIndex && a[k + 1] == .mark(Mark.dot) && a[k + 2] == .word("format") ? Self.brace.replace(filled) { _ in Self.unknown } : filled
+            case .mark(let c):
+                // The body of a function.
+                if language == .js, c == Mark.brace || c == Mark.equals { break loop }
+                if Mark.closing.contains(c) { depth -= 1 } else if Mark.opening.contains(c) {
+                    if joins, depth == 0 { (out, joins) = (out + Self.unknown, false) }
+                    depth += 1
+                } else if c == joint, depth == 0 {
+                    if out.isEmpty, !hasText { out = Self.unknown }
+                    joins = true
+                }
+            case .word(let w):
+                if ["lambda", "function", "async"].contains(w) { break loop }
+                if joins, depth == 0 { (out, joins) = (out + Self.unknown, false) }
+            case .pattern: break
+            }
+        }
+        return hasText ? out : nil
+    }
+
+    // MARK: - Reading
+
+    private enum Mark {
+        static let quote = UInt8(ascii: "\""), single = UInt8(ascii: "'"), tick = UInt8(ascii: "`"), slash = UInt8(ascii: "/"), back = UInt8(ascii: "\\"), hash = UInt8(ascii: "#"), star = UInt8(ascii: "*"), line = UInt8(ascii: "\n")
+        static let parenthesis = UInt8(ascii: "("), bracket = UInt8(ascii: "["), brace = UInt8(ascii: "{"), comma = UInt8(ascii: ","), semicolon = UInt8(ascii: ";"), equals = UInt8(ascii: "="), colon = UInt8(ascii: ":")
+        static let plus = UInt8(ascii: "+"), dot = UInt8(ascii: "."), and = UInt8(ascii: "&"), dash = UInt8(ascii: "-"), percent = UInt8(ascii: "%"), dollar = UInt8(ascii: "$"), greater = UInt8(ascii: ">"), space = UInt8(ascii: " ")
+        static let opening = Array("([{".utf8), closing = Array(")]}".utf8), sigils = Array("$@%&".utf8)
+    }
+
+    private enum Token: Equatable {
+        case word(String), text(String), mark(UInt8)
+        /// `/…/`.
+        case pattern
+    }
+
+    /// Read as far as somebody has asked, and no further than where it stops coming out even.
+    private struct Tokens {
+        var reader: Reader
+        /// How much may still be looked at again as an argument: calls stand in calls.
+        private var read: [Token] = [], left = 200_000
+
+        init(reader: Reader) { self.reader = reader }
+
+        subscript(k: Int) -> Token? {
+            mutating get {
+                while read.count <= k {
+                    guard let t = reader.next() else { return nil }
+                    read.append(t)
+                }
+                return read[k]
+            }
+        }
+
+        /// What stands behind a name as the arguments of a call. `nil` = it is not called. `isLoose`: it may be given anything without parentheses, `kill 9, -1`; else only Perl and Ruby may leave them out, before a text.
+        mutating func given(from start: Int, _ language: Language, isLoose: Bool) -> [[Token]]? {
+            let isOpen = self[start] == .mark(Mark.parenthesis), isLikePerl = language == .perl || language == .ruby
+            if !isOpen, !isLoose {
+                guard isLikePerl else { return nil }
+                switch self[start] {
+                case .text?, .mark(Mark.bracket)?, .mark(Mark.star)?: break
+                default: return nil
+                }
+            }
+            var k = start + (isOpen ? 1 : 0), depth = 0, out: [[Token]] = [[]]
+            for _ in 0..<1000 {
+                guard left > 0, let t = self[k] else { break }
+                (left, k) = (left - 1, k + 1)
+                if case .mark(let c) = t {
+                    if c == Mark.line {
+                        if !isOpen, depth == 0, out[out.count - 1] != [] { break }
+                        continue
+                    }
+                    if c == Mark.semicolon, !isOpen, depth == 0 { break }
+                    if Mark.opening.contains(c) { depth += 1 } else if Mark.closing.contains(c) {
+                        if depth == 0 { break }
+                        depth -= 1
+                    } else if depth == 0, c == Mark.comma || isLikePerl && c == Mark.equals && self[k] == .mark(Mark.greater) {
+                        if c == Mark.equals { k += 1 }
+                        out.append([])
+                        continue
+                    }
+                }
+                out[out.count - 1].append(t)
+            }
+            return out
+        }
+    }
+
+    private struct Reader {
+        let s: [UInt8], language: Language, end: Int
+        var i: Int
+        /// A text or a brace had no end: from there on it is a guess what is text.
+        var isSure = true
+        /// Something that can be divided came before: a `/` begins no pattern.
+        private var isOperand = false
+        private var nest = 0, ahead: [Token] = []
+
+        init(_ s: [UInt8], _ language: Language, from start: Int = 0, to end: Int? = nil) { (self.s, self.language, self.end, i) = (s, language, end ?? s.count, start) }
+
+        static func isLetter(_ c: UInt8, _ language: Language) -> Bool {
+            switch c {
+            case UInt8(ascii: "a")...UInt8(ascii: "z"), UInt8(ascii: "A")...UInt8(ascii: "Z"), UInt8(ascii: "0")...UInt8(ascii: "9"), UInt8(ascii: "_"), 0x80...: true
+            default: c == Mark.dollar && language == .js
+            }
+        }
+
+        private func at(_ k: Int) -> UInt8 { k >= 0 && k < end ? s[k] : 0 }
+
+        /// Words of JavaScript that a value may stand behind.
+        private static let before: Set<String> = ["return", "typeof", "case", "in", "of", "delete", "void", "throw", "new", "else", "do", "instanceof", "await", "yield"]
+
+        /// `nil` = the end, or it is no longer sure: whatever is inside of what did not come out even stops at once, and so does all that is around it.
+        mutating func next() -> Token? {
+            guard isSure else { return nil }
+            if !ahead.isEmpty { return ahead.removeFirst() }
+            skip()
+            guard i < end else { return nil }
+            let c = s[i]
+            if Self.isLetter(c, language) {
+                let start = i
+                while i < end, Self.isLetter(s[i], language) { i += 1 }
+                let word = String(decoding: s[start..<i], as: UTF8.self)
+                if let t = opened(by: word) { return t }
+                isOperand = language != .js || !Self.before.contains(word)
+                return .word(word)
+            }
+            if c == Mark.quote || c == Mark.single && language != .apple || c == Mark.tick && language != .apple && language != .python {
+                let t = text(c, hasGaps: c == Mark.tick || c == Mark.quote && language == .ruby)
+                guard c == Mark.tick, language != .js, case .text = t else { return t }
+                return run(t)
+            }
+            if c == Mark.percent, language == .ruby, let t = percent() { return t }
+            if c == Mark.slash, language == .js, !isOperand, pattern() {
+                isOperand = true
+                return .pattern
+            }
+            i += 1
+            if c != Mark.line { isOperand = Mark.closing.contains(c) }
+            return .mark(c)
+        }
+
+        /// A command between marks of its own comes to the same as a call.
+        private mutating func run(_ t: Token) -> Token {
+            ahead = [.mark(Mark.parenthesis), t, .mark(Mark.closing[0])]
+            return .word("system")
+        }
+
+        private mutating func list(_ words: String) -> Token {
+            ahead = words.split(whereSeparator: \.isWhitespace).flatMap { [.text(String($0)), .mark(Mark.comma)] } + [.mark(Mark.closing[1])]
+            return .mark(Mark.bracket)
+        }
+
+        /// Spaces and comments.
+        private mutating func skip() {
+            while i < end {
+                let c = s[i], n = at(i + 1)
+                if c == Mark.space || c == 9 || c == 13 { i += 1; continue }
+                if c == Mark.back, n == Mark.line { i += 2; continue }
+                switch language {
+                case .js where c == Mark.slash && n == Mark.slash, .js where c == Mark.hash && i == 0, .python where c == Mark.hash, .apple where c == Mark.hash || c == Mark.dash && n == Mark.dash, .perl where c == Mark.hash && at(i - 1) <= Mark.space,
+                     .ruby where c == Mark.hash && at(i - 1) <= Mark.space:
+                    while i < end, s[i] != Mark.line { i += 1 }
+                case .js where c == Mark.slash && n == Mark.star, .apple where c == Mark.parenthesis && n == Mark.star:
+                    let close = language == .js ? Mark.slash : Mark.closing[0]
+                    i += 2
+                    while i < end, !(s[i] == Mark.star && at(i + 1) == close) { i += 1 }
+                    if i >= end { isSure = false }
+                    i = min(end, i + 2)
+                // `¬`: the line goes on.
+                case .apple where c == 0xC2 && n == 0xAC:
+                    i += 2
+                    while i < end, s[i] <= Mark.space { i += 1 }
+                default: return
+                }
+            }
+        }
+
+        /// A text with letters in front of it, `f"…"`, or between marks of its own choice, `qq{…}`.
+        private mutating func opened(by word: String) -> Token? {
+            let c = at(i)
+            if language == .python, c == Mark.quote || c == Mark.single, word.utf8.count <= 2 {
+                let kind = word.lowercased()
+                guard kind.allSatisfy({ "rbuft".contains($0) }) else { return nil }
+                return text(c, isRaw: kind.contains("r"), hasGaps: kind.contains("f") || kind.contains("t"))
+            }
+            guard language == .perl, ["q", "qq", "qw", "qx"].contains(word), let inside = between() else { return nil }
+            return word == "qx" ? run(.text(inside)) : word == "qw" ? list(inside) : .text(inside)
+        }
+
+        /// `%w[a b]`, `%x{…}`, `%q(…)`.
+        private mutating func percent() -> Token? {
+            let kind = at(i + 1), start = i
+            guard Array("wWiIqQx".utf8).contains(kind), !Self.isLetter(at(i + 2), language) else { return nil }
+            i += 2
+            guard let inside = between() else { i = start; return nil }
+            switch kind {
+            case UInt8(ascii: "x"): return run(.text(inside))
+            case UInt8(ascii: "q"), UInt8(ascii: "Q"): return .text(inside)
+            default: return list(inside)
+            }
+        }
+
+        private mutating func between() -> String? {
+            var k = i
+            while k < end, s[k] == Mark.space { k += 1 }
+            let open = at(k), close: UInt8 = open == UInt8(ascii: "<") ? Mark.greater : Mark.opening.firstIndex(of: open).map { Mark.closing[$0] } ?? open
+            guard k < end, open > Mark.space, !Self.isLetter(open, language), !Array(",;=)".utf8).contains(open) else { return nil }
+            var depth = 1, out: [UInt8] = []
+            k += 1
+            while k < end {
+                let c = s[k]
+                if c == Mark.back, k + 1 < end {
+                    if ![open, close, Mark.back].contains(s[k + 1]) { out.append(c) }
+                    out.append(s[k + 1])
+                    k += 2
+                    continue
+                }
+                if c == close { depth -= 1 } else if c == open { depth += 1 }
+                k += 1
+                if depth == 0 {
+                    i = k
+                    return String(decoding: out, as: UTF8.self)
+                }
+                out.append(c)
+            }
+            return nil
+        }
+
+        /// To the other end of a pattern of JavaScript, and over its flags.
+        private mutating func pattern() -> Bool {
+            var k = i + 1, inClass = false
+            while k < end, s[k] != Mark.line {
+                let c = s[k]
+                if c == Mark.back { k += 1 } else if c == Mark.bracket { inClass = true } else if c == Mark.closing[1] { inClass = false } else if c == Mark.slash, !inClass {
+                    i = k + 1
+                    while i < end, Self.isLetter(s[i], language) { i += 1 }
+                    return true
+                }
+                k += 1
+            }
+            return false
+        }
+
+        /// The text that begins here. What the program puts into it comes out as `$value`. When it does not end: its mark, an apostrophe maybe.
+        private mutating func text(_ mark: UInt8, isRaw: Bool = false, hasGaps: Bool) -> Token {
+            let start = i, isTriple = language == .python && at(i + 1) == mark && at(i + 2) == mark, mayGoOn = isTriple || mark == Mark.tick || language != .python && language != .js
+            // Between single quotes Perl and Ruby know only the quote and the backslash.
+            let isPlain = mark == Mark.single && language != .python && language != .js
+            var out: [UInt8] = []
+            i += isTriple ? 3 : 1
+            while i < end {
+                let c = s[i], n = at(i + 1)
+                if c == mark, !isTriple || n == mark && at(i + 2) == mark {
+                    i += isTriple ? 3 : 1
+                    isOperand = true
+                    return .text(String(decoding: out, as: UTF8.self))
+                }
+                if c == Mark.line, !mayGoOn { break }
+                if c == Mark.back, i + 1 < end {
+                    i += 2
+                    if isRaw || isPlain && n != mark && n != Mark.back { out += [c, n]; continue }
+                    switch n {
+                    case Mark.line: break
+                    case UInt8(ascii: "n"), UInt8(ascii: "r"): out.append(Mark.line)
+                    case UInt8(ascii: "t"): out.append(9)
+                    case Mark.back, Mark.quote, Mark.single, Mark.tick, Mark.slash, Mark.dollar: out.append(n)
+                    default: out += language == .js ? [n] : [c, n]
+                    }
+                    continue
+                }
+                if hasGaps, language == .python ? c == Mark.brace || c == Mark.closing[2] : c == (language == .js ? Mark.dollar : Mark.hash) && n == Mark.brace {
+                    if language == .python, n == c {
+                        out.append(c)
+                        i += 2
+                        continue
+                    }
+                    i += language == .python ? 1 : 2
+                    if c != Mark.closing[2] { skipGap() }
+                    out += Array(ForeignCode.unknown.utf8)
+                    if isSure { continue }
+                    break
+                }
+                out.append(c)
+                i += 1
+            }
+            isSure = false
+            isOperand = false
+            i = start + 1
+            return .mark(mark)
+        }
+
+        /// To the brace that ends it; there may be texts in there, and in them more of these.
+        private mutating func skipGap() {
+            var depth = 1
+            nest += 1
+            defer { nest -= 1 }
+            while depth > 0, nest < 50, let t = next() { if t == .mark(Mark.brace) { depth += 1 } else if t == .mark(Mark.closing[2]) { depth -= 1 } }
+            if depth > 0 { isSure = false }
+        }
+    }
+}

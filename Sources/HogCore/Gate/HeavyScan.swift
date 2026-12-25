@@ -53,17 +53,15 @@ public enum Leave: Sendable, Equatable {
     /// Nothing is built and no simulator starts this time, although hog sees that in the script: `HOG_NO_BUILD="only clears the films"`, `--no-build`. Not for a build that the line itself names.
     case noBuild(String)
 
-    /// From a variable; another tool that shares the queue may have its own (`<NAME>_ASKED`). `nil` = that is none of them, or says nothing.
+    /// From a variable. `nil` = that is none of them, or says nothing.
     init?(variable name: String, _ value: String) {
         // The name first: every variable of every script comes by here, and some hold megabytes.
-        guard Self.isOne(name), Self.says(value) else { return nil }
-        self = name.hasSuffix(Self.askedEnd) ? .asked(value) : .noBuild(value)
+        guard let isAsked = Self.variables[name], Self.says(value) else { return nil }
+        self = isAsked ? .asked(value) : .noBuild(value)
     }
 
-    private static let askedEnd = "_ASKED", noBuildEnd = "_NO_BUILD"
-    private static func isOne(_ name: String) -> Bool {
-        [askedEnd, noBuildEnd].contains { end in name.hasSuffix(end) && name.count > end.count && name.dropLast(end.count).allSatisfy { $0.isASCII && $0.isUppercase } }
-    }
+    /// hog's own, and those of a wrapper around it, `./hub heavy`. `LAST_ASKED="2026-01-01 10:00"` is a script's own business.
+    private static let variables = ["HOG_ASKED": true, "HUB_ASKED": true, "HOG_NO_BUILD": false, "HUB_NO_BUILD": false]
 
     static func from(_ environment: [String: String]) -> Leave? { environment.sorted { $0.key < $1.key }.lazy.compactMap { Leave(variable: $0.key, $0.value) }.first }
 
@@ -73,7 +71,9 @@ public enum Leave: Sendable, Equatable {
         return words.count > 1 && !(words[0].hasPrefix("<") && words[words.count - 1].hasSuffix(">"))
     }
     /// The variable is one of those, and says nothing: whoever set it wants to hear that, not the same refusal once more.
-    static func mumbles(_ name: String, _ value: String) -> Bool { isOne(name) && !says(value) }
+    static func mumbles(_ name: String, _ value: String) -> Bool { variables[name] != nil && !says(value) }
+
+    public var isAsked: Bool { if case .asked = self { true } else { false } }
 
     static let askedNote = "asked: "
     var words: String { switch self { case .asked(let s), .noBuild(let s): s } }
@@ -128,6 +128,10 @@ public struct HeavyScan: Sendable {
         var unheard: Leave?
         /// The variable that was to say why it may run now, and does not (`HOG_ASKED=yes`).
         var mumbled: String?
+        /// It says that nothing is built this time (`HOG_NO_BUILD`), and the line itself names what builds.
+        var contradictsItself = false
+        /// What the person at the machine said, in the line itself: that goes for all of it, also for what hog does not see in there.
+        var asked: Leave?
 
         /// What whoever sits at the machine would feel, and nobody has said why it may run now. A simulator that is on already does not start.
         func felt(_ simulatorIsOn: () -> Bool) -> [HeavyHit] {
@@ -135,14 +139,18 @@ public struct HeavyScan: Sendable {
             return all.contains { $0.family == "ios-simulator" } && simulatorIsOn() ? all.filter { $0.family != "ios-simulator" } : all
         }
 
-        var leave: Leave? { (hits + disturbing).lazy.filter(\.disturbs).compactMap(\.leave).first }
+        /// That they asked goes before anything else that was said: they hear of it.
+        var leave: Leave? {
+            let said = (hits + disturbing).filter(\.disturbs).compactMap(\.leave)
+            return asked ?? said.first(where: \.isAsked) ?? said.first
+        }
     }
 
     func look(at command: String, cwd: String) -> Findings {
         let walk = ShellWalk(self)
         var sh = ShellWalk.Shell(cwd: cwd, vars: ["HOME": .init(words: [home])], args: [])
-        walk.text(command, &sh)
-        return Findings(hits: walk.hits.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }, kills: walk.kills.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }, stopped: walk.stopped, disturbing: walk.disturbing, later: walk.later, unheard: walk.unheard, mumbled: walk.mumbled)
+        Everybody.within(ms: 400) { _ = walk.text(command, &sh) }
+        return Findings(hits: walk.hits.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }, kills: walk.kills.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }, stopped: walk.stopped, disturbing: walk.disturbing, later: walk.later, unheard: walk.unheard, mumbled: walk.mumbled, contradictsItself: walk.contradictsItself, asked: walk.asked)
     }
 
     public func hits(in command: String, cwd: String) -> [HeavyHit] { look(at: command, cwd: cwd).hits }
@@ -410,7 +418,8 @@ extension ShellWalk {
         // `jest@29` → `jest`, `@scope/tool@1` → `@scope/tool`.
         var tool = args[k]
         if let at = sub.lastIndex(of: "@"), at != sub.startIndex, !sub[at...].contains("/") { tool.text = String(sub[..<at]) }
-        if prog.hasSuffix("x") || !said.isDisjoint(with: ["exec", "dlx", "x"]) { refuse(KillRules.reasons(tool.text, rest, .unknown)) }
+        // `yarn supabase stop --all` starts the program; `yarn shutdown` is a script that hog did not find.
+        if prog.hasSuffix("x") || !said.isDisjoint(with: ["exec", "dlx", "x"]) || KillRules.manyTools.contains(tool.text) { refuse(KillRules.reasons(tool.text, rest, .unknown)) }
         judge([tool] + rest, .unknown, &sh)
     }
 
@@ -537,6 +546,9 @@ extension ShellWalk {
         guard let path, !path.contains("$") else { return }
         let file = ShellText.resolve(sh.cwd, path, home: scan.home), outer = sh.queued
         guard let line = read(file, sh) else { return }
+        // The turn that a script asks for is its own.
+        let turn = (hasTurn, isSettled)
+        defer { if !isLibrary { (hasTurn, isSettled) = turn } }
         let own = queueing[file] ?? Self.queuesItself.test(line)
         queueing[file] = own
         sh.queued = outer || own

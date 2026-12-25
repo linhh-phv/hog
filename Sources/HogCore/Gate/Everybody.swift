@@ -45,12 +45,21 @@ enum Everybody {
 
     enum Whose { case others, hog }
 
+    /// Until when the patterns of the line at hand may be tried out.
+    @TaskLocal private static var end = UInt64.max
+
+    /// Everything that `body` tries out has to be done in this time together: a line may stop things a hundred times.
+    static func within<T>(ms: Double, _ body: () -> T) -> T {
+        guard end == .max else { return body() }
+        return $end.withValue(DispatchTime.now().uptimeNanoseconds + UInt64(ms * 1e6)) { body() }
+    }
+
     /// Whose programs the pattern finds, `nil` = nobody's of these. `whole`: it has to fit all of the name or line (`-x`). What is no pattern at all is looked for as it stands. One that would take for ever
     /// to try out, `([a-z]+)*$`, counts as finding them: the session waits for the answer.
     static func finds(_ pattern: String, inLines: Bool, whole: Bool = false, ignoresCase: Bool = false, withinMs: Double = 200) -> Whose? {
         let options: NSRegularExpression.Options = ignoresCase ? .caseInsensitive : []
         let rx = Rx(whole ? "^(?:\(pattern))$" : pattern, options), literal = rx.re == nil ? Rx(NSRegularExpression.escapedPattern(for: pattern), options) : rx
-        let end = DispatchTime.now().uptimeNanoseconds + UInt64(withinMs * 1e6)
+        let end = min(DispatchTime.now().uptimeNanoseconds + UInt64(withinMs * 1e6), end)
         var found: [Program] = []
         for p in programs {
             guard let isFound = literal.test(inLines ? p.line : p.name, before: end) else { return .others }

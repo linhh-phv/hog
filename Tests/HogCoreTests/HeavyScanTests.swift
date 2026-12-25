@@ -339,9 +339,6 @@ import Testing
         """##
         #expect(KillRules.check(writes).isEmpty, "\(KillRules.check(writes))")
         #expect(!KillRules.check(writes.replacingOccurrences(of: "open('t.swift', 'w').write(s)", with: "os.system('pkill -f node')")).isEmpty, "and after all of that it is still seen what is")
-        let (code, texts) = KillRules.apart("run(f'a\\'b', \"\"\"c \"d\" e\"\"\")  # it's\nx = 'open\ny = 'z'", "python3")
-        #expect(code == "run(f\"0\", \"1\")  \nx = 'open\ny = \"2\"" && texts == ["a'b", "c \"d\" e", "z"], "\(code) \(texts)")
-        #expect(KillRules.apart("a(`x\ny`) // it's\nb('/* c */') /* d('e') */", "node") == ("a(\"0\") \nb(\"1\") ", ["x\ny", "/* c */"]))
     }
 
     /// The session waits for the answer, whatever the pattern is.

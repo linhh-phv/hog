@@ -8,6 +8,8 @@ import Foundation
 public final class DecisionLock {
     private let fd: Int32
     private let path: String
+    /// The lock of those before this one, once it is held too: they know no other, and take it from whoever stood still for five seconds.
+    fileprivate var older: (path: String, file: ino_t)?
 
     private init(_ fd: Int32, _ path: String) { (self.fd, self.path) = (fd, path) }
     deinit { close(fd) }
@@ -15,7 +17,8 @@ public final class DecisionLock {
     /// Is the file it holds still the one that everybody asks for?
     public var isOurs: Bool {
         var mine = stat(), there = stat()
-        return fstat(fd, &mine) == 0 && stat(path, &there) == 0 && mine.st_ino == there.st_ino && mine.st_dev == there.st_dev
+        guard fstat(fd, &mine) == 0, stat(path, &there) == 0, mine.st_ino == there.st_ino, mine.st_dev == there.st_dev else { return false }
+        return older.map { lstat($0.path, &there) == 0 && there.st_ino == $0.file } ?? true
     }
 
     /// Who holds it, for whoever looks for a fault; and it tells those that wait that somebody is still at it.
@@ -28,7 +31,7 @@ public final class DecisionLock {
     /// A decision takes milliseconds.
     static let staleMs = 6000.0
     /// It is there and no file that this user may write: a folder, a link, one without the rights.
-    private static let odd: Set<Int32> = [EISDIR, ELOOP, EACCES, EPERM, ENXIO, EOPNOTSUPP]
+    private static let odd: Set<Int32> = [EISDIR, ELOOP, EACCES, EPERM, ENXIO, EOPNOTSUPP, ENOTSUP]
     private static let flags = O_RDWR | O_CREAT | O_EXLOCK | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW
 
     /// `nil` when it could not be had by then. `untilMs`: by a clock that stands still while the machine sleeps, or everybody would find everybody else hanging when it wakes up.
@@ -50,12 +53,14 @@ public final class DecisionLock {
             } else if odd.contains(error), !isCleared {
                 // Nobody who decides leaves such a thing there, and with it nobody ever gets in: out of the way, once.
                 isCleared = true
-                rename(path, "\(path).odd.\(UInt32.random(in: 0...UInt32.max))")
+                putAside(path)
             } else if error != ENOENT || !noFolder() { return nil }
             guard now < untilMs else { return nil }
             usleep(10_000 + UInt32.random(in: 0..<30_000))
         }
     }
+
+    static func putAside(_ path: String) { rename(path, "\(path).odd.\(UInt32.random(in: 0...UInt32.max))") }
 
     /// Whoever holds the old one goes on holding it; nobody asks for that any more.
     private static func replace(_ path: String) -> DecisionLock? {
@@ -91,16 +96,20 @@ extension TicketStore {
             guard error == EEXIST, DecisionLock.nowMs() < until else { return nil }
             var st = stat()
             // One from the future: the clock was set back.
-            if stat(olderLock, &st) == 0, abs(Date().timeIntervalSince1970 - Double(st.st_mtimespec.tv_sec)) > Self.staleLockS + 1 {
-                if rmdir(olderLock) != 0, errno == ENOTDIR { unlink(olderLock) }
+            if lstat(olderLock, &st) == 0, abs(Date().timeIntervalSince1970 - Double(st.st_mtimespec.tv_sec)) > Self.staleLockS + 1, rmdir(olderLock) != 0, errno != ENOENT {
+                // A file, a link, a folder with something in it: nobody's lock.
+                DecisionLock.putAside(olderLock)
             }
             lock.touch()
             usleep(20_000 + UInt32.random(in: 0..<40_000))
         }
         // Whoever stood still in here for seconds finds somebody else's in its place, and leaves that alone; one that is still its own goes, whoever holds the other lock by now.
         var mine = stat(), there = stat()
-        stat(olderLock, &mine)
-        defer { if stat(olderLock, &there) == 0, there.st_ino == mine.st_ino { rmdir(olderLock) } }
+        if lstat(olderLock, &mine) == 0 { lock.older = (olderLock, mine.st_ino) }
+        defer {
+            lock.older = nil
+            if lstat(olderLock, &there) == 0, there.st_ino == mine.st_ino { rmdir(olderLock) }
+        }
         return body(lock)
     }
 }

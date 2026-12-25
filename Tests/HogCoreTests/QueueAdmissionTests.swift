@@ -233,6 +233,10 @@ import Testing
         #expect(one.warning == nil && one.policy.busy == QueueLimits(budgetPct: 35, keepFreePct: 30, brakePct: 20) && one.policy.idle == QueueLimits(budgetPct: 60, keepFreePct: 25, brakePct: 15, cpuIdlePct: 10))
         #expect(one.policy.unattended == ["/work/box"] && one.policy.awayHours != nil)
         #expect(QueuePolicy.load(environment: ["HOG_QUEUE_POLICY": "{oops"], home: "/nonexistent").warning != nil)
+        for wrong in ["null", "\"x\"", "5", "[]", "true"] {
+            let p = QueuePolicy.load(environment: ["HOG_QUEUE_POLICY": "{\"queue\": \(wrong)}"], home: "/nonexistent")
+            #expect(p.warning != nil && p.policy == QueuePolicy(), "\(wrong)")
+        }
         #expect(QueuePolicy.load(environment: ["HOG_QUEUE_POLICY": "/nonexistent/x.json"], home: "/nonexistent").warning != nil)
         #expect(QueuePolicy.load(environment: [:], home: "/nonexistent") == (QueuePolicy(), nil))
     }
