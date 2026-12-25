@@ -47,6 +47,12 @@ import Testing
         #expect(!HeavyScanTests().hits("yarn jest && hog enter --for $$ --ram 2").isEmpty, "what comes before it has no turn")
     }
 
+    /// What a session says a command is for is read by others: it stands in the menu, in the log, and in what another session is told that waits for it.
+    @Test func whatItIsCalledKeepsItsSecrets() throws {
+        let box = try Box(), e = try box.entry("yarn jest", input: ["command": "yarn jest", "description": "Test with --token abc123 against https://me:hunter2@example.com"])
+        #expect(e.command.contains("--name 'Test with --token *** against https://me:***@example.com'"), "\(e.command)")
+    }
+
     @Test func theAnswerGivesEveryFieldBack() throws {
         let box = try Box(), input: [String: Any] = ["command": "yarn test", "description": "d", "timeout": 1234, "dangerouslyDisableSandbox": true]
         let json: [String: Any] = ["tool_name": "Bash", "cwd": "/w", "tool_input": input, "session_id": "s"]

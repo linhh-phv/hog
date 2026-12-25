@@ -147,7 +147,8 @@ public struct QueueRunner {
             }
             ram = most
         }
-        let name = String((request.name ?? Privacy.scrubArgs(request.command)).split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(140))
+        // What somebody calls it may say as much as the command itself, and others read it too: whoever waits for this one.
+        let name = String(Privacy.scrubArgs(request.name.map { $0.split(whereSeparator: \.isWhitespace).map(String.init) } ?? request.command).split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(140))
         let rank = request.rank + (standsBehind(waiting, policy.mode(at: Date()).mode) ? Courtesy.behind : 0)
         var ticket = Ticket(id: getpid(), rank: rank, at: TicketStore.nowMs(), ram: ram, alone: request.alone, name: name,
                             place: request.place ?? (FileManager.default.currentDirectoryPath as NSString).lastPathComponent, soft: request.soft ? true : nil, by: "hog")

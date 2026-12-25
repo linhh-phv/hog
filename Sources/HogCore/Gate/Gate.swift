@@ -135,7 +135,7 @@ public struct Gate: Sendable {
 
         let kind = Self.kind(heavy), place = Self.place(heavy[0].folder ?? call.cwd)
         let ram = guess(heavy, kind: kind, place: place)
-        let named = (call.input["description"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? heavy[0].text(lang)
+        let named = title(call, heavy)
         guard call.tool != "Monitor" else {
             return .deny(t("hog: lệnh nặng (\(heavy[0].text(lang))) phải vào hàng của máy, mà lệnh của Monitor thì hog không tự thêm được. Gọi lại với lệnh nặng bọc bằng: \(hogPath) run --ram \(Self.number(ram)) -- <lệnh>",
                            "hog: a heavy command (\(heavy[0].text(lang))) needs a turn, and hog cannot add that to a Monitor command by itself. Call again with the heavy part wrapped in: \(hogPath) run --ram \(Self.number(ram)) -- <command>"))
@@ -195,9 +195,15 @@ public struct Gate: Sendable {
         let context = t("hog: lệnh này (\(name)) làm máy ì, nên \(why). Nó đang chờ ở nền, xong sẽ có thông báo. Làm việc khác, đừng ngồi chờ, đừng gọi lại. \(anyway)",
                         "hog: this one (\(name)) makes the machine hard to use, so it is \(why). It waits in the background and you are told when it is done. Do something else; do not sit and wait, do not call it again. \(anyway)")
         if isQueued { return .enter(.init(command: call.command, background: true, context: context)) }
-        let kind = Self.kind(heavy), place = Self.place(heavy[0].folder ?? call.cwd), named = (call.input["description"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? heavy[0].text(lang)
+        let kind = Self.kind(heavy), place = Self.place(heavy[0].folder ?? call.cwd), named = title(call, heavy)
         let line = entering(call.command, ram: guess(heavy, kind: kind, place: place), kind: kind, name: named, place: place, minutes: Self.sessionWaitMinutes, whenAway: true)
         return .enter(.init(command: line, background: true, context: context))
+    }
+
+    /// What the session says it is for, or else what it is.
+    private func title(_ call: GateCall, _ heavy: [HeavyHit]) -> String {
+        let said = Privacy.scrubArgs((call.input["description"] as? String ?? "").split(whereSeparator: \.isWhitespace).map(String.init))
+        return said.isEmpty ? heavy[0].text(lang) : said
     }
 
     /// What the last ones like it took, or else what is usual for its family.
