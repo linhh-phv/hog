@@ -134,15 +134,25 @@ import Testing
     @Test func whatIsNoLockGoesOutOfTheWay() throws {
         try withStore { store in
             let deciding = store.directory + "/deciding", older = store.directory + "/lock"
-            for (name, make) in [("a folder", { mkdir(deciding, 0o700) }), ("a link", { symlink("/tmp", deciding) }), ("not readable", { close(open(deciding, O_CREAT, 0)) })] as [(String, () -> Int32)] {
+            for (name, make) in [("a folder", { mkdir(deciding, 0o700) }), ("a link", { symlink("/tmp", deciding) }), ("not readable", { close(open(deciding, O_CREAT, 0)) }), ("a pipe", { mkfifo(deciding, 0o600) })] as [(String, () -> Int32)] {
                 unlink(deciding)
                 #expect(make() == 0)
                 #expect(store.exclusively(waitS: 1) { $0.isOurs } == true, "\(name)")
             }
-            FileManager.default.createFile(atPath: older, contents: Data())
-            var old = [timeval(tv_sec: Int(time(nil)) - 60, tv_usec: 0), timeval(tv_sec: Int(time(nil)) - 60, tv_usec: 0)]
-            #expect(utimes(older, &old) == 0)
-            #expect(store.exclusively(waitS: 1) { $0.isOurs } == true && access(older, F_OK) != 0, "a file where there should be a folder")
+            for (name, make) in [("a file", { close(open(older, O_CREAT, 0o600)) }), ("a folder with something in it", { mkdir(older, 0o700) + mkdir(older + "/x", 0o700) }), ("a link to nowhere", { symlink("/nonexistent/x", older) })] as [(String, () -> Int32)] {
+                #expect(make() == 0)
+                var old = [timeval(tv_sec: Int(time(nil)) - 60, tv_usec: 0), timeval(tv_sec: Int(time(nil)) - 60, tv_usec: 0)], st = stat()
+                #expect(lutimes(older, &old) == 0)
+                #expect(store.exclusively(waitS: 1) { $0.isOurs } == true && lstat(older, &st) != 0, "\(name)")
+            }
+        }
+    }
+
+    /// One from before there were two locks takes only the second from whoever stands still.
+    @Test func whoLosesTheSecondLockHasLostBoth() throws {
+        try withStore { store in
+            let older = store.directory + "/lock"
+            #expect(store.exclusively { lock in lock.isOurs && rmdir(older) == 0 && !lock.isOurs && mkdir(older, 0o700) == 0 && !lock.isOurs } == true)
         }
     }
 

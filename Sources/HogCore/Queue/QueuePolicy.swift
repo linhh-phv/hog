@@ -202,7 +202,9 @@ public struct QueuePolicy: Codable, Sendable, Equatable {
             return (QueuePolicy(), "\(given?.hasPrefix("{") == true ? "HOG_QUEUE_POLICY" : Privacy.scrubPath(path, home: home)) is not a JSON object")
         }
         // The config file holds other settings too: without a `queue` key there is nothing to read in it.
-        guard let section = object["queue"] ?? (given == nil ? nil : object) else { return (QueuePolicy(), nil) }
+        guard let found = object["queue"] ?? (given == nil ? nil : object) else { return (QueuePolicy(), nil) }
+        // Anything else would end the program (`JSONSerialization` throws what Swift cannot catch).
+        guard let section = found as? [String: Any] else { return (QueuePolicy(), "queue settings ignored: not an object") }
         do {
             let policy = try JSONDecoder().decode(QueuePolicy.self, from: JSONSerialization.data(withJSONObject: section))
             return (policy, nil)

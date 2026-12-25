@@ -104,6 +104,8 @@ final class ShellWalk {
     private(set) var later: String?
     private(set) var unheard: Leave?
     private(set) var mumbled: String?
+    private(set) var contradictsItself = false
+    private(set) var asked: Leave?
     private(set) var kills: [KillRules.Reason] = []
     /// Numbers given to `kill`.
     private(set) var stopped: [Int32] = []
@@ -130,7 +132,7 @@ final class ShellWalk {
     private var settings = 0
     private var defined: [String] = []
     /// The line has asked for its turn (`hog enter`); `isSettled`: and when it may run has been said there.
-    private var hasTurn = false, isSettled = false
+    var hasTurn = false, isSettled = false
     private var killsWhatIsRead = false
     private var pipes = 0
 
@@ -155,7 +157,7 @@ final class ShellWalk {
         }
         if h.disturbs {
             (h.leave, h.isNamed) = (sh.leave, scripts == 0)
-            if case .noBuild? = h.leave, h.isNamed { h.leave = nil }
+            if case .noBuild? = h.leave, h.isNamed { (h.leave, contradictsItself) = (nil, true) }
         }
         if h.isQueued || sh.counted {
             if h.disturbs, !isSettled, disturbing.count < Self.maxHits { disturbing.append(h) }
@@ -238,7 +240,10 @@ final class ShellWalk {
             functions[name]?.called = true
             var inner = f.shell
             (inner.args, inner.isGuess) = (nil, true)
+            // Nor has the line a turn because of it.
+            let turn = (hasTurn, isSettled)
             _ = run(f.body, &inner, .unknown)
+            (hasTurn, isSettled) = turn
         }
         return out
     }
@@ -381,6 +386,7 @@ final class ShellWalk {
     private func hear(_ name: String, _ value: String, isExported: Bool, _ sh: inout Shell) -> Bool {
         if let said = Leave(variable: name, value) {
             (sh.leave, sh.isExported) = (said, isExported)
+            if said.isAsked, scripts == 0, !sh.isGuess { asked = asked ?? said }
             return true
         }
         // In the line itself: a script may have variables of its own with such a name.
@@ -496,7 +502,7 @@ final class ShellWalk {
             if flag == "--asked" { (leave, isHeard) = (.asked(value), true) } else if flag == "--no-build" { (leave, isHeard) = (.noBuild(value), true) }
         }) {
             if let leave, !isHeard { unheard = leave }
-            if HeavyScan.entersQueue(words) { (hasTurn, isSettled) = (true, isSettled || isLater || leave != nil) } else if isLater, leave == nil, later == nil, !sh.isGuess { later = String(inner.prefix(60)) }
+            if HeavyScan.entersQueue(words) { (hasTurn, isSettled) = (true, isSettled || isLater || leave != nil) } else if isLater, leave?.isAsked != true, later == nil, !sh.isGuess { later = String(inner.prefix(60)) }
             // The switch is for the person at the machine, in hog's menu. With a folder of its own it is a queue somebody tries out.
             if inner.isEmpty, words.contains("queue"), words.contains("off"), env["HOG_QUEUE_DIR"] == nil, sh.vars["HOG_QUEUE_DIR"] == nil { add([.hogItself("hog queue off")]) }
             var quiet = sh.inside()

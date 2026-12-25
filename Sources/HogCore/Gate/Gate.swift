@@ -199,6 +199,7 @@ public struct Gate: Sendable {
                        "If the person at the machine said to run it now, add a first line: export HOG_ASKED=\"<what they said>\". If this script can build but does not this time: export HOG_NO_BUILD=\"<why>\". Both are written down for them to see.")
             // Called again in the same words it would only hear the same again.
             + (found.mumbled.map { t(" \($0) của lệnh này chưa nói gì: ghi nguyên câu, ít nhất hai từ.", " \($0) says nothing yet in this command: write the whole sentence, two words at least.") } ?? "")
+            + (found.contradictsItself ? t(" HOG_NO_BUILD không tính cho lệnh này: chính câu lệnh gọi \(name), không phải một đoạn trong script.", " HOG_NO_BUILD does not count for this command: the line itself calls it (\(name)), not some part of a script.") : "")
         // Everything in the line that would be felt waits by itself, or the line as a whole does. A simulator that starts cannot be put in the queue.
         let waits = !heavy.isEmpty || felt.allSatisfy(\.isQueued)
         guard waits, isApart || call.agent == nil && sessionGoesOn, call.tool != "Monitor" else {

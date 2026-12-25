@@ -84,21 +84,26 @@ public enum KillRules {
         }
     }
 
-    private static let containerTools: Set<String> = ["docker", "podman", "orbctl", "orb", "supabase", "simctl", "adb", "tmux"]
+    /// Tools that look after many things, of whoever.
+    static let manyTools: Set<String> = ["docker", "podman", "orbctl", "orb", "supabase", "simctl", "adb", "tmux"]
+    /// What their flags in front of the verb take: `docker --context x system prune`.
+    private static let inFront: [String: Set<String>] = ["docker": ["--context", "-c", "-H", "--host", "--config", "-l", "--log-level"], "podman": ["-c", "--connection", "--url", "--log-level"], "supabase": ["--workdir", "--profile", "--network-id", "-o", "--output"]]
     private static let session = Rx(#"^(gui|user|login)/[^/]+/?$"#)
 
     /// `docker stop $(docker ps -q)`, `simctl shutdown all`, `adb kill-server`: not what the caller started, but all there is. `given`: a list of all of them.
     private static func allOfThem(_ prog: String, _ t: [String], given: Bool) -> Bool {
-        guard containerTools.contains(prog) else { return false }
-        let words = t.filter { !$0.hasPrefix("-") }, first = words.first ?? "", second = words.dropFirst().first ?? ""
+        guard manyTools.contains(prog) else { return false }
+        let words = verbs(prog, t), first = words.first ?? "", second = words.dropFirst().first ?? ""
         switch prog {
         case "docker", "podman":
             let verb = ["container", "volume", "system"].contains(first) ? second : first
-            // Those with a label are somebody's own; those older than a day are not.
-            if verb == "prune" { return !zip(t, t.dropFirst() + [""]).contains { $0 == "--filter" && $1.hasPrefix("label=") || $0.hasPrefix("--filter=label=") } }
-            return given && ["stop", "kill", "rm", "restart", "pause"].contains(verb)
+            if verb == "prune" { return !isNarrowed(t) }
+            return first == "system" && verb == "reset" || given && ["stop", "kill", "rm", "remove", "restart", "pause"].contains(verb)
         case "orbctl", "orb": return first == "reset" || first == "stop" && second.isEmpty
-        case "supabase": return first == "stop" && (t.contains("--all") || t.contains("--no-backup") && !t.contains { $0.hasPrefix("--project-id") })
+        case "supabase":
+            func says(_ flag: String) -> Bool { t.contains { $0 == flag || $0.hasPrefix(flag + "=") && !$0.hasSuffix("=false") } }
+            let project = value(of: "--project-id", in: t)
+            return first == "stop" && (says("--all") || says("--no-backup") && (project.isEmpty || project.hasPrefix("-")))
         case "simctl": return ["shutdown", "erase", "delete"].contains(first) && second == "all" || first == "erase" && second == "booted"
         case "adb": return first == "kill-server" || first == "disconnect" && second.isEmpty
         case "tmux": return first == "kill-server" || first == "kill-session" && t.contains("-a")
@@ -106,64 +111,47 @@ public enum KillRules {
         }
     }
 
+    /// The words without the flags, and without what those in front of the verb take.
+    private static func verbs(_ prog: String, _ t: [String]) -> [String] {
+        var out: [String] = [], k = 0
+        while k < t.count {
+            defer { k += 1 }
+            if !t[k].hasPrefix("-") { out.append(t[k]) } else if out.isEmpty, inFront[prog]?.contains(t[k]) ?? false { k += 1 }
+        }
+        return out
+    }
+
+    /// `-aq`: one letter for each flag.
+    private static func isCluster(_ a: String) -> Bool { a.hasPrefix("-") && !a.hasPrefix("--") }
+
+    /// Empty = the flag is not there, or has none.
+    private static func value(of flag: String, in t: [String]) -> String {
+        if let n = t.firstIndex(of: flag) { return n + 1 < t.count ? t[n + 1] : "" }
+        return t.first { $0.hasPrefix(flag + "=") }.map { String($0.dropFirst(flag.count + 1)) } ?? ""
+    }
+
+    /// Some filter of these leaves only what is somebody's own: a name, a label. Not those that everybody's things come through: how old they are, whether they run, a label that a tool puts on all it starts
+    /// (`com.docker.compose.project`, without saying which project).
+    private static func isNarrowed(_ t: [String]) -> Bool {
+        t.indices.contains { n in
+            guard t[n] == "--filter" || t[n].hasPrefix("--filter=") || isCluster(t[n]) && t[n].hasSuffix("f") else { return false }
+            let parts = (t[n].hasPrefix("--filter=") ? String(t[n].dropFirst(9)) : n + 1 < t.count ? t[n + 1] : "").split(separator: "=", omittingEmptySubsequences: false).map(String.init)
+            guard parts.count > 1, !parts[1].isEmpty else { return false }
+            if parts[0] == "label" { return parts.count > 2 ? !parts[2].isEmpty : !parts[1].contains(".") && parts[1] != "*" }
+            return ["name", "id", "ancestor", "volume", "network"].contains(parts[0])
+        }
+    }
+
     // MARK: - In the code of another language
 
-    private static let interpreters: Set<String> = ["node", "bun", "deno", "perl", "ruby", "osascript"]
     private static let stops = ["kill", "shutdown", "reboot"]
-    /// `os.system("0")`, `execSync("1")`, `subprocess.run(["2", "3"])`, `do shell script "4"`, with what they are given (see `apart`). Text that only names a command stands in no call like that.
-    private static let started = Rx(#"(?<!\w)(?:system|exec|execSync|execFile|execFileSync|spawn|spawnSync|run|call|Popen|check_output|check_call|shell script)(?!\w)\s{0,20}\(?([^();]{1,400})"#)
-    private static let numbered = Rx(#""(\d+)""#)
-    /// `os.kill(-1, 9)`, `kill 9, -1`.
-    private static let killsAll = Rx(#"\bkill\s{0,20}(?:\(\s{0,20}-1\s{0,20},|\(?\s{0,20}["\w-]{1,20}\s{0,20}(?:,|=>)\s{0,20}-1\b)"#)
 
     /// What a program given on the line (`-c`, `-e`, a here-document) starts by itself. Files are not read for it.
     static func inCode(_ prog: String, _ args: [ShellArg], _ stdin: ShellStream) -> [Reason] {
-        guard interpreters.contains(prog) || prog.hasPrefix("python") else { return [] }
-        let t = args.map(\.text), at = t.firstIndex { ["-c", "-e", "-E", "--eval", "eval"].contains($0) }
-        guard let code = at.map({ t.dropFirst($0 + 1).joined(separator: "\n") }) ?? (t.allSatisfy({ $0.hasPrefix("-") }) ? stdin.text : nil), stops.contains(where: code.contains) else { return [] }
-        let (bare, texts) = apart(code, prog)
-        let lines = started.all(bare).compactMap { g -> String? in
-            let words = numbered.all(g[1] ?? "").compactMap { $0[1].flatMap { Int($0) } }.filter { $0 < texts.count }.map { texts[$0] }
-            // A whole line for the shell, or the program and its arguments one by one.
-            guard let first = words.first else { return nil }
-            return first.contains(where: \.isWhitespace) ? first : words.map(ShellText.quote).joined(separator: " ")
-        }.filter { line in stops.contains { line.contains($0) } }
-        return (prog != "osascript" && killsAll.test(bare) ? [.everything("\(prog) … kill -1")] : []) + lines.prefix(200).flatMap(check)
+        guard let code = ForeignCode(prog, args.map(\.text), stdin: stdin.text), stops.contains(where: code.text.contains) else { return [] }
+        let found = code.starts()
+        return (found.killsAll ? [.everything("\(prog) … kill -1")] : []) + found.lines.filter { line in stops.contains { line.contains($0) } }.prefix(200).flatMap(check)
     }
-
-    /// The code with its number in the place of every text in it, and the texts. What a call is given can then be told from text that only speaks of one, such as a script that writes another. Comments are left out.
-    static func apart(_ code: String, _ prog: String) -> (code: String, texts: [String]) {
-        let s = Array(code.utf8), isPython = prog.hasPrefix("python"), isJS = ["node", "bun", "deno"].contains(prog), isApple = prog == "osascript"
-        let quote = UInt8(ascii: "\""), single = UInt8(ascii: "'"), tick = UInt8(ascii: "`"), slash = UInt8(ascii: "/"), back = UInt8(ascii: "\\"), hash = UInt8(ascii: "#"), star = UInt8(ascii: "*"), line = UInt8(ascii: "\n")
-        var out: [UInt8] = [], texts: [String] = [], i = 0
-        out.reserveCapacity(s.count)
-        func at(_ k: Int) -> UInt8 { k >= 0 && k < s.count ? s[k] : 0 }
-        while i < s.count {
-            let c = s[i]
-            if isJS ? c == slash && at(i + 1) == slash : c == hash && at(i - 1) != UInt8(ascii: "$") {
-                while i < s.count, s[i] != line { i += 1 }
-                continue
-            }
-            if isJS, c == slash, at(i + 1) == star {
-                i += 2
-                while i < s.count, !(s[i] == star && at(i + 1) == slash) { i += 1 }
-                i += 2
-                continue
-            }
-            guard c == quote || c == single && !isApple || c == tick && !isApple && !isPython else { out.append(c); i += 1; continue }
-            let isTriple = isPython && at(i + 1) == c && at(i + 2) == c, width = isTriple ? 3 : 1, mayGoOn = isTriple || c == tick || isApple
-            var k = i + width
-            while k < s.count, !(s[k] == c && (!isTriple || at(k + 1) == c && at(k + 2) == c)), mayGoOn || s[k] != line { k += s[k] == back ? 2 : 1 }
-            // It does not end: an apostrophe.
-            guard at(k) == c else { out.append(c); i += 1; continue }
-            out += Array("\"\(texts.count)\"".utf8)
-            texts.append(escaped.replace(String(decoding: s[(i + width)..<k], as: UTF8.self)) { ["n": "\n", "t": "\t"][$0[1] ?? ""] ?? $0[1] ?? "" })
-            i = k + width
-        }
-        return (String(decoding: out, as: UTF8.self), texts)
-    }
-
-    private static let escaped = Rx(#"\\([\s\S])"#)
 
     /// Processes named by the output of something else, given to `kill`.
     static func reasons(_ pids: PidList) -> [Reason] { pids.reasons + (pids.everything ? [.everything("ps … | kill")] : []) }
@@ -274,8 +262,9 @@ public enum KillRules {
             guard let c = t.firstIndex(of: "-c"), c + 1 < t.count, reach(t[c + 1], exact: true) == .everybody else { return PidList() }
             return PidList(reasons: [.broad("lsof -c", t[c + 1])])
         case "docker", "podman":
-            let words = t.filter { !$0.hasPrefix("-") }, isList = words.first == "ps" || words.first == "container" && ["ls", "ps", "list"].contains(words.dropFirst().first ?? "")
-            return PidList(everything: isList && !t.contains { $0 == "-f" || $0.hasPrefix("--filter") || $0 == "-l" || $0 == "-n" })
+            let words = verbs(prog, t), isList = words.first == "ps" || ["container", "volume"].contains(words.first) && ["ls", "ps", "list"].contains(words.dropFirst().first ?? "")
+            // The last one, or the last few.
+            return PidList(everything: isList && !isNarrowed(t) && !t.contains { $0 == "--latest" || $0.hasPrefix("--last") || isCluster($0) && ($0.contains("l") || $0.contains("n")) })
         case "ps": return PidList(everything: listsAll(t))
         case "grep", "egrep", "fgrep", "rg", "ugrep":
             guard !stdin.isEmpty else { return PidList() }

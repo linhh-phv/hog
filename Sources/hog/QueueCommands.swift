@@ -30,6 +30,7 @@ enum QueueCommands {
                 (request.disturbs, request.isNamed, request.whenAway) = (about.disturbs, about.isNamed, request.whenAway || about.isForLater)
                 // Said in the command itself, about all of it that would be felt.
                 if request.leave == nil, !about.disturbs { request.leave = about.leave }
+                request.disturbs = request.disturbs || saysNothingIsBuilt(request)
                 if request.place == nil { request.place = Gate.place(FileManager.default.currentDirectoryPath) }
                 return runner(environment, lang).run(request)
             case "enter": return try enter(Array(argv.dropFirst()), environment, &lang)
@@ -123,6 +124,9 @@ enum QueueCommands {
         return (r, shell)
     }
 
+    /// That is said about something that could be: else there was nothing to say. So it goes into the log, like what they asked for.
+    private static func saysNothingIsBuilt(_ request: RunRequest) -> Bool { request.leave.map { !$0.isAsked } ?? false }
+
     // MARK: hog enter
 
     /// `hog enter --for $$ …`, called by a shell: waits until that shell has its turn, leaves a watcher behind and returns 0. The
@@ -164,7 +168,8 @@ enum QueueCommands {
 
     /// The process `hog enter` leaves behind.
     static func guardShell(_ argv: [String], _ env: [String: String], _ lang: inout Lang) throws -> Int32 {
-        let (request, target) = try parse(argv, lang: &lang)
+        var (request, target) = try parse(argv, lang: &lang)
+        request.disturbs = saysNothingIsBuilt(request)
         let parts = (target ?? "").split(separator: ".").compactMap { Int64($0) }
         guard parts.count == 3, let pid = Int32(exactly: parts[0]) else { throw UsageError(description: "guard is started by hog enter") }
         let parent = getppid()
@@ -258,7 +263,7 @@ enum QueueCommands {
                 note(vi ? "Không có việc nào số \(id). Xem: hog queue" : "Nothing in the queue has number \(id). See: hog queue")
                 return Exit.error.rawValue
             }
-            let fits = switch what { case .cancel: true; case .first, .ahead: t.state == .waiting; case .resume: t.isFrozen }
+            let fits = switch what { case .cancel: true; case .first, .ahead: t.state == .waiting; case .resume: t.isPaused }
             guard fits else {
                 note(what != .resume ? (vi ? "Việc \(id) đang chạy rồi." : "\(id) is running already.") : (vi ? "Việc \(id) không bị tạm dừng." : "\(id) is not paused."))
                 return Exit.error.rawValue

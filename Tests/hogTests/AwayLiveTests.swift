@@ -53,6 +53,23 @@ import Testing
         if how == "asked" { #expect((try? String(contentsOfFile: box.log, encoding: .utf8))?.contains("asked: build it now") == true) }
     }
 
+    /// That nothing is built this time does not make it run before the hour its caller chose, and is written down either way.
+    @Test func thatNothingIsBuiltIsWrittenDown() throws {
+        let (box, own, _) = try sandbox(untouched: 1), script = box.dir + "/app.sh"
+        try Data("if [ \"$1\" = build ]; then xcodebuild build; fi\n".utf8).write(to: URL(fileURLWithPath: script))
+        func log() -> [String] { ((try? String(contentsOfFile: box.log, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init).filter { $0.contains("no build: only lists the films") } }
+        let later = try live.start(box, session: own, "HOG_NO_BUILD='only lists the films' \(hog) run --ram 1 --name app --when-away -- /usr/bin/true")
+        #expect(live.eventually { ticket(box)?.untilAway == true })
+        #expect(try box.start(["queue", "cancel", "\(ticket(box)?.id ?? 0)"]).code() == 0)
+        #expect(live.eventually { !later.isRunning })
+        if later.isRunning { later.terminate() }
+        // As the gate writes it.
+        let shell = try live.start(box, session: own, "\(hog) enter --for $$ --ram 1 --no-build 'only lists the films' --name app || exit; /bin/sh '\(script)' films")
+        #expect(live.eventually { !shell.isRunning })
+        if shell.isRunning { shell.terminate() }
+        #expect(live.eventually { log().contains { $0.contains(#""event":"start""#) && $0.contains(#""why":"leave""#) } }, "\(log())")
+    }
+
     /// A program that hog does not read builds an app in the middle of a command that has its turn. Nobody has asked whether somebody is there, and it cannot wait in the middle of that: nothing is built, and it hears why.
     @Test func whatNobodySawComingIsNotBuiltInTheMiddle() throws {
         let (box, own, _) = try sandbox(untouched: 1), said = box.dir + "/said", program = box.dir + "/all.pl"

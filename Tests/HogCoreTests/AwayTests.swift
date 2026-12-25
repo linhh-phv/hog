@@ -122,7 +122,9 @@ import Testing
     @Test func whatWasSaidIsHeard() {
         let now = Leave.asked("build it now")
         for said in ["./box heavy --asked 'build it now' -- xcodebuild build", "./box heavy --asked='build it now' -- xcodebuild build", "HOG_ASKED='build it now' hog run -- xcodebuild build", "export HOG_ASKED='build it now'\nhog run -- xcodebuild build",
-                     "HOG_ASKED='build it now' xcodebuild build", "HOG_ASKED='build it now' cd ios && xcodebuild build", "export HOG_ASKED='build it now'; xcodebuild build", "env BOX_ASKED='build it now' xcodebuild build"] {
+                     "HOG_ASKED='build it now' xcodebuild build", "HOG_ASKED='build it now' cd ios && xcodebuild build", "export HOG_ASKED='build it now'; xcodebuild build", "env HUB_ASKED='build it now' xcodebuild build",
+                     // Next to something else that was said, and next to what hog does not see: it goes for all of the line.
+                     "HOG_NO_BUILD='only lists the films' ls && HOG_ASKED='build it now' xcodebuild build", "export HOG_ASKED='build it now'; yarn jest && perl build.pl", "HOG_ASKED='build it now' yarn jest && perl build.pl"] {
             let found = HeavyScanTests().scan().look(at: said, cwd: "/w")
             #expect(found.felt { false }.isEmpty && found.leave == now, "\(said): \(String(describing: found.leave))")
         }
@@ -141,6 +143,25 @@ import Testing
             #expect(found.felt { false }.isEmpty && found.leave == .noBuild("only lists the films"), "\(c)")
         }
         #expect(feels("HOG_NO_BUILD='only lists the films' xcodebuild build") == ["xcode"])
+        // It does not say when the rest may run.
+        #expect(HeavyScanTests().scan().look(at: "HOG_NO_BUILD='only lists the films' hog run --when-away -- yarn e2e", cwd: "/w").later == "yarn e2e")
+        #expect(HeavyScanTests().scan().look(at: "HOG_ASKED='run it now' hog run --when-away -- yarn e2e", cwd: "/w").later == nil)
+    }
+
+    /// Scripts have variables of their own.
+    @Test(arguments: ["LAST_ASKED='2026-01-01 10:00'", "QUESTIONS_ASKED=3", "CI_NO_BUILD=1", "x_ASKED='build it now'", "HOG_ASKED_AT='build it now'"]) func anotherVariableSaysNothingAboutIt(_ set: String) {
+        let found = HeavyScanTests().scan().look(at: set + "; xcodebuild build", cwd: "/w")
+        #expect(found.felt { false }.count == 1 && found.leave == nil && found.mumbled == nil)
+    }
+
+    /// The turn that a script or a function asks for is its own.
+    @Test func whatHasNoTurnNeedsOne() {
+        let asks = "hog enter --for $$ --ram 1; yarn jest"
+        for (c, files) in [("bash q.sh; yarn e2e", ["/w/q.sh": "work() { \(asks); }\nls\n"]), ("bash q.sh; yarn e2e", ["/w/q.sh": asks + "\n"]), (". ./q.sh; yarn e2e", ["/w/q.sh": "work() { \(asks); }\n"])] {
+            #expect(HeavyScanTests().scan(files: files).look(at: c, cwd: "/w").hits.map(\.what).contains("yarn e2e"), "\(files)")
+        }
+        #expect(HeavyScanTests().scan().look(at: asks + "; yarn e2e", cwd: "/w").hits.isEmpty)
+        #expect(HeavyScanTests().scan(files: ["/w/q.sh": "work() { hog enter --for $$ --ram 1; }\n"]).look(at: ". ./q.sh; work; yarn e2e", cwd: "/w").hits.isEmpty)
     }
 
     @Test func whatHogRunIsGiven() {
@@ -213,14 +234,17 @@ import Testing
             guard case .enter(let e) = try answer(command) else { Issue.record("not held: \(command)"); continue }
             #expect(e.context?.contains("\(name) says nothing yet in this command") == true, "\(e.context ?? "")")
         }
-        guard case .enter(let e) = try answer("xcodebuild build") else { Issue.record("not held"); return }
-        #expect(e.context?.contains("says nothing yet") == false)
+        guard case .enter(let e) = try answer("xcodebuild build"), case .enter(let other) = try answer("HOG_NO_BUILD='only lists the films' xcodebuild build") else { Issue.record("not held"); return }
+        #expect(e.context?.contains("says nothing yet") == false && e.context?.contains("does not count for this command") == false)
+        #expect(other.context?.contains("HOG_NO_BUILD does not count for this command: the line itself calls it") == true, "\(other.context ?? "")")
     }
 
     /// The only way around the rule leaves a trace that the person at the machine reads.
     @Test func whatWasSaidIsWrittenDown() throws {
         guard case .enter(let e) = try answer("cd ios && HOG_ASKED='build it now' xcodebuild build") else { Issue.record("held"); return }
         #expect(e.command.contains(" --asked 'build it now' ") && !e.command.contains("--when-away"), "\(e.command)")
+        guard case .enter(let unseen) = try answer("HOG_ASKED='build it now' yarn jest && perl build.pl") else { Issue.record("held"); return }
+        #expect(unseen.command.contains(" --asked 'build it now' "), "whatever that program does, they said so: \(unseen.command)")
         let box = try GateTests.Box()
         func lines() -> [Substring] { ((try? String(contentsOfFile: box.log.file, encoding: .utf8)) ?? "").split(separator: "\n") }
         #expect(try answer("HOG_ASKED='show it to me' xcrun simctl boot x", box: box) == .silent, "a simulator that starts has no ticket")
