@@ -63,7 +63,11 @@ public enum ProcessReader {
 
     // MARK: - Individual reads
 
-    struct BSDInfo { var ppid: Int32; var uid: UInt32; var startSec: Int64; var startUsec: Int64; var pgid: Int32 }
+    struct BSDInfo {
+        var ppid: Int32, uid: UInt32, startSec: Int64, startUsec: Int64, pgid: Int32
+        /// It has ended, and stays in the list until its parent asks how it went.
+        var isZombie = false
+    }
 
     /// `proc_pidinfo(PROC_PIDTBSDINFO)`: EPERM for processes of other users.
     static func bsdInfo(_ pid: Int32) -> BSDInfo? {
@@ -71,7 +75,7 @@ public enum ProcessReader {
         let size = Int32(MemoryLayout<proc_bsdinfo>.size)
         guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size else { return nil }
         return BSDInfo(ppid: Int32(info.pbi_ppid), uid: info.pbi_uid,
-                       startSec: Int64(info.pbi_start_tvsec), startUsec: Int64(info.pbi_start_tvusec), pgid: Int32(bitPattern: info.pbi_pgid))
+                       startSec: Int64(info.pbi_start_tvsec), startUsec: Int64(info.pbi_start_tvusec), pgid: Int32(bitPattern: info.pbi_pgid), isZombie: Int32(bitPattern: info.pbi_status) == SZOMB)
     }
 
     /// `sysctl KERN_PROC_PID` (`kinfo_proc`): readable for almost every PID, used when `bsdInfo` is denied.
@@ -82,7 +86,7 @@ public enum ProcessReader {
         guard sysctl(&mib, UInt32(mib.count), &info, &size, nil, 0) == 0, size > 0 else { return nil }
         let start = info.kp_proc.p_un.__p_starttime
         return BSDInfo(ppid: info.kp_eproc.e_ppid, uid: info.kp_eproc.e_ucred.cr_uid,
-                       startSec: Int64(start.tv_sec), startUsec: Int64(start.tv_usec), pgid: info.kp_eproc.e_pgid)
+                       startSec: Int64(start.tv_sec), startUsec: Int64(start.tv_usec), pgid: info.kp_eproc.e_pgid, isZombie: Int32(info.kp_proc.p_stat) == SZOMB)
     }
 
     /// The signals it ignores (one started with `nohup` ignores a hang-up) and those it handles itself. `nil` = not known. macOS may take its time to answer.
