@@ -55,17 +55,17 @@ struct MenuHead: View {
     let m: MenuModel
 
     var body: some View {
-        let lang = model.lang, me = m.meters
+        let lang = model.lang, me = m.meters, hint = MenuText.label(.meterHint, lang)
         VStack(alignment: .leading, spacing: 0) {
             StatusLine(tone: .init(m.status.tone), title: m.status.title, detail: m.status.detail).track("status")
             Shares(weights: [1.25, 1, 1]) {
                 MeterTile(label: model.t("RAM khả dụng", "RAM available"), word: me.ram.word, level: .init(me.ram.level),
-                          value: me.availableGb.map { Format.number($0, 1, lang) } ?? "–", unit: me.totalGb > 0 ? MenuText.ofTotal(me.totalGb, lang) : nil,
-                          fraction: me.ram.fill, isOpen: model.openMeter == "ram") { toggle("ram") }
+                          value: me.availableGb.map { Format.tenths($0, lang) } ?? "–", unit: me.totalGb > 0 ? MenuText.ofTotal(me.totalGb, lang) : nil,
+                          fraction: me.ram.fill, help: hint, isOpen: model.openMeter == "ram") { toggle("ram") }
                 MeterTile(label: "CPU", word: me.cpu.word, level: .init(me.cpu.level), value: me.cpuBusyPct.map { "\(QueueText.whole($0)) %" } ?? "–",
-                          fraction: me.cpu.fill, isOpen: model.openMeter == "cpu") { toggle("cpu") }
+                          fraction: me.cpu.fill, help: hint, isOpen: model.openMeter == "cpu") { toggle("cpu") }
                 MeterTile(label: "Swap", word: me.swap.word, level: .init(me.swap.level), value: MenuText.swap(me.swapBytes, lang),
-                          fraction: me.swap.fill, isOpen: model.openMeter == "swap") { toggle("swap") }
+                          fraction: me.swap.fill, help: hint, isOpen: model.openMeter == "swap") { toggle("swap") }
             }
             .padding(.top, 10).track("meters")
             if let points = opened, !points.isEmpty {

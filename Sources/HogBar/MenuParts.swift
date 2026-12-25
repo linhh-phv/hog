@@ -44,6 +44,7 @@ struct MeterTile: View {
     let value: String
     var unit: String? = nil
     let fraction: Double?
+    var help = ""
     let isOpen: Bool
     let press: () -> Void
 
@@ -57,7 +58,8 @@ struct MeterTile: View {
                 }
                 .font(.subheadline)
                 HStack(alignment: .firstTextBaseline, spacing: 3) {
-                    Text(value).font(.title3.weight(.semibold)).monospacedDigit()
+                    // "8" keeps the place that ",0" would take, so what stands after it does not move.
+                    Text(isWhole ? "\(Text(value))\(Text(",0").foregroundStyle(.clear))" : "\(Text(value))").font(.title3.weight(.semibold)).monospacedDigit()
                     if let unit { Text(unit).font(.subheadline.weight(.medium)).foregroundStyle(.secondary) }
                 }
                 .lineLimit(1).padding(.top, 1)
@@ -69,10 +71,13 @@ struct MeterTile: View {
             .overlay { if isOpen { RoundedRectangle(cornerRadius: Theme.rTile, style: .continuous).strokeBorder(Theme.accentInk, lineWidth: 1.5) } }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.plain).help(help)
         .accessibilityLabel(label)
         .accessibilityValue([value, unit, word].compactMap { $0 }.joined(separator: " "))
     }
+
+    /// A number with a unit after it, and no digit after its point.
+    private var isWhole: Bool { unit != nil && !value.isEmpty && value.allSatisfy(\.isNumber) }
 }
 
 /// Jumps to a part of the page, and says how much is in it: the list may be long, the counts stay in sight.

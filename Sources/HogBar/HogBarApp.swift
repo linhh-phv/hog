@@ -100,7 +100,7 @@ enum Renderer {
             write(model, dir, "\(name)-dark", dark: true)
         }
         // More pictures of a scene with something opened: `name scene light|dark open…`, where what is open is `meter:ram`, `usage:<id>`, `job:<id>`, `clean:<id>`,
-        // `ask:job:<id>`, `ask:clean:<id>`, `ask:off`, `page:all`, `page:settings`, `sort:cpu`, `toast:<words>`, `tall:<points>` (0 = as high as it likes).
+        // `ask:job:<id>`, `ask:clean:<id>`, `ask:off`, `ask:stop` (a made-up plan), `page:all`, `page:settings`, `sort:cpu`, `toast:<words>`, `tall:<points>` (0 = as high as it likes).
         let shots = value("--shots").flatMap { try? String(contentsOfFile: $0, encoding: .utf8) } ?? ""
         for line in shots.split(separator: "\n") where !line.hasPrefix("#") {
             let words = line.split(separator: " ").map(String.init)
@@ -140,6 +140,7 @@ enum Renderer {
         case "tall": model.tallest = Double(rest).flatMap { $0 > 0 ? CGFloat($0) : nil } ?? .infinity
         case "ask":
             if rest == "off" { model.question = .turnOff }
+            else if rest == "stop" { model.stopPlan = .sample(model.lang) }
             else if rest.hasPrefix("job:"), let id = job(String(rest.dropFirst(4))) { model.question = .stopJob(id) }
             else if rest.hasPrefix("clean:") { model.question = .clean(clean(String(rest.dropFirst(6)))) }
         default: print("unknown: \(what)")

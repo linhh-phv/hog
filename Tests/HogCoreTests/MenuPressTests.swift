@@ -182,6 +182,28 @@ import Testing
         #expect(try JSONDecoder().decode(Ticket.self, from: JSONEncoder().encode(t)).stays == 5)
     }
 
+    // MARK: the sheet of one plan
+
+    @Test func theSheetSaysWhatThereIsToDecideAndNoMore() {
+        func sheet(_ change: (inout StopPlan) -> Void, _ lang: Lang = .vi) -> MenuSheet {
+            var p = plan("vite", ("G1", .pass))
+            (p.reason, p.effect, p.ownerLabel) = ("Vite rảnh 3 giờ.", "Trang đang mở mất kết nối.\nChạy lại là có.", "web-app")
+            change(&p)
+            return MenuText.stop(p, lang)
+        }
+        let usual = sheet { _ in }
+        #expect(usual == MenuSheet(title: "Dừng vite?", points: [MenuPoint("Thuộc:", "web-app · PID 500"), MenuPoint("hog thấy:", "Vite rảnh 3 giờ."), MenuPoint("Nếu dừng:", "Trang đang mở mất kết nối."), MenuPoint(nil, "Chạy lại là có.")], confirm: "Dừng"))
+        let theirs = sheet { $0.gates.append(GateCheck(gate: "G2", result: .confirm, reason: "Của session khác.")) }
+        #expect(theirs.confirm == "Vẫn dừng" && theirs.points.contains(MenuPoint("Để ý:", "Của session khác.")))
+        #expect(sheet { $0.reason = nil }.points.contains(MenuPoint("Để ý:", "agreed")), "nothing measured: said plainly")
+        let blocked = sheet { $0.gates.append(GateCheck(gate: "G6", result: .block, reason: "Được bảo vệ cứng.")) }
+        #expect(blocked == MenuSheet(title: "Không dừng được vite", points: [MenuPoint("Thuộc:", "web-app · PID 500"), MenuPoint("Vì sao:", "Được bảo vệ cứng.")], confirm: ""), "nothing to agree to")
+        let forced = sheet { $0.action = .sigkill; $0.gates = [GateCheck(gate: "G4", result: .confirm, reason: "Còn sống sau 10 giây SIGTERM.")] }
+        #expect(forced.title == "Buộc tắt vite?" && forced.confirm == "Buộc tắt" && forced.points.contains { $0.lead == "Có thể mất:" })
+        let manual = sheet({ $0.action = .manual; $0.steps = ["Run `brew services stop x`."]; $0.ownerLabel = nil }, .en)
+        #expect(manual.confirm == "" && manual.points.last == MenuPoint("How:", "Run brew services stop x.") && manual.points.first == MenuPoint("Part of:", "no session or window · PID 500"))
+    }
+
     @Test func whatOthersWroteIsWrittenTheSameWay() {
         #expect(MenuText.asWritten("cần 9,0 GB, còn 10.0 GB, chừa 4,8 GB") == "cần 9 GB, còn 10 GB, chừa 4,8 GB" && MenuText.asWritten("v2.0 build") == "v2.0 build")
     }

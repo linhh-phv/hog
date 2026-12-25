@@ -75,12 +75,13 @@ Mở menu ra là trả lời được, theo thứ tự từ trên xuống:
 | `CleanLine` (44) | tên · nhãn ("0 client", "orphan") / vì sao · lấy lại bao nhiêu · nút "Dọn" | dòng: mở ra là gì, dọn thì mất gì, PID. Nút (`CleanButton`): dọn; đang dọn thì "Đang dọn…" thế chỗ con số và nút. Thứ hog không tự đóng được (Claude session, cửa sổ): nút "Cách đóng" |
 | `NoticeLine` (44) | thứ chiếm máy mà không dọn được (Spotlight): tên · nhãn / dòng phụ · số đo | mở: là gì, vì sao không dọn được, cách bớt, "Mở Settings" |
 | `DetailBox`, `KeyValues`, `Rich` | phần mở ra dưới dòng; tên–giá trị; câu có phần in đậm (`MenuPoint.lead`) | chữ chọn được để chép |
-| `AskCard` trong `Sheet` | hộp hỏi: tiêu đề, các ý "**Mất:** …", "Thôi" / nút đỏ. Thứ chỉ người dùng đóng được: chỉ có "Đóng" | nút đỏ chỉ có ở đây |
+| `AskCard` trong `Sheet` | hộp hỏi: tiêu đề, các ý "**Mất:** …", "Thôi" / nút đỏ. Thứ chỉ người dùng đóng được: chỉ có "Đóng" | nút đỏ chỉ có ở đây; bấm ra ngoài thẻ là đóng, không bao giờ là đồng ý |
 | `ToastBar` | kết quả lần bấm gần nhất, vẽ đè phía trên chân trang, tự tắt sau 3,6 giây | không nhận chuột: cú bấm rơi vào dòng bên dưới |
 | `MenuFoot` | "Cập nhật hh:mm:ss" · Quét lại · Cài đặt | |
 | `PageHead` | đầu các trang con: "‹ Quay lại" bên trái, tên trang bên phải | |
 | `AllPage` | ô tìm + mọi nhóm với cùng `UsageLine`; dòng con mở `EntryPage` của process đó | |
-| `EntryPage`, `StopSheet`, `GateList` | chi tiết một process, "Chép thông tin", dừng qua các cổng an toàn (chỉ vào từ trang Tất cả) | |
+| `EntryPage` | chi tiết một process, "Chép thông tin", "Dừng…" (chỉ vào từ trang Tất cả) | |
+| `StopSheet` | hộp hỏi khi một cổng an toàn cần câu trả lời, hoặc khi dừng từ trang process: cùng `AskCard`, chữ ở `MenuText.stop`. Thuộc ai, để ý gì, hog thấy gì, nếu dừng thì sao. Cổng nào chặn thì chỉ nói vì sao, không có nút dừng. Cổng đã qua thì không liệt kê: không có gì để quyết | |
 | `SettingsPage` | `SettingRow`: Queue, orphan nhỏ · ngôn ngữ, mở cùng máy, mèo · phiên bản + Thoát | |
 
 Mọi câu, nhãn và cách viết số lấy từ HogCore (`MenuModel`, `MenuText`), đã theo `vi` / `en`.
