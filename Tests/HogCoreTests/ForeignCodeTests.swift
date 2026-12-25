@@ -124,9 +124,25 @@ import Testing
         ("ruby", "c = %w[docker container prune -f]\nc << '--filter=label=web-app'\nsystem(*c)"), ("ruby", "c = 'docker container prune -f'\nc <<' --filter label=web-app'\nsystem c"), ("ruby", "c = %w[docker container prune -f]\nc.push '--filter', 'label=web-app' if x\nsystem(*c)"), ("ruby", "c = 'pkill -f node'\nc.sub!('node', 'web-app/x.js')\nsystem c"),
     ]) func aNameThatIsAddedTo(_ prog: String, _ code: String) { #expect(!Self.refused(prog, code)) }
 
+    /// One word at a time, and nothing else that would do: with two in one text the first hides that the second is missing.
+    @Test(arguments: [
+        ("python3", "c.append('x')"), ("python3", "c.extend(['x'])"), ("python3", "c.insert(0, 'echo')"), ("python3", "c.pop()"), ("python3", "c.remove('node')"), ("python3", "c.clear()"),
+        ("node", "c.push('x')"), ("node", "c.unshift('echo')"), ("node", "c.splice(2, 1, 'x')"), ("node", "c.shift()"), ("ruby", "c.concat(['x'])"), ("ruby", "c.prepend('echo')"),
+        ("perl", "push @c, 'x';"), ("perl", "unshift @c, 'echo';"), ("perl", "splice(@c, 2, 1, 'x');"), ("perl", "pop @c;"), ("perl", "shift @c;"),
+    ]) func everyWordThatChangesAList(_ prog: String, _ change: String) {
+        let (given, run) = switch prog {
+        case "python3": ("c = ['pkill', '-f', 'node']", "subprocess.run(c)")
+        case "node": ("const c = ['pkill', '-f', 'node'];", "execa(c)")
+        case "ruby": ("c = ['pkill', '-f', 'node']", "system(*c)")
+        default: ("my @c = ('pkill', '-f', 'node');", "system(@c);")
+        }
+        #expect(Self.refused(prog, "\(given)\n\(run)") && !Self.refused(prog, "\(given)\n\(change)\n\(run)"))
+    }
+
     /// Another one is, or it is only looked at.
     @Test(arguments: [
         ("python3", "c = ['pkill', '-f', 'node']\nd = []\nd += c\nd.append(c[0])\no.c += 'x'\nif c[2] == 'node' and c == d and len(c) >= 2: subprocess.run(c)"), ("python3", "c = 'pkill -f node'\nr = subprocess.run(c, shell=True)\nout.append(c)\nlog += c"), ("python3", "c = 'pkill -f node'\nif x: c = 'ls'\nelse: c = None\nn = 1\nos.system(c)"),
+        ("python3", "c = 'pkill -f node'\nif x: c = None\nos.system(c)"), ("node", "let c = 'pkill -f node'; if (x) c = y; execSync(c)"),
         ("node", "const c = 'pkill -f node'; let s = ''; s += c; all.push(c); if (c === s || c.length > 3) execSync(c)"), ("node", "const a = ['-f', 'node']; a.map(c => c + 1); b[a[0]] = 1; spawn('pkill', a)"),
         ("perl", "my $c = 'pkill -f node'; my @c = ('ls'); push @c, $c; push @d, $c; $h{$c} = 1; system($c);"), ("ruby", "c = 'pkill -f node'\nlog << c\nputs c if c != 'x'\nsystem c"),
     ]) func aNameThatIsNotAddedTo(_ prog: String, _ code: String) { #expect(Self.refused(prog, code)) }

@@ -115,6 +115,8 @@ import Testing
                   (0..<200).map { "( f\($0)() { ls; } ); " }.joined() + "( t() { yarn jest; } )"] {
             #expect(hits(c, cwd: "/w", files: lib).map(\.what) == ["jest"], "\(c.prefix(200))")
         }
+        // Each one that waits keeps all functions there were in there. That is done for fifty; the next is looked at where it stands, before the line has its turn.
+        for (n, found) in [(49, []), (50, ["jest"])] { #expect(hits((0..<n).map { "( f\($0)() { ls; } ); " }.joined() + "( t() { yarn jest; } ); \(turn); ls").map(\.what) == found, "\(n)") }
     }
 
     /// Libraries ask their functions in `$(…)`, and those ask others: what one has answered is not worked out again.
@@ -149,6 +151,8 @@ import Testing
         #expect(hits("A=(yarn); case $1 in a) A+=(jest)\(end) b) A+=(--ci);; c) A+=(1);; esac; \"${A[@]}\"").contains { $0.what.hasPrefix("jest") })
         // Only that one: the next is again on its own, and so is the first of another `case`.
         for c in ["case $1 in a) ls\(end) b) \(turn);; c) yarn test;; esac", "case $1 in a) \(turn);; b) case $2 in c) ls\(end) esac;; d) yarn test;; esac"] { #expect(hits(c).map(\.what) == ["yarn test"], "\(c)") }
+        // In a branch that is gone on with, another `case` begins with a branch of its own: what that leaves counts.
+        #expect(hits("case $1 in a) ls\(end) b) case $2 in c) X=test;; esac; yarn $X;; esac").map(\.what) == ["yarn test"])
     }
 
     /// What several branches add to a list or a text is all there behind `esac`, as behind `if` and `else`.
@@ -161,7 +165,9 @@ import Testing
         #expect(hits("A=(yarn); case $1 in a) A+=(jest);; b) A+=(why);; esac; \"${A[@]}\"").map(\.what) == hits("A=(yarn); if a; then A+=(jest); else A+=(why); fi; \"${A[@]}\"").map(\.what))
         for c in ["P=(-f); case $1 in a) P+=(node);; b) P+=(web-app/x.js);; esac; pkill \"${P[@]}\"", "P='-f'; case $1 in a) P+=' node';; b) P+=' web-app/x.js';; esac; pkill $P", "P=(kill); case $1 in a) P+=($(pgrep node));; b) P+=(123);; esac; \"${P[@]}\""] { #expect(!KillRules.check(c).isEmpty, "\(c)") }
         // Nobody asked for it, in any branch.
-        for c in ["P=(-f); case $1 in a) P+=(web-app/x.js);; b) P+=(web-app/y.js);; esac; pkill \"${P[@]}\"", "P=(-f node); case $1 in a) P=(-f web-app/x.js);; esac; pkill \"${P[@]}\""] { #expect(KillRules.check(c).isEmpty, "\(c)") }
+        for c in ["P=(-f); case $1 in a) P+=(web-app/x.js);; b) P+=(web-app/y.js);; esac; pkill \"${P[@]}\"", "P=(-f node); case $1 in a) P=(-f web-app/x.js);; esac; pkill \"${P[@]}\"",
+                  // Given anew and added to, in either order: nothing of what was there is left.
+                  "P=(-f node); case $1 in a) P=(-f); P+=(web-app/x.js);; esac; pkill \"${P[@]}\"", "P=(-f node); case $1 in a) P+=(x); P=(-f web-app/x.js);; esac; pkill \"${P[@]}\""] { #expect(KillRules.check(c).isEmpty, "\(c)") }
     }
 
     /// Nobody writes a hundred of them in each other: from some depth on they are only counted, so that every end still finds its beginning. With an end or without.
