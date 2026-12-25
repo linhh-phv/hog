@@ -502,6 +502,11 @@ import Testing
             let r = load([4.5, 3.3, 5], speeds: [13, 1.6, 13], asked: 3, base: 1, at: 66_250, apart: apart, worksOutside: true, late: 180) { _ in 77.4 }
             #expect(r.lowest > 3, "\(apart) ms apart: \(r)")
         }
+        // A small block as fast as it can, and then steadily more, all within what its caller said. For the small one alone it is not stopped with a quarter of the machine left.
+        for level in [60.0, 62, 64] {
+            let r = load([1.7, 3.5], speeds: [13, 1.6], asked: 9, base: 0.7, apart: 2000, worksOutside: true) { _ in level }
+            #expect(r.stopped == nil && r.stood < 6100, "\(level) %: \(r)")
+        }
         // More than its caller said, all of it loaded, and three tenths of the machine left.
         for phase in stride(from: 0.0, to: 200, by: 20) {
             let r = load([4.1], asked: 4.2, base: 3, at: 70_000 + phase, worksOutside: true) { _ in 75.5 }
@@ -525,7 +530,7 @@ import Testing
     /// It ran away a moment ago and stands still, and then the machine is about to go down. Another one is to go first: it is not stopped in the same moment for what it did before. Nor
     /// when the level went down and is on its way up again.
     @Test func whatWorksOutsideLetsOthersGoFirst() {
-        func stand(others: [Ticket], _ level: (Double) -> Double) -> (action: JobGuard.Action, after: Double) {
+        func stand(from: Double = 46, others: [Ticket], _ level: (Double) -> Double) -> (action: JobGuard.Action, after: Double) {
             var g = JobGuard(me: 1, askedGb: 9, startedMs: 0)
             func at(_ ms: Double, _ used: Double, _ free: Double) -> JobGuard.Action {
                 var i = input(ms, used: used, free: free)
@@ -534,7 +539,7 @@ import Testing
                 return g.step(i, tickets: { [mine] + others })
             }
             for ms in stride(from: 0.0, through: 100_000, by: 250) { _ = at(ms, 0.7, 50) }
-            #expect(at(100_050, 1.4, 46) == .pause)
+            #expect(at(100_050, 1.4, from) == .pause)
             for held in stride(from: 250.0, through: 20_000, by: 250) {
                 let action = at(100_050 + held, 1.4, level(held))
                 if action != .none { return (action, held) }
@@ -545,6 +550,11 @@ import Testing
         big.used = 5
         let low = stand(others: [big]) { $0 < 600 ? 46 : 8 }
         #expect(low.action == .stop(.machineLow(freePct: 8)) && low.after > 5000, "\(low): the other one has had its time, and is still there")
+        // The other one ran away only after it did: that fall is over, and it is going to give way.
+        for later in stride(from: 1300.0, through: 2800, by: 250) {
+            let waits = stand(from: 20, others: [big]) { $0 < later ? 20 : $0 <= 4000 ? 9 : 35 }
+            #expect(waits.action == .resume && waits.after < 6000, "\(later): \(waits)")
+        }
         // Its watcher hangs, and the level goes on falling: nobody waits for that one then.
         let falls = stand(others: [big]) { $0 < 600 ? 46 : max(0, 9 - ($0 - 600) / 1000 * 1.5) }
         #expect(falls.action != .none && falls.after >= 3000 && falls.after < 4000, "\(falls)")

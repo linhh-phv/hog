@@ -414,6 +414,19 @@ private func == (a: (policy: QueuePolicy, warning: String?), b: (QueuePolicy, St
         #expect(most[1] <= 3, "long ones: when the first has been there for half an hour one more gets in, not a third")
     }
 
+    /// Five sessions that work a screen, one after the other, on a machine without CPU to spare: the first one is there already. A second and a third, no more. Servers left open do not count.
+    @Test(arguments: [false, true]) func nextToASessionThatStaysNoThirdOneGetsIn(servers: Bool) {
+        var jobs = [Job(1, at: 0, ram: 1, uses: 0.5, lasts: 1e9)] + (0..<4).map { Job(10 + $0, at: 2_100_000, ram: 1, uses: 0.5, lasts: 1e9) }
+        for n in jobs.indices { jobs[n].ticket.asksCalm = true }
+        for id: Int32 in servers ? [2, 3] : [] {
+            var server = Job(id, at: 0, ram: 1, uses: 0.5, lasts: 1e9)
+            (server.ticket.by, server.ticket.state, server.ticket.since) = (TicketStore.heir, .running, 0)
+            jobs.append(server)
+        }
+        let waited = run(jobs, free: 90, cpuIdle: { _ in 4 }, minutes: 200)
+        #expect((10..<14).filter { waited[Int32($0)] != nil }.count == 2, "\(waited)")
+    }
+
     /// Something that has only been running for a few minutes ends soon: whoever wants the CPU waits for that, however long it has been first in line.
     @Test func aCommandThatEndsSoonIsWaitedForWhenTheCPUIsGone() {
         func reason(_ minutes: Double) -> String? {

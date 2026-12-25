@@ -406,7 +406,7 @@ public struct JobGuard: Sendable {
     /// it comes as late as looks do on a busy machine. For that last one it counts for faster than it was seen to be: it may have begun just before the look that saw it.
     private var takesInTimeGb: Double { burst.perSecond * Self.onTimeS }
     private func takesIfLateGb(_ i: Input) -> Double { max(burst.perSecond * (Self.onTimeS + late(i, withinMs: Self.calmMs)), takesIfChokedGb) }
-    private var takesAtMostGb: Double { min(leapPerSecond * 1.5, Self.fastestGb) * Self.leapS }
+    private func takesAtMostGb(at perSecond: Double) -> Double { min(perSecond * 1.5, Self.fastestGb) * Self.leapS }
     /// The last three looks were all late: the machine is choked, and the next one is going to be late, too. Then half a second may lie between two looks, and what only one of them has seen
     /// growing may be as fast as anything can be.
     private var takesIfChokedGb: Double {
@@ -443,9 +443,11 @@ public struct JobGuard: Sendable {
     private func canLeapAtLast(_ i: Input, at level: Double) -> Bool {
         let isWithin = i.usedGb <= neededGb, rest = isWithin && promisedGb != nil ? ownGb - i.usedGb : .infinity
         let room = roomGb(i, above: i.limits.floorPct, at: level), last = roomGb(i, above: i.limits.floorPct / 2, at: level)
-        guard room >= max(takesInTimeGb, i.usedGb > ownGb ? Self.leastLeapGb : 0), last >= min(takesIfChokedGb, rest) else { return false }
-        // All it took in one go when it ran away is as much as it takes until a look that comes late. Whoever has all it was said to need may be content with that much.
-        return last >= min(takesAtMostGb, isWithin ? ownGb - i.usedGb : .infinity) || !isWithin && room >= leapGb
+        let still = isWithin ? ownGb - i.usedGb : .infinity
+        guard room >= max(takesInTimeGb, i.usedGb > ownGb ? Self.leastLeapGb : 0), last >= min(takesIfChokedGb, rest), !isWithin || last >= min(takesAtMostGb(at: burst.perSecond), still) else { return false }
+        // It may have been faster a moment ago than it was this time. Then there has to be room for a look that comes late at that speed, or for all it took in one go then. For one that has
+        // more than it was said to need the first of these goes only while looks do come in time: nobody promised that it ends.
+        return last >= min(takesAtMostGb(at: leapPerSecond), still) && (isWithin || late(i, withinMs: Self.calmMs) < 0.05) || room >= leapGb
     }
 
     /// Big enough to be worth it, see `worthGb`. Whoever uses more than its caller said counts from half of that on: many such together would take the machine down with
@@ -531,8 +533,11 @@ public struct JobGuard: Sendable {
                 // may be enough in a moment.
                 let level = averagePct(i, third: 0), before = averagePct(i, third: 1)
                 if !need.falling, canLeapAtLast(i, at: min(level, now)) { return resume(i) }
-                // The level is a whole number: one step down is not a fall yet.
-                let mayWait = level > before + 0.25 || othersGoFirst && level >= before - 1.25
+                // One step down is not a fall, the level is a whole number, nor is one that is over: another one ran away a moment ago, and is about to give way.
+                let isFalling = need.falling && level < before - 1.25 && before < averagePct(i, third: 2) - 0.25
+                // The moment the others have given way: the average is still that of the second before.
+                let lowest = recent.filter { i.ms - $0.ms <= brakeMs / 3 }.map(\.free).min() ?? now, isBack = now >= lowest + 2
+                let mayWait = level > before + 0.25 || isBack || othersGoFirst && !isFalling
                 return held >= momentMs.upperBound * 2 || !mayWait && !canLeapAtLast(i, at: level) ? .stop(tooFast(i)) : .none
             }
             return resume(i)  // at once when it was paused like any other command and only then turned out to be working outside

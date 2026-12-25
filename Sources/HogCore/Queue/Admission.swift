@@ -321,7 +321,7 @@ public enum Admission {
         guard let idle = machine.cpuIdlePct else { return nil }
         // Next to what has been running for long nothing gives the CPU back soon. Whoever is first in line waits three minutes in all for a better moment, not for ever. Next to a test of
         // a screen that goes for one more, not for a third.
-        let isCrowded = everything.contains(where: \.needsCalm) && everything.filter { !$0.needsCalm && $0.quiet != true }.count > 1
+        let isCrowded = everything.contains(where: \.needsCalm) && everything.filter { $0.quiet != true && ($0.needsCalm || !$0.isStray) }.count > 2
         let isInVain = me.front != nil && now - me.at >= passMs && !isCrowded && !everything.contains { $0.endsSoon(now: now) }
         if hasCompany(everything, now: now), idle < limits.cpuIdlePct ?? policy.cpuIdlePct, !isInVain { return .cpu(idle: idle) }
         if let calm, idle < policy.cpuIdlePct { return .calm(calm.name, idle: idle, needed: policy.cpuIdlePct) }
