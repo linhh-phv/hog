@@ -42,7 +42,25 @@ public struct QueuePolicy: Codable, Sendable, Equatable {
         public init(days: [Int] = [], ranges: [[String]] = []) { self.days = days; self.ranges = ranges }
     }
 
+    /// When nobody sits at the machine. What whoever does would feel for minutes (`HeavyFamily.Program.disturbs`) waits for that, when a session runs it that works on its own (`unattended`).
+    public struct AwayHours: Codable, Sendable, Equatable {
+        /// 0 = Sunday … 6 = Saturday. On every other day it is only a matter of `idleMinutes`.
+        public var days: [Int]
+        /// As in `BusyHours`. One that ends before it begins goes on after midnight. Let it end a little before the person is back: nothing that runs by then is stopped.
+        public var ranges: [[String]]
+        /// And nobody has touched the keyboard, the mouse or the trackpad for so long.
+        public var idleMinutes: Double
+        public init(days: [Int] = [], ranges: [[String]] = [], idleMinutes: Double = 5) { self.days = days; self.ranges = ranges; self.idleMinutes = idleMinutes }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            self.init(days: try c.decodeIfPresent([Int].self, forKey: .days) ?? [], ranges: try c.decodeIfPresent([[String]].self, forKey: .ranges) ?? [], idleMinutes: try c.decodeIfPresent(Double.self, forKey: .idleMinutes) ?? 5)
+        }
+    }
+
     public var busyHours = BusyHours()
+    /// `nil` = nothing waits for that.
+    public var awayHours: AwayHours?
     public var busy = QueueLimits(budgetPct: 25, keepFreePct: 30, brakePct: 20)
     public var idle = QueueLimits(budgetPct: 60, keepFreePct: 20, brakePct: 15, cpuIdlePct: 10)
     /// Reserved for a command that does not say how much it needs.
@@ -62,12 +80,13 @@ public struct QueuePolicy: Codable, Sendable, Equatable {
 
     public init() {}
 
-    enum CodingKeys: String, CodingKey { case busyHours, busy, idle, defaultRamGb, cpuIdlePct, minDiskGb, stuckMinutes, unattended }
+    enum CodingKeys: String, CodingKey { case busyHours, awayHours, busy, idle, defaultRamGb, cpuIdlePct, minDiskGb, stuckMinutes, unattended }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = QueuePolicy()
         busyHours = try c.decodeIfPresent(BusyHours.self, forKey: .busyHours) ?? d.busyHours
+        awayHours = try c.decodeIfPresent(AwayHours.self, forKey: .awayHours)
         busy = try c.decodeIfPresent(QueueLimits.self, forKey: .busy) ?? d.busy
         idle = try c.decodeIfPresent(QueueLimits.self, forKey: .idle) ?? d.idle
         defaultRamGb = try c.decodeIfPresent(Double.self, forKey: .defaultRamGb) ?? d.defaultRamGb
@@ -90,14 +109,46 @@ public struct QueuePolicy: Codable, Sendable, Equatable {
 
     /// The mode and its limits at a moment, with the brake raised to `lowestBrakePct` when a file asks for less.
     public func mode(at date: Date, calendar: Calendar = .current) -> (mode: Mode, limits: QueueLimits) {
-        let c = calendar.dateComponents([.weekday, .hour, .minute], from: date)
-        let hhmm = String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0)
-        let isBusy = busyHours.days.contains((c.weekday ?? 1) - 1)
-            && busyHours.ranges.contains { $0.count == 2 && hhmm >= $0[0] && hhmm < $0[1] }
+        let (day, hhmm) = Self.clock(date, calendar)
+        let isBusy = busyHours.days.contains(day) && busyHours.ranges.contains { $0.count == 2 && hhmm >= $0[0] && hhmm < $0[1] }
         var limits = isBusy ? busy : idle
         limits.brakePct = max(limits.brakePct, Self.lowestBrakePct)
         limits.othersFirst = isBusy && !unattended.isEmpty
         return (isBusy ? .busy : .idle, limits)
+    }
+
+    /// 0 = Sunday, and `19:15`.
+    private static func clock(_ date: Date, _ calendar: Calendar) -> (day: Int, hhmm: String) {
+        let c = calendar.dateComponents([.weekday, .hour, .minute], from: date)
+        return ((c.weekday ?? 1) - 1, String(format: "%02d:%02d", c.hour ?? 0, c.minute ?? 0))
+    }
+
+    /// Is this one of `awayHours`?
+    func isAwayHour(_ date: Date, _ calendar: Calendar = .current) -> Bool {
+        guard let awayHours else { return true }
+        let (day, hhmm) = Self.clock(date, calendar)
+        return !awayHours.days.contains(day) || awayHours.ranges.contains { r in
+            guard r.count == 2 else { return false }
+            return r[0] <= r[1] ? hhmm >= r[0] && hhmm < r[1] : hhmm >= r[0] || hhmm < r[1]
+        }
+    }
+
+    /// `nil` = nobody is at the machine: it is an hour for that, and nobody has touched it for a while (`untouchedS`; where that cannot be measured the clock decides alone). Otherwise what a command
+    /// that waits for it is told.
+    public func presence(at date: Date, untouchedS: Double?, calendar: Calendar = .current) -> WaitReason? {
+        guard let awayHours else { return nil }
+        if isAwayHour(date, calendar) { return (untouchedS ?? .infinity) >= awayHours.idleMinutes * 60 ? nil : .present(from: nil, inDays: 0, idleMinutes: awayHours.idleMinutes) }
+        let today = calendar.startOfDay(for: date)
+        // Such an hour begins with one of the ranges, or with a day that has none.
+        let next = (0...7).lazy.flatMap { ahead -> [(at: Date, days: Int)] in
+            guard let day = calendar.date(byAdding: .day, value: ahead, to: today) else { return [] }
+            let starts = ["00:00"] + awayHours.ranges.compactMap(\.first)
+            return starts.compactMap { s in
+                let p = s.split(separator: ":").compactMap { Int($0) }
+                return p.count == 2 ? calendar.date(bySettingHour: p[0], minute: p[1], second: 0, of: day).map { ($0, ahead) } : nil
+            }.sorted { $0.at < $1.at }
+        }.first { $0.at > date && isAwayHour($0.at, calendar) }
+        return .present(from: next.map { Self.clock($0.at, calendar).hhmm }, inDays: next?.days ?? 0, idleMinutes: awayHours.idleMinutes)
     }
 
     /// `limits` for `t`, which runs and was let in when the brake was at `brakePct`. While somebody is at the machine the brake is higher so that what sessions run on their own gives way early; those that

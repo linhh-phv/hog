@@ -6,7 +6,7 @@ import Foundation
 /// run have asked for and are still going to take, and when that does run short, it is those of the sessions that give way first.
 public struct Courtesy: Sendable, Equatable {
     /// Added to the rank its caller asked for: behind all others, and among themselves in the same order as before.
-    static let behind = 3
+    public static let behind = 3
     /// So long the one of them that has waited longest lets others go before it. Then it has its own place in the line again (`Ticket.lineOnly`), and for `heldMs` what is given back is kept for it: where
     /// others come all the time one of theirs gets in now and then, and nobody at the machine waits longer than that for it. If it has not got in by then it lets others go first again, and the next
     /// turn is that of one that has not had any for longer.
@@ -18,7 +18,8 @@ public struct Courtesy: Sendable, Equatable {
     /// One clock for each would not do: a sub-agent's command gives up after nine minutes and asks again, and would never have waited for ten.
     struct Head: Sendable, Equatable { var since: Double, beat: Double }
 
-    /// Nobody of them has waited longer for a turn. Not the first of them in the line: an urgent one that comes and goes would have it each time, and the others never.
+    /// Nobody of them has waited longer for a turn. Not the first of them in the line: an urgent one that comes and goes would have it each time, and the others never. One that has had its turn waits for the
+    /// next from the time that somebody else's could be: next to one that never gets in, a sub-agent's command, which gives up after nine minutes and asks again, would always be the younger one.
     private(set) var isNext = false
     /// Since when it has its turn (`Ticket.dueAt`).
     private(set) var dueMs: Double?
@@ -32,13 +33,15 @@ public struct Courtesy: Sendable, Equatable {
         if let dueMs, (0..<Self.heldMs).contains(now - dueMs) { return asked }
         dueMs = nil
         // Its own ticket is as old as its last look: after the machine slept it seems to be asleep still.
-        isNext = tickets.filter { $0.state == .waiting && $0.rank >= Self.behind && ($0.id == me || !$0.isAsleep(now: now)) }.min { ($0.dueAt ?? $0.at, $0.id) < ($1.dueAt ?? $1.at, $1.id) }?.id == me
+        isNext = tickets.filter { $0.state == .waiting && $0.untilAway != true && $0.rank >= Self.behind && ($0.id == me || !$0.isAsleep(now: now)) }.min { (Self.waitsSince($0), $0.id) < (Self.waitsSince($1), $1.id) }?.id == me
         guard isNext else { return asked + Self.behind }
         let since = head.flatMap { h in (0..<Self.forgetMs).contains(now - h.beat) && h.since <= now ? h.since : nil } ?? now
         if now - since >= Self.turnMs { dueMs = now }
         head = Head(since: dueMs ?? since, beat: now)
         return isDue ? asked : asked + Self.behind
     }
+
+    private static func waitsSince(_ t: Ticket) -> Double { t.dueAt.map { $0 + turnMs } ?? t.at }
 
     /// It has got in. When it was the next of them, those that are left wait from here on.
     func entered(_ head: inout Head?, now: Double) { if isNext, !isDue { head = Head(since: now, beat: now) } }

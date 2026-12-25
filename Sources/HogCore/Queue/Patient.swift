@@ -53,3 +53,14 @@ public final class Patient<Answer: Sendable>: Sendable {
         return (state.lock.withLock { state.answer }, fresh)
     }
 }
+
+/// The latest of something that one thread writes and another reads.
+public final class Latest<Value: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var held: Value
+    public init(_ value: Value) { held = value }
+    public var value: Value {
+        get { lock.withLock { held } }
+        set { lock.withLock { held = newValue } }
+    }
+}

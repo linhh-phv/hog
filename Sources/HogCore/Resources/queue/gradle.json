@@ -2,7 +2,7 @@
   "id": "gradle",
   "ram_gb": 4,
   "programs": [
-    { "name": "gradle" },
-    { "name": "gradlew" }
+    { "name": "gradle", "disturbs": "(^|[ :])(assemble|bundle|install|package|connected|build( |$))" },
+    { "name": "gradlew", "disturbs": "(^|[ :])(assemble|bundle|install|package|connected|build( |$))" }
   ]
 }

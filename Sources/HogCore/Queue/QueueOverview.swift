@@ -65,7 +65,7 @@ public struct QueueOverview: Sendable, Equatable {
         let running = Admission.running(tickets), (mode, limits) = policy.mode(at: now)
         o.running = running.filter { !$0.isFrozen }.map { command($0, .running, lang) }
         o.paused = running.filter(\.isFrozen).map { command($0, .paused, lang) }
-        o.waiting = Admission.waiting(tickets).enumerated().map { command($1, .waiting(position: $0 + 1), lang) }
+        o.waiting = (Admission.waiting(tickets) + Admission.untilAway(tickets)).enumerated().map { command($1, .waiting(position: $0 + 1), lang) }
 
         o.roomGb = Admission.spareGb(tickets, machine: machine, limits: limits, now: nowMs)
         let small = Ticket(id: 0, at: nowMs, ram: smallestGb, name: "")
@@ -77,7 +77,7 @@ public struct QueueOverview: Sendable, Equatable {
         case .disk: o.full = .disk
         case .budget: o.full = .held
         case .soloRunning: o.alone = true
-        case nil, .behind, .wantsSolo, .unmeasured, .calm: break
+        case nil, .behind, .wantsSolo, .unmeasured, .calm, .present: break
         }
         return o
     }

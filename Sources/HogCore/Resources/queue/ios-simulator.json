@@ -7,10 +7,11 @@
   },
   "stays": true,
   "programs": [
-    { "name": "simctl", "first": ["boot"] },
+    { "name": "simctl", "first": ["boot"], "disturbs": "^" },
     {
       "name": "open",
-      "args_match": "(^| )-[A-Za-z]*a (\\S*/)?Simulator(\\.app)?/?( |$)|(^|/)Simulator\\.app/?( |$)|(^| )-[A-Za-z]*b com\\.apple\\.iphonesimulator( |$)"
+      "args_match": "(^| )-[A-Za-z]*a (\\S*/)?Simulator(\\.app)?/?( |$)|(^|/)Simulator\\.app/?( |$)|(^| )-[A-Za-z]*b com\\.apple\\.iphonesimulator( |$)",
+      "disturbs": "^"
     }
   ]
 }

@@ -25,7 +25,9 @@ enum QueueCommands {
             case "run":
                 var request = try parseRun(Array(argv.dropFirst()), lang: &lang)
                 // What it is and where: the gate learns from it how much the next one like it will need.
-                if request.kind == nil { request.kind = Gate.kind(of: request.command) }
+                let about = Gate.about(request.command)
+                if request.kind == nil { request.kind = about.kind }
+                request.disturbs = about.disturbs
                 if request.place == nil { request.place = Gate.place(FileManager.default.currentDirectoryPath) }
                 return runner(environment, lang).run(request)
             case "enter": return try enter(Array(argv.dropFirst()), environment, &lang)
@@ -65,7 +67,7 @@ enum QueueCommands {
     /// hog's flags come first; `--` or the first word that is not a flag starts the command.
     static func parseRun(_ argv: [String], lang: inout Lang) throws -> RunRequest {
         let r = try parse(argv, lang: &lang).request
-        if r.command.isEmpty { throw UsageError(description: "hog run [--ram GB] [--name text] [--urgent | --yield] [--alone] [--calm] [--wait minutes] [--cap GB] -- command…") }
+        if r.command.isEmpty { throw UsageError(description: "hog run [--ram GB] [--name text] [--urgent | --yield] [--alone] [--calm] [--when-away] [--asked text] [--wait minutes] [--cap GB] -- command…") }
         return r
     }
 
@@ -104,6 +106,10 @@ enum QueueCommands {
             case "--yield": r.rank = 2
             case "--alone": r.alone = true
             case "--calm": r.calm = true
+            case "--when-away": r.whenAway = true
+            case "--asked":
+                r.asked = try value(flag, inline)
+                guard r.asked.map({ $0.count >= 8 }) == true else { throw UsageError(description: "--asked takes what the person at the machine said, in their words") }
             case "--lang":
                 guard let l = Lang(rawValue: try value(flag, inline)) else { throw UsageError(description: "--lang takes vi or en") }
                 lang = l
@@ -121,7 +127,7 @@ enum QueueCommands {
     static func enter(_ argv: [String], _ env: [String: String], _ lang: inout Lang) throws -> Int32 {
         let (request, target) = try parse(argv, lang: &lang)
         guard request.command.isEmpty, let pid = target.flatMap(Int32.init), let shell = ProcessMark(living: pid) else {
-            throw UsageError(description: "hog enter --for $$ [--ram GB] [--soft] [--name text] [--urgent | --yield] [--alone] [--calm] [--wait minutes]")
+            throw UsageError(description: "hog enter --for $$ [--ram GB] [--soft] [--name text] [--urgent | --yield] [--alone] [--calm] [--when-away] [--asked text] [--wait minutes]")
         }
         // Only a shell that called hog: a wrong number must not make hog watch, and perhaps stop, something else.
         guard Ancestry.contains(pid, above: getppid()) else { throw UsageError(description: "--for \(pid): not the shell this was called from") }
@@ -134,6 +140,8 @@ enum QueueCommands {
         if request.soft { args.append("--soft") }
         if request.alone { args.append("--alone") }
         if request.calm { args.append("--calm") }
+        if request.whenAway { args.append("--when-away") }
+        if let asked = request.asked { args += ["--asked", asked] }
         if request.rank != 1 { args.append(request.rank == 0 ? "--urgent" : "--yield") }
         for attempt in 1...3 {
             if let code = Watcher.start(args, environment: env) { return code }
@@ -252,6 +260,14 @@ enum QueueCommands {
             }
             guard control.ask(what, id) else { note(vi ? "Không ghi được yêu cầu." : "Could not write the request."); return Exit.error.rawValue }
             let who = "\(id) (\(t.place): \(t.name))"
+            if what == .ahead, t.rank < Courtesy.behind, t.lineOnly != true, QueuePolicy.load(environment: env).policy.mode(at: Date()).limits.othersFirst {
+                print(vi ? "\(who) không phải lệnh của phiên tự chạy: giờ có người ngồi máy nó đã đứng trước các lệnh đó rồi." : "\(who) is not a command of a session that works on its own: while somebody is at the machine it goes before all of those anyway.")
+                return 0
+            }
+            if what == .ahead, t.untilAway == true {
+                print(vi ? "\(who) để lúc không ai ngồi máy nên vẫn chờ. Người ngồi máy đã bảo chạy ngay thì huỷ nó rồi gọi lại với HOG_ASKED=\"<lời họ nói>\" ở đầu lệnh." : "\(who) is for when nobody is at the machine, and still waits for that. If the person there said to run it now, cancel it and call again with HOG_ASKED=\"<what they said>\" in front.")
+                return 0
+            }
             let done = switch what {
             case .cancel: vi ? "Đã xin dừng \(who) — nó tự dọn trong vài giây." : "Asked \(who) to stop; it cleans up by itself in a few seconds."
             case .first: vi ? "\(who) đứng đầu hàng, chạy ngay khi có đủ RAM trống." : "\(who) is next, as soon as enough memory is free."
@@ -263,11 +279,11 @@ enum QueueCommands {
         }
         let machine = MachineProbe(env).full()
         let policy = QueuePolicy.load(environment: env).policy, mode = policy.mode(at: Date())
-        let running = Admission.running(tickets), waiting = Admission.waiting(tickets)
+        let running = Admission.running(tickets), waiting = Admission.waiting(tickets), later = Admission.untilAway(tickets)
         // For whoever asks: a session that works on its own stands behind the others here too.
         let room = Admission.spareGb(tickets, for: Ticket(id: 0, rank: Courtesy.rank(1, policy, at: Date(), env), at: 0, ram: 0, name: ""), machine: machine, limits: mode.limits)
         if json {
-            let report = Report(totalGb: machine.totalGb, freePct: machine.freePct, pressure: machine.pressure, mode: mode.mode, limits: mode.limits, roomGb: room, offUntil: control.offUntil()?.timeIntervalSince1970, running: running, waiting: waiting)
+            let report = Report(totalGb: machine.totalGb, freePct: machine.freePct, pressure: machine.pressure, mode: mode.mode, limits: mode.limits, roomGb: room, offUntil: control.offUntil()?.timeIntervalSince1970, running: running, waiting: waiting + later)
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
             print(String(decoding: try encoder.encode(report), as: UTF8.self))
@@ -293,6 +309,8 @@ enum QueueCommands {
         for (i, t) in waiting.enumerated() {
             print("  \(i + 1). \(t.id)  \(t.place)  \(QueueText.span(ms: now - t.at, lang))  \(gb(t.ram))  \(t.name)" + (t.why.map { "\n     \($0)" } ?? ""))
         }
+        if !later.isEmpty { print(vi ? "Để lúc không ai ngồi máy: \(later.count)" : "For when nobody is at the machine: \(later.count)") }
+        for t in later { print("  \(t.id)  \(t.place)  \(gb(t.ram))  \(t.name)" + (t.why.map { "\n     \($0)" } ?? "")) }
         return 0
     }
 }

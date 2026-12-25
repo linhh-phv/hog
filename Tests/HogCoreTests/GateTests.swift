@@ -269,8 +269,8 @@ import Testing
 
     @Test func hogKnowsWhatItIsAskedToRun() {
         let scan = HeavyScan(tools: HeavyScanTests.tools, home: "/Users/me") { _ in nil }
-        #expect(Gate.kind(of: ["yarn", "jest", "a b"], cwd: "/", scan: scan) == "jest:part")
-        #expect(Gate.kind(of: ["cd x && yarn tsc && yarn eslint ."], cwd: "/", scan: scan) == "eslint+typescript:all")
-        #expect(Gate.kind(of: ["/bin/sleep", "1"], cwd: "/", scan: scan) == nil && Gate.kind(of: [], cwd: "/", scan: scan) == nil)
+        #expect(Gate.about(["yarn", "jest", "a b"], cwd: "/", scan: scan).kind == "jest:part")
+        #expect(Gate.about(["cd x && yarn tsc && yarn eslint ."], cwd: "/", scan: scan).kind == "eslint+typescript:all")
+        #expect(Gate.about(["/bin/sleep", "1"], cwd: "/", scan: scan).kind == nil && Gate.about([], cwd: "/", scan: scan).kind == nil)
     }
 }

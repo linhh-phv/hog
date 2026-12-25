@@ -4,7 +4,8 @@ import Darwin
 /// late, and macOS took 1.4 s to tell it what runs. Something that takes 10 GB a second needs no more than that. macOS knows one more kind of thread, meant for sound: it says how often it needs how
 /// little, and goes before everything else. Side by side for two minutes at a load of 300 it was late by 0 ms at most and not by 85, and had the list of all processes within 2 ms and not within 118.
 ///
-/// It needs no privileges. Only for threads that do a few milliseconds of work and wait again: one that goes on and on is put back among the others by macOS itself.
+/// It needs no privileges. Only for threads that do a few milliseconds of work and wait again: one that works for a whole second on end is put behind everybody else by macOS, for two more. What may take
+/// long (files, above all) is for another thread.
 public enum OnTime {
     /// For the thread that calls it, from now on: every so often it needs that much, and has to be done within so long. False when macOS does not agree; then it is one of the highest ordinary class.
     @discardableResult
