@@ -7,14 +7,11 @@ struct MenuView: View {
 
     var body: some View {
         ZStack(alignment: .top) {
-            // One container: the modules of a page are glass of the same material, and blend as they move.
-            GlassEffectContainer(spacing: Theme.s2) {
-                CappedColumn(tallest: model.tallest) { page }
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { if model.page == .main { model.mainHeight = $0 } }
-                    // The other pages are as high as the main one: going there and back does not resize the menu.
-                    .frame(minHeight: model.page == .main ? nil : min(model.mainHeight, model.tallest), alignment: .top)
-            }
-            .environment(\.calm, model.menu?.status.tone == .working)
+            CappedColumn(tallest: model.tallest) { page }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { if model.page == .main { model.mainHeight = $0 } }
+                // The other pages are as high as the main one: going there and back does not resize the menu.
+                .frame(minHeight: model.page == .main ? nil : min(model.mainHeight, model.tallest), alignment: .top)
+                .environment(\.calm, model.menu?.status.tone == .working)
             // Over the page, not in it: what was just pressed stays where it was.
             .overlay(alignment: .bottom) {
                 if let toast = model.toast {
@@ -23,7 +20,7 @@ struct MenuView: View {
                 }
             }
             .animation(.easeOut(duration: 0.2), value: model.toast)
-            // Outside that container: a sheet's glass must not blend with the modules under it (user 2026-10-27: the page
+            // Outside the modules' container (`Glass`): a sheet's glass must not blend with the modules under it (user 2026-10-27: the page
             // showed through the "Dọn" confirmation and its text overlapped).
             sheets
         }
@@ -143,11 +140,18 @@ private struct ToastLabel: LabelStyle {
     }
 }
 
+/// The modules of a page are glass of the same material, and blend as they move. Always inside what scrolls, never around it: the container draws its glass, and what stands on it, at its own place
+/// in the menu, and nothing that scrolls inside it is cut off. The modules went on under the foot of the menu, over its buttons.
+struct Glass<Content: View>: View {
+    @ViewBuilder let content: Content
+    var body: some View { GlassEffectContainer(spacing: Theme.s2) { content } }
+}
+
 /// A page that scrolls as a whole when the screen is too low for it.
 struct Scrolls<Content: View>: View {
     @ViewBuilder let content: Content
     var body: some View {
-        ScrollView { content }.scrollBounceBehavior(.basedOnSize).layoutValue(key: CappedColumn.Gives.self, value: true)
+        ScrollView { Glass { content } }.scrollBounceBehavior(.basedOnSize).layoutValue(key: CappedColumn.Gives.self, value: true)
     }
 }
 

@@ -58,7 +58,7 @@ struct MenuHead: View {
         let lang = model.lang, me = m.meters
         VStack(alignment: .leading, spacing: 0) {
             StatusLine(tone: .init(m.status.tone), title: m.status.title, detail: m.status.detail).track("status")
-            Shares(weights: [1.25, 1, 1]) {
+            Glass { Shares(weights: [1.25, 1, 1]) {
                 MeterTile(label: model.t("RAM khả dụng", "RAM available"), word: me.ram.word, level: .init(me.ram.level),
                           value: me.availableGb.map { Format.number($0, 1, lang) } ?? "–", unit: me.totalGb > 0 ? MenuText.ofTotal(me.totalGb, lang) : nil,
                           fraction: me.ram.fill, isOpen: model.openMeter == "ram") { toggle("ram") }
@@ -66,7 +66,7 @@ struct MenuHead: View {
                           fraction: me.cpu.fill, isOpen: model.openMeter == "cpu") { toggle("cpu") }
                 MeterTile(label: "Swap", word: me.swap.word, level: .init(me.swap.level), value: MenuText.swap(me.swapBytes, lang),
                           fraction: me.swap.fill, isOpen: model.openMeter == "swap") { toggle("swap") }
-            }
+            } }
             .padding(.top, 10).track("meters")
             if let points = opened, !points.isEmpty {
                 VStack(alignment: .leading, spacing: 3) {
@@ -97,12 +97,14 @@ struct MenuBody: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: Theme.s2) {
-                UsageModule(m: m).id("run")
-                QueueModule(q: m.queue, isCritical: m.status.tone == .critical).id("queue")
-                CleanModule(m: m).id("clean")
+            Glass {
+                VStack(spacing: Theme.s2) {
+                    UsageModule(m: m).id("run")
+                    QueueModule(q: m.queue, isCritical: m.status.tone == .critical).id("queue")
+                    CleanModule(m: m).id("clean")
+                }
+                .scrollTargetLayout()
             }
-            .scrollTargetLayout()
             .padding(.horizontal, 10).padding(.bottom, Theme.s2)
         }
         .scrollPosition(id: $model.section, anchor: .top)
