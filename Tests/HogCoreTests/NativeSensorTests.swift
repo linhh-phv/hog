@@ -104,14 +104,13 @@ final class Child {
     }
 
     @Test func compressorMatchesVmStat() throws {
-        let s = SystemReader.read()
-        let out = try run("/usr/bin/vm_stat")
+        let before = SystemReader.read(), out = try run("/usr/bin/vm_stat"), after = SystemReader.read()
         let pages = try #require(out.split(separator: "\n").first { $0.contains("Pages occupied by compressor") }
             .flatMap { Int64($0.split(separator: ":").last!.trimmingCharacters(in: .whitespaces).dropLast()) })
-        let fromVmStat = pages * s.pageSize
-        let native = try #require(s.compressorBytes)
-        // The two reads happen at slightly different moments; allow 10 %.
-        #expect(abs(Double(native - fromVmStat)) <= max(Double(fromVmStat) * 0.10, 64 * 1024 * 1024))
+        let fromVmStat = pages * before.pageSize, native = try [#require(before.compressorBytes), #require(after.compressorBytes)].sorted()
+        // It is read in between, and on a busy machine that may be a second and some hundred MB: in the range of the two, and 10 % more.
+        let more = max(fromVmStat / 10, 64 * 1024 * 1024)
+        #expect(fromVmStat >= native[0] - more && fromVmStat <= native[1] + more, "\(native) and \(fromVmStat)")
     }
 
     @Test func pressureMapping() {
