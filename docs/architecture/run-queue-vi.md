@@ -406,6 +406,7 @@ Nó nhặt những thứ rơi qua kẽ, mỗi giây một lượt, không mở l
   máy thiếu RAM. Nó không chiếm phần của hàng, không bắt lệnh `--alone` chờ: RAM của nó đã nằm trong số đo. Chỉ xét lệnh shell của phiên; máy chủ công cụ và tiến trình phụ của chính Claude thì để yên.
 - **Thứ lệnh của phiên bỏ lại** (`nohup … &`, `(… &)`), từ 1 GB, mà không phiếu nào ghi là của mình (`orphans`: một daemon của bản dựng đang được canh thì không canh lần nữa, hai người canh là dừng nửa lệnh): cha đã mất nên chỉ còn biến môi trường `CLAUDECODE=1` mà Claude Code đặt cho mọi lệnh là nói được nó từ đâu ra. macOS giấu môi trường của chương trình
   hệ thống (shell chẳng hạn) nên hỏi cả những gì chạy bên dưới. Không bao giờ nhận, kể cả khi do một lệnh mở: những thứ thuộc về người khác (mục 6), và thứ gắn với một cửa sổ terminal. Lượt tìm này đi qua mọi tiến trình, tốn khoảng 1 ms, hai giây một lần.
+  Câu "không phải của phiên nào" được nhớ một phút, riêng tiến trình bật chưa quá 5 giây thì một giây sau hỏi lại: lúc đó nó có thể còn là `sh` hay `env` của macOS sắp đổi thành chương trình thật, mà macOS thì giấu môi trường của các chương trình ấy.
 
 App do người mở (trình duyệt, editor…) không bao giờ bị đụng.
 

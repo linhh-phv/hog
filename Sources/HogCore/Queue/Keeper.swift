@@ -191,7 +191,8 @@ public struct Keeper {
             let marks = tree.prefix(8).compactMap { ProcessReader.startedWith(commandMark, $0.pid) }, marked = !marks.isEmpty && !marks.contains(false)
             // What is attached to a terminal is the person's, also when a command opened it.
             let isOthers = ProcessTree.belongsToOthers(row.id.pid) || tree.contains { census.atTerminals.contains($0.pid) }
-            if marked, !isOthers { found.append(labelled(t)) } else { strangers[row.mark] = now + 60_000 }
+            // One that has only just started may still be the shell or the `env` that turns into it in a moment: that says nothing, so it is asked again soon.
+            if marked, !isOthers { found.append(labelled(t)) } else { strangers[row.mark] = now + (now - Double(row.id.sec) * 1000 > 5000 ? 60_000 : 1000) }
         }
         return found
     }
