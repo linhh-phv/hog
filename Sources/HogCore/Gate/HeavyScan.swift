@@ -98,10 +98,15 @@ public struct HeavyScan: Sendable {
     public var home: String
     /// The text of a file, `nil` when it cannot or should not be read.
     var readFile: @Sendable (String) -> String?
+    /// What runs right now and is not the caller's (`RunningPrograms`). Asked only for a line that stops something by a pattern.
+    var running: @Sendable () -> [Everybody.Program] = { [] }
 
     static let maxFileBytes = 400_000
 
-    public init(tools: HeavyTools, home: String = NSHomeDirectory()) { self.init(tools: tools, home: home, readFile: Self.fromDisk) }
+    public init(tools: HeavyTools, home: String = NSHomeDirectory()) {
+        self.init(tools: tools, home: home, readFile: Self.fromDisk)
+        running = { RunningPrograms.now().others }
+    }
 
     init(tools: HeavyTools, home: String, readFile: @escaping @Sendable (String) -> String?) {
         self.tools = tools; self.home = home; self.readFile = readFile
@@ -146,7 +151,7 @@ public struct HeavyScan: Sendable {
     func look(at command: String, cwd: String) -> Findings {
         let walk = ShellWalk(self)
         var sh = ShellWalk.Shell(cwd: cwd, vars: ["HOME": .init(words: [home])], args: [])
-        Everybody.within(ms: 400) { _ = walk.text(command, &sh) }
+        Everybody.within(ms: 400, running: running) { _ = walk.text(command, &sh) }
         return Findings(hits: walk.hits.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }, kills: walk.kills.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }, stopped: walk.stopped, disturbing: walk.disturbing, later: walk.later, unheard: walk.unheard, mumbled: walk.mumbled, contradictsItself: walk.contradictsItself, asked: walk.asked)
     }
 

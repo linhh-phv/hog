@@ -126,23 +126,41 @@ public enum ProcessReader {
     }
 
     /// Was it started with this in its environment (`NAME=value`)? `nil` when macOS does not say: it hides the environment of its own
-    /// programs. The rest of the environment holds secrets and never leaves this function.
+    /// programs. The rest of the environment holds secrets and never leaves `environment`.
     static func startedWith(_ setting: String, _ pid: Int32) -> Bool? {
-        guard let buf = procArgsBuffer(pid), let args = parseProcArgs2(buf) else { return nil }
+        let wanted = Array(setting.utf8)
+        var found = false
+        guard environment(pid, { found = $0.elementsEqual(wanted); return !found }) else { return nil }
+        return found
+    }
+
+    /// What it was started with for these names; only for what is no secret, a number or an id. `nil` when macOS does not say.
+    static func settings(_ names: [String], _ pid: Int32) -> [String: String]? {
+        var out: [String: String] = [:]
+        let wanted = names.map { (name: $0, start: Array(($0 + "=").utf8)) }
+        guard environment(pid, { entry in
+            if let w = wanted.first(where: { entry.starts(with: $0.start) }), out[w.name] == nil { out[w.name] = String(decoding: entry.dropFirst(w.start.count), as: UTF8.self) }
+            return out.count < names.count
+        }) else { return nil }
+        return out
+    }
+
+    /// Goes through its environment as long as `each` says so. False = there is none to see.
+    private static func environment(_ pid: Int32, _ each: (ArraySlice<UInt8>) -> Bool) -> Bool {
+        guard let buf = procArgsBuffer(pid), let args = parseProcArgs2(buf) else { return false }
         // Program, padding, arguments, then the environment, each one closed by a zero.
         var i = 4 + args.execPath.utf8.count
         while i < buf.count, buf[i] == 0 { i += 1 }
         for _ in args.argv { while i < buf.count, buf[i] != 0 { i += 1 }; i += 1 }
-        let wanted = Array(setting.utf8)
         var some = false
         while i < buf.count {
             guard buf[i] != 0 else { i += 1; continue }
             let start = i
             while i < buf.count, buf[i] != 0 { i += 1 }
             some = some || buf[start..<i].contains(0x3D)
-            if buf[start..<i].elementsEqual(wanted) { return true }
+            if !each(buf[start..<i]) { return true }
         }
-        return some ? false : nil
+        return some
     }
 
     /// Parses the KERN_PROCARGS2 buffer. Exposed for tests.

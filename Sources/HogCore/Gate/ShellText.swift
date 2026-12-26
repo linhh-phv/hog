@@ -15,6 +15,22 @@ enum ShellText {
         }
     }
 
+    /// Those of its first command.
+    static func firstCommand(_ line: String) -> [String] {
+        for node in ShellReader.read(line) { if case .command(let c) = node, !c.words.isEmpty { return c.words.map { spelled($0.parts) } } }
+        return []
+    }
+
+    /// `${x#…}`, `${x##…}`, `${x%…}`, `${x%%…}`: what is left of a word when the part at its beginning, or its end, that fits the pattern is gone. One sign takes the shortest, two the longest.
+    static func without(_ op: String, _ pattern: String, _ word: String) -> String {
+        let atStart = op.hasPrefix("#"), cuts = atStart ? Array(word.indices) + [word.endIndex] : (Array(word.indices) + [word.endIndex]).reversed()
+        for at in op.count == 2 ? cuts.reversed() : cuts {
+            let gone = atStart ? word[..<at] : word[at...]
+            if fnmatch(pattern, String(gone), 0) == 0 { return String(atStart ? word[at...] : word[..<at]) }
+        }
+        return word
+    }
+
     private static func spelled(_ parts: [ShellWord.Part]) -> String {
         parts.map { part in
             switch part {

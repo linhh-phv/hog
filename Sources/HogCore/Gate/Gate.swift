@@ -104,8 +104,8 @@ public struct Gate: Sendable {
 
     public func answer(_ call: GateCall, now: Date = Date()) -> GateAnswer {
         let found = scan.look(at: call.command, cwd: call.cwd)
-        // `kill 123` is fine, unless 123 is what keeps the machine alive.
-        let kills = found.kills + found.stopped.filter(Self.keepsWatch).map { .hogItself("kill \($0)") }
+        // `kill 123` is fine, unless 123 is what keeps the machine alive, or a session: a list of numbers that some pattern found has that in it too.
+        let kills = found.kills + found.stopped.filter(Self.keepsWatch).map { .hogItself("kill \($0)") } + sessions(found.stopped)
         if !kills.isEmpty {
             // The menu tells the person at the machine about it.
             let typed = Privacy.scrubArgs(ShellText.words(call.command)), why = kills.map { $0.text(lang) }.joined(separator: "; ")
@@ -264,6 +264,13 @@ public struct Gate: Sendable {
         let extents = hits.compactMap(\.extent), families = Set(hits.map(\.family)).sorted().joined(separator: "+")
         guard extents.count == hits.count, let most = extents.max() else { return families }
         return families + ":" + most.rawValue
+    }
+
+    /// Those of these numbers that are Claude sessions, and not started by the one that asks.
+    private func sessions(_ pids: [Int32]) -> [KillRules.Reason] {
+        guard pids.contains(where: { ProcessReader.pidPath($0).map { Keeper.isClaude($0) } ?? false }) else { return [] }
+        let now = RunningPrograms.now()
+        return pids.filter { now.isSession($0) && now.isOthers($0) }.map { .holds("kill \($0)", ["claude"]) }
     }
 
     /// What a command given to `hog run` is.

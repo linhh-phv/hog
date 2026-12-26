@@ -201,8 +201,9 @@ final class ShellWalk {
     /// Heavy things met so far, counted even when they already have a turn.
     private(set) var met = 0
 
-    /// What the line itself writes.
+    /// What the line itself writes, and which processes that names.
     var files: [String: String] = [:]
+    private var lists: [String: PidList] = [:]
     /// What is on disk, read once.
     private var disk: [String: Script?] = [:]
     struct Script { var text: String; var nodes: [ShellNode]? }
@@ -418,8 +419,8 @@ final class ShellWalk {
                 let (stdin, _) = redirects(c.redirects, &sh, .nothing)
                 // `while read p; do kill $p; done < <(pgrep x)`
                 if killsWhatIsRead, !stdin.pids.isEmpty { refuse(KillRules.reasons(stdin.pids)) }
-                // `done | xargs kill`: everything the loop wrote.
-                last = feeds ? out : .nothing
+                // `done | xargs kill`: everything the loop wrote. `$(<file)`: what is in there.
+                last = feeds ? out : nodes.count == 1 ? stdin : .nothing
             case .command(let c): last = command(c, &sh, fed)
             case .fork(let f):
                 follow(f, &forks, &sh)
@@ -481,7 +482,7 @@ final class ShellWalk {
             guard r.standard, let arg = args.first else { continue }
             let path = ShellText.resolve(sh.cwd, arg.text, home: scan.home)
             switch r.kind {
-            case .read: stdin = ShellStream(text: files[path], pids: arg.pids)
+            case .read: stdin = ShellStream(text: files[path] ?? numbers(path), pids: arg.pids + (lists[path] ?? PidList()))
             case .text: stdin = ShellStream(text: arg.text + "\n", pids: arg.pids)
             case .write: target = (path, false)
             case .append: target = (path, true)
@@ -494,6 +495,8 @@ final class ShellWalk {
     /// What went into a file is not seen by whoever reads the output, but the file may be the next thing to run.
     private func write(_ out: ShellStream, to target: Target?, _ sh: Shell, or body: String? = nil) -> ShellStream {
         guard let target else { return out }
+        if !target.adds { lists[target.path] = nil }
+        if !out.pids.isEmpty { lists[target.path] = (lists[target.path] ?? PidList()) + out.pids }
         if let text = out.text ?? body, target.path != "/dev/null", hasRoom(for: text) {
             if target.adds { files[target.path, default: ""] += text } else { files[target.path] = text }
             queueing[target.path] = nil
@@ -646,8 +649,15 @@ final class ShellWalk {
             let text = rest.first?.text ?? ""
             // `[ … ] && later=1`, and then `${later:+--when-away}`.
             return Value(words: [text], isLaterMaybe: rest.first?.isLaterMaybe == true || known.isMaybe && HeavyScan.saysLater(text))
-        default: return Value(words: nil, pids: known?.pids ?? PidList())
+        case "#", "##", "%", "%%":
+            // Of a long word, or of many, nobody waits for the answer.
+            guard let known, let words = known.words, words.count <= 64, let pattern = rest.first?.text, !pattern.contains("$"), words.allSatisfy({ $0.utf8.count <= 1024 }) else { break }
+            // `$x/run.ts` is not known at its beginning, `run.ts` is.
+            guard ["##", "%"].contains(v.op) || !words.contains(where: { $0.contains("$") }) else { break }
+            return Value(words: words.map { ShellText.without(v.op, pattern, $0) }, choices: known.choices, pids: known.pids)
+        default: break
         }
+        return Value(words: nil, pids: known?.pids ?? PidList())
     }
 
     private func value(of name: String, _ sh: Shell) -> Value? {
@@ -842,11 +852,20 @@ final class ShellWalk {
         var out = ShellStream(text: nil, pids: KillRules.output(prog, args, stdin.pids))
         guard prog == "cat" || prog == "tee" else { return out }
         let named = args.map(\.text).filter { !$0.hasPrefix("-") }.map { ShellText.resolve(sh.cwd, $0, home: scan.home) }
-        if prog == "cat" { out.text = named.isEmpty ? stdin.text : named.count == 1 ? files[named[0]] : nil }
+        if prog == "cat" {
+            out.text = named.isEmpty ? stdin.text : named.count == 1 ? files[named[0]] ?? numbers(named[0]) : nil
+            for path in named { if let its = lists[path] { out.pids = out.pids + its } }
+        }
         if prog == "tee" {
             out.text = stdin.text
-            for path in named { files[path] = stdin.text }
+            for path in named { (files[path], lists[path]) = (stdin.text, stdin.pids.isEmpty ? nil : stdin.pids) }
         }
         return out
+    }
+
+    /// What is in a file on disk when that is nothing but numbers: `kill $(cat server.pid)`. The one it was written for may be gone, and its number a session's now.
+    private func numbers(_ path: String) -> String? {
+        guard let text = onDisk(path)?.text, text.utf8.count <= 4096, !text.isEmpty, text.utf8.allSatisfy({ (0x30...0x39).contains($0) || [0x20, 0x09, 0x0A, 0x0D].contains($0) }) else { return nil }
+        return text
     }
 }

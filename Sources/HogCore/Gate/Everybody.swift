@@ -9,6 +9,8 @@ enum Everybody {
         /// What `-f` looks at.
         var line: String
         var isHog = false
+        /// Of one that runs right now: the number of its parent, and of its group.
+        var parent: Int32 = 0, group: Int32 = 0
     }
 
     static let programs: [Program] = {
@@ -43,24 +45,30 @@ enum Everybody {
              ("playwright", " test"), ("expo", " start"), ("react-native", " start"), ("storybook", " dev")].flatMap { tool($0.0, $0.1) }
     }()
 
-    enum Whose { case others, hog }
+    /// `running`: nothing that everybody has, but these run right now and are not the caller's (`RunningPrograms`).
+    enum Whose: Equatable { case others, hog, running([String]) }
 
     /// What the patterns of the line at hand may still take. Counted is what this thread really works on them: on a busy machine nothing takes longer by that.
     private final class Budget: @unchecked Sendable {
         var leftMs: Double
-        init(_ ms: Double) { leftMs = ms }
+        private let find: () -> [Program]
+        /// Only a line that stops something by a pattern needs to know: then hog asks, once.
+        lazy var running = find()
+        init(_ ms: Double, _ find: @escaping () -> [Program]) { leftMs = ms; self.find = find }
     }
     @TaskLocal private static var budget: Budget?
 
     /// Everything that `body` tries out has to be done in this time together: a line may stop things a hundred times.
-    static func within<T>(ms: Double, _ body: () -> T) -> T {
+    static func within<T>(ms: Double, running: @escaping () -> [Program] = { [] }, _ body: () -> T) -> T {
         guard budget == nil else { return body() }
-        return $budget.withValue(Budget(ms)) { body() }
+        return $budget.withValue(Budget(ms, running)) { body() }
     }
 
     /// Whose programs the pattern finds, `nil` = nobody's of these. `whole`: it has to fit all of the name or line (`-x`). What is no pattern at all is looked for as it stands. One that would take for ever
     /// to try out, `([a-z]+)*$`, counts as finding them: the session waits for the answer.
     static func finds(_ pattern: String, inLines: Bool, whole: Bool = false, ignoresCase: Bool = false, withinMs: Double = 200) -> Whose? {
+        // Where a word begins and ends, as macOS writes it.
+        let pattern = pattern.replacingOccurrences(of: "[[:<:]]", with: #"\b(?=\w)"#).replacingOccurrences(of: "[[:>:]]", with: #"\b(?<=\w)"#)
         let options: NSRegularExpression.Options = ignoresCase ? .caseInsensitive : []
         let rx = Rx(whole ? "^(?:\(pattern))$" : pattern, options), literal = rx.re == nil ? Rx(NSRegularExpression.escapedPattern(for: pattern), options) : rx
         // An ordinary pattern needs a fifth of a millisecond, at worst one on a slow core, and gets that whatever those before it took: until dozens of hard ones have used that up as well.
@@ -72,8 +80,20 @@ enum Everybody {
             guard let isFound = literal.test(inLines ? p.line : p.name, before: end) else { return .others }
             if isFound { found.append(p) }
         }
-        return found.isEmpty ? nil : found.allSatisfy(\.isHog) ? .hog : .others
+        guard found.isEmpty else { return found.allSatisfy(\.isHog) ? .hog : .others }
+        for p in budget?.running ?? [] {
+            guard let isFound = literal.test(inLines ? p.line : p.name, before: end) else { return .others }
+            if isFound { found.append(p) }
+        }
+        return found.isEmpty ? nil : .running(found.map(\.name))
     }
 
-    static func named(_ name: String) -> Whose? { programs.first { $0.name.lowercased() == name }.map { $0.isHog ? .hog : .others } }
+    /// Those that run right now, are not the caller's and are meant by it, by name.
+    static func running(_ isMeant: (Program) -> Bool) -> [String] { (budget?.running ?? []).filter(isMeant).map(\.name) }
+
+    static func named(_ name: String) -> Whose? {
+        if let p = programs.first(where: { $0.name.lowercased() == name }) { return p.isHog ? .hog : .others }
+        let found = (budget?.running ?? []).filter { $0.name.lowercased() == name }
+        return found.isEmpty ? nil : .running(found.map(\.name))
+    }
 }

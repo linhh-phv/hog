@@ -6,6 +6,10 @@ import Foundation
 public enum KillRules {
     public indirect enum Reason: Sendable, Equatable {
         case broad(String, String)
+        /// It finds these, by name: they run right now and are not the caller's.
+        case running(String, String, [String])
+        /// Named by number, or as all that belong to one: these are among them.
+        case holds(String, [String])
         case lateFlag(String, String, String)
         case everything(String)
         case shutdown(String)
@@ -18,11 +22,26 @@ public enum KillRules {
 
         var bare: Reason { if case .inside(_, let r) = self { r } else { self } }
 
+        /// `claude × 5, hog, node × 2`: what would be missed most comes first.
+        private static func counted(_ names: [String]) -> String {
+            var kinds: [(name: String, count: Int)] = []
+            for n in names { if let k = kinds.firstIndex(where: { $0.name == n }) { kinds[k].count += 1 } else { kinds.append((n, 1)) } }
+            let worst = ["claude", "HogBar", "hog"]
+            kinds = worst.flatMap { w in kinds.filter { $0.name == w } } + kinds.filter { !worst.contains($0.name) }
+            return kinds.prefix(4).map { $0.count > 1 ? "\($0.name) × \($0.count)" : $0.name }.joined(separator: ", ") + (kinds.count > 4 ? ", …" : "")
+        }
+
         public func text(_ lang: Lang) -> String {
             let vi = lang == .vi
             switch self {
             case .broad(let prog, let pattern):
                 return vi ? "`\(prog) \(pattern)`: mẫu quá rộng, tắt cả tiến trình của phiên khác và của người dùng" : "`\(prog) \(pattern)`: matches processes of other sessions and of the person at the machine"
+            case .running(let prog, let pattern, let names):
+                let found = Self.counted(names)
+                return vi ? "`\(prog) \(pattern)`: trúng cả thứ đang chạy không phải của phiên này (\(found)), vì dòng lệnh của chúng có chữ khớp mẫu đó" : "`\(prog) \(pattern)`: finds what runs right now and is not this session's as well (\(found)): something in their command lines fits"
+            case .holds(let line, let names):
+                let found = Self.counted(names)
+                return vi ? "`\(line)`: trong đó có thứ đang chạy không phải của phiên này (\(found))" : "`\(line)`: among those is what runs right now and is not this session's (\(found))"
             case .lateFlag(let prog, let pattern, let flag):
                 return vi ? "`\(prog) … \(pattern) \(flag)`: trên macOS cờ đứng sau mẫu là thêm một mẫu tìm (\"\(flag)\" khớp cả \"--user-data-dir\" ⇒ tắt trình soạn thảo, trình duyệt)"
                     : "`\(prog) … \(pattern) \(flag)`: on macOS a flag after the pattern is one more pattern (\"\(flag)\" matches \"--user-data-dir\": editors and browsers)"
@@ -39,8 +58,8 @@ public enum KillRules {
     /// What to do instead.
     public static func hint(_ lang: Lang) -> String {
         lang == .vi
-            ? "Dừng theo số tiến trình đã ghi lại lúc bật (`kill \"$pid\"`). Buộc phải tìm theo mẫu thì đặt cờ TRƯỚC mẫu, mẫu đủ riêng (đường dẫn thư mục việc của mình), và chạy `pgrep` cùng đối số xem danh sách trước: `pgrep -u \"$(id -u)\" -fl '<mẫu>'`. Container, máy ảo, terminal thì nêu đúng tên hay số của thứ mình đã bật (`docker stop <tên>`, `xcrun simctl shutdown <udid>`). Lệnh đang ở trong hàng của hog: `hog queue cancel <số>`."
-            : "Stop by the number noted when it was started (`kill \"$pid\"`). If it has to be a pattern: flags BEFORE it, specific enough (the folder of your own work), and look first with `pgrep` and the same arguments: `pgrep -u \"$(id -u)\" -fl '<pattern>'`. Containers, simulators, terminals: by the name or number of the one you started (`docker stop <name>`, `xcrun simctl shutdown <udid>`). For a command in hog's queue: `hog queue cancel <number>`."
+            ? "Dừng theo số tiến trình đã ghi lại lúc bật (`kill \"$pid\"`). Buộc phải tìm theo mẫu thì đặt cờ TRƯỚC mẫu, mẫu nêu đúng tên file của việc mình (đường dẫn thư mục thôi thì trúng cả các phiên Claude: dòng lệnh của chúng kèm mọi thư mục đang mở), và chạy `pgrep` cùng đối số xem danh sách trước: `pgrep -u \"$(id -u)\" -fl '<mẫu>'`. Container, máy ảo, terminal thì nêu đúng tên hay số của thứ mình đã bật (`docker stop <tên>`, `xcrun simctl shutdown <udid>`). Lệnh đang ở trong hàng của hog: `hog queue cancel <số>`."
+            : "Stop by the number noted when it was started (`kill \"$pid\"`). If it has to be a pattern: flags BEFORE it, with the name of a file of your own work in it (the folder alone finds every Claude session: their command lines hold all folders that are open), and look first with `pgrep` and the same arguments: `pgrep -u \"$(id -u)\" -fl '<pattern>'`. Containers, simulators, terminals: by the name or number of the one you started (`docker stop <name>`, `xcrun simctl shutdown <udid>`). For a command in hog's queue: `hog queue cancel <number>`."
     }
 
     /// Names that belong to everyone: other sessions, the editor, the person at the machine. Whatever case they are written in; for all else see `Everybody`.
@@ -69,11 +88,14 @@ public enum KillRules {
             }
             if targets.first?.text == "--" { targets = targets.dropFirst() }
             // `kill -9 -1`, `kill -- -1`: every process of the user. `kill -1 123` is SIGHUP to one.
-            if targets.contains(where: { $0.text == "-1" }) { return [.everything((["kill"] + t).joined(separator: " "))] }
-            return reasons(targets.reduce(PidList()) { $0 + $1.pids })
+            let line = (["kill"] + t).joined(separator: " ")
+            if targets.contains(where: { $0.text == "-1" }) { return [.everything(line)] }
+            // `kill -- -123`: all of a group. The sessions of one editor are in the same.
+            let groups = Set(targets.map(\.text).filter { $0.hasPrefix("-") }.compactMap { Int32($0.dropFirst()) }), names = groups.isEmpty ? [] : Everybody.running { groups.contains($0.group) }
+            return (names.isEmpty ? [] : [.holds(line, names)]) + reasons(targets.reduce(PidList()) { $0 + $1.pids })
         case "shutdown", "reboot", "halt":
             return t.contains { ["--help", "-c"].contains($0) } ? [] : [.shutdown(([prog] + t.prefix(3)).joined(separator: " "))]
-        case "fkill": return t.filter { !$0.hasPrefix("-") && !$0.hasPrefix(":") }.compactMap { reach($0, exact: true) == .everybody ? .broad(prog, $0) : nil }
+        case "fkill": return t.filter { !$0.hasPrefix("-") && !$0.hasPrefix(":") }.compactMap { reason(reach($0, exact: true), prog, $0) }
         case "osascript": return ForeignCode(prog, t, stdin: stdin.text).map(appleScript) ?? []
         case "launchctl":
             // All of the person's session: `gui/501` with nothing behind it.
@@ -202,72 +224,153 @@ public enum KillRules {
     // MARK: - pkill, killall, pgrep
 
     private static let valueFlags: Set<Character> = ["F", "G", "P", "U", "d", "g", "t", "u"]
+    private static let signals: Set<String> = ["HUP", "INT", "QUIT", "ILL", "TRAP", "ABRT", "EMT", "FPE", "KILL", "BUS", "SEGV", "SYS", "PIPE", "ALRM", "TERM", "URG", "STOP", "TSTP", "CONT", "CHLD", "TTIN", "TTOU", "IO", "XCPU", "XFSZ",
+                                               "VTALRM", "PROF", "WINCH", "INFO", "USR1", "USR2"]
+
+    /// `-9`, `-KILL`, `-SIGTERM`, `-int`; `pkill` takes it only as its first word. `-U501` is none.
+    private static func isSignal(_ a: String) -> Bool {
+        let name = a.dropFirst().uppercased()
+        return HeavyScan.isDigits(name) || signals.contains(name.hasPrefix("SIG") ? String(name.dropFirst(3)) : name)
+    }
 
     /// `pgrep` gives the same answers: what it finds may be on its way to `kill`.
     private static func byPattern(_ prog: String, _ args: [ShellArg]) -> [Reason] {
         let byName = prog == "killall", line = ([prog] + args.map(\.text)).joined(separator: " ")
         // Whose processes, which terminal: that is a selection, but a wide one. A parent, a group, a file of numbers is narrow.
-        var patterns: [ShellArg] = [], late: String?, wide = false, narrow = false, inLines = false, whole = false, ignoresCase = false, isPattern = !byName, k = 0
+        var patterns: [ShellArg] = [], late: String?, wide = false, narrow = false, inLines = false, whole = false, ignoresCase = false, isPattern = !byName, isOver = false, k = 0
+        var parents: Set<Int32> = [], groups: Set<Int32> = []
         while k < args.count {
             let a = args[k].text
             defer { k += 1 }
-            guard a.hasPrefix("-"), a.count > 1 else { patterns.append(args[k]); continue }
+            // Behind `--` everything is a pattern, whatever it begins with.
+            if a == "--", !isOver, patterns.isEmpty { isOver = true; continue }
+            guard !isOver, a.hasPrefix("-"), a.count > 1 else { patterns.append(args[k]); continue }
             if !patterns.isEmpty { late = late ?? a; continue }
-            let flag = a.dropFirst().first ?? "-"
             if byName {
                 if ["-s", "-d", "-l", "-help"].contains(a) { return [] }  // only shows
                 if a == "-u" || a == "-t" { wide = true; k += 1 } else if a == "-c" { patterns += args[(k + 1)...].prefix(1); k += 1 } else if a == "-m" { isPattern = true }
-            } else if valueFlags.contains(flag), a.count == 2 || !a.dropFirst(2).allSatisfy({ $0.isUppercase }) {
-                if a.count == 2 { k += 1 }
-                let value = a.count == 2 ? (k < args.count ? args[k].text : "") : String(a.dropFirst(2))
+                continue
+            }
+            if k == 0, isSignal(a) { continue }
+            // Several in one, `-fu 501`: the first that takes something takes the rest, or the next word.
+            var letters = a.dropFirst()
+            while let c = letters.popFirst() {
+                guard valueFlags.contains(c) else {
+                    if c == "v" { return [.everything(line)] }
+                    (inLines, whole, ignoresCase) = (inLines || c == "f", whole || c == "x", ignoresCase || c == "i")
+                    continue
+                }
+                if letters.isEmpty { k += 1 }
+                let value = letters.isEmpty ? (k < args.count ? args[k].text : "") : String(letters), numbers = Set(value.split(separator: ",").compactMap { Int32($0) })
                 // Whatever has lost its parent belongs to number 1, and so does every app.
-                if flag == "P", value.split(separator: ",").contains("1") { return [.everything(line)] }
-                if "GUtu".contains(flag) { wide = true } else if "FPg".contains(flag) { narrow = true }
-            } else if a.dropFirst().allSatisfy(\.isLowercase) {
-                if a.contains("v") { return [.everything(line)] }
-                (inLines, whole, ignoresCase) = (inLines || a.contains("f"), whole || a.contains("x"), ignoresCase || a.contains("i"))
+                if c == "P", numbers.contains(1) { return [.everything(line)] }
+                if "GUtu".contains(c) { wide = true } else if "FPg".contains(c) { narrow = true }
+                if c == "P" { parents.formUnion(numbers) } else if c == "g" { groups.formUnion(numbers) }
+                break
             }
         }
-        // Of the children of one process, or a list in a file, nobody else's are found.
-        if narrow { return [] }
+        // Of the children of one process, or a list in a file, nobody else's are found: unless that one is somebody else's.
+        if narrow {
+            let names = parents.isEmpty && groups.isEmpty ? [] : Everybody.running { parents.contains($0.parent) || groups.contains($0.group) }
+            return names.isEmpty ? [] : [.holds(line, names)]
+        }
         if wide, patterns.allSatisfy(\.maybeNothing) { return [.everything(line)] }
         var out: [Reason] = []
         for p in patterns {
-            let found = reach(p.text, exact: !isPattern, inLines: inLines, whole: whole || byName, ignoresCase: ignoresCase)
-            if found == .hog { out.append(.hogItself("\(prog) \(p.text)")) } else if found != .narrow { out.append(.broad(prog, p.text)) }
+            let found = reach(p.text, exact: !isPattern, inLines: inLines, whole: whole, ignoresCase: ignoresCase)
+            if found == .anything { out.append(.broad(prog, p.text)) } else if let why = reason(found, prog, p.text) { out.append(why) }
         }
         if !byName, let late { out.append(.lateFlag(prog, patterns[0].text, late)) }
         return out
     }
 
-    enum Reach { case narrow, everybody, anything, hog }
+    /// `running`: nothing that everybody has, but these by name, which run right now and are not the caller's.
+    enum Reach: Equatable { case narrow, everybody, anything, hog, running([String]) }
 
-    /// How much a pattern matches. Each side of a `|` counts on its own, and `[n]ode`, `^node$`, `/node` are still `node`. `exact`: it is a name and no pattern. `inLines`: it is looked for in all of the line.
+    /// What to say of one that finds somebody else's; `nil` when it does not, or nobody can tell.
+    private static func reason(_ reach: Reach, _ prog: String, _ pattern: String) -> Reason? {
+        switch reach {
+        case .hog: .hogItself("\(prog) \(pattern)")
+        case .everybody: .broad(prog, pattern)
+        case .running(let names): .running(prog, pattern, names)
+        case .narrow, .anything: nil
+        }
+    }
+
+    /// How much a pattern matches. Each side of a `|` counts on its own (`sides`), and `[n]ode`, `^node$`, `/node` are still `node`. `exact`: it is a name and no pattern. `inLines`: it is looked for in all of the line.
     static func reach(_ pattern: String, exact: Bool = false, inLines: Bool = true, whole: Bool = false, ignoresCase: Bool = false) -> Reach {
         // Nobody types that much, and nobody can say what it finds.
         guard pattern.utf8.count <= 2000 else { return .anything }
         var worst = Reach.narrow
-        for side in (exact ? [pattern] : alternatives.all(pattern).compactMap { $0[0] }) {
-            if unknown.test(side) { continue }
-            let name = (exact ? side : dressing.replace(side) { g in g[1] ?? g[2] ?? "" }).trimmingCharacters(in: edges).lowercased()
+        for side in exact ? [pattern] : sides(pattern) {
+            let isKnown = !unknown.test(side)
+            // What hog does not know finds nothing here. What stands next to it may: `(a|$x)-server`.
+            guard isKnown || !exact && side.contains("|") else { continue }
+            let said = isKnown ? side : unknown.replace(side) { _ in "\u{1}" }
+            let name = (exact ? said : dressing.replace(said) { g in g[1] ?? g[2] ?? "" }).trimmingCharacters(in: edges).lowercased()
             if hogNames.contains(name) || hogNames.contains(name.split(separator: " ").first.map(String.init) ?? "") { return .hog }
             if broad.contains(name) || people.test(side) { worst = .everybody; continue }
-            if !exact, name.count(where: { $0.isLetter || $0.isNumber }) <= 2 { if worst == .narrow { worst = .anything }; continue }
-            switch exact ? Everybody.named(name) : Everybody.finds(side, inLines: inLines, whole: whole, ignoresCase: ignoresCase) {
+            if !exact, isKnown, name.count(where: { $0.isLetter || $0.isNumber }) <= 2 { if worst == .narrow { worst = .anything }; continue }
+            switch exact ? Everybody.named(name) : Everybody.finds(said, inLines: inLines, whole: whole, ignoresCase: ignoresCase) {
             case .hog?: return .hog
             case .others?: worst = .everybody
+            case .running(let names)?:
+                if case .running(let before) = worst { worst = .running(before + names) } else if worst != .everybody { worst = .running(names) }
             case nil: break
             }
         }
         return worst
     }
 
+    /// The patterns in this one that find something on their own: what stands at either side of a `|`, also when brackets stand around all of it. A `|` further in is only part of one, `worktrees/(a|b)/x`: cut there, both halves
+    /// would be no pattern any more, and find nothing.
+    static func sides(_ pattern: String) -> [String] {
+        var out: [String] = [], open = [Array(pattern.utf8)]
+        while let all = open.popLast() {
+            let parts = cut(all[...]).parts
+            if parts.count > 1 { open += parts.reversed().map(Array.init); continue }
+            // `^(a|b)$` is `^a$` and `^b$`.
+            let start = all.prefix { $0 == UInt8(ascii: "^") }, end = all.suffix(2).elementsEqual(")$".utf8) ? all.suffix(1) : [], inner = all.dropFirst(start.count).dropLast(end.count)
+            if cut(inner).isGroup { open += cut(inner.dropFirst().dropLast()).parts.reversed().map { start + $0 + end } } else if !all.isEmpty { out.append(String(decoding: all, as: UTF8.self)) }
+        }
+        return out
+    }
+
+    /// Cut at every `|` that is in no bracket. `isGroup`: the bracket that it begins with closes at its end.
+    private static func cut(_ c: ArraySlice<UInt8>) -> (parts: [ArraySlice<UInt8>], isGroup: Bool) {
+        let square = UInt8(ascii: "]")
+        var parts: [ArraySlice<UInt8>] = [], from = c.startIndex, i = c.startIndex, depth = 0, closes: Int?
+        while i < c.endIndex {
+            switch c[i] {
+            case UInt8(ascii: "\\"): i += 1
+            case UInt8(ascii: "["):
+                // `[]a]`, `[^]a]`, `[[:alpha:]_]`. One that is never closed goes on to the end.
+                i += 1
+                if i < c.endIndex, c[i] == UInt8(ascii: "^") { i += 1 }
+                if i < c.endIndex, c[i] == square { i += 1 }
+                while i < c.endIndex, c[i] != square {
+                    if c[i] == UInt8(ascii: "["), i + 1 < c.endIndex, c[i + 1] == UInt8(ascii: ":") { while i < c.endIndex, c[i] != square { i += 1 } }
+                    i += 1
+                }
+            case UInt8(ascii: "("): depth += 1
+            case UInt8(ascii: ")") where depth > 0:
+                depth -= 1
+                if depth == 0, closes == nil { closes = i }
+            case UInt8(ascii: "|") where depth == 0:
+                parts.append(c[from..<i])
+                from = i + 1
+            default: break
+            }
+            i += 1
+        }
+        return (parts + [c[from...]], c.first == UInt8(ascii: "(") && closes == c.endIndex - 1)
+    }
+
     /// `/Users/me`: whatever this person runs has that in its line.
     private static let people = Rx(#"^\^?/?Users(/[^/ ]*)?/?$"#)
     private static let edges = CharacterSet(charactersIn: " /.*+?")
-    private static let alternatives = Rx(#"(?:[^|\\\[]|\\[^|]|\[\]?[^\]]*\]|\[)+"#)
     private static let dressing = Rx(#"\[([^\]^])\]|\\([.\-/ ])|\\[A-Za-z<>()|]|[\^$()]"#)
-    private static let unknown = Rx(#"\$[A-Za-z0-9_{@*]"#)
+    private static let unknown = Rx(#"\$(?:\{[^}]*\}?|[A-Za-z_]\w*|[0-9@*])"#)
 
     // MARK: - Lists of processes on their way to `kill`
 
@@ -280,8 +383,8 @@ public enum KillRules {
         case "pgrep": return PidList(reasons: byPattern(prog, args))
         // By port or file it finds one; by name everybody's.
         case "lsof":
-            guard let c = t.firstIndex(of: "-c"), c + 1 < t.count, reach(t[c + 1], exact: true) == .everybody else { return PidList() }
-            return PidList(reasons: [.broad("lsof -c", t[c + 1])])
+            guard let c = t.firstIndex(of: "-c"), c + 1 < t.count, let why = reason(reach(t[c + 1], exact: true), "lsof -c", t[c + 1]) else { return PidList() }
+            return PidList(reasons: [why])
         case "docker", "podman":
             let words = verbs(prog, t), isList = words.first == "ps" || ["container", "volume"].contains(words.first) && ["ls", "ps", "list"].contains(words.dropFirst().first ?? "")
             // The last one, or the last few.
@@ -289,38 +392,79 @@ public enum KillRules {
         case "ps": return PidList(everything: listsAll(t))
         case "grep", "egrep", "fgrep", "rg", "ugrep":
             guard !stdin.isEmpty else { return PidList() }
-            var patterns: [String] = [], first: String?, k = 0
-            while k < t.count {
-                let a = t[k]
-                k += 1
-                if a == "--invert-match" || (a.hasPrefix("-") && !a.hasPrefix("--") && a.contains("v")) { return stdin }
-                if ["-e", "--regexp"].contains(a), k < t.count { patterns.append(t[k]); k += 1 } else if ["-A", "-B", "-C", "-m"].contains(a) { k += 1 } else if !a.hasPrefix("-") { first = first ?? a }
-            }
-            return only(patterns.isEmpty ? [first ?? ""] : patterns, prog, stdin)
-        case "awk", "gawk", "sed":
+            guard let kept = Kept(prog, t) else { return stdin }
+            return only(kept.patterns, prog, stdin, ignoresCase: kept.ignoresCase)
+        case "awk", "gawk", "sed", "perl", "ruby":
             guard !stdin.isEmpty else { return PidList() }
             var k = 0
             while k < t.count, t[k].hasPrefix("-") { k += ["-F", "-v", "-f"].contains(t[k]) ? 2 : 1 }
-            let program = k < t.count ? t[k] : ""
-            if prog == "sed", !t.contains("-n") { return stdin }
+            let program = k < t.count ? t[k] : "", flags = t.prefix(k)
+            if prog == "sed", !flags.contains(where: { letters($0, upTo: "ei").contains("n") }) { return stdin }
             if program.contains("==") { return PidList() }
-            let patterns = lines.all(program).filter { $0[1] == nil }.compactMap { $0[2] ?? $0[3] }
-            return patterns.isEmpty ? stdin : only(patterns, prog, stdin)
+            let found = lines.all(program).filter { $0[1] == nil }, isBasic = prog == "sed" && !flags.contains { letters($0, upTo: "ei").contains { $0 == "E" || $0 == "r" } }
+            let patterns = found.compactMap { $0[2] ?? $0[4] }.map { isBasic ? Kept.extended($0) : $0 }
+            return patterns.isEmpty ? stdin : only(patterns, prog, stdin, ignoresCase: found.contains { $0[3] != nil } || ["tolower", "toupper", "IGNORECASE"].contains(where: program.contains))
         case _ where passOn.contains(prog): return args.reduce(stdin) { $0 + $1.pids }
         default: return PidList()
         }
     }
 
-    /// `/node/`, `$11 ~ /node/`, `~ "node"`; not `!/grep/`, `!~ /grep/`.
-    private static let lines = Rx(#"(!~?\s*)?(?:/((?:[^/\\]|\\.)+)/|~\s*"([^"]+)")"#)
+    /// `/node/`, `/node/i`, `$11 ~ /node/`, `~ "node"`; not `!/grep/`, `!~ /grep/`.
+    private static let lines = Rx(#"(!~?\s*)?(?:/((?:[^/\\]|\\.)+)/(I|i\b)?|~\s*"([^"]+)")"#)
+
+    /// Which lines a `grep` lets through. `nil` = hog cannot say, so all of them: those without the pattern (`-v`), or the patterns are in a file.
+    private struct Kept {
+        var patterns: [String] = [], ignoresCase = false
+
+        init?(_ prog: String, _ t: [String]) {
+            var given: [String] = [], first: String?, isPlain = prog == "fgrep", isBasic = prog == "grep", isOver = false, k = 0
+            func next() -> String { defer { k += 1 }; return k < t.count ? t[k] : "" }
+            while k < t.count {
+                let a = next()
+                if a == "--", !isOver { isOver = true; continue }
+                guard !isOver, a.hasPrefix("-"), a.count > 1 else { first = first ?? a; continue }
+                if a.hasPrefix("--") {
+                    let at = a.firstIndex(of: "="), name = at.map { a[..<$0] } ?? a[...], value = at.map { String(a[a.index(after: $0)...]) }
+                    switch name {
+                    case "--invert-match", "--file": return nil
+                    case "--regexp": given.append(value ?? next())
+                    case "--ignore-case", "--smart-case": ignoresCase = true
+                    case "--extended-regexp", "--perl-regexp": isBasic = false
+                    case "--fixed-strings": isPlain = true
+                    case "--max-count", "--context", "--after-context", "--before-context": if value == nil { k += 1 }
+                    default: break
+                    }
+                    continue
+                }
+                // Several in one, `-iE`: the first that takes something takes the rest, or the next word.
+                var letters = a.dropFirst()
+                while let c = letters.popFirst() {
+                    switch c {
+                    case "v", "f": return nil
+                    case "i", "y", "S": ignoresCase = true
+                    case "E", "P": isBasic = false
+                    case "F": isPlain = true
+                    case "e", "A", "B", "C", "m":
+                        let value = letters.isEmpty ? next() : String(letters)
+                        if c == "e" { given.append(value) }
+                        letters = ""
+                    default: break
+                    }
+                }
+            }
+            patterns = (given.isEmpty ? [first ?? ""] : given).flatMap { $0.split(separator: "\n").map(String.init) }
+                .map { isPlain ? NSRegularExpression.escapedPattern(for: $0) : isBasic ? Self.extended($0) : $0 }
+        }
+
+        /// As `grep` and `sed` read a pattern without `-E`: there `(`, `)`, `{`, `}`, `|`, `+` and `?` stand for themselves, and only with a `\` in front for what they are elsewhere.
+        static func extended(_ s: String) -> String { other.replace(s) { g in g[1] ?? g[2].map { "\\" + $0 } ?? g[0] ?? "" } }
+        private static let other = Rx(#"\[\^?\]?(?:\[:\w+:\]|[^\]])*\]|\\([(){}|+?])|\\.|([(){}|+?])"#)
+    }
 
     /// A list after only the lines with one of these patterns are kept.
-    private static func only(_ patterns: [String], _ prog: String, _ list: PidList) -> PidList {
-        let found = patterns.map { ($0, reach($0.replacingOccurrences(of: "\\|", with: "|"))) }
-        if let (pattern, _) = found.first(where: { $0.1 == .everybody || $0.1 == .hog }) {
-            guard list.everything else { return list }
-            return PidList(reasons: [reach(pattern.replacingOccurrences(of: "\\|", with: "|")) == .hog ? .hogItself("\(prog) \(pattern)") : .broad(prog, pattern)])
-        }
+    private static func only(_ patterns: [String], _ prog: String, _ list: PidList, ignoresCase: Bool) -> PidList {
+        let found = patterns.map { ($0, reach($0, ignoresCase: ignoresCase)) }
+        if let why = found.lazy.compactMap({ reason($0.1, prog, $0.0) }).first { return list.everything ? PidList(reasons: [why]) : list }
         return found.contains { $0.1 == .anything } ? list : PidList()
     }
 
