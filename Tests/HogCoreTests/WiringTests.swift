@@ -242,16 +242,16 @@ import os
     /// say that it waits: it will not. 30 % are kept back, so 40 % free leave 1.6 GB, and 35 leave 0.8.
     @Test func whoGoesInWithWhatThereIsIsNotToldThatItWaits() throws {
         let box = try GateTests.Box()
-        func entry(freePct: Double, session folder: String) throws -> GateAnswer.Entry {
+        func entry(freePct: Double, session folder: String, away: Bool = false) throws -> GateAnswer.Entry {
             var gate = box.gate(freePct: freePct)
             (gate.policy, gate.folders) = (Self.policy(busy: true), { [folder] })
-            let answer = gate.answer(GateCall(command: "yarn test", cwd: "/"))
+            let answer = gate.answer(GateCall(command: "yarn test", cwd: "/", input: ["command": "yarn test", "run_in_background": away]))
             guard case .enter(let e) = answer else { throw GateTests.Unexpected(answer: answer) }
             return e
         }
-        let goes = try entry(freePct: 40, session: "/work/app"), theirs = try entry(freePct: 40, session: Self.own[0]), tooLittle = try entry(freePct: 35, session: "/work/app")
+        let goes = try entry(freePct: 40, session: "/work/app"), stoodFor = try entry(freePct: 40, session: Self.own[0]), theirs = try entry(freePct: 40, session: Self.own[0], away: true), tooLittle = try entry(freePct: 35, session: "/work/app")
         #expect(theirs.background && theirs.context != nil, "there is not room for all that hog guesses, and whoever stands behind hears that it waits")
-        #expect(!goes.background && goes.context == nil, "\(goes)")
+        #expect(!goes.background && goes.context == nil && !stoodFor.background && stoodFor.context == nil, "\(goes), and a session that works on its own and does nothing else until it has the result: \(stoodFor)")
         #expect(tooLittle.background && tooLittle.context != nil, "with less than a gigabyte no guess goes in")
     }
 

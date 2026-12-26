@@ -43,7 +43,7 @@ import Testing
         let e = try box.entry(typed, input: ["command": typed, "description": "Run the cart's tests", "timeout": 300_000])
         let parts = e.command.split(separator: "\n", maxSplits: 1).map(String.init)
         #expect(parts.count == 2 && parts[1] == typed, "word for word: \(e.command)")
-        #expect(parts[0] == #"'/opt/hog tools/hog' enter --for $$ --soft --ram 3 --wait 2.5 --kind jest:part --where web-app --name 'Run the cart'\''s tests'; case $? in 75|130|137|143) exit;; esac; trap 'exit 137' XCPU"#, "\(parts[0])")
+        #expect(parts[0] == #"'/opt/hog tools/hog' enter --for $$ --soft --ram 3 --wait 2.5 --kind jest:part --where web-app --quick --name 'Run the cart'\''s tests'; case $? in 75|130|137|143) exit;; esac; trap 'exit 137' XCPU"#, "\(parts[0])")
         #expect(!e.background && e.context == nil && e.timeoutMs == nil)
         #expect(box.gate().answer(GateCall(command: e.command, cwd: "/")) == .silent, "asked once is enough")
         #expect(!HeavyScanTests().hits("yarn jest && hog enter --for $$ --ram 2").isEmpty, "what comes before it has no turn")
@@ -74,9 +74,12 @@ import Testing
         let box = try Box()
         box.store.save(Ticket(id: getppid(), state: .running, at: 1, ram: 8, name: "tests", since: 1, used: 8))
         let e = try box.entry("yarn test")
-        #expect(e.background && e.timeoutMs == nil)
+        #expect(e.background && e.timeoutMs == nil && !e.command.contains("--quick"), "it goes on with something else, so nobody stands there any more")
         #expect(e.context?.contains("running commands hold 8.0 GB") == true && e.context?.contains("do not call it again") == true, "\(e.context ?? "")")
-        box.store.save(Ticket(id: getppid(), state: .running, at: 1, ram: 2, name: "tests", since: 1, used: 2))
+        // Another one runs that somebody stands and waits for: only one at a time goes in without waiting for the CPU.
+        var other = Ticket(id: getppid(), state: .running, at: 1, ram: 2, name: "tests", since: 1, used: 2)
+        other.quick = true
+        box.store.save(other)
         guard case .enter(let busy) = box.gate(cpuIdle: 5).answer(GateCall(command: "yarn test", cwd: "/")) else { Issue.record("not queued"); return }
         #expect(busy.background && busy.context?.contains("only 5 % of the CPU is idle") == true, "\(busy)")
         box.store.save(Ticket(id: getppid(), state: .running, at: 1, ram: 8, name: "tests", since: 1, used: 8))
@@ -182,6 +185,48 @@ import Testing
         guard case .deny = box.gate().answer(GateCall(command: "pkill -f node", cwd: "/")) else { Issue.record("whoever switches the queue off does not want everybody's programs stopped"); return }
     }
 
+    /// A session that waits for the result does nothing else meanwhile, and such commands are short: they go before others (`Ticket.quick`).
+    @Test func whoeverIsStoodForGoesFirst() throws {
+        let box = try Box()
+        func isQuick(_ input: [String: Any] = [:], agent: String? = nil) throws -> Bool { try box.entry("yarn jest", agent: agent, input: input.merging(["command": "yarn jest"]) { a, _ in a }).command.contains(" --quick ") }
+        #expect(try isQuick() && isQuick(agent: "a1"))
+        #expect(try !isQuick(["run_in_background": true]), "nobody stands there for it")
+        func ran(_ seconds: Double, times: Int) { for _ in 0..<times { box.log.append(.init(event: "end", ticket: Ticket(id: 1, at: 0, ram: 3, name: "x", place: "web-app"), peak: 1, seconds: seconds, kind: "jest:all")) } }
+        ran(300, times: 2); ran(4, times: 3)
+        #expect(try isQuick(), "most of the last five were")
+        ran(300, times: 3)
+        #expect(try !isQuick(), "all of the tests, minutes each time: like any other that somebody waits for")
+        for _ in 0..<5 { box.log.append(.init(event: "end", ticket: Ticket(id: 1, at: 0, ram: 3, name: "x", place: "web-app"), peak: 1, seconds: 2, code: 1, kind: "jest:all")) }
+        #expect(try !isQuick(), "those failed at once, that says nothing about how long they take")
+        func isQuick(at place: String) throws -> Bool { if case .enter(let e) = box.gate().answer(GateCall(command: "yarn jest", cwd: "/x/worktrees/web-app/\(place)")) { e.command.contains(" --quick ") } else { throw Unexpected(answer: .silent) } }
+        for _ in 0..<3 { box.log.append(.init(event: "end", ticket: Ticket(id: 1, at: 0, ram: 3, name: "x", place: "web-app/old"), peak: 1, seconds: 300, kind: "jest:all")) }
+        #expect(try !isQuick(at: "old") && !isQuick(at: "new"), "another checkout of the same project takes as long")
+        for _ in 0..<3 { box.log.append(.init(event: "end", ticket: Ticket(id: 1, at: 0, ram: 3, name: "x", place: "shop/red"), peak: 1, seconds: 489, code: 1, kind: "eslint:all")) }
+        #expect(box.log.usual(kind: "eslint:all", place: "shop/red").seconds == 489, "those never pass, and are waited for just as long every time")
+        #expect(try !box.entry("xcodebuild -scheme App build").command.contains("--quick"), "an app is never built in a moment")
+        // With the CPU gone and a build running it does not have to wait, so the session need not hear that it does. One that nobody stands for waits.
+        box.store.save(Ticket(id: getppid(), state: .running, at: 1, ram: 2, name: "build", since: Date().timeIntervalSince1970 * 1000 - 90_000, used: 2))
+        func isSentAway(_ c: String) -> Bool? { if case .enter(let e) = box.gate(cpuIdle: 0).answer(GateCall(command: c, cwd: "/Users/me/code/web-app")) { e.background } else { nil } }
+        #expect(isSentAway("yarn eslint .") == false && isSentAway("yarn jest") == true)
+    }
+
+    /// Scripts that take a tenth of a gigabyte and are gone within two seconds: a guess of five would keep each of them waiting for days.
+    @Test func whatIsAlwaysOverAtOnceTeachesHogToo() throws {
+        let box = try Box()
+        func ran(_ kind: String, _ peak: Double, at place: String = "web-app", code: Int32? = nil, times: Int) { for _ in 0..<times { box.log.append(.init(event: "end", ticket: Ticket(id: 1, at: 0, ram: 3, name: "x", place: place), peak: peak, seconds: 2, code: code, kind: kind)) } }
+        func ram(_ c: String) throws -> String { try #require(try box.entry(c).command.split(separator: " ").drop { $0 != "--ram" }.dropFirst().first.map(String.init)) }
+        ran("deno:all", 0.1, times: 2)
+        #expect(try ram("deno test -A") == "5", "it may have failed")
+        ran("deno:all", 0.1, code: 1, times: 5)
+        #expect(try ram("deno test -A") == "5", "and these did")
+        ran("deno:all", 0.1, at: "bank", times: 5)
+        #expect(try ram("deno test -A") == "5", "another project")
+        ran("deno:all", 0.1, at: "web-app/search", times: 1)
+        #expect(try ram("deno test -A") == "1", "another checkout of this one says as much")
+        ran("deno:all", 2, times: 1)
+        #expect(try ram("deno test -A") == "2.4", "one that says more goes before all of them")
+    }
+
     @Test func theShareComesFromWhatSuchCommandsReallyTook() throws {
         let box = try Box()
         func ran(_ kind: String, _ place: String, _ peak: Double, code: Int32? = nil, seconds: Double = 60) {
@@ -190,11 +235,11 @@ import Testing
         for p in [6.0, 1.0, 1.5, 1.2, 1.1, 1.4] { ran("jest:all", "web-app", p) }  // the first is too long ago to count
         ran("jest:all", "other", 5); ran("eslint:all", "web-app", 5); ran("jest:all", "web-app", 0.1, seconds: 1); ran("jest:all", "web-app", 9, code: QueueCode.cancelled)
         ran("jest:all", "web-app", 42.2, code: 143)  // stopped by its caller, or by hog: a fault that has been put right since
-        #expect(box.log.usualPeak(kind: "jest:all", place: "web-app", below: 16) == .init(gb: 1.5, ofSuchRuns: true))
-        #expect(box.log.usualPeak(kind: "jest:all", place: "web-app", below: 0)?.gb == 42.2, "what the machine has could not be read")
+        #expect(box.log.usual(kind: "jest:all", place: "web-app", below: 16).peak == .init(gb: 1.5, ofSuchRuns: true))
+        #expect(box.log.usual(kind: "jest:all", place: "web-app", below: 0).peak?.gb == 42.2, "what the machine has could not be read")
         #expect(try box.entry("yarn jest").command.contains("--ram 1.8 "))
         ran("eslint:all", "shop/search", 2)
-        #expect(box.log.usualPeak(kind: "eslint:all", place: "shop/cart")?.gb == 2 && box.log.usualPeak(kind: "eslint:all", place: "bank") == nil)
+        #expect(box.log.usual(kind: "eslint:all", place: "shop/cart").peak?.gb == 2 && box.log.usual(kind: "eslint:all", place: "bank").peak == nil)
         #expect(try box.entry("yarn eslint . && yarn tsc").command.contains("--ram 3.5 --wait 1 --kind eslint+typescript:all "), "nothing known about the pair: the bigger family")
     }
 

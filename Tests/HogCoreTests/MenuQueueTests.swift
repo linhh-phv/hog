@@ -283,6 +283,19 @@ import Testing
         #expect(q.waiting[0].notes == ["CPU chỉ còn rảnh 5 % — chờ việc đang chạy nhả bớt."] && q.commonReason == MenuPoint("CPU đang kín", "· còn rảnh 5 %, job nặng chờ."))
     }
 
+    /// Whoever reads the line sees a job before one that has waited for longer.
+    @Test func aJobThatPassedOthersSaysWhy() {
+        func line(_ quick: Bool, ago: Double) -> MenuQueue {
+            var late = ticket(2, ram: 1, alone: nil, ago: ago)
+            late.quick = quick ? true : nil
+            return menu([ticket(9, .running, ram: 8, used: 8, alone: nil), ticket(1, ram: 2, alone: nil, ago: 100), late], machine(freeGb: 5), QueuePolicy())
+        }
+        let why = "Xếp trước job tới sớm hơn tối đa 3 phút, vì có session đang đứng chờ nó và job loại này thường xong nhanh."
+        #expect(line(true, ago: 5).waiting.map(\.id) == [2, 1] && line(true, ago: 5).waiting[0].notes.contains(why) && !line(true, ago: 5).waiting[1].notes.contains(why))
+        #expect(line(false, ago: 5).waiting.map(\.id) == [1, 2] && !line(true, ago: 200).waiting[0].notes.contains(why), "it came first anyway: nothing to explain")
+        #expect(MenuText.goesFirst(.vi).count <= 150 && MenuText.goesFirst(.en).count <= 150)
+    }
+
     @Test func whyAJobStandsLastIsWhatItsTicketSays() throws {
         var last = ticket(13, ram: 1, ago: 30)
         last.why = "đứng sau 1 việc (giờ có người ngồi máy: lệnh của phiên khác đi trước)"

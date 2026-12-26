@@ -18,6 +18,8 @@ public struct RunRequest: Sendable, Equatable {
     public var capGb: Double?
     /// `ramGb` is a guess (`hog gate`), not what the caller knows: passing it is nobody's fault.
     public var soft = false
+    /// Whoever called stands and waits for the result (`Ticket.quick`). Only the gate knows that.
+    public var quick = false
     /// The family of tools, for the log.
     public var kind: String?
     /// What it works for, when the caller says so; otherwise hog looks (`JobLabel`).
@@ -161,6 +163,7 @@ public struct QueueRunner {
         var ticket = card(request, rank: request.rank + (standsBehind(waiting, policy.mode(at: Date()).mode) ? Courtesy.behind : 0), ram: ram)
         ticket.alone = request.alone
         if request.soft { ticket.soft = true }
+        if request.quick { ticket.quick = true }
         if request.calm { ticket.asksCalm = true }
         // For whoever shows the queue: now, because it takes a look at the disk and at the session above.
         let label = JobLabel.make(command: request.command, name: request.name, kind: request.kind, cwd: FileManager.default.currentDirectoryPath, place: ticket.place)
@@ -319,12 +322,12 @@ public struct QueueRunner {
         }
     }
 
-    func look(_ me: inout Ticket, _ request: RunRequest, folderOk: Bool, _ waiting: inout Waiting) -> Turn {
-        if receivedSignal != 0 { return .refused(128 + receivedSignal) }
-        if store.cancelAsked(me.id) {
     /// It goes without having run, or watched to the end, what it was there for: that somebody told it to, and who, is written down.
     private func wasTold(_ me: Ticket) { log.append(.init(event: "told", ticket: me, note: t("nhận tín hiệu dừng", "it was told to stop") + (SignalSender.last()?.text(lang) ?? ""), why: "signal")) }
 
+    func look(_ me: inout Ticket, _ request: RunRequest, folderOk: Bool, _ waiting: inout Waiting) -> Turn {
+        if receivedSignal != 0 { return .refused(128 + receivedSignal) }
+        if store.cancelAsked(me.id) {
             say(t("đã huỷ khi còn đang chờ.", "cancelled while waiting."))
             return .refused(QueueCode.cancelled)
         }
@@ -366,12 +369,12 @@ public struct QueueRunner {
         var machine = probe.full()
         // Whoever has waited knows the CPU of the last seconds. For others it takes time to find out, so they do that only when nothing else keeps them out.
         probe.note(&waiting.cpu)
-        let lookMs = Admission.needsCPU(me, mode.limits) ? Admission.cpuLookMs(peers, now: at) : nil
+        let lookMs = Admission.cpuLookMs(for: me, mode.limits, among: peers, now: at)
         if machine.cpuIdlePct == nil, let lookMs { machine.cpuIdlePct = waiting.cpu.idlePct(overMs: lookMs) }
-        var isKnown = lookMs == nil || machine.cpuIdlePct != nil
+        var isKnown = lookMs == nil || machine.cpuIdlePct != nil, isAsked = false
         let overdue = Set(waiting.readySince.filter { at - $0.value >= Admission.overdueMs }.keys)
         if !isKnown, let lookMs, Admission.look(me, among: peers, machine: machine, policy: policy, mode: mode.mode, limits: mode.limits, overdue: overdue, now: at).reason == nil {
-            (machine.cpuIdlePct, isKnown) = (probe.cpuIdlePct(&waiting.cpu, overMs: lookMs), true)
+            (machine.cpuIdlePct, isKnown, isAsked) = (probe.cpuIdlePct(&waiting.cpu, overMs: lookMs), true, true)
             if receivedSignal != 0 { return .refused(128 + receivedSignal) }
         }
         waiting.idlePct = machine.cpuIdlePct
@@ -382,9 +385,12 @@ public struct QueueRunner {
             let memory = probe.memory()
             (machine.freePct, machine.unusedGb, machine.pressure) = (memory.freePct, memory.unusedGb, memory.pressure)
             let all = store.all()
+            // Somebody has got in while this one was looking, and now it has to wait for the CPU after all: of several that come in the same moment each saw that nobody runs.
+            // When macOS was asked and does not say, asking again leads nowhere, and nobody is kept waiting for that.
+            if machine.cpuIdlePct == nil, !isAsked, Admission.cpuLookMs(for: ticket, mode.limits, among: all, now: TicketStore.nowMs()) != nil { isKnown = false }
             let verdict = Admission.look(ticket, among: all, machine: machine, policy: policy, mode: mode.mode, limits: mode.limits, overdue: overdue, now: TicketStore.nowMs()), reason = verdict.reason
             ready = verdict.ready
-            // Somebody left while this one was looking: there is room now, but the CPU has not been measured.
+            // Or somebody left: there is room now, but the CPU has not been measured.
             if reason == nil, !isKnown { again = true; return (false, nil) }
             if reason == nil {
                 letIn(&ticket)
@@ -627,13 +633,13 @@ public struct QueueRunner {
                         if isPaused { tree.letGo() }
                         (me.frozen, me.held, me.used, me.peak) = (nil, nil, used, max(peak, used))
                         writer.save(me, waitMs: 500)
+                        wasTold(me)
                         return 128 + receivedSignal
                     }
                     // The command has probably heard it too: a terminal tells the whole group, and so does a program that has waited long enough. Then it is just cleaning up
                     // after itself, and whoever stops it now leaves that half done. So it gets a moment, watched as before. Told twice means now; twice in the same moment is
                     // somebody who tells the group and hog as well.
                     if justTold { (told, receivedSignal) = ((receivedSignal, now, SignalSender.last()?.text(lang) ?? ""), 0) } else if let told, now - told.ms < 500 { receivedSignal = 0 }
-                        wasTold(me)
                 }
                 if let told {
                     let text = t("nhận tín hiệu dừng", "it was told to stop") + told.by, code = result.flatMap { $0 == 0 ? nil : $0 } ?? 128 + told.signal

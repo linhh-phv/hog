@@ -13,12 +13,6 @@
       "names_files": true,
       "groups": ["run", "watch", "bench", "related"],
       "value_flags": ["-c", "--config", "-r", "--root", "-t", "--testNamePattern", "--reporter", "--outputFile", "--pool", "--maxWorkers", "--project", "--shard", "--environment", "--dir"]
-    },
-    {
-      "name": "node",
-      "with": ["--test"],
-      "whole_tree": true,
-      "value_flags": ["-r", "--require", "--import", "--loader", "--test-name-pattern", "--test-reporter", "--test-reporter-destination", "--test-concurrency", "--test-timeout"]
     }
   ],
   "script_words": ["test", "tests", "coverage"]

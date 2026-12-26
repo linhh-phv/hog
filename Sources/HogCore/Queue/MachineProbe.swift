@@ -13,7 +13,10 @@ public struct MachineProbe: Sendable {
         public var freePct: Double?
         public var unusedGb: Double?
         public var pressure: Int?
+        /// Below zero: macOS does not say.
         public var cpuIdle: Double?
+        /// As on a real machine: what the CPU has left is not known until somebody measures it.
+        public var cpuLate: Bool?
         public var diskGb: Double?
         public var tickMs: Double?
         public var brakeMs: Double?
@@ -57,7 +60,7 @@ public struct MachineProbe: Sendable {
     public func full() -> MachineState {
         var m = memory()
         if fakeSource != nil {
-            m.cpuIdlePct = fake?.cpuIdle ?? 100
+            m.cpuIdlePct = fake?.cpuLate == true ? nil : Self.said(fake?.cpuIdle)
             m.diskFreeGb = fake?.diskGb ?? 100
             return m
         }
@@ -87,7 +90,15 @@ public struct MachineProbe: Sendable {
     /// The idle CPU over the last `ms` or a little more. What `window` does not know yet is waited for here. Load average is not used: macOS counts threads that wait for the disk, so
     /// it reads 38 on a machine that is half idle.
     func cpuIdlePct(_ window: inout CPUWindow, overMs ms: Double) -> Double? {
-        fakeSource == nil ? window.measure(overMs: ms, read: Self.cpu) { QueueRunner.sleep(ms: $0) } : fake?.cpuIdle ?? 100
+        fakeSource == nil ? window.measure(overMs: ms, read: Self.cpu) { QueueRunner.sleep(ms: $0) } : Self.said(fake?.cpuIdle)
+    }
+
+    private static func said(_ fake: Double?) -> Double? { fake.map { $0 < 0 ? nil : $0 } ?? 100 }
+
+    /// The same for whoever asks only once: it takes that long.
+    public func cpuIdlePct(overMs ms: Double) -> Double? {
+        var window = CPUWindow()
+        return cpuIdlePct(&window, overMs: ms)
     }
 
     /// One more reading, a few microseconds.

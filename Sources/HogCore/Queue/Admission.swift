@@ -37,6 +37,8 @@ public struct Ticket: Codable, Sendable, Equatable, Identifiable {
     public var frozen: Bool?
     /// `ram` was hog's guess, not what the caller said.
     public var soft: Bool?
+    /// Whoever called stands and waits for it: a session does nothing else until it has the result (`Gate`). It goes before others for a while (`Admission.headStartMs`).
+    public var quick: Bool?
     /// It uses more than its caller said, or once ran away with the memory (`JobGuard.isOver`): among those of its rank it gives way first.
     public var over: Bool?
     /// It has used no CPU for a long time (`JobGuard.isQuiet`): nothing is kept for it, and nobody waits for it to end.
@@ -68,7 +70,7 @@ public struct Ticket: Codable, Sendable, Equatable, Identifiable {
     public var unattended: Bool?
 
     enum CodingKeys: String, CodingKey {
-        case id, state, rank, lineOnly, dueAt, at, ram, alone, name, place = "where", beat, since, front, untilAway, mayBeFelt, used, peak, elsewhere, why, frozen, soft, over, quiet, firm, calm, asksCalm, by, root, held, beside, orphans, leaving, stays, project, tool, unattended
+        case id, state, rank, lineOnly, dueAt, at, ram, alone, name, place = "where", beat, since, front, untilAway, mayBeFelt, used, peak, elsewhere, why, frozen, soft, quick, over, quiet, firm, calm, asksCalm, by, root, held, beside, orphans, leaving, stays, project, tool, unattended
     }
 
     public init(id: Int32, state: State = .waiting, rank: Int = 1, at: Double, ram: Double, alone: Bool = false, name: String,
@@ -214,7 +216,16 @@ public enum WaitReason: Sendable, Equatable, Codable {
 /// The queue's decisions. Pure: numbers in, a decision out — the same rules for every `hog run` on the machine, so each can decide
 /// for itself and all agree.
 public enum Admission {
-    static func before(_ a: Ticket, _ b: Ticket) -> Bool { (a.rank, a.at, Double(a.id)) < (b.rank, b.at, Double(b.id)) }
+    static func before(_ a: Ticket, _ b: Ticket) -> Bool { (a.rank, place(a), Double(a.id)) < (b.rank, place(b), Double(b.id)) }
+
+    /// Its place among those of its rank: first come, first served, but one that somebody stands and waits for (`Ticket.quick`) goes before whatever came up to three minutes earlier. Of 46 real ones half were
+    /// over within six seconds, and all of them together took a twentieth of what the queue ran: for the others that is next to nothing, and they waited for 72 seconds on average. Whoever has waited for three
+    /// minutes has its place before every one of them that comes after that. Not for longer: a sub-agent's command gives up after nine and a half and asks again, so with ten it would never be old enough.
+    private static func place(_ t: Ticket) -> Double { t.quick == true ? t.at - headStartMs : t.at }
+    static let headStartMs = passMs
+
+    /// Does it stand before one that came earlier? Whoever reads the line wants to know why.
+    public static func passes(_ t: Ticket, in line: [Ticket]) -> Bool { t.quick == true && line.contains { $0.rank == t.rank && $0.at < t.at && before(t, $0) } }
 
     /// Waiting commands in the order they get in: urgent first, then first come, first served.
     public static func waiting(_ tickets: [Ticket]) -> [Ticket] { tickets.filter { $0.state == .waiting && $0.untilAway != true }.sorted(by: before) }
@@ -257,9 +268,21 @@ public enum Admission {
         return running.filter { needsOnlyRoom($0, limits) && (t.rank >= 0 || $0.rank < 0) }
     }
 
-    /// Does it wait for the CPU? An urgent one never does. Nor does one whose turn it is (`Ticket.lineOnly`): where others come all the time the CPU is never idle, nobody has to wait behind it for that, and its
-    /// turn would be over each time before there is any for it. It takes little from them: it runs with the lowest priority there is (`QueuePolicy.niceness`).
-    static func needsCPU(_ t: Ticket, _ limits: QueueLimits) -> Bool { !Ticket.isUrgent(t.rank) && t.lineOnly != true && !needsOnlyRoom(t, limits) }
+    /// Does it wait for the CPU, next to what runs? An urgent one never does. Nor does one whose turn it is (`Ticket.lineOnly`): where others come all the time the CPU is never idle, nobody has to wait behind it for
+    /// that, and its turn would be over each time before there is any for it. It takes little from them: it runs with the lowest priority there is (`QueuePolicy.niceness`).
+    /// Nor does one that somebody stands and waits for (`Ticket.quick`), as long as no other such one runs: where the CPU has nothing to spare for a quarter of an hour, it waited all that time for six seconds of
+    /// work. One at a time, so they do not pile up, however long they turn out to take; not next to a test of a screen, which fails when it is short of the CPU; and not when one of the others stands before it:
+    /// that one may be waiting for the CPU, and would do so for as long as they keep coming.
+    static func needsCPU(_ t: Ticket, _ limits: QueueLimits, among tickets: [Ticket] = [], now: Double = 0) -> Bool {
+        guard !Ticket.isUrgent(t.rank), t.lineOnly != true, !needsOnlyRoom(t, limits) else { return false }
+        return t.quick != true || tickets.contains { other in
+            guard other.id != t.id, !other.isAsleep(now: now) else { return false }
+            return switch other.state {
+            case .running: other.needsCalm || other.quick == true && !other.isResident(now: now)
+            case .waiting: other.quick != true && other.untilAway != true && before(other, t)
+            }
+        }
+    }
 
     /// What running commands have asked for and not taken yet.
     static func claimedGb(_ tickets: [Ticket], now: Double) -> Double { running(tickets).reduce(0) { $0 + max(0, $1.reservedGb(now: now) - ($1.used ?? 0) - ($1.elsewhere ?? 0)) } }
@@ -292,12 +315,12 @@ public enum Admission {
     }
 
     /// What a command goes in with that hog only guesses at, when there is no room for that much; `nil` = it waits. As a rule after a minute, when nothing that runs is going to give enough back, and otherwise
-    /// after as long as the line is held for one. Not whoever goes before the others: somebody waits for it, and most need far less than hog guesses. Of 34 real ones three out of four took less than three
-    /// quarters of it, and none that hog guessed at more than two gigabytes took more than five sixths: the guess is a fifth more than what the last ones took. So it goes in when that much would still
-    /// leave the machine above the brake; and what a person wants now, at once: nobody else gets in until it does.
+    /// after as long as the line is held for one. Not whoever goes before the others, or has somebody standing there (`Ticket.quick`) and need not wait for the CPU either: most need far less than hog guesses. Of 34
+    /// real ones three out of four took less than three quarters of it, and none that hog guessed at more than two gigabytes took more than five sixths: the guess is a fifth more than what the last ones took. So
+    /// it goes in when that much would still leave the machine above the brake; and what a person wants now, at once: nobody else gets in until it does.
     static func instead(of t: Ticket, among others: [Ticket], machine: MachineState, limits: QueueLimits, afterMinutes minutes: Double, now: Double) -> Double? {
         guard let spare = spareGb(others, for: t, machine: machine, limits: limits, now: now) else { return nil }
-        let isFirst = needsOnlyRoom(t, limits), likely = t.rank < 0 ? 0 : t.ram * likelyShare - (limits.keepFreePct - limits.brakePct) / 100 * machine.totalGb
+        let isFirst = needsOnlyRoom(t, limits) || t.quick == true && !needsCPU(t, limits, among: others, now: now), likely = t.rank < 0 ? 0 : t.ram * likelyShare - (limits.keepFreePct - limits.brakePct) / 100 * machine.totalGb
         if !isFirst || spare < max(leastGb, likely) {
             let ends = drainingHelps(t, among: others, machine: machine, limits: Self.limits(limits, warnedBy: machine, for: t), now: now)
             guard minutes >= (ends ? 3 : 1), spare >= max(leastGb, ends ? t.ram * 0.6 : 0) else { return nil }
@@ -418,7 +441,7 @@ public enum Admission {
         if roomGb(rivals, totalGb: machine.totalGb, freePct: free, limits: limits, now: now) < me.ram {
             return .room(asked: me.ram, free: free / 100 * machine.totalGb, kept: limits.keepFreePct / 100 * machine.totalGb, claimed: claimedGb(rivals, now: now))
         }
-        guard needsCPU(me, limits) else { return nil }
+        guard needsCPU(me, limits, among: others, now: now) else { return nil }
         let calm = calmWithCompany(everything, now: now)
         // Whoever has only just got in has not begun to work yet: without that, four would get in one after the other before the CPU shows the first.
         if let calm, now - calm.latest < calmSettleMs { return .calm(calm.name, idle: nil, needed: policy.cpuIdlePct) }
@@ -445,8 +468,9 @@ public enum Admission {
 
     /// Over how long the CPU has to be measured before one more gets in; `nil` = it does not matter, nothing runs that would have less of it. Half a second says little:
     /// on a machine that was 18 % idle, four out of ten of those read 25 or more. Where calm is needed that is not good enough.
-    static func cpuLookMs(_ tickets: [Ticket], now: Double) -> Double? {
+    static func cpuLookMs(for t: Ticket, _ limits: QueueLimits, among tickets: [Ticket], now: Double) -> Double? {
         let running = Self.running(tickets)
+        guard needsCPU(t, limits, among: tickets, now: now) else { return nil }
         return calmWithCompany(running, now: now) != nil ? 3000 : hasCompany(running, now: now) ? 500 : nil
     }
 

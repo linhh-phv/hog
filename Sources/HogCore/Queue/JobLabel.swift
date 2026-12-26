@@ -100,7 +100,7 @@ extension CommandWords {
     ]
     /// The same for a family of heavy tools (`HeavyFamily`), where its name is all hog has: the command was a script, or somebody described it.
     static let toolFamilies: [String: String] = [
-        "jest": "Jest", "eslint": "ESLint", "typescript": "tsc", "xcode": "xcodebuild", "gradle": "Gradle", "swift": "swift", "go": "Go", "deno": "Deno", "rust": "cargo", "pytest": "pytest",
+        "jest": "Jest", "node-test": "node --test", "eslint": "ESLint", "typescript": "tsc", "xcode": "xcodebuild", "gradle": "Gradle", "swift": "swift", "go": "Go", "deno": "Deno", "rust": "cargo", "pytest": "pytest",
         "browser-test": "Browser test", "ios-simulator": "Simulator", "android-emulator": "Emulator", "flutter": "Flutter", "cocoapods": "CocoaPods", "containers": "Docker", "react-native": "React Native",
     ]
     /// Words that run a script of the project, and say nothing about which tool that is.

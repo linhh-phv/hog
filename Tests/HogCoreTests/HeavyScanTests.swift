@@ -36,6 +36,16 @@ import Testing
     @Test(arguments: heavy) func finds(_ c: String) { #expect(!hits(c).isEmpty, "\(c)") }
     @Test(arguments: light) func letsPass(_ c: String) { #expect(hits(c).isEmpty, "\(c): \(hits(c))") }
 
+    /// Named one by one they are read. A folder, a pattern and a word that may be either are not, and what cannot be read is taken for heavy.
+    @Test func testFilesForDenoAreReadLikeItsScripts() {
+        let files = ["/w/a_test.ts": "import { sum } from './sum.ts'\n", "/w/sum.ts": "export const sum = 1\n", "/w/db_test.ts": "import { open } from './db.ts'\n", "/w/db.ts": "import { PGlite } from 'npm:@electric-sql/pglite@0.3'\n"]
+        func family(_ c: String) -> String? { hits(c, cwd: "/w", files: files).first.map { "\($0.family):\($0.extent?.rawValue ?? "")" } }
+        for c in ["deno test a_test.ts", "deno test -A --no-check --config deno.json a_test.ts sum.ts", "deno test --filter sum --allow-read=../x a_test.ts -- --only x", "deno bench a_test.ts"] { #expect(family(c) == nil, "\(c): \(family(c) ?? "")") }
+        for c in ["deno test db_test.ts", "deno test -A a_test.ts db_test.ts"] { #expect(family(c) == "js-in-memory:files", "\(c): \(family(c) ?? "light")") }
+        for c in ["deno test missing_test.ts", "deno test a_test.ts missing_test.ts", "deno test tests a_test.ts", "deno test *_test.ts", "deno test $DIR/a_test.ts", "deno test --whatever tests a_test.ts", "deno test --watch a_test.ts"] { #expect(family(c) == "deno:files", "\(c): \(family(c) ?? "light")") }
+        for c in ["deno test", "deno test -A", "deno test tests", "deno test --config deno.json ../tests"] { #expect(family(c) == "deno:all", "\(c): \(family(c) ?? "light")") }
+    }
+
     /// Little memory, but minutes of several cores: in line, so that others see it.
     @Test(arguments: ["find / -name x 2>/dev/null", "find ~ -type f -name '*.p8' | head", "cd /tmp && find \"$HOME\" -iname '*x*'", "grep -rln token / --include=*.json", "rg foo ~ | wc -l", "du -sh ~ 2>/dev/null"])
     func aSearchOfTheWholeDiskCounts(_ c: String) { #expect(hits(c).first?.family == "whole-disk-search", "\(c): \(hits(c))") }
@@ -256,7 +266,7 @@ import Testing
     @Test(arguments: [
         ("yarn jest src/a.test.ts", "jest:files"), ("yarn jest --silent src/a.test.ts b.test.ts", "jest:files"), ("yarn jest", "jest:all"), ("yarn jest .", "jest:all"), ("yarn jest src/ui", "jest:part"), ("yarn jest a.test.ts src/ui", "jest:part"),
         ("yarn jest -c jest.config.ts", "jest:all"), ("yarn jest --config x.js", "jest:all"), ("yarn jest 'src/**/*.test.ts'", "jest:all"), ("yarn test:all --coverage", "jest:all"), ("yarn test a.test.ts", "jest:files"),
-        ("yarn jest $F", "jest:part"), ("vitest run a.test.ts", "jest:files"), ("node --test", "jest:all"), ("python3 -m pytest tests/test_a.py::test_one", "pytest:files"), ("pytest -v", "pytest:all"), ("go test ./...", "go:all"),
+        ("yarn jest $F", "jest:part"), ("vitest run a.test.ts", "jest:files"), ("node --test", "node-test:all"), ("python3 -m pytest tests/test_a.py::test_one", "pytest:files"), ("pytest -v", "pytest:all"), ("go test ./...", "go:all"),
         ("go test ./cart", "go:part"), ("yarn eslint .", "eslint:all"), ("yarn eslint src", "eslint:part"), ("tsc -p tsconfig.json", "typescript:all"), ("swift test --filter X", "swift:all"), ("yarn jest a.test.ts && yarn tsc", "jest+typescript:all"),
         ("playwright test cart.spec.ts", "browser-test:files"), ("yarn jest a1.ts a2.ts a3.ts a4.ts a5.ts a6.ts a7.ts a8.ts a9.ts a10.ts a11.ts", "jest:part"),
     ]) func aRunOfAFewFilesIsAnotherKind(_ c: String, _ kind: String) { #expect(Gate.kind(hits(c)) == kind, "\(c)") }

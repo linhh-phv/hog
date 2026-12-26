@@ -46,6 +46,8 @@ public struct QueueOverview: Sendable, Equatable {
         public var rootPid: Int32?
         /// It works a screen or measures time: next to it others get in more slowly.
         public var needsCalm = false
+        /// It waits, a session stands there for it, and it is before one that came earlier (`Ticket.quick`).
+        public var passes = false
         /// It waits until nobody is at the machine, apart from the line of the others: it stands after all of them and has no place among them.
         public var untilAway = false
     }
@@ -113,10 +115,12 @@ public struct QueueOverview: Sendable, Equatable {
         o.hasUnattended = !policy.unattended.isEmpty
         (o.machine, o.floorGb) = (machine, limits.brakePct / 100 * machine.totalGb)
         // Those for when nobody is at the machine come last: they wait for no room, and their tickets say for what.
-        o.waiting = (Admission.waiting(tickets) + Admission.untilAway(tickets)).enumerated().map { i, t in
+        let line = Admission.waiting(tickets)
+        o.waiting = (line + Admission.untilAway(tickets)).enumerated().map { i, t in
             var c = command(t, .waiting(position: i + 1), lang)
             c.untilAway = t.untilAway == true
             guard !c.untilAway else { return c }
+            c.passes = Admission.passes(t, in: line)
             // Switched off: nobody waits for room.
             if offUntil == nil { c.reason = Admission.decide(t, among: tickets, machine: machine, policy: policy, mode: mode, limits: limits, now: nowMs) }
             c.sum = Admission.sum(for: t, among: tickets, machine: machine, limits: limits, now: nowMs)
@@ -217,7 +221,7 @@ public enum CommandWords {
 
     /// The same for a family of tools in the log (`HeavyFamily`), where one name leaves no doubt what it does.
     static let families: [String: (vi: String, en: String)] = [
-        "jest": ("Chạy test", "Running tests"), "pytest": ("Chạy test", "Running tests"), "browser-test": ("Chạy test", "Running tests"),
+        "jest": ("Chạy test", "Running tests"), "node-test": ("Chạy test", "Running tests"), "pytest": ("Chạy test", "Running tests"), "browser-test": ("Chạy test", "Running tests"),
         "eslint": ("Soát mã", "Checking code"), "typescript": ("Kiểm kiểu dữ liệu", "Checking types"), "xcode": ("Dựng app", "Building an app"),
         "gradle": ("Dựng app", "Building an app"), "web-build": ("Dựng bản", "Building"), "whole-disk-search": ("Tìm trên cả ổ đĩa", "Searching the whole disk"),
     ]

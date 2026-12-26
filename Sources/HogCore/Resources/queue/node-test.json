@@ -1,0 +1,12 @@
+{
+  "id": "node-test",
+  "ram_gb": 1,
+  "programs": [
+    {
+      "name": "node",
+      "with": ["--test"],
+      "whole_tree": true,
+      "value_flags": ["-r", "--require", "--import", "--loader", "--test-name-pattern", "--test-reporter", "--test-reporter-destination", "--test-concurrency", "--test-timeout"]
+    }
+  ]
+}

@@ -515,7 +515,15 @@ extension ShellWalk {
         }
         if prog == "deno" {
             switch args.first {
-            case "test", "bench": return heavy("deno", "deno \(args[0])", sh, args.dropFirst().contains(where: Self.jsFile.test) ? .files : .all)
+            case "test", "bench":
+                let files = args.dropFirst().filter { !$0.hasPrefix("-") && Self.jsFile.test($0) }
+                guard Self.namesOnlyFiles(args.dropFirst()) else { return heavy("deno", "deno \(args[0])", sh, files.isEmpty ? .all : .files) }
+                // Named one by one they are read, like a script for `deno run`: most of them need a tenth of a gigabyte, and those with a database in memory four.
+                for path in files.map({ ShellText.resolve(sh.cwd, $0, home: scan.home) }) {
+                    if let f = loadsHeavy(path, signatures, sh, hops: 3) { return heavy(f, "deno \(args[0]) \(ShellText.base(path))", sh, .files, .loadsLibrary) }
+                    if read(path, sh) == nil { return heavy("deno", "deno \(args[0])", sh, .files) }
+                }
+                return
             case "task":
                 if args.count > 1, scan.tools.family(ofScript: args[1]) != nil { heavy("deno", "deno task \(args[1])", sh) }
                 return
@@ -535,6 +543,21 @@ extension ShellWalk {
         // A deno script nobody can read is taken for heavy: it is mostly used to run a database in memory.
         if prog == "deno", read(path, sh) == nil { heavy("deno", "deno run \(ShellText.base(file))", sh, .files) }
     }
+
+    /// `deno test --config deno.json a_test.ts b_test.ts`: files and nothing else, no folder and no pattern. A word after a flag that hog does not know may be its value or a folder: then it is not sure.
+    private static func namesOnlyFiles(_ args: ArraySlice<String>) -> Bool {
+        var files = 0, before = ""
+        for a in args {
+            defer { before = a }
+            if a == "--" { break }  // what follows is for the tests
+            if a.hasPrefix("--watch") { return false }  // stays open
+            if a.hasPrefix("-") || denoValueFlags.contains(before) { continue }
+            guard jsFile.test(a), !a.contains(where: { "*?{[$".contains($0) }) else { return false }
+            files += 1
+        }
+        return files > 0
+    }
+    private static let denoValueFlags: Set<String> = ["-c", "--config", "--import-map", "--lock", "--cert", "--filter", "--reporter", "--junit-path", "--ext", "--location", "--seed"]
 
     /// `node_modules/typescript/bin/tsc` → `tsc`; a file with a name like `run` or `cli.js` goes by its package: `…/eas-cli/bin/run`, `…/@expo/cli/build/bin/cli`.
     private func tool(in file: String) -> String? {
@@ -583,7 +606,7 @@ extension ShellWalk {
 /// The flags `hog run` and its relatives take, only to find where the command begins.
 enum RunFlags {
     static let valued: Set<String> = ["--ram", "--name", "--wait", "--cancel", "--where", "--cap", "--for", "--lang", "--kind", "--asked", "--no-build", "--project"]
-    static let plain: Set<String> = ["--urgent", "--yield", "--alone", "--calm", "--list", "--soft", "--when-away"]
+    static let plain: Set<String> = ["--urgent", "--yield", "--alone", "--calm", "--list", "--soft", "--quick", "--when-away"]
 
     /// `nil` = a flag nobody knows, or one that runs nothing. `each` is told every flag on the way, with its value when it takes one.
     static func command(after words: [String], each: (String, String?) -> Void = { _, _ in }) -> [String]? {

@@ -107,6 +107,7 @@ enum QueueCommands {
             case "--kind": r.kind = try value(flag, inline)
             case "--project": r.project = try value(flag, inline)
             case "--soft": r.soft = true
+            case "--quick": r.quick = true
             case "--urgent": r.rank = 0
             case "--yield": r.rank = 2
             case "--alone": r.alone = true
@@ -122,6 +123,8 @@ enum QueueCommands {
             default: throw UsageError(description: "unknown flag \(word): flags of the command itself go after `--`")
             }
         }
+        // Whoever could say it of any command would.
+        guard !r.quick || shell != nil else { throw UsageError(description: "--quick is what `hog gate` says of a command that a session stands and waits for") }
         r.command = Array(rest)
         return (r, shell)
     }
@@ -148,6 +151,7 @@ enum QueueCommands {
         if let kind = request.kind { args += ["--kind", kind] }
         if let project = request.project { args += ["--project", project] }
         if request.soft { args.append("--soft") }
+        if request.quick { args.append("--quick") }
         if request.alone { args.append("--alone") }
         if request.calm { args.append("--calm") }
         if request.whenAway { args.append("--when-away") }
@@ -305,7 +309,14 @@ enum QueueCommands {
         func gb(_ v: Double) -> String { QueueText.gb(v, lang) }
         let now = TicketStore.nowMs()
         let free = machine.freePct.map { "\(gb($0 / 100 * machine.totalGb)) (\(QueueText.whole($0)) %)" } ?? "?"
-        print(vi ? "Máy: trống \(free) / \(gb(machine.totalGb)) RAM · thêm được ngay \(room.map(gb) ?? "?")" : "Machine: \(free) of \(gb(machine.totalGb)) free · room for \(room.map(gb) ?? "?") now")
+        // Memory alone does not say why nobody gets in: with the CPU gone they wait as well, next to half a machine of free memory.
+        let needed = mode.limits.cpuIdlePct ?? policy.cpuIdlePct
+        let cpu = MachineProbe(env).cpuIdlePct(overMs: 700).map { idle in
+            let isShort = !running.isEmpty && idle < needed
+            return vi ? " · CPU rảnh \(QueueText.whole(idle)) %" + (isShort ? ", từ \(QueueText.whole(needed)) % mới cho thêm lệnh" : "")
+                : " · \(QueueText.whole(idle)) % of the CPU idle" + (isShort ? ", \(QueueText.whole(needed)) % needed for one more" : "")
+        } ?? ""
+        print((vi ? "Máy: trống \(free) / \(gb(machine.totalGb)) RAM · thêm được ngay \(room.map(gb) ?? "?")" : "Machine: \(free) of \(gb(machine.totalGb)) free · room for \(room.map(gb) ?? "?") now") + cpu)
         if let off = control.offUntil() {
             let left = QueueText.span(ms: off.timeIntervalSinceNow * 1000, lang)
             print(vi ? "ĐANG TẠM NGƯNG ĐIỀU PHỐI, còn \(left) (bật lại: hog queue on)" : "COORDINATION IS OFF for another \(left) (hog queue on)")
@@ -320,7 +331,8 @@ enum QueueCommands {
         }
         print(vi ? "Đang chờ: \(waiting.count)" : "Waiting: \(waiting.count)")
         for (i, t) in waiting.enumerated() {
-            print("  \(i + 1). \(t.id)  \(t.place)  \(QueueText.span(ms: now - t.at, lang))  \(gb(t.ram))  \(t.name)" + (t.why.map { "\n     \($0)" } ?? ""))
+            let first = Admission.passes(t, in: waiting) ? (vi ? "  [có phiên đang đứng chờ: đi trước]" : "  [a session stands and waits for it: goes first]") : ""
+            print("  \(i + 1). \(t.id)  \(t.place)  \(QueueText.span(ms: now - t.at, lang))  \(gb(t.ram))\(first)  \(t.name)" + (t.why.map { "\n     \($0)" } ?? ""))
         }
         if !later.isEmpty { print(vi ? "Để lúc không ai ngồi máy: \(later.count)" : "For when nobody is at the machine: \(later.count)") }
         for t in later { print("  \(t.id)  \(t.place)  \(gb(t.ram))  \(t.name)" + (t.why.map { "\n     \($0)" } ?? "")) }

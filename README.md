@@ -107,8 +107,8 @@ Several sessions on one machine do not know about each other. Make `hog-gate`, a
 
 Light commands pass untouched. A heavy one (tests, builds, type checks, also inside scripts) gets one line in front that asks for a
 turn, in the session's own shell, so `cd`, functions and exit codes stay what they were. With no room it waits in the background, and
-the session is told its place in line and why. How much it needs is learnt from earlier runs, so nobody
-has to say it. Commands that would stop everybody's processes (`pkill -f node`, `kill -9 -1`, `reboot`) are refused, with
+the session is told its place in line and why. One that a session stands and waits for goes before what came up to three minutes
+earlier: those are mostly over within seconds. How much a command needs is learnt from earlier runs, so nobody has to say it. Commands that would stop everybody's processes (`pkill -f node`, `kill -9 -1`, `reboot`) are refused, with
 the way to do it.
 
 `hog-gate` asks `hog gate`. When hog is missing, broken or hangs, it asks the command written in `~/.config/hog/gate-fallback` instead, if

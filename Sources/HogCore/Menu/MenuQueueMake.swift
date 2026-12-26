@@ -148,6 +148,7 @@ extension MenuQueue {
             } else if position > 1 {
                 m.notes.append(MenuText.behind(position - 1, lang))
             }
+            if c.passes { m.notes.append(MenuText.goesFirst(lang)) }
             guard let reason = c.reason else { m.slot = .starting; return m }
             // Paused ones first, or macOS says memory is critical: that is waiting for memory too, and the sum says how much.
             let card = ["room", "paused", "pressure"].contains(reason.kind) ? room.flatMap { $0.shortGb(asked: c.askedGb) > 0 ? MenuAdvice.card($0, asked: c.askedGb, cleanups: cleanups, running: running, lang) : nil } : nil

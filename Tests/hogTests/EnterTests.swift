@@ -45,6 +45,45 @@ import Testing
         #expect(second.err.contains("waiting (number"), "\(second.err)")
     }
 
+    /// What the gate says of a command that a session stands and waits for is on its ticket, from the shell to whoever watches it. For `hog run` nobody can say that.
+    @Test func whoeverIsStoodForSaysSoOnItsTicket() throws {
+        let box = try Sandbox(freePct: 20), mark = box.dir + "/ran"
+        let waiting = try start(box, "--soft --ram 9 --quick", "touch '\(mark)'")
+        #expect(eventually { box.store.all().first?.state == .waiting } && box.store.all().first?.quick == true)
+        let id = try #require(box.store.all().first?.id)
+        #expect(try box.start(["queue", "cancel", "\(id)"]).code() == 0)
+        #expect(waiting.code() == QueueCode.cancelled)
+        let run = try box.start(["run", "--quick", "--ram", "1", "--", "/usr/bin/touch", mark])
+        #expect(run.code() == 2 && access(mark, F_OK) != 0 && run.err.contains("--quick"), "\(run.err)")
+    }
+
+    /// Six sessions call in the same moment, the CPU has nothing to spare, and each sees that no other such command runs. One at a time goes in without waiting for the CPU, not all six. They find out about the CPU as on
+    /// a real machine: only when somebody measures it.
+    @Test func ofSeveralInTheSameMomentOneGoesIn() throws {
+        let box = try Sandbox(freePct: 90, #","cpuIdle":3,"cpuLate":true"#)
+        let build = try box.start(["run", "--ram", "0.5", "--", "/bin/sleep", "30"])
+        #expect(eventually { box.ticket(build)?.state == .running })
+        let jobs = try (0..<6).map { _ in try start(box, "--soft --quick --ram 0.5", "sleep 0.4") }
+        var most = 0, seen: Set<Int32> = []
+        #expect(eventually(20) {
+            let running = box.store.all().filter { $0.state == .running && $0.quick == true }
+            most = max(most, running.count)
+            seen.formUnion(running.map(\.id))
+            return jobs.allSatisfy { !$0.process.isRunning }
+        })
+        #expect(most == 1 && seen.count == 6 && jobs.allSatisfy { $0.code() == 0 }, "\(most) at once, \(seen.count) of them seen")
+        build.process.terminate()
+    }
+
+    /// macOS may not say what the CPU has left. Nobody is kept waiting for a number that does not come.
+    @Test func aCPUThatCannotBeMeasuredKeepsNobodyOut() throws {
+        let box = try Sandbox(freePct: 90, #","cpuIdle":-1"#)
+        let build = try box.start(["run", "--ram", "0.5", "--", "/bin/sleep", "30"])
+        #expect(eventually { box.ticket(build)?.state == .running })
+        #expect(try start(box, "--soft --ram 0.5", "true").code() == 0)
+        build.process.terminate()
+    }
+
     @Test func refusedMeansNothingRuns() throws {
         let box = try Sandbox(freePct: 20), mark = box.dir + "/ran"
         let job = try start(box, "--ram 3 --wait 0", "touch '\(mark)'")

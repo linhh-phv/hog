@@ -290,6 +290,10 @@ public enum MenuText {
     }
     public static func yoursOnly(_ lang: Lang) -> String { t(lang, "Job của bạn chỉ trừ phần job của chính bạn đã đặt trước.", "Your job only counts what your own running jobs reserved.") }
     public static func wasPressed(_ lang: Lang) -> String { t(lang, "Đã bấm chạy: bỏ hạn mức, CPU và phần đặt trước.", "Asked to run: limit, CPU and reservations are skipped.") }
+    public static func goesFirst(_ lang: Lang) -> String {
+        let minutes = QueueText.whole(Admission.headStartMs / 60_000)
+        return t(lang, "Xếp trước job tới sớm hơn tối đa \(minutes) phút, vì có session đang đứng chờ nó và job loại này thường xong nhanh.", "It goes before jobs that came up to \(minutes) minutes earlier: a session is standing by for it, and such jobs are usually short.")
+    }
     public static func behind(_ n: Int, _ lang: Lang) -> String { t(lang, "Đứng sau \(n) job.", "Behind \(jobs(n, lang)).") }
 
     /// "Có **0,9 GB** / cần **1,5 GB** · đủ là tự chạy."

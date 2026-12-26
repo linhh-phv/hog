@@ -133,7 +133,7 @@ public struct TicketStore: Sendable {
         var next = t
         wake(&next)
         guard t.state == .running, let root = ([t.root] + (t.held ?? [])).lazy.compactMap({ $0 }).first(where: { $0.pid != t.id && $0.isAlive }) else { return nil }
-        (next.id, next.root, next.by, next.soft, next.over, next.quiet, next.firm, next.calm, next.elsewhere) = (root.pid, root, Self.heir, true, nil, nil, nil, nil, nil)
+        (next.id, next.root, next.by, next.soft, next.quick, next.over, next.quiet, next.firm, next.calm, next.elsewhere) = (root.pid, root, Self.heir, true, nil, nil, nil, nil, nil, nil)
         return save(next) ? next : nil
     }
 

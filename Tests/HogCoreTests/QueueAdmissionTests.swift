@@ -169,10 +169,11 @@ import Testing
     @Test func howLongTheCPUIsWatchedFirst() {
         let now = TicketStore.nowMs(), other = ticket(2) { $0.state = .running; $0.since = now }, test = ticket(4) { $0.state = .running; $0.calm = true; $0.since = now }
         let server = ticket(3) { $0.state = .running; $0.by = TicketStore.heir }
-        func ms(_ all: [Ticket]) -> Double? { Admission.cpuLookMs(all, now: now) }
+        func ms(_ all: [Ticket], quick: Bool? = nil) -> Double? { Admission.cpuLookMs(for: ticket(9) { $0.quick = quick }, QueuePolicy().idle, among: all, now: now) }
         #expect(ms([]) == nil && ms([ticket(1)]) == nil && ms([server]) == nil, "nobody it could take anything from")
         #expect(ms([other]) == 500 && ms([test]) == 500 && ms([test, server]) == 500 && ms([test, other]) == 3000)
         #expect(ms([ticket(4) { $0 = test; $0.soft = true; $0.since = now - 3_600_000 }]) == 500, "a test that has been open for an hour is one all the same")
+        #expect(ms([other], quick: true) == nil && ms([test], quick: true) == 500 && ms([other, ticket(5) { $0.state = .running; $0.quick = true; $0.since = now }], quick: true) == 500, "somebody stands and waits for it: what is not asked for takes no time")
     }
 
     /// An older hog, another tool, a command that read the settings before they were changed: from here it could go, and it does not.
@@ -415,6 +416,91 @@ private func == (a: (policy: QueuePolicy, warning: String?), b: (QueuePolicy, St
         // What it waits for went past it itself. That is no reason to let the next one past: it would never get in.
         let passed = t(3, ago: 120, ram: 3, running: true, peak: 3)
         #expect(ask(me, [passed, first(8), me], free: 60) == .behind(1), "8 do not fit next to the 3 that passed it")
+    }
+
+    // MARK: somebody stands and waits for it
+
+    /// A session that does nothing else until it has the result (`Ticket.quick`).
+    private func q(_ id: Int32, ago: Double, ram: Double = 1, running: Bool = false, rank: Int = 1) -> Ticket {
+        var q = t(id, ago: ago, ram: ram, running: running, peak: running ? 0.1 : nil, rank: rank)
+        (q.quick, q.soft) = (true, true)
+        return q
+    }
+
+    @Test func whoeverIsStoodForGoesBeforeWhatCameAMomentEarlier() {
+        func line(_ all: Ticket...) -> [Int32] { Admission.waiting(all).map(\.id) }
+        #expect(line(t(1, ago: 170, ram: 2), t(2, ago: 100, ram: 2), q(3, ago: 1)) == [3, 1, 2])
+        #expect(line(t(1, ago: 180, ram: 2), q(3, ago: 1)) == [3, 1] && line(t(1, ago: 182, ram: 2), q(3, ago: 1)) == [1, 3], "three minutes, and it is not passed any more")
+        #expect(Admission.passes(q(3, ago: 1), in: [t(1, ago: 100, ram: 2)]) && !Admission.passes(q(3, ago: 1), in: [t(1, ago: 200, ram: 2), q(4, ago: 9), t(5, ago: 0, ram: 1)]) && !Admission.passes(t(3, ago: 1, ram: 1), in: [t(1, ago: 9, ram: 2)]))
+        #expect(line(q(3, ago: 1), q(4, ago: 30)) == [4, 3], "among themselves: first come, first served")
+        #expect(line(t(1, ago: 1, ram: 2, rank: 0), q(3, ago: 100)) == [1, 3] && line(q(3, ago: 1, rank: 2), t(1, ago: 5, ram: 2)) == [1, 3], "only among those of its rank")
+        #expect(line(t(1, ago: 1, ram: 2, rank: -5), q(3, ago: 100)) == [1, 3], "what a person has put first stays there")
+        // An older hog that does not know the word reads the same file.
+        let read = try? JSONDecoder().decode(Ticket.self, from: JSONEncoder().encode(q(3, ago: 1)))
+        #expect(read?.quick == true && Ticket(id: 1, at: 0, ram: 1, name: "").quick == nil)
+    }
+
+    /// Six seconds of work do not wait for a quarter of an hour because the CPU has nothing to spare.
+    @Test func whoeverIsStoodForDoesNotWaitForTheCPUOneAtATime() {
+        func ask(_ me: Ticket, _ running: [Ticket], idle: Double = 0) -> String? {
+            Admission.decide(me, among: running + [me], machine: MachineState(totalGb: 16, freePct: 80, pressure: 1, cpuIdlePct: idle), policy: QueuePolicy(), mode: .idle, limits: QueuePolicy().idle, now: 1e9)?.kind
+        }
+        let build = t(1, ago: 100, ram: 2, running: true, peak: 2)
+        #expect(ask(t(9, ago: 1, ram: 1), [build]) == "cpu" && ask(q(9, ago: 1), [build]) == nil)
+        #expect(ask(q(9, ago: 1), [build, q(2, ago: 5, running: true)]) == "cpu", "the second one waits like everybody else")
+        #expect(ask(q(9, ago: 1), [build, q(2, ago: 900, running: true)]) == "cpu", "also when the first one turns out to take long: they do not pile up")
+        #expect(ask(q(9, ago: 1), [build, q(2, ago: 900, running: true)], idle: 30) == nil)
+        #expect(ask(q(9, ago: 1), [build, q(2, ago: 1900, running: true)]) == nil, "a server that somebody left open is none of them")
+        // One that came four minutes ago stands before it, and waits for the CPU itself. If they went past it one after the other there would never be any for it.
+        #expect(Admission.decide(q(9, ago: 1), among: [build, t(5, ago: 240, ram: 1), q(9, ago: 1)], machine: MachineState(totalGb: 16, freePct: 80, pressure: 1, cpuIdlePct: 0), policy: QueuePolicy(), mode: .idle, limits: QueuePolicy().idle, now: 1e9)?.kind == "cpu")
+        #expect(Admission.decide(q(9, ago: 1), among: [build, t(5, ago: 100, ram: 1), q(8, ago: 240), q(9, ago: 1)], machine: MachineState(totalGb: 16, freePct: 80, pressure: 1, cpuIdlePct: 0), policy: QueuePolicy(), mode: .idle, limits: QueuePolicy().idle, now: 1e9)?.kind == "behind1", "one like it came first, and can start")
+        var test = t(3, ago: 100, ram: 2, running: true, peak: 1)
+        test.calm = true
+        #expect(ask(q(9, ago: 1), [test, build]) != nil && ask(q(9, ago: 1), [test]) == "cpu", "a test of a screen fails when it is short of the CPU")
+    }
+
+    /// Hog's guess was three gigabytes, and nine out of ten take less than one.
+    @Test func whoeverIsStoodForGoesInWithWhatThereIsAtOnce() {
+        func less(_ me: Ticket, free: Double) -> Double? { Admission.instead(of: me, among: [], machine: machine(free), limits: QueuePolicy().idle, afterMinutes: 0, now: 1e9) }
+        var guessed = t(9, ago: 1, ram: 3)
+        guessed.soft = true
+        // 32 % of 16 GB less the 20 kept back: 1.9 GB.
+        #expect(less(guessed, free: 32) == nil && less(q(9, ago: 1, ram: 3), free: 32) == 1.5)
+        #expect(less(q(9, ago: 1, ram: 3), free: 30) == nil, "if it did take five sixths of the guess, the machine would be at the brake")
+        #expect(less(q(9, ago: 1, ram: 3), free: 50) == nil, "there is room for all of it")
+        #expect(Admission.instead(of: q(9, ago: 1, ram: 3), among: [q(2, ago: 5, ram: 0.1, running: true)], machine: machine(33), limits: QueuePolicy().idle, afterMinutes: 0, now: 1e9) == nil, "it has to wait for the CPU: why ask for less already")
+    }
+
+    /// The machine is as good as full of work, a big one waits for its turn, and sessions keep asking for something small. Neither may wait for the other for ever, and the machine does not stand still.
+    @Test func smallOnesThatAreStoodForDoNotStarveABigOne() {
+        func jobs(quick: Bool) -> [Job] {
+            var jobs = [Job(1, at: 0, ram: 4, uses: 4, lasts: 240_000), Job(2, at: 30_000, ram: 7, uses: 5, lasts: 300_000)]
+            // Each of them takes ten seconds, and there is another one every fifteen, for a quarter of an hour.
+            jobs += (0..<60).map { n in
+                var j = Job(100 + Int32(n), at: 40_000 + Double(n) * 15_000, ram: 1.5, uses: 0.3, lasts: 10_000)
+                if quick { (j.ticket.quick, j.ticket.soft) = (true, true) }
+                return j
+            }
+            return jobs
+        }
+        let before = run(jobs(quick: false), free: 85, cpuIdle: { $0.isEmpty ? 100 : 4 }, minutes: 25), now = run(jobs(quick: true), free: 85, cpuIdle: { $0.isEmpty ? 100 : 4 }, minutes: 25)
+        func small(_ waited: [Int32: Double]) -> [Double] { waited.filter { $0.key >= 100 }.map(\.value) }
+        #expect((now[2] ?? 99) < 12, "the big one got in after \(now[2] ?? .nan) minutes, before after \(before[2] ?? .nan)")
+        #expect(small(now).count == 60 && small(now).reduce(0, +) < small(before).reduce(0, +) / 2, "minutes they waited, all together: \(small(now).reduce(0, +)), before \(small(before).reduce(0, +))")
+        #expect((small(now).max() ?? 99) < 9.5, "none of them gave up: \(small(now).max() ?? .nan)")
+    }
+
+    /// Up to three times as many of them as the machine can do, one after the other without a gap. For three minutes they go before the big one; then those that come stand behind it, and once the ones that are left have run
+    /// it is its turn. That has to be before a sub-agent gives up, after nine and a half: it would ask again as the youngest of all, and never get in.
+    @Test(arguments: [15_000.0, 10_000, 7000]) func aStormOfThemHoldsABigOneUpForAWhileOnly(everyMs: Double) {
+        var jobs = [Job(1, at: 0, ram: 4, uses: 4, lasts: 60_000), Job(2, at: 30_000, ram: 7, uses: 5, lasts: 300_000)]
+        jobs += (0..<Int(600_000 / everyMs)).map { n in
+            var j = Job(100 + Int32(n), at: 20_000 + Double(n) * everyMs, ram: 1.5, uses: 0.3, lasts: 20_000)
+            (j.ticket.quick, j.ticket.soft) = (true, true)
+            return j
+        }
+        let waited = run(jobs, free: 85, cpuIdle: { $0.isEmpty ? 100 : 4 }, minutes: 10)
+        #expect((waited[2] ?? 99) < 9.4, "\(waited[2] ?? .nan) minutes")
     }
 
     /// The same big one, and small ones that fit next to it: they go past it all the time, and it gets in the moment what was there before it has ended.

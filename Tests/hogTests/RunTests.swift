@@ -107,6 +107,19 @@ import Testing
         #expect(ram > 10 || job.err.contains(who) && job.err.contains(what.dropLast()), "\(job.err)")
     }
 
+    /// Half a machine of free memory and nobody gets in: then it is the CPU, and whoever reads the list does not have to guess.
+    @Test func theListTellsWhatTheCPUHasLeft() throws {
+        let box = try Sandbox(freePct: 80, #","cpuIdle":4"#)
+        let job = try box.start(["run", "--ram", "1", "--", "/bin/sleep", "20"])
+        #expect(eventually { box.ticket(job)?.state == .running })
+        let listed = try box.start(["queue", "--lang", "en"])
+        #expect(listed.code() == 0 && listed.out.contains(" now · 4 % of the CPU idle, 10 % needed for one more\n"), "\(listed.out)")
+        job.process.terminate()
+        #expect(job.code() != 0)
+        let idle = try box.start(["queue", "--lang", "en"])
+        #expect(idle.code() == 0 && idle.out.contains(" now · 4 % of the CPU idle\n"), "nothing runs: the next one gets in all the same: \(idle.out)")
+    }
+
     @Test func theSecondCommandWaitsForTheFirstThenStartsByItself() throws {
         let box = try Sandbox(), mark = box.dir + "/ran"
         let first = try box.start(["run", "--ram", "8", "--", "/bin/sleep", "1.5"])

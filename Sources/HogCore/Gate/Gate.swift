@@ -86,6 +86,8 @@ public struct Gate: Sendable {
     static let sessionWaitMinutes = 240.0
     /// How long the tool lets a command run that says nothing else.
     static let toolTimeoutMs = 120_000.0
+    /// Commands that take longer than this as a rule get no head start for being waited for.
+    static let quickS = 60.0
     /// No longer than this: the session waits for the answer.
     static let cpuLookMs = 1500.0
 
@@ -142,8 +144,8 @@ public struct Gate: Sendable {
             return asIs
         }
 
-        let kind = Self.kind(heavy), place = Self.place(heavy[0].folder ?? call.cwd)
-        let ram = guess(heavy, kind: kind, place: place)
+        let kind = Self.kind(heavy), place = Self.place(heavy[0].folder ?? call.cwd), past = log.usual(kind: kind, place: place)
+        let ram = guess(heavy, past.peak)
         let named = title(call, heavy)
         guard call.tool != "Monitor" else {
             return .deny(t("hog: lệnh nặng (\(heavy[0].text(lang))) phải vào hàng của máy, mà lệnh của Monitor thì hog không tự thêm được. Gọi lại với lệnh nặng bọc bằng: \(hogPath) run --ram \(Self.number(ram)) -- <lệnh>",
@@ -151,24 +153,30 @@ public struct Gate: Sendable {
         }
 
         let tickets = store.all(), isBehind = mode.mode == .busy && !policy.unattended.isEmpty && policy.isUnattended(folders())
-        let me = ticket(ram: ram, name: named, place: place, rank: isBehind ? 1 + Courtesy.behind : 1, now: now)
+        let inBackground = (call.input["run_in_background"] as? Bool) == true
+        var me = ticket(ram: ram, name: named, place: place, rank: isBehind ? 1 + Courtesy.behind : 1, now: now)
+        // The session stands there until it has the result, and as a rule that takes seconds. Not when such runs are known to take long, or it builds an app: then it is like any other that somebody waits for.
+        if !inBackground, (past.seconds ?? 0) <= Self.quickS, !heavy.contains(where: \.disturbs) { me.quick = true }
         func decide() -> WaitReason? { Admission.decide(me, among: tickets, machine: machine, policy: policy, mode: mode.mode, limits: mode.limits) }
         var wait = decide()
         // Only when nothing else keeps it waiting, and something runs already: then a busy CPU does, and the session should know that now.
-        if wait == nil, machine.cpuIdlePct == nil, Admission.needsCPU(me, mode.limits), let ms = Admission.cpuLookMs(tickets, now: now.timeIntervalSince1970 * 1000) {
+        if wait == nil, machine.cpuIdlePct == nil, let ms = Admission.cpuLookMs(for: me, mode.limits, among: tickets, now: now.timeIntervalSince1970 * 1000) {
             var window = CPUWindow()
             machine.cpuIdlePct = probe.cpuIdlePct(&window, overMs: min(ms, Self.cpuLookMs))
             wait = decide()
         }
         // It goes in with what there is (`QueueRunner.takeWhatThereIs`), so nobody has to be told that it waits.
-        if case .room? = wait, Admission.instead(of: me, among: tickets, machine: machine, limits: mode.limits, afterMinutes: 0, now: now.timeIntervalSince1970 * 1000) != nil { wait = nil }
+        if ["room", "budget"].contains(wait?.kind), Admission.instead(of: me, among: tickets, machine: machine, limits: mode.limits, afterMinutes: 0, now: now.timeIntervalSince1970 * 1000) != nil { wait = nil }
         // Somebody else may be quicker. In the foreground it does not wait for longer than half of what the tool gives it: the session hears that it got no turn, and not only that time is up.
-        let given = (call.input["timeout"] as? NSNumber)?.doubleValue ?? Self.toolTimeoutMs, inBackground = (call.input["run_in_background"] as? Bool) == true
+        let given = (call.input["timeout"] as? NSNumber)?.doubleValue ?? Self.toolTimeoutMs
         var minutes = wait != nil || inBackground ? Self.sessionWaitMinutes : min(max(given / 120_000, 0.5), Self.sessionWaitMinutes)
         var entry = GateAnswer.Entry(command: "")
-        if let wait {
-            let line = Admission.waiting(tickets).filter { Admission.before($0, me) }.count + 1, why = wait.text(lang), last = heavy.count > 1 ? " +\(heavy.count - 1)" : ""
+        if let asked = wait {
             let inPlace = (call.agent != nil || !sessionGoesOn) && !inBackground
+            // The session goes on with something else: then nobody stands there any more, and it is like any other in the line.
+            if !inPlace { me.quick = nil }
+            let reason = inPlace ? asked : decide() ?? asked
+            let line = Admission.waiting(tickets).filter { Admission.before($0, me) }.count + 1, why = reason.text(lang), last = heavy.count > 1 ? " +\(heavy.count - 1)" : ""
             if inPlace {
                 minutes = Self.agentWaitMinutes
                 entry.timeoutMs = max(Self.agentTimeoutMs, (call.input["timeout"] as? NSNumber)?.intValue ?? 0)
@@ -181,7 +189,7 @@ public struct Gate: Sendable {
                                   "hog: no room for a heavy command now (\(heavy[0].text(lang))\(last)): \(why). It is number \(line) in line, in the background: it starts by itself and you are told when it is done. Do something else or stop here; do not sleep to wait for it, and do not call it again. See: hog queue.")
             }
         }
-        entry.command = entering(call.command, ram: ram, kind: kind, name: named, place: place, minutes: minutes, flags: found.leave?.flag ?? [])
+        entry.command = entering(call.command, ram: ram, kind: kind, name: named, place: place, minutes: minutes, flags: (me.quick == true ? ["--quick"] : []) + (found.leave?.flag ?? []))
         return .enter(entry)
     }
 
@@ -214,7 +222,7 @@ public struct Gate: Sendable {
         // The part that asks for its turn itself waits there. Next to another heavy one it would not: the whole line gets one turn, and nothing in it asks again.
         guard !heavy.isEmpty else { return .enter(.init(command: call.command, background: true, context: context)) }
         let kind = Self.kind(heavy), place = Self.place(heavy[0].folder ?? call.cwd), named = title(call, heavy)
-        let line = entering(call.command, ram: guess(heavy, kind: kind, place: place), kind: kind, name: named, place: place, minutes: Self.sessionWaitMinutes, flags: ["--when-away"])
+        let line = entering(call.command, ram: guess(heavy, log.usual(kind: kind, place: place).peak), kind: kind, name: named, place: place, minutes: Self.sessionWaitMinutes, flags: ["--when-away"])
         return .enter(.init(command: line, background: true, context: context))
     }
 
@@ -225,9 +233,9 @@ public struct Gate: Sendable {
     }
 
     /// What the last ones like it took, or else what is usual for its family.
-    private func guess(_ heavy: [HeavyHit], kind: String, place: String) -> Double {
+    private func guess(_ heavy: [HeavyHit], _ peak: QueueLog.Peak?) -> Double {
         let usual = heavy.map { scan.tools.ramGb($0.family, or: policy.defaultRamGb) }.max() ?? policy.defaultRamGb
-        return log.usualPeak(kind: kind, place: place).map { peak in
+        return peak.map { peak in
             let like = min(max((peak.gb * 1.2 * 10).rounded(.up) / 10, 0.5), max(usual * 2, 8))
             return peak.ofSuchRuns ? like : max(like, usual)
         } ?? usual
@@ -258,19 +266,19 @@ public struct Gate: Sendable {
         }
     }
 
+    /// Those of these numbers that are Claude sessions, and not started by the one that asks.
+    private func sessions(_ pids: [Int32]) -> [KillRules.Reason] {
+        guard pids.contains(where: { ProcessReader.pidPath($0).map { Keeper.isClaude($0) } ?? false }) else { return [] }
+        let now = RunningPrograms.now()
+        return pids.filter { now.isSession($0) && now.isOthers($0) }.map { .holds("kill \($0)", ["claude"]) }
+    }
+
     /// What a line is, for the log: its families and how much of the project it looks at (`jest:files`, `eslint+typescript:all`).
     /// Commands of the same kind in the same place need about the same memory.
     static func kind(_ hits: [HeavyHit]) -> String {
         let extents = hits.compactMap(\.extent), families = Set(hits.map(\.family)).sorted().joined(separator: "+")
         guard extents.count == hits.count, let most = extents.max() else { return families }
         return families + ":" + most.rawValue
-    }
-
-    /// Those of these numbers that are Claude sessions, and not started by the one that asks.
-    private func sessions(_ pids: [Int32]) -> [KillRules.Reason] {
-        guard pids.contains(where: { ProcessReader.pidPath($0).map { Keeper.isClaude($0) } ?? false }) else { return [] }
-        let now = RunningPrograms.now()
-        return pids.filter { now.isSession($0) && now.isOthers($0) }.map { .holds("kill \($0)", ["claude"]) }
     }
 
     /// What a command given to `hog run` is.
@@ -319,22 +327,34 @@ extension QueueLog {
     /// The highest peak of the last few commands of this kind in this place, or else in the same project (`shop/search` and
     /// `shop/cart` are two checkouts of one); `nil` when there were none worth learning from. Five quick runs of one test file say nothing
     /// about the whole suite, so runs of files, of a part and of everything are kept apart (`Gate.kind`). Nor does one that took more than the machine has (`StopReason.tooBig`): something was wrong with it.
-    public func usualPeak(kind: String, place: String, last: Int = 5, below totalGb: Double = MachineProbe.totalGb) -> Peak? {
-        guard let data = FileManager.default.contents(atPath: file), data.count <= Self.maxBytes * 2 else { return nil }
+    /// One that was over at once says little, it may have failed. When nothing else is known of such runs in this project and three of them were, that is how they are: a guess of five gigabytes had stood for days, for
+    /// scripts that took a tenth of one and were gone before anybody could learn from it.
+    /// `seconds`: how long they take as a rule, those that were over at once too: the one in the middle of the last few in this place, or else in the same project. One that failed has not shown how long it takes, unless it took long
+    /// even so: tests that never pass are waited for just as long every time.
+    public func usual(kind: String, place: String, last: Int = 5, below totalGb: Double = MachineProbe.totalGb) -> (peak: Peak?, seconds: Double?) {
+        guard let data = FileManager.default.contents(atPath: file), data.count <= Self.maxBytes * 2 else { return (nil, nil) }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         let project = place.split(separator: "/").first, (family, extent) = Self.parts(kind)
-        var peaks: [Double] = [], near: [Double] = [], related: [Double] = []
-        for line in data.split(separator: 0x0A).reversed() where peaks.count < last {
+        var peaks: [Double] = [], near: [Double] = [], related: [Double] = [], took: [Double] = [], tookNear: [Double] = [], brief = 0
+        // Until both are known: five that failed tell what they took, and nothing about how long such runs take.
+        for line in data.split(separator: 0x0A).reversed() where peaks.count < last || took.count < last {
             // Cheap first: most lines are about something else.
             guard line.range(of: Data(#""event":"end""#.utf8)) != nil, let e = try? decoder.decode(Entry.self, from: line),
-                  let other = e.kind.map(Self.parts), other.family == family, e.code != QueueCode.cancelled, let p = e.peak, p > 0, totalGb <= 0 || p <= totalGb, (e.seconds ?? 0) >= 5 || p >= 0.5 else { continue }
-            if let extent, other.extent == extent {
-                if e.place == place { peaks.append(p) } else if near.count < last, project != nil, e.place.split(separator: "/").first == project { near.append(p) }
-            } else if e.place == place, related.count < last, Self.isNarrower(other.extent, than: extent) { related.append(p) }
+                  let other = e.kind.map(Self.parts), other.family == family, e.code != QueueCode.cancelled else { continue }
+            let isSuch = extent != nil && other.extent == extent, isHere = isSuch && e.place == place, isNear = isSuch && project != nil && e.place.split(separator: "/").first == project
+            if let s = e.seconds, (e.code ?? 0) == 0 || s > Gate.quickS { if isHere { if took.count < last { took.append(s) } } else if isNear, tookNear.count < last { tookNear.append(s) } }
+            guard let p = e.peak, p > 0, totalGb <= 0 || p <= totalGb else { continue }
+            guard (e.seconds ?? 0) >= 5 || p >= 0.5 else { brief += (isHere || isNear) && (e.code ?? 0) == 0 ? 1 : 0; continue }
+            if isHere { if peaks.count < last { peaks.append(p) } } else if isNear { if near.count < last { near.append(p) } } else if e.place == place, related.count < last, Self.isNarrower(other.extent, than: extent) { related.append(p) }
         }
-        return (peaks.max() ?? near.max()).map { Peak(gb: $0, ofSuchRuns: true) } ?? related.max().map { Peak(gb: $0, ofSuchRuns: false) }
+        let known = peaks.max() ?? near.max() ?? (brief >= 3 ? Self.briefGb : nil)
+        let long = took.isEmpty ? tookNear : took
+        return (known.map { Peak(gb: $0, ofSuchRuns: true) } ?? related.max().map { Peak(gb: $0, ofSuchRuns: false) }, long.isEmpty ? nil : long.sorted()[long.count / 2])
     }
+
+    /// What is set aside for those then, with the margin of `Gate.guess`: a gigabyte, the least that hog lets anything in with that it only guesses at.
+    private static let briefGb = 0.8
 
     private static func isNarrower(_ a: HeavyHit.Extent?, than b: HeavyHit.Extent?) -> Bool {
         guard let a, let b else { return true }
