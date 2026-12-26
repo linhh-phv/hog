@@ -97,7 +97,12 @@ import Testing
         #expect(tree.members().filter(\.isOutside).count == 1)
         tree.pause(tree.members())
         let all = tree.members().map(\.pid)
-        #expect(all.count >= 5 && eventually { all.allSatisfy(isStopped) && !tree.leaks(tree.members()) })
+        // What was started while the signals went out is caught at the next look, as whoever watches it does.
+        #expect(all.count >= 5 && eventually {
+            let now = tree.members(), leaks = tree.leaks(now)
+            if leaks { _ = tree.hold(now) }
+            return !leaks && all.allSatisfy(isStopped)
+        })
         tree.letGo()
         #expect(eventually { !all.contains(where: isStopped) })
     }

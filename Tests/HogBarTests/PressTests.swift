@@ -82,10 +82,10 @@ import Testing
         #expect(wrong.isEmpty, "\(wrong)")
     }
 
-    /// Six wait: three are on the page, one press shows them all, another puts them away, and a menu that is opened again begins with three.
+    /// Five wait: three are on the page, one press shows them all, another puts them away, and a menu that is opened again begins with three.
     @Test func aLongLineIsOnePressAway() async {
         let wrong = await Stage.play { s in
-            let waiting = try (1...6).map { try s.job("yarn lint", .waiting, ram: 40, ageS: 100 - Double($0)) }
+            let waiting = try (1...5).map { try s.job("yarn lint", .waiting, ram: 40, ageS: 100 - Double($0)) }
             @MainActor func shown() -> Int { waiting.filter { s.places["job:\($0)"] != nil }.count }
             s.model.menu(open: true)
             s.expect(s.waits { s.places["queue:more"] != nil }, "\(s.places.keys.sorted())")
@@ -93,23 +93,24 @@ import Testing
             s.expect(shown() == 3, "\(shown()) of them")
             s.picture("5-long-line")
             try s.pressLine("queue:more")
-            s.expect(s.waits { shown() == 6 && s.places["queue:fewer"] != nil && s.places["queue:more"] == nil }, "all of them, and the way back")
+            s.expect(s.waits { shown() == 5 && s.places["queue:fewer"] != nil && s.places["queue:more"] == nil }, "all of them, and the way back")
             s.picture("6-all-of-it")
-            // Reading one of them does not take the way back away.
+            // Reading one of them does not take the way back away: without it on the page only one would be left out, and that is never said.
             s.model.board.opened = waiting[3]
             s.rest(0.3)
             s.expect(s.places["queue:fewer"] != nil, "still there")
             s.model.board.opened = nil
             try s.pressLine("queue:fewer")
             s.expect(s.waits { shown() == 3 && s.places["queue:more"] != nil }, "put away")
-            s.rest(1.2)
+            // Nothing rests any more from the press before.
+            s.expect(s.waits { !s.model.board.isHeld && !s.model.cleanHeld }, "at rest")
             // Lines came where the pointer is: the second click of a double click must not put a job first.
             s.model.showJobs(all: true)
             s.expect(s.model.board.isHeld && s.model.cleanHeld, "the buttons rest from the press on, not from the next look at the queue")
             // The last of them can be put first like any other.
             s.rest(1.2)
-            try s.pressSlot("job:\(waiting[5])")
-            s.expect(s.waits { s.asked(.first, waiting[5]) }, "asked to go first")
+            try s.pressSlot("job:\(waiting[4])")
+            s.expect(s.waits { s.asked(.first, waiting[4]) }, "asked to go first")
             s.model.menu(open: false)
             s.expect(!s.model.board.showsAll, "closed")
         }
