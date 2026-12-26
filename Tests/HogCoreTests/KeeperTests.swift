@@ -18,7 +18,15 @@ import Testing
             try setMachine(80)
         }
         deinit {
-            for p in started where p.isRunning { kill(p.processIdentifier, SIGCONT); kill(p.processIdentifier, SIGKILL); p.waitUntilExit() }
+            // With all that is under it: a shell that is killed leaves what it runs behind, 120 MB each for half a minute.
+            let running = ProcessTree.table()
+            var its = Set(started.filter(\.isRunning).map(\.processIdentifier)), found = 0
+            while its.count > found {
+                found = its.count
+                its.formUnion(running.filter { its.contains($0.ppid) }.map(\.id.pid))
+            }
+            for pid in its { kill(pid, SIGCONT); kill(pid, SIGKILL) }
+            for p in started where p.isRunning { p.waitUntilExit() }
             try? FileManager.default.removeItem(atPath: dir)
         }
 
@@ -280,7 +288,6 @@ import Testing
         let me = Ticket(id: 7, at: 1, ram: 3, alone: true, name: "timed")
         let limits = QueuePolicy().idle
         #expect(Admission.decide(me, among: box.store.all() + [me], machine: MachineState(totalGb: 16, freePct: 80, pressure: 1), policy: QueuePolicy(), mode: .idle, limits: limits) == nil)
-        for p in box.started { kill(p.processIdentifier, SIGTERM) }
     }
 
     /// It came round the gate and holds more than the machine has. Its session sees it end and hears nothing, so the books say that.

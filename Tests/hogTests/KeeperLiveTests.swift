@@ -132,7 +132,7 @@ import Testing
     @Test func whatHasAWatcherAlreadyIsNotTakenTwice() throws {
         let box = try Sandbox(), other = try Sandbox(), mark = "HOG_TEST_MARK=\(UUID().uuidString)", parts = mark.split(separator: "=").map(String.init), pids = box.dir + "/pids"
         let daemon = "/usr/bin/perl -MPOSIX -e 'if (fork) { select(undef,undef,undef,0.6); exit } POSIX::setsid(); exec @ARGV' '\(Sandbox.binary)' run --ram 1 -- /bin/sleep 60"
-        let job = try box.start(shell: "'\(Sandbox.binary)' enter --for $$ --soft --ram 1; HOG_QUEUE_DIR='\(other.store.directory)' HOG_QUEUE_LOG=/dev/null HOG_QUEUE_TEST='{\"freePct\":80}' \(daemon); echo ready > '\(pids)'; /bin/sleep 60",
+        let job = try box.start(shell: "'\(Sandbox.binary)' enter --for $$ --soft --ram 1; HOG_QUEUE_DIR='\(other.store.directory)' HOG_QUEUE_LOG=/dev/null HOG_QUEUE_TEST='{\"freePct\":80}' \(daemon); echo ready > '\(pids)'; exec /bin/sleep 60",
                                 [parts[0]: parts[1]])
         #expect(eventually { access(pids, F_OK) == 0 && box.store.all().first?.orphans?.isEmpty == false }, "\(box.store.all())")
         let orphan = try #require(box.store.all().first?.orphans?.first)
