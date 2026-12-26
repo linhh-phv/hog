@@ -99,7 +99,7 @@ enum Renderer {
             write(model, dir, "\(name)-light")
             write(model, dir, "\(name)-dark", dark: true)
         }
-        // More pictures of a scene with something opened: `name scene light|dark open…`, where what is open is `meter:ram`, `usage:<id>`, `job:<id>`, `clean:<id>`,
+        // More pictures of a scene with something opened: `name scene light|dark open…`, where what is open is `meter:ram`, `usage:<id>`, `job:<id>`, `jobs:all`, `clean:<id>`,
         // `ask:job:<id>`, `ask:clean:<id>`, `ask:off`, `ask:stop` (a made-up plan), `page:all`, `page:settings`, `sort:cpu`, `toast:<words>`, `tall:<points>` (0 = as high as it likes).
         let shots = value("--shots").flatMap { try? String(contentsOfFile: $0, encoding: .utf8) } ?? ""
         for line in shots.split(separator: "\n") where !line.hasPrefix("#") {
@@ -133,6 +133,7 @@ enum Renderer {
         case "meter": model.openMeter = rest
         case "usage": model.openUsage = nth(rest, model.menu?.usage.map(model.usageRows) ?? [])
         case "job": model.board.opened = job(rest)
+        case "jobs": model.board.showsAll = rest == "all"
         case "clean": model.openClean = clean(rest)
         case "sort": model.sort(by: rest == "cpu" ? .cpu : .ram)
         case "toast": model.toast = .init(text: rest.replacingOccurrences(of: "_", with: " "))

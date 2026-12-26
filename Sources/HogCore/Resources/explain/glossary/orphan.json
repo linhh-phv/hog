@@ -14,7 +14,7 @@
     "en": "Not counted: macOS background services, widgets, and things you keep running on purpose (tmux, screen…)."
   },
   "act": {
-    "vi": "Mồ côi chưa có nghĩa là bỏ quên: hog chỉ gợi ý dọn thứ chắc chắn không ai dùng tiếp được.",
+    "vi": "Mồ côi chưa có nghĩa là bỏ quên: hog chỉ gợi ý tắt thứ chắc chắn không ai dùng tiếp được.",
     "en": "Orphaned does not mean forgotten: hog only suggests stopping what nobody can use any more."
   },
   "provenance": {

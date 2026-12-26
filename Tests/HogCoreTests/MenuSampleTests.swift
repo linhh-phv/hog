@@ -24,12 +24,12 @@ import Testing
     @Test func theLineAtTheTopSaysWhatTheDesignSays() {
         #expect(scene(.idle).status == MenuStatus(tone: .ok, title: "Máy rảnh", detail: "Không cần làm gì."))
         #expect(scene(.busy).status == MenuStatus(tone: .working, title: "Máy chạy hết công suất", detail: "Queue chờ RAM. Không cần làm gì."))
-        #expect(scene(.yoursFirst).status == MenuStatus(tone: .act, title: "Job của bạn chờ RAM", detail: "Thiếu 0,6 GB · dọn watchman là đủ."))
+        #expect(scene(.yoursFirst).status == MenuStatus(tone: .act, title: "Job của bạn chờ RAM", detail: "Thiếu 0,6 GB RAM · tắt watchman là đủ."))
         #expect(scene(.yoursFourth).status == MenuStatus(tone: .working, title: "Máy đang chạy job", detail: "Job của bạn chờ RAM · thiếu 3,8 GB."))
-        #expect(scene(.cleanup).status == MenuStatus(tone: .ok, title: "Máy ổn", detail: "Nên dọn 2,2 GB · Spotlight đang ăn CPU."))
-        #expect(scene(.tight).status == MenuStatus(tone: .critical, title: "Máy thiếu RAM", detail: "hog đang cho 1 job nghỉ · nên dọn 1,8 GB."))
-        #expect(scene(.yoursFirst, .en).status == MenuStatus(tone: .act, title: "Your job is waiting for RAM", detail: "0.6 GB short · stopping watchman is enough."))
-        #expect(scene(.tight, .en).status.detail == "hog paused 1 job · 1.8 GB to clean up.")
+        #expect(scene(.cleanup).status == MenuStatus(tone: .ok, title: "Máy ổn", detail: "Nên tắt 2 thứ, giữ 2,2 GB · Spotlight đang ăn CPU.", brief: "Nên tắt 2 thứ · Spotlight đang ăn CPU."))
+        #expect(scene(.tight).status == MenuStatus(tone: .critical, title: "Máy thiếu RAM", detail: "hog đang cho 1 job nghỉ · nên tắt watchman, giữ 1,8 GB.", brief: "hog đang cho 1 job nghỉ · nên tắt watchman."))
+        #expect(scene(.yoursFirst, .en).status == MenuStatus(tone: .act, title: "Your job is waiting for RAM", detail: "0.6 GB of RAM short · stopping watchman is enough."))
+        #expect(scene(.tight, .en).status.detail == "hog paused 1 job · stop watchman, 1.8 GB.")
     }
 
     @Test func whatIsLeftAndWhatIsMissingAreTheSumOfTheNumbersShown() throws {
@@ -55,28 +55,28 @@ import Testing
         let first = try #require(scene(.yoursFirst).queue.waiting.first)
         guard case .short(let card)? = first.slot else { Issue.record("\(String(describing: first.slot))"); return }
         #expect(first.owner == .you && card.shortGb == 0.6 && card.roomGb == 0.9 && card.text.plain == "Có 0,9 GB / cần 1,5 GB · đủ là tự chạy." && card.text.filter(\.bold).map(\.text) == ["0,9 GB", "1,5 GB"])
-        #expect(card.fix?.cleanupId == "watchman" && card.fix?.isEnough == true && card.fix?.text.plain == "Dọn watchman là đủ (thêm chừng 0,8 GB)." && card.fix?.text.filter(\.bold) == [MenuRun("watchman", bold: true)])
+        #expect(card.fix?.cleanupId == "watchman" && card.fix?.isEnough == true && card.fix?.text.plain == "Tắt watchman là đủ (thêm chừng 0,8 GB)." && card.fix?.text.filter(\.bold) == [MenuRun("watchman", bold: true)])
         #expect(first.explain.map(\.text) == ["khả dụng 4,9 GB − chừa 4 GB cho macOS và app = còn nhận được 0,9 GB", "· thiếu 0,6 GB."])
         #expect(first.notes == ["Chừa 4 GB thay vì 4,8 GB vì job số 1 đã chờ hơn 1 phút.", "Job của bạn chỉ trừ phần job của chính bạn đã đặt trước."])
 
         let tight = try #require(scene(.tight).queue.waiting.first)
         guard case .short(let short)? = tight.slot else { Issue.record("\(String(describing: tight.slot))"); return }
-        #expect(short.roomGb == 0 && short.fix?.isEnough == false && short.fix?.text.plain == "Dọn watchman thêm chừng 0,8 GB, chưa đủ.", "below the floor one thing cleaned up does not open the door")
+        #expect(short.roomGb == 0 && short.fix?.isEnough == false && short.fix?.text.plain == "Tắt watchman thêm chừng 0,8 GB, chưa đủ.", "below the floor stopping one thing does not open the door")
 
         let fourth = scene(.yoursFourth).queue.waiting
         guard case .short(let big)? = fourth[0].slot else { Issue.record("\(String(describing: fourth[0].slot))"); return }
-        #expect(big.fix == nil && big.holder == MenuPoint("Jest · photo-app", "đang dùng 1,3 GB, xong là trả."), "nothing to clean up: who holds the memory")
+        #expect(big.fix == nil && big.holder == MenuPoint("Jest · photo-app", "đang dùng 1,3 GB, xong là trả."), "nothing to stop: who holds the memory")
         #expect(fourth[3].slot == .button(QueueButton(ask: .first, losesWork: false)) && fourth[3].notes.last == "Đứng sau 3 job.")
     }
 
     @Test func aJobOfASessionThatWorksAloneGetsAButtonAndNoCard() {
         let busy = scene(.busy).queue
-        #expect(busy.waiting.allSatisfy { $0.slot == .button(QueueButton(ask: .first, losesWork: false)) && $0.owner == .unattended } && !busy.hasYoursWaiting)
+        #expect(busy.waiting.allSatisfy { $0.slot == .button(QueueButton(ask: .first, losesWork: false)) && $0.owner == .unattended })
         #expect(busy.waiting[3].overLimit == "hết hạn mức 8 GB" && busy.waiting[3].explain.first?.text == "job đang chạy xin 6,8 GB + job này 5 GB = 11,8 GB > 8 GB")
-        #expect(busy.summary == "3 chạy · 7 chờ" && busy.yours?.text == "chưa có job nào" && busy.runningHeldGb.map(MenuRoom.shown) == 3.8)
+        #expect(busy.summary == "3 đang chạy · 7 chờ" && busy.yours == .init(running: 0, waiting: 0))
         #expect(busy.running[2].notes == ["Job này cần máy yên nên hog cho job khác vào chậm hơn."] && busy.running[0].stop?.points.first == MenuPoint("Mất:", "2:14 đã chạy. Phải chạy lại từ đầu."))
         let tight = scene(.tight).queue
-        #expect(tight.paused.first?.slot == .button(QueueButton(ask: .resume, losesWork: false)) && tight.summary == "1 chạy · 1 nghỉ · 2 chờ" && scene(.yoursFirst).queue.hasYoursWaiting)
+        #expect(tight.paused.first?.slot == .button(QueueButton(ask: .resume, losesWork: false)) && tight.summary == "1 đang chạy · 1 đang nghỉ · 2 chờ" && scene(.yoursFirst).queue.yours?.waiting == 1)
         #expect(scene(.idle).queue.emptyText == "Không có job nặng nào. hog đang theo dõi 2 Claude session: bạn và 1 session tự chạy." && scene(.idle).queue.summary == "trống")
         #expect(scene(.idle, .en).queue.emptyText == "No heavy jobs. hog is watching 2 Claude sessions: yours and 1 unattended.")
     }

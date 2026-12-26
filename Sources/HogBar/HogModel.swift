@@ -12,6 +12,8 @@ final class QueueBoard: ObservableObject {
     @Published var at = Date()
     /// The opened line; one at a time.
     @Published var opened: Int32?
+    /// "Xem N job nữa" was pressed: until the menu closes all that wait are listed.
+    @Published var showsAll = false
     /// What a person just asked of a command, until it shows.
     @Published var asked: [Int32: JobRequest] = [:]
     /// Lines whose buttons rest for a moment (`QueueLocks`).
@@ -54,20 +56,18 @@ final class HogModel: ObservableObject {
     @Published private(set) var sort: MenuUsage.Sort = .ram
     /// The order the lines of "Đang chạy" stand in, and when it may change.
     @Published private(set) var usageOrder = UsageOrder()
-    /// The opened number, the opened line of "Đang chạy" and of "Nên dọn": one of each. They are remembered by id, so a new scan does not close them.
+    /// The opened number, the opened line of "Đang chạy" and of "Nên tắt": one of each. They are remembered by id, so a new scan does not close them.
     @Published var openMeter: String?
     @Published var openUsage: String?
     @Published var openClean: String?
-    /// The module at the top of the scrolled part, and where the jump bar sends it.
-    @Published var section: String? = "run"
     /// How high the main page is: the other pages are as high, so that going there and back does not resize the menu.
     var mainHeight: CGFloat = 0
     @Published var search = ""
     @Published var stopPlan: StopPlan?
     @Published var stopRunning = false
-    /// What is being cleaned away right now: its button rests.
+    /// What is being stopped right now: its button rests.
     @Published private(set) var cleaning: String?
-    /// Every "Dọn" rests: the scan it goes by is not back yet, or something just moved (`MenuLocks`).
+    /// Every "Tắt" rests: the scan it goes by is not back yet, or something just moved (`MenuLocks`).
     @Published private(set) var cleanHeld = false
     /// What came of the last thing a person pressed; on every page, for a moment.
     struct Toast: Equatable { var text: String; var failed = false }
@@ -87,7 +87,7 @@ final class HogModel: ObservableObject {
     @Published var catRuns: Bool = UserDefaults.standard.object(forKey: "catRuns") as? Bool ?? true {
         didSet { UserDefaults.standard.set(catRuns, forKey: "catRuns"); drawCat() }
     }
-    /// "Nên dọn" also lists what is hardly worth the press (under 50 MB).
+    /// "Nên tắt" also lists what is hardly worth the press (under 50 MB).
     @Published var showsSmall: Bool = UserDefaults.standard.object(forKey: "showsSmall") as? Bool ?? false {
         didSet { UserDefaults.standard.set(showsSmall, forKey: "showsSmall"); rebuildMenu() }
     }
@@ -232,7 +232,7 @@ final class HogModel: ObservableObject {
             usageOrder.sortWithTheNextScan()
             rebuildMenu()
         } else {
-            (board.opened, question, openMeter) = (nil, nil, nil)
+            (board.opened, board.showsAll, question, openMeter) = (nil, false, nil, nil)
             // Its gates were asked for the machine as it was: nobody comes back to that question later.
             if !stopRunning { stopPlan = nil }
         }
@@ -458,7 +458,7 @@ final class HogModel: ObservableObject {
             toast = Toast(text: made.cleanups.first { $0.id == id }.map { MenuText.notCleaned($0.name, lang) } ?? MenuText.label(.gone, lang), failed: true)
         }
         let top = made.usage.map { Array(usageRows($0).prefix(UsageModule.shown)) } ?? []
-        blocks.add(MenuLayout(made, chosen: .init(meter: openMeter, usage: openUsage, clean: openClean, job: board.opened, sort: sort), top: top, shown: UsageModule.shown), at: now)
+        blocks.add(MenuLayout(made, chosen: .init(meter: openMeter, usage: openUsage, clean: openClean, job: board.opened, allJobs: board.showsAll, sort: sort), top: top, shown: UsageModule.shown), at: now)
         showLocks(at: now)
     }
 
@@ -540,9 +540,9 @@ final class HogModel: ObservableObject {
         }
     }
 
-    // MARK: "Nên dọn"
+    // MARK: "Nên tắt"
 
-    /// "Dọn" on a line. What loses nothing is done at once; everything else asks first, and says what is lost.
+    /// "Tắt" on a line. What loses nothing is done at once; everything else asks first, and says what is lost.
     func clean(_ id: String) {
         guard cleaning == nil, !cleanHeld, let c = menu?.cleanups.offered.first(where: { $0.id == id }) else { return }
         if c.losesNothing, !c.manual { runClean(id) } else { question = .clean(id) }

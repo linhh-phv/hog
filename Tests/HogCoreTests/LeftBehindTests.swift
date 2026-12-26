@@ -3,7 +3,7 @@ import Foundation
 import Testing
 @testable import HogCore
 
-/// "Nên dọn" is what nobody seems to need any more. Each of these stood on it, on a real machine, while somebody was using it.
+/// "Nên tắt" is what nobody seems to need any more. Each of these stood on it, on a real machine, while somebody was using it.
 @Suite struct LeftBehindTests {
     let now = Date(timeIntervalSince1970: 1_792_990_000)
     let analyzer: Analyzer = {
@@ -29,7 +29,7 @@ import Testing
         return s
     }
 
-    /// `offered`: "Nên dọn" has a line for it. `sure`: with a button. `wroteAgo`: seconds since the last write, of the processes that have a file open for that.
+    /// `offered`: "Nên tắt" has a line for it. `sure`: with a button. `wroteAgo`: seconds since the last write, of the processes that have a file open for that.
     func look(_ s: Scan, _ pid: Int32, wroteAgo: [Int32: Double] = [:], partner: Bool? = false) throws -> (finding: Finding?, item: Item, offered: Bool, sure: Bool, bytes: Int64?) {
         var analyzer = analyzer
         analyzer.partner = { _ in partner }
@@ -67,7 +67,7 @@ import Testing
     }
 
     /// A loop that waits for a language server, a log of one that is read, a program in a folder with such a name, a session that was asked about it: all of them were taken for the server itself, and a
-    /// press on "Dọn" ended them.
+    /// press on "Tắt" ended them.
     @Test(arguments: [
         ("/bin/bash", "-c while pgrep -f /x/typescript/lib/tsserver.js --useNodeIpc; do sleep 5; done"), ("/usr/bin/tail", "-F /x/exthost/ms-python.vscode-pylance-1/pylance.log"),
         ("/opt/homebrew/bin/node", "/w/tsserver.js-proxy/server.js --port 1"), ("/x/native-binary/claude", "-p why does /x/typescript/lib/tsserver.js --useNodeIpc hang"),

@@ -56,7 +56,7 @@ import Testing
 
     @Test func idleNothingQueued() {
         let q = menu([], machine(freeGb: 9.6))
-        #expect(q.isEmpty && q.summary == "trống" && q.yours == .init(running: 0, waiting: 0, text: "chưa có job nào") && q.roomGb == nil && q.commonReason == nil)
+        #expect(q.isEmpty && q.summary == "trống" && q.yours == .init(running: 0, waiting: 0) && q.roomGb == nil && q.commonReason == nil)
         #expect(q.emptyText == "Không có job nặng nào. hog đang theo dõi 5 Claude session: bạn và 4 session tự chạy.")
         #expect(menu([], machine(freeGb: 9.6), QueuePolicy()).yours == nil, "no session works alone here: nothing is anybody's")
     }
@@ -65,7 +65,7 @@ import Testing
         let running = [ticket(1, .running, ram: 2.4, used: 1.1), ticket(2, .running, ram: 2.6, used: 1.1), ticket(3, .running, ram: 1.8, used: 1.6)]
         let waiting = [ticket(11, ram: 1, ago: 57), ticket(12, ram: 1.5, ago: 53), ticket(13, ram: 3, ago: 50), ticket(14, ram: 5, ago: 40)]
         let q = menu(running + waiting, machine(freeGb: 6.2))
-        #expect(q.summary == "3 chạy · 4 chờ" && q.runningHeldGb.map(MenuRoom.shown) == 3.8 && q.roomGb == 0 && q.yours?.text == "chưa có job nào" && !q.hasYoursWaiting)
+        #expect(q.summary == "3 đang chạy · 4 chờ" && q.roomGb == 0 && q.yours == .init(running: 0, waiting: 0))
         #expect(q.commonReason == MenuPoint("Chưa còn chỗ", "· khả dụng 6,2 GB − chừa cho máy 4,8 GB − job đang chạy đặt trước 3 GB."))
         #expect(q.waiting[0].slot == .button(first) && q.waiting[0].owner == .unattended && q.waiting[0].title == "swift test · photo-app", "first in line, and the queue's share keeps it out: pressing does something")
         #expect(q.waiting[0].explain.map(\.text) == ["khả dụng 6,2 GB − chừa 4,8 GB cho macOS và app − 3 GB job đang chạy đã đặt trước = −1,6 GB, chưa còn chỗ", "· thiếu 2,6 GB."], "1,6 below nothing, and the 1 it needs")
@@ -81,11 +81,11 @@ import Testing
                        ticket(21, ram: 1.5, alone: false, ago: 492, front: 100, name: "go test ./... -race", project: "api", tool: "Go test"), ticket(13, ram: 3, ago: 1068)]
         let q = menu(tickets, machine(freeGb: 4.9, pressure: 2), cleanups: [cleanup("watchman", gb: 1.8)])
         let mine = try #require(q.waiting.first)
-        #expect(mine.id == 21 && mine.owner == .you && mine.title == "Go test · api" && mine.note == "./... -race" && q.hasYoursWaiting && q.yours?.text == "1 đang chờ")
+        #expect(mine.id == 21 && mine.owner == .you && mine.title == "Go test · api" && mine.note == "./... -race" && q.yours == .init(running: 0, waiting: 1))
         #expect(mine.wait?.kind == "room" && mine.buttons == [QueueButton(ask: .cancel, losesWork: false)] && mine.stop == nil)
         guard case .short(let card)? = mine.slot else { Issue.record("\(String(describing: mine.slot))"); return }
         #expect(card.shortGb == 0.6 && card.roomGb == 0.9 && card.askedGb == 1.5 && card.text.plain == "Có 0,9 GB / cần 1,5 GB · đủ là tự chạy.")
-        #expect(card.fix?.cleanupId == "watchman" && card.fix?.isEnough == true && card.fix?.text.plain == "Dọn watchman là đủ (thêm chừng 1,8 GB).")
+        #expect(card.fix?.cleanupId == "watchman" && card.fix?.isEnough == true && card.fix?.text.plain == "Tắt watchman là đủ (thêm chừng 1,8 GB).")
         #expect(mine.explain.map(\.text) == ["khả dụng 4,9 GB − chừa 4 GB cho macOS và app = còn nhận được 0,9 GB", "· thiếu 0,6 GB."])
         #expect(mine.notes == ["Chừa 4 GB thay vì 4,8 GB vì job số 1 đã chờ hơn 1 phút.", "Job của bạn chỉ trừ phần job của chính bạn đã đặt trước."])
         #expect(q.roomGb == 0.9 && q.commonReason == nil, "there is something to give, only not enough for this one")
@@ -99,7 +99,7 @@ import Testing
                        ticket(31, ram: 5, alone: false, ago: 48, project: "mobile-app", tool: "Gradle"), ticket(32, ram: 3.5, alone: false, ago: 41, project: "mobile-app", tool: "Jest"),
                        ticket(33, ram: 2.5, alone: false, ago: 33, project: "web-admin", tool: "Vite"), ticket(15, ram: 3, ago: 33)]
         let q = menu(tickets, machine(freeGb: 6.9))
-        #expect(q.yours == .init(running: 1, waiting: 3, text: "1 đang chạy · 3 đang chờ") && q.roomGb == 1.2, "only the person's own running job counts against the person's: 6,9 − 4,8 − 0,9")
+        #expect(q.yours == .init(running: 1, waiting: 3) && q.roomGb == 1.2, "only the person's own running job counts against the person's: 6,9 − 4,8 − 0,9")
         guard case .short(let card)? = q.waiting[0].slot else { Issue.record("\(String(describing: q.waiting[0].slot))"); return }
         #expect(card.shortGb == 3.8 && card.fix == nil && card.holder == MenuPoint("Jest · photo-app", "đang dùng 1,3 GB, xong là trả."))
         #expect(q.waiting[2].slot == .button(first) && q.waiting[2].owner == .you && q.waiting[2].notes.last == "Đứng sau 2 job.", "behind others, it can be put first whoever it belongs to")
@@ -109,7 +109,7 @@ import Testing
 
     @Test func cleanupOneJobRunsAndNobodyWaits() {
         let q = menu([ticket(1, .running, ram: 1.2, used: 0.7, ago: 26, name: "jest src/features/editor", tool: "Jest")], machine(freeGb: 7.4))
-        #expect(q.summary == "1 chạy" && q.waiting.isEmpty && q.roomGb == nil && q.emptyText == nil && q.running[0].slot == nil && q.running[0].note == "src/features/editor")
+        #expect(q.summary == "1 đang chạy · 0 chờ" && q.waiting.isEmpty && q.roomGb == nil && q.emptyText == nil && q.running[0].slot == nil && q.running[0].note == "src/features/editor")
         #expect(q.running[0].explain == [MenuPoint("Đang giữ 717 MB", "(xin 1,2 GB). Xong là trả RAM cho queue.")])
     }
 
@@ -117,13 +117,13 @@ import Testing
         let tickets = [ticket(1, .running, ram: 1.5, used: 1.2, ago: 187, name: "jest --ci", project: "shop", tool: "Jest"), ticket(2, .running, ram: 3.5, used: 3.1, ago: 80, frozen: true, name: "swift build -c release", tool: "swift build"),
                        ticket(21, ram: 1.5, alone: false, ago: 145, name: "go test ./... -race", project: "api", tool: "Go test"), ticket(15, ram: 3, ago: 333)]
         let q = menu(tickets, machine(freeGb: 2.9, pressure: 2), cleanups: [cleanup("watchman", gb: 1.8)])
-        #expect(q.summary == "1 chạy · 1 nghỉ · 2 chờ" && q.pausedHeldGb == 3.1 && q.roomGb == 0)
+        #expect(q.summary == "1 đang chạy · 1 đang nghỉ · 2 chờ" && q.pausedHeldGb == 3.1 && q.roomGb == 0)
         #expect(q.commonReason == MenuPoint("RAM khả dụng 2,9 GB, dưới mức an toàn 3,2 GB", "· hog cho 1 job nghỉ, chưa nhận thêm job."))
         let paused = try #require(q.paused.first)
         #expect(paused.slot == .button(QueueButton(ask: .resume, losesWork: false)) && paused.title == "swift build · photo-app" && paused.explain.first?.lead == "hog cho nghỉ (SIGSTOP)")
         #expect(paused.explain.first?.text.contains("dưới mức an toàn 3,2 GB") == true && paused.explain.first?.text.contains("(3,1 GB)") == true)
         guard case .short(let card)? = q.waiting[0].slot else { Issue.record("\(String(describing: q.waiting[0].slot))"); return }
-        #expect(card.shortGb == 3.4 && card.roomGb == 0 && card.fix?.isEnough == false && card.fix?.text.plain == "Dọn watchman thêm chừng 1,8 GB, chưa đủ.", "2,9 − 4,8, and the 1,5 it needs: more than the 1,8 of watchman")
+        #expect(card.shortGb == 3.4 && card.roomGb == 0 && card.fix?.isEnough == false && card.fix?.text.plain == "Tắt watchman thêm chừng 1,8 GB, chưa đủ.", "2,9 − 4,8, and the 1,5 it needs: more than the 1,8 of watchman")
         #expect(card.text.plain == "Còn thiếu 3,4 GB · đủ là tự chạy.")
         #expect(q.waiting[0].explain.first?.text == "khả dụng 2,9 GB − chừa 4,8 GB cho macOS và app = −1,9 GB, chưa còn chỗ", "what it is short of can be added up on the page")
         // Without the person's job in front of it, the paused one is what the next of them waits for.
@@ -136,7 +136,7 @@ import Testing
         var out = ticket(1, .running, ram: 2.4, used: 1.4, ago: 187, frozen: true, name: "jest --ci", project: "shop", tool: "Jest")
         (out.leaving, out.calm, out.over) = (nowMs - 2000, true, true)
         let q = menu([out, ticket(2, .running, ram: 1.8, used: 0.7)], machine(freeGb: 9.6)), job = try #require(q.running.first)
-        #expect(q.paused.isEmpty && q.summary == "2 chạy" && q.running.map(\.isLeaving) == [true, false])
+        #expect(q.paused.isEmpty && q.summary == "2 đang chạy · 0 chờ" && q.running.map(\.isLeaving) == [true, false])
         #expect(job.buttons.isEmpty && job.slot == nil && job.stop == nil && job.notes.isEmpty && job.explain.map(\.lead) == ["hog đang dừng job này."], "there is nothing left to press")
         let model = MenuModel.make(scan: nil, queue: overview([out], machine(freeGb: 9.6)), at: now, lang: .vi)
         #expect(model.status.title == "Máy đang chạy job" && model.status.tone == .working, "\(model.status)")
@@ -166,8 +166,8 @@ import Testing
     @Test func whatHelpsIsWhatBecomesAvailableAndNotWhatItHolds() throws {
         let room = MenuRoom(availableGb: 4.9, keptGb: 4, claimedGb: 0, floorGb: 3.2)  // 0,6 short for 1,5
         func fix(_ all: [MenuCleanup], asked: Double = 1.5, _ lang: Lang = .vi) -> MenuQueue.Fix? { MenuAdvice.fix(room, asked: asked, cleanups: all, lang) }
-        #expect(fix([cleanup("watchman", gb: 1.8, gain: 0.8)])?.text.plain == "Dọn watchman là đủ (thêm chừng 0,8 GB)." && fix([cleanup("watchman", gb: 1.8, gain: 0.8)])?.isEnough == true)
-        #expect(fix([cleanup("watchman", gb: 1.8, gain: 0.5)])?.text.plain == "Dọn watchman thêm chừng 0,5 GB, chưa đủ.")
+        #expect(fix([cleanup("watchman", gb: 1.8, gain: 0.8)])?.text.plain == "Tắt watchman là đủ (thêm chừng 0,8 GB)." && fix([cleanup("watchman", gb: 1.8, gain: 0.8)])?.isEnough == true)
+        #expect(fix([cleanup("watchman", gb: 1.8, gain: 0.5)])?.text.plain == "Tắt watchman thêm chừng 0,5 GB, chưa đủ.")
         #expect(fix([cleanup("watchman", gb: 1.8, gain: 0.58)])?.isEnough == false, "never rounded up to what is missing")
         #expect(fix([cleanup("watchman", gb: 1.8, gain: 0.02)]) == nil, "all of it lies in RAM: stopping it lets nobody in")
         var unknown = cleanup("watchman", gb: 1.8)
@@ -185,10 +185,10 @@ import Testing
         let first = try #require(theirs.waiting.first)
         #expect(first.slot == .button(self.first) && first.owner == .unattended && first.shortOf?.shortGb == 0.8 && first.shortOf?.fix?.isEnough == true && theirs.waiting[1].shortOf == nil)
         let model = MenuModel.make(scan: nil, queue: overview([ticket(11, ram: 9, ago: 40)], machine(freeGb: 7)), at: now, lang: .vi)
-        #expect(model.queue.waiting.first?.shortOf == nil || model.status.title != "Queue chờ RAM", "nothing to clean up: nothing to do")
+        #expect(model.queue.waiting.first?.shortOf == nil || model.status.title != "Queue chờ RAM", "nothing to stop: nothing to do")
     }
 
-    /// The limit is used up while most of the memory is free: that is not waiting for memory, and cleaning something up would not help.
+    /// The limit is used up while most of the memory is free: that is not waiting for memory, and stopping something would not help.
     @Test func whatWaitsForTheLimitIsNotSaidToWaitForMemory() throws {
         let tickets = [ticket(1, .running, ram: 6.8, used: 1), ticket(14, ram: 5, ago: 40)], q = overview(tickets, machine(freeGb: 14)), big = cleanup("watchman", gb: 1.8, gain: 0.8)
         let first = try #require(menu(tickets, machine(freeGb: 14), cleanups: [big]).waiting.first)
@@ -209,8 +209,7 @@ import Testing
 
     @Test func aPausedJobOfThePersonIsNotCalledRunning() {
         let q = menu([ticket(2, .running, ram: 3, used: 2, alone: false, frozen: true), ticket(21, ram: 1.5, alone: false, ago: 20)], machine(freeGb: 2.9))
-        #expect(q.yours == .init(running: 0, paused: 1, waiting: 1, text: "1 đang nghỉ · 1 đang chờ"), "\(String(describing: q.yours))")
-        #expect(MenuText.yours(running: 1, paused: 1, waiting: 0, .en) == "1 running · 1 paused")
+        #expect(q.yours == .init(running: 0, paused: 1, waiting: 1), "\(String(describing: q.yours))")
     }
 
     // MARK: the sum
@@ -306,7 +305,7 @@ import Testing
         #expect(q.waiting[0].title == "swift test · web-app" && q.waiting[0].note == "--filter Cart" && q.waiting[0].owner == nil && q.waiting[0].folder == "web-app/fix-login")
         #expect(q.waiting[1].title == "all tests · web-app" && q.waiting[1].note == nil && q.waiting[1].command == "web-app: all tests")
         #expect(q.running[0].title == "Chạy test" && q.running[0].project == nil && q.running[0].folder == nil && q.running[0].usedGb == nil && q.running[0].rootPid == nil)
-        #expect(q.running[0].explain == [MenuPoint("Đang chạy", "(xin 2 GB). Xong là trả RAM cho queue.")] && q.runningHeldGb == nil, "what nobody measured is not 0")
+        #expect(q.running[0].explain == [MenuPoint("Đang chạy", "(xin 2 GB). Xong là trả RAM cho queue.")] && q.running[0].usedGb == nil, "what nobody measured is not 0")
         #expect(q.yours?.running == 0 && q.yours?.waiting == 0, "nobody said whose they are: not counted as the person's")
         #expect(q.running[0].stop?.points.count == 1, "nothing is said about what stopping gives back, or whose it is")
     }
@@ -323,6 +322,33 @@ import Testing
         #expect(q.summary == "đang tắt" && q.offUntil == off && q.waiting[0].slot == .starting && q.commonReason == nil && q.roomGb == nil)
     }
 
+    // MARK: how many of them are listed
+
+    /// A line of ten pushed what is worth stopping off the screen.
+    @Test func aLongLineShowsItsFirstFewAndSaysHowManyMoreThereAre() {
+        func line(_ n: Int, yours: Set<Int> = []) -> MenuQueue {
+            MenuQueue(waiting: (1...n).map { .init(id: Int32($0), title: "job \($0)", owner: yours.contains($0) ? .you : .unattended, state: .waiting(position: $0), askedGb: 1, since: now, command: "") }, summary: "")
+        }
+        func ids(_ q: MenuQueue, all: Bool = false, opened: Int32? = nil) -> [Int32] { q.listed(all: all, opened: opened).shown.map(\.id) }
+        #expect(ids(line(7)) == [1, 2, 3] && line(7).listed().more == 4)
+        #expect(ids(line(3)) == [1, 2, 3] && line(3).listed().more == 0)
+        #expect(ids(line(4)) == [1, 2, 3, 4] && line(4).listed().more == 0, "a line that says \"1 more\" takes the room of the one it stands for")
+        #expect(ids(line(5)) == [1, 2, 3] && line(5).listed().more == 2)
+        // The person's own are never the ones that are left out, nor is the one somebody is reading.
+        #expect(ids(line(9, yours: [2, 6])) == [1, 2, 3, 6] && line(9, yours: [2, 6]).listed().more == 5)
+        #expect(ids(line(9), opened: 8) == [1, 2, 3, 8] && line(9).listed(opened: 8).more == 5 && ids(line(9), opened: 99) == [1, 2, 3])
+        #expect(ids(line(9), all: true) == Array(1...9) && line(9).listed(all: true).more == 0, "asked for")
+        #expect(MenuText.moreJobs(4, .vi) == "Xem 4 job nữa" && MenuText.moreJobs(4, .en) == "Show 4 more jobs")
+    }
+
+    /// While something runs, "0 chờ" is an answer; with nothing at all there is one word for it.
+    @Test func theHeadOfTheQueueCountsWhatIsInIt() {
+        func words(_ running: Int = 0, paused: Int = 0, waiting: Int = 0, later: Int = 0, _ lang: Lang = .vi) -> String { MenuText.queueSummary(running: running, paused: paused, waiting: waiting, later: later, isOff: false, lang) }
+        #expect(words(1) == "1 đang chạy · 0 chờ" && words(3, waiting: 7) == "3 đang chạy · 7 chờ" && words(1, .en) == "1 running · 0 waiting")
+        #expect(words(waiting: 2) == "2 chờ" && words(paused: 1) == "1 đang nghỉ · 0 chờ" && words() == "trống")
+        #expect(words(1, later: 2) == "1 đang chạy · 2 chờ lúc vắng" && words(later: 2) == "2 chờ lúc vắng", "those do wait: no 0 next to them")
+    }
+
     @Test func oneThatWaitsUntilNobodyIsThereStandsApartFromTheLine() throws {
         var q = overview([ticket(1, .running, ram: 2.4, used: 1.4), ticket(11, ram: 1, ago: 57), ticket(12, ram: 5, ago: 300, name: "xcodebuild -scheme App", tool: "xcodebuild")], machine(freeGb: 6.2))
         // Even if it were listed first: what it waits for is in its own words, and the sums are those of the one behind it.
@@ -331,7 +357,7 @@ import Testing
         q.waiting[0].why = "chờ tới lúc không ai ngồi máy"
         let m = MenuQueue.make(q, at: now, lang: .vi), away = try #require(m.waiting.first)
         #expect(away.untilAway && away.slot == .button(first) && away.explain.isEmpty && away.notes == ["Chờ tới lúc không ai ngồi máy."] && away.overLimit == nil)
-        #expect(m.inLine.map(\.id) == [11] && m.summary == "1 chạy · 1 chờ · 1 chờ lúc vắng", "it waits, and it is not in the line: the cat and the jump bar say 1 as well")
+        #expect(m.inLine.map(\.id) == [11] && m.summary == "1 đang chạy · 1 chờ · 1 chờ lúc vắng", "it waits, and it is not in the line: the cat says 1 as well")
         #expect(MenuQueue.front(q) == q.waiting[1].sum.map { MenuRoom($0, shortOf: 1) }, "the sum at the top is that of the first that waits for room")
         #expect(MenuText.button(.first, position: nil, losesWork: false, .vi) == "Chạy trước", "its button puts it first, wherever it is listed")
         let status = MenuStatus.make(availableGb: 6.2, floorGb: 3.2, pressure: .normal, cpuBusyPct: 40, usage: nil, queue: MenuQueue.make({ var only = q; only.waiting.removeLast(); return only }(), at: now, lang: .vi),
@@ -346,7 +372,7 @@ import Testing
         #expect(q.waiting.map(\.id) == [11, 12] && q.inLine.map(\.id) == [11] && q.waiting.map(\.untilAway) == [false, true], "after the others, though it was asked for first")
         let m = MenuQueue.make(q, at: now, lang: .vi), job = try #require(m.waiting.last)
         #expect(m.inLine.map(\.id) == [11] && job.untilAway && job.slot == .button(first) && job.notes == ["Để lúc không ai ngồi máy: tự chạy từ 19:15."])
-        #expect(!m.hasYoursWaiting && m.yours?.waiting == 1, "the number on the jump bar counts the line, and this is not in it")
+        #expect(m.yours?.waiting == 1, "whose it is does not depend on that")
         #expect(overview([away], machine(freeGb: 6.2)).inLine.isEmpty)
     }
 

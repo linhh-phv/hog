@@ -3,7 +3,7 @@ import Testing
 @testable import hog
 @testable import HogCore
 
-/// "Nên dọn" in a terminal: what stands behind each line is what the menu offers for it.
+/// "Nên tắt" in a terminal: what stands behind each line is what the menu offers for it.
 @Suite struct OverviewLineTests {
     func line(_ verdict: Verdict, _ strategy: StopStrategy, lang: Lang = .vi) -> String {
         let item = Item(id: "proc:8:1", kind: .process, label: "Tool", pids: [8], footprintBytes: Measured(700 << 20), facts: ["age_s": .int(9000), "orphan": .bool(false)])

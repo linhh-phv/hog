@@ -89,7 +89,7 @@ import Testing
         #expect(store.save(Ticket(id: getpid(), at: 1, ram: 1, name: "x")) && control.knows(getpid()) && control.ask(.first, getpid()))
     }
 
-    // MARK: "Dọn"
+    // MARK: "Tắt"
 
     func cleanup(_ ids: [String], manual: Bool = false) -> MenuCleanup {
         MenuCleanup(id: ids.count > 1 ? "small-orphans" : ids[0], itemIds: ids, name: ids.joined(separator: " + "), tag: .orphan(count: ids.count), tagText: "orphan", detail: "", bytes: 24 << 20, pids: [], what: MenuPoint(nil, ""),
@@ -111,22 +111,22 @@ import Testing
         let c = cleanup(["adb", "python3"])
         var both = CleanTally()
         both.add(plan("adb"), .done("a")); both.add(plan("python3"), .done("b"))
-        #expect(both.words(c, .vi)?.text == "Đã dọn adb + python3." && both.words(c, .vi)?.failed == false && both.next == nil && both.done == 2)
+        #expect(both.words(c, .vi)?.text == "Đã tắt adb + python3." && both.words(c, .vi)?.failed == false && both.next == nil && both.done == 2)
         // One number before the press, in the opened line and on the card of the job that waits, and the same one after it: never what it held.
         var big = cleanup(["watchman"]), went = CleanTally()
         (big.bytes, big.gainBytes) = (1229 << 20, 400 << 20)
         went.add(plan("watchman"), .done("a"))
-        let card = MenuAdvice.fix(MenuRoom(availableGb: 4.9, keptGb: 4.0, claimedGb: 0, floorGb: 3.2), asked: 1.1, cleanups: [big], .vi), line = MenuText.gain(bytes: 1229 << 20, gainGb: big.gainGb ?? -1, isUnsure: false, .vi)
-        #expect(big.gainGb == 0.3 && went.words(big, .vi)?.text == "Đã dọn watchman · trả lại chừng 0,3 GB." && card?.text.plain == "Dọn watchman là đủ (thêm chừng 0,3 GB)." && line.text.hasSuffix("thêm chừng 0,3 GB."), "\(card?.text.plain ?? "-") \(line.text)")
+        let card = MenuAdvice.fix(MenuRoom(availableGb: 4.9, keptGb: 4.0, claimedGb: 0, floorGb: 3.2), asked: 1.1, cleanups: [big], .vi), line = MenuText.gain(bytes: 1229 << 20, gainGb: big.gainGb ?? -1, .vi)
+        #expect(big.gainGb == 0.3 && went.words(big, .vi)?.text == "Đã tắt watchman · trả lại chừng 0,3 GB." && card?.text.plain == "Tắt watchman là đủ (thêm chừng 0,3 GB)." && line.text.hasSuffix("thêm chừng 0,3 GB."), "\(card?.text.plain ?? "-") \(line.text)")
         var one = CleanTally()
         one.add(plan("adb"), .done("a")); one.add(plan("python3"), .needsNewPlan(plan("kill python3", action: .sigkill)))
-        #expect(one.words(c, .vi)?.text == "Đã dọn 1 / 2 process." && one.next?.action == .sigkill, "forcing it is a question of its own")
+        #expect(one.words(c, .vi)?.text == "Đã tắt 1 / 2 process." && one.next?.action == .sigkill, "forcing it is a question of its own")
         var failed = CleanTally()
         failed.add(plan("adb"), .done("a")); failed.add(plan("python3"), .blocked(GateCheck(gate: "G3", result: .block, reason: "It changed.")))
-        #expect(failed.words(c, .en)?.text == "Cleaned 1 of 2 processes. It changed." && failed.words(c, .en)?.failed == true)
+        #expect(failed.words(c, .en)?.text == "Stopped 1 of 2 processes. It changed." && failed.words(c, .en)?.failed == true)
         var kept = CleanTally(), alone = CleanTally()
         kept.add(plan("adb"), .success(.done("a"))); kept.add(plan("python3"), .failure(.changed)); alone.add(plan("adb"), .failure(.changed))
-        #expect(kept.hasChanged && kept.done == 1 && kept.words(c, .vi)?.failed == true && kept.words(c, .vi)?.text == "Đã dọn 1 / 2 process. Có process vừa thay đổi, có thể đang được dùng lại, nên hog không dừng.")
+        #expect(kept.hasChanged && kept.done == 1 && kept.words(c, .vi)?.failed == true && kept.words(c, .vi)?.text == "Đã tắt 1 / 2 process. Có process vừa thay đổi, có thể đang được dùng lại, nên hog không tắt.")
         #expect(alone.words(cleanup(["adb"]), .en)?.text == "adb has just changed and may be in use again, so hog did not stop it.")
         alone.add(plan("adb"), .failure(.blocked(GateCheck(gate: "G6", result: .block, reason: "It is protected."))))
         #expect(alone.words(cleanup(["adb"]), .en)?.text == "It is protected." && !both.hasChanged, "no letters and numbers that only hog's own papers explain")
@@ -243,14 +243,14 @@ import Testing
             return MenuText.stop(p, lang)
         }
         let usual = sheet { _ in }
-        #expect(usual == MenuSheet(title: "Dừng vite?", points: [MenuPoint("Thuộc:", "web-app · PID 500"), MenuPoint("hog thấy:", "Vite chạy đã 3 giờ."), MenuPoint("Nếu dừng:", "Trang đang mở mất kết nối."), MenuPoint(nil, "Chạy lại là có.")], confirm: "Dừng"))
+        #expect(usual == MenuSheet(title: "Tắt vite?", points: [MenuPoint("Thuộc:", "web-app · PID 500"), MenuPoint("hog thấy:", "Vite chạy đã 3 giờ."), MenuPoint("Nếu tắt:", "Trang đang mở mất kết nối."), MenuPoint(nil, "Chạy lại là có.")], confirm: "Tắt"))
         let theirs = sheet { $0.gates.append(GateCheck(gate: "G2", result: .confirm, reason: "Của session khác.")) }
-        #expect(theirs.confirm == "Vẫn dừng" && theirs.points.contains(MenuPoint("Để ý:", "Của session khác.")))
+        #expect(theirs.confirm == "Vẫn tắt" && theirs.points.contains(MenuPoint("Để ý:", "Của session khác.")))
         #expect(sheet { $0.reason = nil }.points.contains(MenuPoint("Để ý:", "agreed")), "nothing measured: said plainly")
         let unsure = sheet { $0.isUnsure = true }
-        #expect(unsure.confirm == "Vẫn dừng" && unsure.points.contains(MenuPoint("Để ý:", "agreed")), "only signs: said before the button")
+        #expect(unsure.confirm == "Vẫn tắt" && unsure.points.contains(MenuPoint("Để ý:", "agreed")), "only signs: said before the button")
         let blocked = sheet { $0.gates.append(GateCheck(gate: "G6", result: .block, reason: "Được bảo vệ cứng.")) }
-        #expect(blocked == MenuSheet(title: "Không dừng được vite", points: [MenuPoint("Thuộc:", "web-app · PID 500"), MenuPoint("Vì sao:", "Được bảo vệ cứng.")], confirm: ""), "nothing to agree to")
+        #expect(blocked == MenuSheet(title: "Không tắt được vite", points: [MenuPoint("Thuộc:", "web-app · PID 500"), MenuPoint("Vì sao:", "Được bảo vệ cứng.")], confirm: ""), "nothing to agree to")
         let forced = sheet { $0.action = .sigkill; $0.gates = [GateCheck(gate: "G4", result: .confirm, reason: "Còn sống sau 10 giây SIGTERM.")] }
         #expect(forced.title == "Buộc tắt vite?" && forced.confirm == "Buộc tắt" && forced.points.contains { $0.lead == "Có thể mất:" })
         let manual = sheet({ $0.action = .manual; $0.steps = ["Run `brew services stop x`."]; $0.ownerLabel = nil }, .en)
@@ -276,8 +276,8 @@ import Testing
     @Test func aButtonSaysWhatItIsFor() {
         #expect(MenuText.spoken(button: "Chạy trước", of: "Jest · web-app") == "Chạy trước: Jest · web-app" && MenuText.spoken(button: "Dừng…", of: "Jest") == "Dừng: Jest")
         #expect(MenuText.hint(.cancel, owner: nil, position: nil, losesWork: false, .vi).hasPrefix("Bỏ job khỏi queue") && MenuText.hint(.cancel, owner: nil, position: nil, losesWork: true, .vi).hasPrefix("Dừng job này"))
-        #expect(MenuText.cleanHint(cleanup(["adb"]), .vi) == "Dọn: không mất gì." && MenuText.cleanHint(cleanup(["claude"], manual: true), .vi).hasPrefix("Chỉ bạn"))
-        #expect(MenuText.spokenJump(queue: 1, .en) == "Queue, 1 job waiting" && MenuText.spokenJump(cleanups: 3, .vi) == "Nên dọn, 3 thứ" && MenuText.spoken(isOpen: true, .vi) == "đang mở")
+        #expect(MenuText.cleanHint(cleanup(["adb"]), .vi) == "Tắt: không mất gì." && MenuText.cleanHint(cleanup(["claude"], manual: true), .vi).hasPrefix("Chỉ bạn"))
+        #expect(MenuText.spoken(isOpen: true, .vi) == "đang mở")
     }
 
     @Test func whatOthersWroteIsWrittenTheSameWay() {

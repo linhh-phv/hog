@@ -2,8 +2,11 @@ import AppKit
 import HogCore
 import SwiftUI
 
-// The main page: what the machine is doing, what the queue holds and who is first, and what could be cleaned away. Everything it says
+// The main page: what the machine is doing, what the queue holds and who is first, and what is worth stopping. Everything it says
 // comes from `MenuModel` (HogCore); here it is only laid out.
+//
+// What can be pressed looks like it, and nothing else does: a capsule with words does what they say, "›" in front of a line opens it, coloured words with "›" lead to the whole list. Everything else is
+// to be read and stands on no ground of its own (docs/design/design-system.md, "Nhìn là biết bấm được").
 
 extension Theme.Level {
     init(_ l: MenuMeters.Level) {
@@ -57,7 +60,7 @@ struct MenuHead: View {
     var body: some View {
         let lang = model.lang, me = m.meters, hint = MenuText.label(.meterHint, lang)
         VStack(alignment: .leading, spacing: 0) {
-            StatusLine(tone: .init(m.status.tone), title: m.status.title, detail: m.status.detail).track("status")
+            StatusLine(tone: .init(m.status.tone), title: m.status.title, detail: m.status.detail, brief: m.status.brief).track("status")
             Glass { Shares(weights: [1.25, 1, 1]) {
                 MeterTile(label: model.t("RAM khả dụng", "RAM available"), word: me.ram.word, level: .init(me.ram.level),
                           value: me.availableGb.map { Format.tenths($0, lang) } ?? "–", unit: me.totalGb > 0 ? MenuText.ofTotal(me.totalGb, lang) : nil,
@@ -90,7 +93,7 @@ struct MenuHead: View {
     private func toggle(_ id: String) { withAnimation(.easeOut(duration: 0.15)) { model.openMeter = model.openMeter == id ? nil : id } }
 }
 
-/// The three modules under one another; the one part of the menu that scrolls.
+/// The three modules under one another, each with how much is in it at its head; the one part of the menu that scrolls, when the screen is too low for it.
 struct MenuBody: View {
     @EnvironmentObject var model: HogModel
     let m: MenuModel
@@ -99,25 +102,14 @@ struct MenuBody: View {
         ScrollView {
             Glass {
                 VStack(spacing: Theme.s2) {
-                    UsageModule(m: m).id("run")
-                    QueueModule(q: m.queue, isCritical: m.status.tone == .critical).id("queue")
-                    CleanModule(m: m).id("clean")
+                    UsageModule(m: m)
+                    QueueModule(q: m.queue)
+                    CleanModule(m: m)
                 }
-                .scrollTargetLayout()
             }
             .padding(.horizontal, 10).padding(.bottom, Theme.s2)
         }
-        .scrollPosition(id: $model.section, anchor: .top)
         .scrollBounceBehavior(.basedOnSize)
-    }
-}
-
-extension MenuModel {
-    /// The three places the jump bar goes to, with what is in each.
-    func jumps(_ lang: Lang) -> [JumpBar.Item] {
-        [.init(id: "run", title: lang == .vi ? "Đang chạy" : "Running"),
-         .init(id: "queue", title: "Queue", count: queue.inLine.count, isHot: queue.hasYoursWaiting, spoken: MenuText.spokenJump(queue: queue.inLine.count, lang)),
-         .init(id: "clean", title: lang == .vi ? "Nên dọn" : "Clean up", count: cleanups.offered.count, spoken: MenuText.spokenJump(cleanups: cleanups.offered.count, lang))]
     }
 }
 
@@ -187,6 +179,7 @@ struct UsageModule: View {
 /// A line of "Đang chạy" and, once it is opened, what it is made of and what to make of it.
 struct UsageBlock: View {
     @EnvironmentObject var model: HogModel
+    @Environment(\.calm) private var calm
     let row: MenuUsage.Row
     let total: Double
     var isCritical = false
@@ -203,6 +196,8 @@ struct UsageBlock: View {
                       spoken: MenuText.spoken(name: row.name, flag: row.flag.map { MenuText.flag($0, lang) }, bytes: row.bytes, cpuPct: row.cpuPct, lang)) {
                 withAnimation(.easeOut(duration: 0.15)) { model.toggleUsage(row.id) }
             }
+            // Also on a page that asks for nothing else (`calm`): this one line does.
+            .environment(\.calm, calm && row.flag != .cleanable)
             .track("usage:" + row.id)
             if open {
                 DetailBox {
@@ -237,40 +232,43 @@ struct UsageBlock: View {
 
 struct QueueModule: View {
     @EnvironmentObject var model: HogModel
+    @EnvironmentObject var board: QueueBoard
     let q: MenuQueue
-    var isCritical = false
 
     var body: some View {
-        let lang = model.lang
+        let lang = model.lang, waiting = q.listed(all: board.showsAll, opened: board.opened)
         VStack(alignment: .leading, spacing: 0) {
-            ModuleHead(title: "Queue") { Text(q.summary) }
-            if let trouble = q.trouble { Banner(lead: trouble.lead ?? "", rest: trouble.text) }
-            if let yours = q.yours {
-                YoursLine(title: model.t("Session của bạn", "Your session"), state: yours.text,
-                          help: model.t("hog nhận ra session bạn đang gõ. Job của session này đi trước job của các session tự chạy.",
-                                        "hog knows the session you type in. Its jobs go before those of unattended sessions."))
-                    .track("queue:yours")
+            ModuleHead(title: MenuText.label(.queue, lang)) {
+                HStack(spacing: 5) {
+                    // The same mark that stands in front of each of them. Switched off, the words next to it speak of something else.
+                    if !q.running.isEmpty, q.offUntil == nil { JobMark(lead: .running) }
+                    Text(q.summary)
+                }
             }
+            if let trouble = q.trouble { Banner(lead: trouble.lead ?? "", rest: trouble.text) }
             if q.isEmpty, let text = q.emptyText { EmptyLine(text: text) }
+            ForEach(q.running) { JobBlock(job: $0) }
             if !q.paused.isEmpty {
-                SubHead(title: model.t("Đang nghỉ", "Paused"), trailing: q.pausedHeldGb.map { model.t("giữ ", "holding ") + Format.gb($0, lang) })
+                SubHead(title: MenuText.label(.paused, lang), trailing: q.pausedHeldGb.map { MenuText.holding($0, lang) })
                 ForEach(q.paused) { JobBlock(job: $0) }
             }
-            if !q.running.isEmpty {
-                SubHead(title: model.t("Đang chạy · giữ chỗ", "Running · holding room"), trailing: q.runningHeldGb.map { model.t("giữ ", "holding ") + Format.gb($0, lang) })
-                ForEach(q.running) { JobBlock(job: $0) }
-            }
             if !q.waiting.isEmpty {
-                SubHead(title: model.t("Đang chờ", "Waiting"), trailing: q.roomGb.map { model.t("còn nhận được ", "room for ") + MenuText.gb($0, lang) })
+                SubHead(title: MenuText.label(.waiting, lang), trailing: q.roomGb.map { MenuText.roomFor($0, lang) })
                 if let why = q.commonReason { Banner(lead: why.lead ?? "", rest: why.text) }
-                ForEach(q.waiting) { JobBlock(job: $0) }
+                ForEach(waiting.shown) { JobBlock(job: $0) }
+                if waiting.more > 0 {
+                    MoreLine(title: MenuText.moreJobs(waiting.more, lang)) { show(all: true) }.track("queue:more")
+                } else if board.showsAll, q.listed(opened: board.opened).more > 0 {
+                    MoreLine(title: MenuText.fewerJobs(lang), isAll: true) { show(all: false) }.track("queue:fewer")
+                }
             }
         }
         .padding(.horizontal, Theme.s2).padding(.top, Theme.s2).padding(.bottom, 6)
         .module()
-        .environment(\.yoursWord, model.t("Của bạn", "Yours"))
-        .animation(.snappy(duration: 0.25), value: q.waiting.map(\.id))
+        .animation(.snappy(duration: 0.25), value: waiting.shown.map(\.id))
     }
+
+    private func show(all: Bool) { withAnimation(.snappy(duration: 0.25)) { board.showsAll = all } }
 }
 
 /// A job: its line, the card that says how much memory it is short of, and what opens under it.
@@ -280,9 +278,9 @@ struct JobBlock: View {
     let job: MenuQueue.Job
 
     var body: some View {
-        let lang = model.lang, open = board.opened == job.id, yours = job.owner == .you
+        let lang = model.lang, open = board.opened == job.id
         VStack(alignment: .leading, spacing: 0) {
-            JobLine(lead: lead, title: job.title, isYours: yours, subtitle: subtitle, note: job.state == .running ? nil : job.overLimit,
+            JobLine(lead: lead, title: job.title, yours: job.owner == .you ? MenuText.label(.yours, lang) : nil, subtitle: subtitle, note: job.state == .running ? nil : job.overLimit,
                     memory: job.state == .running ? (job.usedGb.map { Format.gb($0, lang) } ?? "–") : nil,
                     time: job.state == .running ? MenuText.clock(board.at.timeIntervalSince(job.since)) : nil,
                     slot: slot, isLocked: board.rests(job.id), isOpen: open, spoken: MenuText.spoken(job, at: board.at, lang),
@@ -297,7 +295,6 @@ struct JobBlock: View {
             }
             if open { detail }
         }
-        .yours(yours)
         .padding(.top, 2)
     }
 
@@ -307,13 +304,9 @@ struct JobBlock: View {
 
     private var subtitle: String? {
         switch job.state {
-        case .running: return nil
-        case .paused: return model.t("hog cho nghỉ · chờ RAM", "paused by hog · waiting for RAM")
-        case .waiting:
-            let needs = model.t("cần ", "needs ") + MenuText.gb(job.askedGb, model.lang)
-            if job.untilAway { return needs + " · " + MenuText.label(.untilAway, model.lang) }
-            if job.overLimit != nil { return needs }
-            return needs + " · " + model.t("chờ ", "waiting ") + MenuText.clock(board.at.timeIntervalSince(job.since)) + (job.note.map { " · " + $0 } ?? "")
+        case .running: nil
+        case .paused: MenuText.label(.pausedLine, model.lang)
+        case .waiting: MenuText.waits(job, at: board.at, model.lang)
         }
     }
 
@@ -358,7 +351,7 @@ struct JobBlock: View {
     }
 }
 
-// MARK: Nên dọn
+// MARK: Nên tắt
 
 struct CleanModule: View {
     @EnvironmentObject var model: HogModel
@@ -367,7 +360,7 @@ struct CleanModule: View {
     var body: some View {
         let lang = model.lang
         VStack(alignment: .leading, spacing: 0) {
-            ModuleHead(title: model.t("Nên dọn", "Clean up")) {
+            ModuleHead(title: MenuText.label(.cleanUp, lang)) {
                 // Its buttons rest until the scan is back; here is why.
                 if model.scanning, !m.cleanups.isEmpty { Text(MenuText.label(model.scanLate ? .scanStuck : .looking, lang)) } else if let holds = MenuText.holds(m, lang) { Text(holds) }
             }
@@ -378,15 +371,15 @@ struct CleanModule: View {
             }
             ForEach(m.cleanups) { c in
                 let open = model.openClean == c.id
-                CleanLine(name: c.title ?? c.name, tag: .init(text: c.tagText, kind: c.tag == .idle || c.unsure != nil ? .plain : .warn), detail: c.detail, amount: c.bytes.map { Format.bytes($0, lang) } ?? "–",
+                CleanLine(name: c.title ?? c.name, detail: MenuText.why(c, lang), amount: c.bytes.map { Format.bytes($0, lang) } ?? "–",
                           working: model.cleaning == c.id ? MenuText.label(.cleaning, lang) : nil, id: c.id, isManual: c.manual, unsure: c.unsure, isOpen: open, spoken: MenuText.spoken(c, lang), open: { toggle(c.id) })
                     .track("clean:" + c.id)
                 if open {
                     DetailBox {
                         Rich(c.what.rich)
                         if !(c.loses.lead ?? "").isEmpty || !c.loses.text.isEmpty { Rich(c.loses.rich) }
-                        if !c.isSmall, let bytes = c.bytes, let gain = c.gainGb { Rich(MenuText.gain(bytes: bytes, gainGb: gain, isUnsure: c.unsure != nil, lang).rich) }
-                        if !c.pids.isEmpty { Text("PID " + c.pids.map(String.init).joined(separator: ", ")).foregroundStyle(Theme.quietText).monospacedDigit() }
+                        if !c.isSmall, let bytes = c.bytes, let gain = c.gainGb { Rich(MenuText.gain(bytes: bytes, gainGb: gain, lang).rich) }
+                        if let which = MenuText.identity(c) { Text(which).foregroundStyle(Theme.quietText).monospacedDigit() }
                         // hog does not offer to stop it: the page of the process does, for whoever knows better.
                         if c.unsure != nil, let at = m.usage?.place(of: c) {
                             HStack {
@@ -399,7 +392,7 @@ struct CleanModule: View {
             }
             ForEach(m.notices) { n in
                 let open = model.openClean == n.id
-                NoticeLine(symbol: "magnifyingglass", name: n.name, tag: .init(text: n.tagText, kind: .plain), detail: n.detail, measure: n.measure, isOpen: open, spoken: MenuText.spoken(n, lang)) { toggle(n.id) }
+                NoticeLine(name: n.name, detail: n.tagText + " · " + n.detail, measure: n.measure, isOpen: open, spoken: MenuText.spoken(n, lang)) { toggle(n.id) }
                     .track("clean:" + n.id)
                 if open {
                     DetailBox {

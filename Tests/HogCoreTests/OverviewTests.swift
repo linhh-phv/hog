@@ -83,7 +83,7 @@ import Testing
         #expect(o.cleanups[1].why == "idle 2 hours" && o.cleanups[1].manual && !o.cleanups[1].preselected && o.cleanups[1].project == "hub")
         #expect(o.cleanups[2].why == "22 % CPU" && o.cleanups[2].whyKind == .heavy && !o.cleanups[2].preselected)
         #expect(o.reclaimable == 500_000_000 && o.cleanups.map(\.isSure) == [true, true, false], "only what hog is sure of is promised")
-        #expect(o.status.title == "Machine fine" && o.status.detail.contains("2 to clean up"))
+        #expect(o.status.title == "Machine fine" && o.status.detail.contains("2 worth stopping"))
         let group = try #require(o.groups.first { $0.id == "project:api" })
         #expect(group.entries.first?.cleanup?.itemId == "a", "a suggested item keeps its own line")
     }
@@ -103,7 +103,7 @@ import Testing
         #expect(status(.warn, .nominal).title == "Machine under strain" && status(.warn, .nominal).detail.contains("Short of memory"))
         #expect(status(.normal, .serious).title == "Machine hot" && status(.normal, .serious).detail.contains("Running hot"))
         #expect(status(.normal, .nominal, idle: 10).title == "Fine, CPU busy")
-        #expect(status(.normal, .nominal).title == "Machine fine" && status(.normal, .nominal).detail == "Nothing to clean up")
+        #expect(status(.normal, .nominal).title == "Machine fine" && status(.normal, .nominal).detail == "Nothing worth stopping")
     }
 
     @Test func memoryUsedLikeActivityMonitor() {

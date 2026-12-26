@@ -27,7 +27,7 @@ public enum MenuAdvice {
     /// Not worth a line: stopping it gives next to nothing back.
     static let leastBytes: Int64 = 100_000_000
 
-    /// One thing to clean up that makes room for `asked`, the first of them in the order they are listed; when none does, the one that gives most, and that it is not enough. By what becomes available
+    /// One thing to stop that makes room for `asked`, the first of them in the order they are listed; when none does, the one that gives most, and that it is not enough. By what becomes available
     /// (`MenuCleanup.gainGb`), never by what it holds: that is more, and the job would still wait after the press.
     public static func fix(_ room: MenuRoom, asked: Double, cleanups: [MenuCleanup], _ lang: Lang) -> MenuQueue.Fix? {
         let short = room.shortGb(asked: asked), all = cleanups.stoppable.compactMap { c in c.gainGb.map { (c, gb: $0) } }.filter { $0.gb >= 0.1 }
@@ -35,7 +35,7 @@ public enum MenuAdvice {
         return MenuQueue.Fix(cleanupId: fit.0.id, text: MenuText.fix(name: fit.0.name, gainGb: fit.gb, isEnough: fit.gb >= short, lang), isEnough: fit.gb >= short)
     }
 
-    /// The card of a job somebody waits for: what is missing, and one thing to clean up, or who holds the most and gives it back when done.
+    /// The card of a job somebody waits for: what is missing, and one thing to stop, or who holds the most and gives it back when done.
     public static func card(_ room: MenuRoom, asked: Double, cleanups: [MenuCleanup], running: [MenuQueue.Job], _ lang: Lang) -> MenuQueue.Short {
         var card = MenuQueue.Short(shortGb: room.shortGb(asked: asked), roomGb: room.roomGb, askedGb: MenuRoom.shown(asked), text: MenuText.shortCard(room, asked: asked, lang))
         card.fix = fix(room, asked: asked, cleanups: cleanups, lang)
@@ -62,11 +62,10 @@ extension MenuQueue {
                           offUntil: q.offUntil)
         if q.hasUnattended {
             func mine(_ jobs: [Job]) -> Int { jobs.filter { $0.owner == .you }.count }
-            m.yours = Yours(running: mine(running), paused: mine(paused), waiting: mine(waiting), text: MenuText.yours(running: mine(running), paused: mine(paused), waiting: mine(waiting), lang))
+            m.yours = Yours(running: mine(running), paused: mine(paused), waiting: mine(waiting))
         }
         if m.isEmpty { m.emptyText = MenuText.queueEmpty(sessions: sessions?.all, unattended: sessions?.unattended, lang) }
-        func held(_ jobs: [Job]) -> Double? { jobs.contains { $0.usedGb != nil } ? jobs.reduce(0) { $0 + ($1.usedGb ?? 0) } : nil }
-        (m.runningHeldGb, m.pausedHeldGb) = (held(running), held(paused))
+        if paused.contains(where: { $0.usedGb != nil }) { m.pausedHeldGb = paused.reduce(0) { $0 + ($1.usedGb ?? 0) } }
         guard let first = q.waiting.first(where: { !$0.untilAway }), q.offUntil == nil else { return m }
         let room = front(q)
         m.roomGb = room?.roomGb

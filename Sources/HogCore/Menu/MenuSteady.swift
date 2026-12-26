@@ -33,11 +33,11 @@ public struct UsageOrder: Sendable, Equatable {
 
 /// What stands where in the scrolled part of the menu, without its numbers: two of these differ when a line came, went, changed its place or its height.
 public struct MenuLayout: Sendable, Equatable {
-    /// What the person opened, and the column the list is sorted by. When this changes, things move because somebody wanted them to.
+    /// What the person opened, and the column the list is sorted by. When this changes, things move because somebody wanted them to. `allJobs`: "Xem N job nữa" was pressed.
     public struct Chosen: Sendable, Equatable {
-        public var meter: String?, usage: String?, clean: String?, job: Int32?, sort: MenuUsage.Sort
-        public init(meter: String? = nil, usage: String? = nil, clean: String? = nil, job: Int32? = nil, sort: MenuUsage.Sort = .ram) {
-            self.meter = meter; self.usage = usage; self.clean = clean; self.job = job; self.sort = sort
+        public var meter: String?, usage: String?, clean: String?, job: Int32?, allJobs: Bool, sort: MenuUsage.Sort
+        public init(meter: String? = nil, usage: String? = nil, clean: String? = nil, job: Int32? = nil, allJobs: Bool = false, sort: MenuUsage.Sort = .ram) {
+            self.meter = meter; self.usage = usage; self.clean = clean; self.job = job; self.allJobs = allJobs; self.sort = sort
         }
     }
 
@@ -54,13 +54,15 @@ public struct MenuLayout: Sendable, Equatable {
         above.detail = (chosen.meter.map { m.meters.points($0) } ?? []).map(Self.shape)
         if let row = top.first(where: { $0.id == chosen.usage }) { above.detail += [row.id, row.summary.isEmpty ? "" : "summary", "\(row.brief(MenuUsage.briefLines, by: chosen.sort, .en).count)", row.advice.map(Self.shape) ?? "", row.cleanupId ?? ""] }
 
-        let q = m.queue
-        queue.lines = [q.trouble.map(Self.shape) ?? "", q.yours == nil ? "" : "yours", q.isEmpty ? Self.shape(q.emptyText ?? "") : ""]
-        for (name, jobs) in [("paused", q.paused), ("running", q.running), ("waiting", q.waiting)] where !jobs.isEmpty {
+        let q = m.queue, waiting = q.listed(all: chosen.allJobs, opened: chosen.job)
+        queue.lines = [q.trouble.map(Self.shape) ?? "", q.isEmpty ? Self.shape(q.emptyText ?? "") : ""]
+        for (name, jobs) in [("running", q.running), ("paused", q.paused), ("waiting", waiting.shown)] where !jobs.isEmpty {
             queue.lines.append(name)
             if name == "waiting" { queue.lines.append(q.commonReason.map(Self.shape) ?? "") }
             queue.lines += jobs.map(Self.line)
         }
+        // How many are not listed is a number like any other: only the line that says it takes a place.
+        queue.lines.append(waiting.more > 0 ? "more" : "")
         if let job = (q.paused + q.running + q.waiting).first(where: { $0.id == chosen.job }) {
             queue.detail = ["\(job.id)", "\([job.note, job.folder].compactMap { $0 }.count + (job.rootPid == nil ? 0 : 1))"] + job.explain.map(Self.shape) + job.notes.map(Self.shape) + job.buttons.map { "\($0.ask)" }
         }
@@ -102,7 +104,7 @@ extension MenuMeters {
 }
 
 /// When the buttons of a part rest. A click on its way was meant for what stood there before, and several of these buttons do what they say at once. `QueueLocks` holds the buttons
-/// of a job that itself changed; this holds a whole part when something moved in it or above it, and "Dọn" while what it goes by is old.
+/// of a job that itself changed; this holds a whole part when something moved in it or above it, and "Tắt" while what it goes by is old.
 public struct MenuLocks: Sendable, Equatable {
     public static let holdS = 1.0
     private var layout: MenuLayout?
@@ -122,7 +124,7 @@ public struct MenuLocks: Sendable, Equatable {
         layout = new
     }
 
-    /// A scan began or came back. From the one to a moment after the other nothing is cleaned away: "0 client" is of the scan before, maybe hours old.
+    /// A scan began or came back. From the one to a moment after the other nothing is stopped: "0 client" is of the scan before, maybe hours old.
     public mutating func scanning(_ on: Bool, at now: Date) {
         if isScanning, !on { scanned = now }
         isScanning = on

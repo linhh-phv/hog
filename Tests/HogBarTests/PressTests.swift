@@ -81,14 +81,37 @@ import Testing
         #expect(wrong.isEmpty, "\(wrong)")
     }
 
-    @Test func cleaningUpAsksWhereSomethingMayBeLost() async {
+    /// Six wait: three are on the page, one press shows them all, another puts them away, and a menu that is opened again begins with three.
+    @Test func aLongLineIsOnePressAway() async {
+        let wrong = await Stage.play { s in
+            let waiting = try (1...6).map { try s.job("yarn lint", .waiting, ram: 40, ageS: 100 - Double($0)) }
+            @MainActor func shown() -> Int { waiting.filter { s.places["job:\($0)"] != nil }.count }
+            s.model.menu(open: true)
+            s.expect(s.waits { s.places["queue:more"] != nil }, "\(s.places.keys.sorted())")
+            s.rest(1.2)
+            s.expect(shown() == 3, "\(shown()) of them")
+            s.picture("5-long-line")
+            try s.pressLine("queue:more")
+            s.expect(s.waits { shown() == 6 && s.places["queue:fewer"] != nil && s.places["queue:more"] == nil }, "all of them, and the way back")
+            s.picture("6-all-of-it")
+            // The last of them can be put first like any other.
+            s.rest(1.2)
+            try s.pressSlot("job:\(waiting[5])")
+            s.expect(s.waits { s.asked(.first, waiting[5]) }, "asked to go first")
+            s.model.menu(open: false)
+            s.expect(!s.model.board.showsAll, "closed")
+        }
+        #expect(wrong.isEmpty, "\(wrong)")
+    }
+
+    @Test func stoppingSomethingAsksWhereWorkMayBeLost() async {
         let wrong = await Stage.play { s in
             s.model.show(MenuModel.sample(.cleanup, lang: .en))
-            s.expect(s.waits { s.has("Clean: TypeScript") && s.has("Clean: watchman") }, "\(s.buttons)")
-            s.expect(!s.has("Clean: Vite"), "hog is not sure of that one")
-            try s.press("Clean: TypeScript")
+            s.expect(s.waits { s.has("Stop: TypeScript") && s.has("Stop: watchman") }, "\(s.buttons)")
+            s.expect(!s.has("Stop: Vite"), "hog is not sure of that one")
+            try s.press("Stop: TypeScript")
             s.expect(s.waits { s.model.question == .clean("language-server") && s.places["ask:cancel"] != nil }, "a question first")
-            s.picture("4-before-cleaning")
+            s.picture("4-before-stopping")
             s.rest(Self.restS)
             try s.answer("ask:cancel")
             s.expect(s.waits { s.model.question == nil } && s.model.cleaning == nil, "no is no")

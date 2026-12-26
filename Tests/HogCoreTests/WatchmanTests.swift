@@ -3,7 +3,7 @@ import Foundation
 import Testing
 @testable import HogCore
 
-/// "Dọn" stops Watchman at one press, because it loses nothing: so it has to be the right one, and nobody may be waiting for it.
+/// "Tắt" stops Watchman at one press, because it loses nothing: so it has to be the right one, and nobody may be waiting for it.
 @Suite(.serialized) final class WatchmanTests {
     let dir = FileManager.default.temporaryDirectory.appendingPathComponent("hog-watchman-\(UUID().uuidString)")
 

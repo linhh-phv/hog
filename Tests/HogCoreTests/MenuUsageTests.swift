@@ -109,7 +109,7 @@ import Testing
         #expect(row(usage(cleanups: [gone]).usage, "cleanup:watchman") == nil)
     }
 
-    /// Two language servers of closed windows were two rows "TypeScri… [nên dọn]", and nobody could tell which was which.
+    /// Two language servers of closed windows were two rows "TypeScri…", and nobody could tell which was which.
     @Test func twoOfAKindAreOneRow() throws {
         func server(_ pid: Int32, _ project: String) -> MenuCleanup {
             MenuCleanup(id: "proc:\(pid)", name: "TypeScript server · \(project)", title: "TypeScript server", tag: .orphan(count: 1), tagText: "orphan", detail: "\(project) · chạy 5 giờ", bytes: 400_000_000, pids: [pid],
@@ -119,11 +119,11 @@ import Testing
         #expect(one.name == "TypeScript server" && one.project == "web-app" && one.cleanupId == "proc:400" && one.summary == "web-app · chạy 5 giờ")
         let u = usage(cleanups: [server(400, "web-app"), server(302, "design-kit")]).usage, two = try #require(row(u, "cleanup:TypeScript server"))
         #expect(two.name == "TypeScript server ×2" && two.lines.map(\.name) == ["TypeScript server · design-kit", "TypeScript server · web-app"] && two.bytes == 900_000_000 && two.flag == .cleanable)
-        #expect(two.cleanupId == nil && two.project == nil && two.summary.isEmpty && two.advice?.text == "Mỗi cái có nút riêng ở mục Nên dọn.", "no button that would stop only one of them")
+        #expect(two.cleanupId == nil && two.project == nil && two.summary.isEmpty && two.advice?.text == "Mỗi cái có nút riêng ở mục Nên tắt.", "no button that would stop only one of them")
         #expect(u.place(of: server(302, "design-kit"))?.row == "cleanup:TypeScript server")
     }
 
-    /// Somebody reads the page of a process while its line becomes another one: an editor has connected to it, or it stands in "Nên dọn" by now. The page said that it had ended.
+    /// Somebody reads the page of a process while its line becomes another one: an editor has connected to it, or it stands in "Nên tắt" by now. The page said that it had ended.
     @Test func aPageFindsItsProcessAgainWhenTheLineHasAnotherName() throws {
         var s = snapshot()
         let index = try #require(s.processes.firstIndex { $0.pid == 400 }), item = "proc:400:1"
@@ -270,29 +270,38 @@ import Testing
         #expect(status(idle, cpu: 96).title == "Máy chạy hết công suất" && status(idle, cpu: 96).tone == .working)
         #expect(status(idle, available: 2.9) == MenuStatus(tone: .critical, title: "Máy thiếu RAM", detail: "RAM khả dụng 2,9 GB, dưới mức an toàn 3,2 GB."))
         #expect(status(idle, available: nil, pressure: .critical).detail == "macOS báo memory pressure cao.")
-        #expect(status(idle, cleanups: [watchman]).detail == "Nên dọn 1,7 GB." && status(idle, cleanups: [watchman]).title == "Máy ổn")
+        #expect(status(idle, cleanups: [watchman]) == MenuStatus(tone: .ok, title: "Máy ổn", detail: "Nên tắt watchman, đang giữ 1,7 GB RAM.", brief: "Nên tắt watchman."), "what, and how much of what")
         #expect(status(busy, usage: false).detail == "Queue chờ RAM. Không cần làm gì.", "the queue needs no scan")
-        #expect(status(busy, cleanups: [watchman]).detail == "Queue chờ RAM · nên dọn 1,7 GB.")
-        // What only a person can close is not for hog to clean up.
+        #expect(status(busy, cleanups: [watchman]).detail == "Queue chờ RAM · nên tắt watchman, giữ 1,7 GB." && status(busy, cleanups: [watchman]).brief == "Queue chờ RAM · nên tắt watchman.")
+        // More than one are counted, and what they hold is added up: one name would say that it is only that one.
+        var second = watchman
+        (second.id, second.name, second.bytes) = ("server", "TypeScript server · web-app", 300 << 20)
+        #expect(status(idle, cleanups: [watchman, second]).detail == "Nên tắt 2 thứ, đang giữ 2 GB RAM.")
+        // Called what its line calls it: the project is there, and would not fit here.
+        second.title = "TypeScript server"
+        #expect(status(idle, cleanups: [second]).detail == "Nên tắt TypeScript server, đang giữ 300 MB RAM.")
+        second.bytes = 40 << 20
+        #expect(status(idle, cleanups: [second]) == MenuStatus(tone: .ok, title: "Máy ổn", detail: "Không cần làm gì.") || status(idle, cleanups: [second]).detail == "Không cần làm gì.", "not worth a word")
+        // What only a person can close is not for hog to stop.
         var session = watchman
         (session.id, session.manual, session.losesNothing) = ("claude", true, false)
-        #expect(status(idle, cleanups: [session]).detail == "Không cần làm gì." && status(idle, cleanups: [session, watchman]).detail == "Nên dọn 1,7 GB.")
+        #expect(status(idle, cleanups: [session]).detail == "Không cần làm gì." && status(idle, cleanups: [session, watchman]).detail == "Nên tắt watchman, đang giữ 1,7 GB RAM.")
         // A session's job is first, and one press lets it in: that is what the line says, whoever's job it is.
         var helped = busy.queue
         helped.waiting[0].owner = .unattended
         helped.waiting[0].shortOf = .init(shortGb: 1.6, roomGb: 0, askedGb: 2, text: [], fix: .init(cleanupId: "watchman", text: [], isEnough: true))
-        #expect(status(busy, queue: helped, cleanups: [watchman]) == MenuStatus(tone: .act, title: "Queue chờ RAM", detail: "Thiếu 1,6 GB · dọn watchman là đủ."))
+        #expect(status(busy, queue: helped, cleanups: [watchman]) == MenuStatus(tone: .act, title: "Queue chờ RAM", detail: "Thiếu 1,6 GB RAM · tắt watchman là đủ."))
         // The memory is back, and hog waits a moment to see whether it stays.
         let tight = MenuModel.sample(.tight, at: now)
         #expect(status(tight, available: 9.5) == MenuStatus(tone: .working, title: "hog đang cho 1 job nghỉ", detail: "Đủ RAM là tự chạy tiếp.") && status(tight, available: 2.9).tone == .critical)
-        #expect(status(tight, available: 9.5, cleanups: [watchman]).detail == "Đủ RAM là tự chạy tiếp · nên dọn 1,7 GB.", "and what would help it")
+        #expect(status(tight, available: 9.5, cleanups: [watchman]).detail == "Đủ RAM là tự chạy tiếp · nên tắt watchman, giữ 1,7 GB.", "and what would help it")
         var later = fourth.queue
         later.waiting.removeFirst()
         (later.waiting[0].slot, later.waiting[0].shortOf) = (.button(QueueButton(ask: .first, losesWork: false)), nil)
-        later.yours = .init(running: 1, waiting: 3, text: "")
+        later.yours = .init(running: 1, waiting: 3)
         #expect(status(fourth, cpu: 74, queue: later).detail == "3 job của bạn đang chờ · 1 đang chạy.", "none of them is first and short: how many wait")
         later.waiting.removeAll { $0.owner == .you }
-        later.yours = .init(running: 1, waiting: 0, text: "")
+        later.yours = .init(running: 1, waiting: 0)
         #expect(status(fourth, cpu: 74, queue: later) == MenuStatus(tone: .working, title: "Máy đang chạy job", detail: "Job của bạn đang chạy."))
         later.yours = nil
         #expect(status(fourth, cpu: 74, queue: later).detail == "Queue chờ RAM. Không cần làm gì." || status(fourth, cpu: 74, queue: later).detail == "Không cần làm gì.")

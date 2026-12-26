@@ -7,11 +7,11 @@ extension MenuModel {
         case idle
         /// Ten jobs of sessions that work on their own, CPU at 100 %.
         case busy
-        /// The person's own job is first in line and 600 MB short; one thing to clean up would be enough.
+        /// The person's own job is first in line and 600 MB short; stopping one thing would be enough.
         case yoursFirst
         /// Four of the person's jobs wait, a small one behind three big ones.
         case yoursFourth
-        /// The machine is fine, two things could be cleaned up, and Spotlight uses the CPU.
+        /// The machine is fine, two things are worth stopping, and Spotlight uses the CPU.
         case cleanup
         /// Below the safety floor: hog has paused a job.
         case tight
@@ -151,7 +151,7 @@ private struct SampleScene {
     func warp() -> Group { light("Cloudflare WARP", 0.1, t("2 process", "2 processes"), "") }
     func spotlightRow(_ ram: Double, _ cpu: Double) -> Group {
         Group(kind: .system, name: "Spotlight", ram: ram, cpu: cpu, summary: t("đang index · của macOS", "indexing · part of macOS"),
-              advice: MenuPoint(t("macOS đang lập index", "macOS is indexing"), t("cho file mới. Tự xong; xem mục Nên dọn để biết cách bớt.", "new files. It ends by itself; Clean up says how to have less of it.")),
+              advice: MenuPoint(t("macOS đang lập index", "macOS is indexing"), t("cho file mới. Tự xong; xem mục Nên tắt để biết cách bớt.", "new files. It ends by itself; Worth stopping says how to have less of it.")),
               lines: [("mds_stores", 0.21, 14), ("mds", 0.09, 3.5)], flag: .cpuHigh)
     }
     func watchmanRow() -> Group {
@@ -163,7 +163,7 @@ private struct SampleScene {
         return Group(kind: .tool, name: c.title ?? c.name, ram: 0.41, cpu: 0, summary: c.detail, advice: c.what, lines: [(c.name, 0.41, 0)], flag: .cleanable, cleanupId: c.id)
     }
 
-    // MARK: what to clean up
+    // MARK: what is worth stopping
 
     func watchman() -> MenuCleanup {
         MenuCleanup(id: "watchman", name: "watchman", tag: .noClients, tagText: MenuText.tag(.noClients, lang), detail: t("file watcher · chạy 3 giờ", "file watcher · up 3 hours"), bytes: Self.bytes(1.8), pids: [33182],
@@ -183,7 +183,7 @@ private struct SampleScene {
     func devServer() -> MenuCleanup {
         MenuCleanup(id: "dev-server", name: "Vite dev server · web-admin", title: "Vite dev server", tag: .orphan(count: 1), tagText: MenuText.tag(.orphan(count: 1), lang), detail: t("web-admin :5173 · chạy 5 giờ", "web-admin :5173 · up 5 hours"),
                     bytes: Self.bytes(0.6), pids: [66120],
-                    what: MenuText.orphan(t("Thứ đã mở nó (terminal, editor) đã tắt. Nó chạy đã 5 giờ, lúc này không có kết nối mạng nào. Bạn hay một session có thể còn cần nó, nên hog không gợi ý dọn.",
+                    what: MenuText.orphan(t("Thứ đã mở nó (terminal, editor) đã tắt. Nó chạy đã 5 giờ, lúc này không có kết nối mạng nào. Bạn hay một session có thể còn cần nó, nên hog không gợi ý tắt.",
                                             "Whatever started it (terminal, editor) has closed. It has run for 5 hours, and has no network connection right now. You or a session may still need it, so hog does not suggest stopping it."), lang),
                     loses: MenuText.stopYourself(lang), losesNothing: false, unsure: MenuText.label(.unsure, lang), project: "web-admin", gainBytes: Self.bytes(0.03))
     }
@@ -255,9 +255,8 @@ private struct SampleScene {
         var queue = MenuQueue(running: running.map { job($0, .running) }, paused: paused.map { job($0, .paused) }, waiting: waiting.enumerated().map { job($1, .waiting(position: $0 + 1)) },
                               summary: MenuText.queueSummary(running: running.count, paused: paused.count, waiting: waiting.count, isOff: false, lang))
         func mine(_ jobs: [Job]) -> Int { jobs.filter(\.yours).count }
-        queue.yours = MenuQueue.Yours(running: mine(running), paused: mine(paused), waiting: mine(waiting), text: MenuText.yours(running: mine(running), paused: mine(paused), waiting: mine(waiting), lang))
+        queue.yours = MenuQueue.Yours(running: mine(running), paused: mine(paused), waiting: mine(waiting))
         if queue.isEmpty { queue.emptyText = MenuText.queueEmpty(sessions: sessions, unattended: sessions - 1, lang) }
-        if !running.isEmpty { queue.runningHeldGb = running.reduce(0) { $0 + ($1.used ?? 0) } }
         if !paused.isEmpty { queue.pausedHeldGb = paused.reduce(0) { $0 + ($1.used ?? 0) } }
         queue.roomGb = front?.roomGb
         if saysWhy, let front, front.roomGb <= 0 { queue.commonReason = MenuText.commonReason(front, paused: paused.count, lang) }

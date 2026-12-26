@@ -47,7 +47,7 @@
     ]
   },
   "reason": {
-    "vi": "Thứ đã mở nó (terminal, editor) đã tắt mà nó vẫn đang làm việc: trung bình {tree.cpu_avg_machine} CPU của máy trong {age_s} nó chạy.\nCó thể đó là việc của bạn hay của một session, nên hog không gợi ý dọn.",
+    "vi": "Thứ đã mở nó (terminal, editor) đã tắt mà nó vẫn đang làm việc: trung bình {tree.cpu_avg_machine} CPU của máy trong {age_s} nó chạy.\nCó thể đó là việc của bạn hay của một session, nên hog không gợi ý tắt.",
     "en": "Whatever started it (terminal, editor) has closed, and it is still at work: {tree.cpu_avg_machine} of the machine's CPU on average in the {age_s} it has run.\nIt may be your work or a session's, so hog does not suggest stopping it."
   }
 }

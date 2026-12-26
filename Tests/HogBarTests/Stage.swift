@@ -149,7 +149,7 @@ import Testing
         host.layoutSubtreeIfNeeded()
     }
 
-    /// Everything that says where it is: "job:123", "button:Dọn: watchman", "ask:confirm"; from the top left corner of the menu.
+    /// Everything that says where it is: "job:123", "button:Tắt: watchman", "ask:confirm"; from the top left corner of the menu.
     var places: [String: CGRect] { Theme.frames }
     /// The buttons at the end of a job's line belong to the line.
     var buttons: [String] { places.keys.filter { $0.hasPrefix("button:") }.map { String($0.dropFirst(7)) }.sorted() }

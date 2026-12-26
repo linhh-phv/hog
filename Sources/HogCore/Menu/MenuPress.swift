@@ -67,7 +67,7 @@ public struct JobRequest: Sendable, Equatable {
     }
 }
 
-/// "Dọn" on a line, once each thing in it has a plan of its own (`Stopper.plan`). One press spares the question, never the gates: what passes them all goes, and what a gate stops or
+/// "Tắt" on a line, once each thing in it has a plan of its own (`Stopper.plan`). One press spares the question, never the gates: what passes them all goes, and what a gate stops or
 /// wants a "yes" for is asked about by itself.
 public struct CleanPlans: Sendable, Equatable {
     public var ready: [StopPlan] = []

@@ -101,6 +101,25 @@ import Testing
         #expect(!locks.holdsQueue(at: at(6)), "opened again: what was there last time does not count")
     }
 
+    /// What is not listed moves nothing; asking for all of them puts lines where the pointer is, and their buttons rest for a moment.
+    @Test func jobsThatAreNotListedMoveNothing() throws {
+        var locks = MenuLocks(), m = scene(.busy)
+        #expect(m.queue.waiting.count == 7 && m.queue.listed().more == 4)
+        locks.add(layout(m), at: now)
+        m.queue.waiting.removeLast()
+        locks.add(layout(m), at: at(1))
+        #expect(!locks.holdsQueue(at: at(1)) && !locks.holdsClean(at: at(1)), "\"Xem 4 job nữa\" says 3 now")
+        locks.add(layout(m, .init(allJobs: true)), at: at(2))
+        #expect(locks.holdsQueue(at: at(2)) && locks.holdsClean(at: at(2)) && !locks.holdsQueue(at: at(3)))
+        locks.add(layout(m, .init(allJobs: true)), at: at(4))
+        m.queue.waiting.removeLast()
+        locks.add(layout(m, .init(allJobs: true)), at: at(5))
+        #expect(locks.holdsQueue(at: at(5)), "now it was on the page")
+        // Down to four the last one takes the place of the line that said so.
+        let short = scene(.yoursFourth)
+        #expect(short.queue.listed().shown.filter { $0.owner == .you }.count == 4, "the person's own are all there")
+    }
+
     @Test func aScanMovesWhatCanBeCleanedAndNotTheQueue() {
         var locks = MenuLocks(), m = scene(.cleanup)
         locks.add(layout(m), at: now)

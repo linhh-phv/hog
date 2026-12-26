@@ -14,6 +14,15 @@ extension EnvironmentValues {
     }
 }
 
+/// In front of whatever opens when it is pressed (a line, one of the three numbers), and of nothing else. It points down while that is open.
+struct Chevron: View {
+    let isOpen: Bool
+
+    var body: some View {
+        Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(Theme.quietText).rotationEffect(.degrees(isOpen ? 90 : 0)).frame(width: 10).accessibilityHidden(true)
+    }
+}
+
 /// A thin bar: how much of something is taken.
 struct MiniBar: View {
     @Environment(\.calm) private var calm
@@ -57,12 +66,17 @@ struct MeterTile: View {
                     if let word { Text(word).fontWeight(.semibold).foregroundStyle(Theme.color(level, calm: calm)).lineLimit(1) }
                 }
                 .font(.subheadline)
-                HStack(alignment: .firstTextBaseline, spacing: 3) {
-                    // "8" keeps the place that ",0" would take, so what stands after it does not move.
-                    Text(isWhole ? "\(Text(value))\(Text(",0").foregroundStyle(.clear))" : "\(Text(value))").font(.title3.weight(.semibold)).monospacedDigit()
-                    if let unit { Text(unit).font(.subheadline.weight(.medium)).foregroundStyle(Theme.quietText) }
+                HStack(spacing: 2) {
+                    HStack(alignment: .firstTextBaseline, spacing: 3) {
+                        // "8" keeps the place that ",0" would take, so what stands after it does not move.
+                        Text(isWhole ? "\(Text(value))\(Text(",0").foregroundStyle(.clear))" : "\(Text(value))").font(.title3.weight(.semibold)).monospacedDigit()
+                        if let unit { Text(unit).font(.subheadline.weight(.medium)).foregroundStyle(Theme.quietText) }
+                    }
+                    .lineLimit(1)
+                    Spacer(minLength: 0)
+                    Chevron(isOpen: isOpen)
                 }
-                .lineLimit(1).padding(.top, 1)
+                .padding(.top, 1)
                 MiniBar(fraction: fraction, level: level).padding(.top, 4)
             }
             .padding(.horizontal, 9).padding(.top, 6).padding(.bottom, 7)
@@ -80,57 +94,20 @@ struct MeterTile: View {
     private var isWhole: Bool { unit != nil && !value.isEmpty && value.allSatisfy(\.isNumber) }
 }
 
-/// Jumps to a part of the page, and says how much is in it: the list may be long, the counts stay in sight.
-struct JumpBar: View {
-    struct Item: Identifiable, Equatable { let id: String; let title: String; var count: Int? = nil; var isHot = false; var spoken = "" }
-    @Environment(\.colorScheme) private var scheme
-    let items: [Item]
-    let current: String
-    let jump: (String) -> Void
-
-    var body: some View {
-        HStack(spacing: 2) {
-            ForEach(items) { item in
-                let on = item.id == current
-                Button { jump(item.id) } label: {
-                    HStack(spacing: 4) {
-                        // As wide as when it is the one that is on, and the count as wide as two digits: neither a press nor another job in the queue moves the words.
-                        Text(item.title).fontWeight(.semibold).hidden().overlay { Text(item.title).fontWeight(on ? .semibold : .regular).foregroundStyle(on ? Color.primary : Theme.quietText) }
-                        if let n = item.count {
-                            Text("\(n)").font(.subheadline.weight(.semibold)).monospacedDigit()
-                                .foregroundStyle(item.isHot ? AnyShapeStyle(.white) : AnyShapeStyle(Theme.quietText))
-                                .padding(.horizontal, 4).frame(minWidth: 23, minHeight: 15)
-                                .background(item.isHot ? AnyShapeStyle(Theme.accentFill) : AnyShapeStyle(.primary.opacity(0.1)), in: Capsule())
-                        }
-                    }
-                    .font(.callout).lineLimit(1)
-                    .frame(maxWidth: .infinity, minHeight: 24)
-                    // Lighter than the bar it lies in, in the dark look too: the window's own background would be darker there.
-                    .background { if on { RoundedRectangle(cornerRadius: 7, style: .continuous).fill(.white.opacity(scheme == .dark ? 0.14 : 0.85)).shadow(color: .black.opacity(0.18), radius: 1, y: 0.5) } }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(item.spoken.isEmpty ? item.title : item.spoken).accessibilityAddTraits(on ? .isSelected : [])
-            }
-        }
-        .padding(2)
-        .background(.primary.opacity(0.1), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-    }
-}
-
-/// A word in a capsule next to a name.
+/// A word next to a name, in the colour of what it says. On no ground of its own: that is how a button looks, and this cannot be pressed.
 struct Tag: View {
-    enum Kind { case yours, warn, crit, plain }
+    enum Kind {
+        case yours, warn, crit, plain
+        @MainActor func colour(calm: Bool) -> Color {
+            switch self { case .yours: Theme.accentInk; case .warn: calm ? Theme.quietText : Theme.warn; case .crit: Theme.crit; case .plain: Theme.quietText }
+        }
+    }
     @Environment(\.calm) private var calm
     let text: String
     var kind: Kind = .plain
 
     var body: some View {
-        let quiet = kind == .plain || kind == .warn && calm
-        Text(text).font(.caption.weight(.semibold)).lineLimit(1).fixedSize()
-            .foregroundStyle(kind == .yours ? AnyShapeStyle(.white) : quiet ? AnyShapeStyle(Theme.quietText) : AnyShapeStyle(kind == .crit ? Theme.crit : Theme.warn))
-            .padding(.horizontal, 6).padding(.vertical, 1)
-            .background(kind == .yours ? AnyShapeStyle(Theme.accentFill) : quiet ? AnyShapeStyle(.primary.opacity(0.1)) : AnyShapeStyle((kind == .crit ? Color.red : Color.orange).opacity(0.16)), in: Capsule())
+        Text(text).font(.subheadline.weight(.semibold)).lineLimit(1).fixedSize().foregroundStyle(kind.colour(calm: calm))
     }
 }
 
@@ -140,7 +117,7 @@ struct Dot: View {
     let kind: Tag.Kind
 
     var body: some View {
-        Circle().fill(kind == .plain || kind == .warn && calm ? AnyShapeStyle(Theme.quietText) : AnyShapeStyle(kind == .crit ? Theme.crit : kind == .yours ? Theme.accentFill : Theme.warn)).frame(width: 7, height: 7)
+        Circle().fill(kind.colour(calm: calm)).frame(width: 7, height: 7)
     }
 }
 
@@ -156,38 +133,23 @@ struct NumberCell: View {
     }
 }
 
-/// Where a command stands in the line; filled for the person's own.
-struct PlaceBadge: View {
-    let place: Int
-    let isYours: Bool
+/// In front of a job, and nothing to press: a triangle in a filled circle was taken for a button. Running is a full dot and paused a ring, so the shape says it and not the colour alone; one that waits has
+/// its place in the line, and one that waits until nobody is at the machine stands in none.
+struct JobMark: View {
+    let lead: JobLine.Lead
+    var isYours = false
 
     var body: some View {
-        Text(place <= 99 ? "\(place)" : "…").font(.subheadline.weight(.semibold)).monospacedDigit()
-            .foregroundStyle(isYours ? AnyShapeStyle(.white) : AnyShapeStyle(Theme.quietText))
-            .frame(width: 20, height: 20)
-            .background { if isYours { Circle().fill(Theme.accentFill) } else { Circle().strokeBorder(.tertiary, lineWidth: 1.2) } }
-    }
-}
-
-/// Instead of a place in the line, for a job that stands in none: it waits until nobody is at the machine.
-struct ApartBadge: View {
-    var body: some View {
-        Image(systemName: "moon.fill").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.quietText)
-            .frame(width: 20, height: 20)
-            .background { Circle().strokeBorder(.tertiary, lineWidth: 1.2) }
-            .accessibilityHidden(true)
-    }
-}
-
-/// Running or paused, as a filled circle with a sign in it: the shape says it, not the colour alone.
-struct StateBadge: View {
-    let isPaused: Bool
-    var body: some View {
-        Image(systemName: isPaused ? "pause.fill" : "play.fill").font(.system(size: 9, weight: .bold)).foregroundStyle(.white)
-            .frame(width: 20, height: 20)
-            .background(isPaused ? Theme.pausedFill : Theme.accentFill, in: Circle())
-            // The head above these lines says it in words; read out, the sign would be a play button.
-            .accessibilityHidden(true)
+        Group {
+            switch lead {
+            case .running: Circle().fill(Theme.ok).frame(width: 7, height: 7)
+            case .paused: Circle().strokeBorder(Theme.warn, lineWidth: 2).frame(width: 9, height: 9)
+            case .place(let n): Text(n <= 99 ? "\(n)" : "…").font(.callout.weight(isYours ? .semibold : .regular)).monospacedDigit().foregroundStyle(isYours ? Theme.accentInk : Theme.quietText).lineLimit(1)
+            case .apart: Image(systemName: "moon.fill").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.quietText)
+            }
+        }
+        // The line's own sentence says it, and so does the head above.
+        .accessibilityHidden(true)
     }
 }
 
@@ -254,7 +216,7 @@ struct KeyValues: View {
     }
 }
 
-/// One sentence for the whole line of waiting commands, with its first words set off (`MenuPoint`: the text brings its own "·").
+/// One sentence for the whole line of waiting commands, with its first words set off (`MenuPoint`: the text brings its own "·"). To be read, so without a ground.
 struct Banner: View {
     @Environment(\.calm) private var calm
     let lead: String
@@ -266,11 +228,8 @@ struct Banner: View {
         // As `Rich`: as high as with its numbers at their widest.
         words(Rich.tied(MenuText.widest(lead)), Rich.tied(MenuText.widest(rest)), quiet).hidden().overlay(alignment: .topLeading) { words(Rich.tied(lead), Rich.tied(rest), quiet) }
             .font(.callout).monospacedDigit()
-            .padding(.horizontal, 8).padding(.vertical, 6)
+            .padding(.horizontal, 6).padding(.vertical, 4)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(quiet ? AnyShapeStyle(.primary.opacity(0.1)) : AnyShapeStyle((level == .crit ? Color.red : Color.orange).opacity(0.16)),
-                        in: RoundedRectangle(cornerRadius: Theme.rRow, style: .continuous))
-            .padding(.vertical, 2)
     }
 
     private func words(_ lead: String, _ rest: String, _ quiet: Bool) -> some View {
@@ -322,10 +281,6 @@ extension View {
         if Theme.offscreen { background(.quaternary.opacity(0.6), in: shape) } else { glassEffect(.regular, in: shape) }
     }
 
-    /// The person's own command stands on the accent colour, the whole line: seen before anything is read.
-    func yours(_ isYours: Bool) -> some View {
-        background { if isYours { RoundedRectangle(cornerRadius: Theme.rRow, style: .continuous).fill(Color.accentColor.opacity(Theme.yoursShare)) } }
-    }
 }
 
 private struct SpokenLine: ViewModifier {
@@ -352,33 +307,36 @@ struct StatusLine: View {
     let tone: Tone
     let title: String
     let detail: String
+    /// `detail` in fewer words, for a line that is too short for it.
+    var brief: String? = nil
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: symbol).font(.system(size: 15, weight: .semibold)).foregroundStyle(ink)
-                .frame(width: 30, height: 30).background(ground, in: Circle())
-                .accessibilityHidden(true)
+            // On no ground: a sign in a circle is what the buttons at the foot look like.
+            Image(systemName: symbol).font(.system(size: 19, weight: .semibold)).foregroundStyle(ink).frame(width: 30, height: 30).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).font(.title2.weight(.semibold)).foregroundStyle(tone == .working ? AnyShapeStyle(.primary) : AnyShapeStyle(ink)).lineLimit(1).minimumScaleFactor(0.8)
                 // One line, always there: a longer or a missing sentence moves nothing under it.
-                Text(detail.isEmpty ? " " : detail).font(.callout).foregroundStyle(Theme.quietText).monospacedDigit().lineLimit(1).truncationMode(.tail)
+                ViewThatFits(in: .horizontal) {
+                    line(detail)
+                    if let brief { line(brief) }
+                }
             }
             Spacer(minLength: 0)
         }
         .accessibilityElement(children: .combine)
     }
 
+    private func line(_ text: String) -> some View { Text(text.isEmpty ? " " : text).font(.callout).foregroundStyle(Theme.quietText).monospacedDigit().lineLimit(1).truncationMode(.tail) }
+
     private var symbol: String {
         switch tone { case .idle: "checkmark"; case .working: Self.gauge; case .act, .critical: "exclamationmark.triangle.fill" }
     }
-    /// A dial open at the bottom; the closed ones read as a clock at this size.
-    private static let gauge = "speedometer"
+    /// A dial open at the bottom; the closed ones read as a clock at this size, and their ring as that of a button.
+    private static let gauge = "gauge.open.with.lines.needle.33percent"
 
     private var ink: Color {
         switch tone { case .idle: Theme.ok; case .working: .secondary; case .act: Theme.warn; case .critical: Theme.crit }
-    }
-    private var ground: Color {
-        switch tone { case .idle: .green.opacity(0.14); case .working: .primary.opacity(0.1); case .act: .orange.opacity(0.16); case .critical: .red.opacity(0.14) }
     }
 }
 

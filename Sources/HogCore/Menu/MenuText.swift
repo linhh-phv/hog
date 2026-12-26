@@ -123,7 +123,7 @@ public enum MenuText {
 
     public static func flag(_ flag: MenuUsage.Flag, _ lang: Lang) -> String {
         switch flag {
-        case .cleanable: t(lang, "nên dọn", "clean up")
+        case .cleanable: t(lang, "nên tắt", "unused")
         case .ramHigh: t(lang, "RAM cao", "High RAM")
         case .cpuHigh: t(lang, "CPU cao", "High CPU")
         }
@@ -157,16 +157,13 @@ public enum MenuText {
 
     // MARK: the queue
 
-    /// "3 chạy · 7 chờ". `later`: those that wait until nobody is at the machine. They are in no line, and neither the cat nor the jump bar counts them as waiting.
+    /// "3 đang chạy · 7 chờ". `later`: those that wait until nobody is at the machine. They are in no line, and the cat does not count them as waiting. While something runs, that nothing waits is worth
+    /// saying: "1 đang chạy · 0 chờ".
     public static func queueSummary(running: Int, paused: Int, waiting: Int, later: Int = 0, isOff: Bool, _ lang: Lang) -> String {
         if isOff { return t(lang, "đang tắt", "off") }
-        let parts = [(running, t(lang, "chạy", "running")), (paused, t(lang, "nghỉ", "paused")), (waiting, t(lang, "chờ", "waiting")), (later, t(lang, "chờ lúc vắng", "for later"))].filter { $0.0 > 0 }.map { "\($0.0) \($0.1)" }
-        return parts.isEmpty ? t(lang, "trống", "empty") : parts.joined(separator: " · ")
-    }
-
-    public static func yours(running: Int, paused: Int = 0, waiting: Int, _ lang: Lang) -> String {
-        let parts = [(running, t(lang, "đang chạy", "running")), (paused, t(lang, "đang nghỉ", "paused")), (waiting, t(lang, "đang chờ", "waiting"))].filter { $0.0 > 0 }.map { "\($0.0) \($0.1)" }
-        return parts.isEmpty ? t(lang, "chưa có job nào", "no jobs") : parts.joined(separator: " · ")
+        guard running + paused + waiting + later > 0 else { return t(lang, "trống", "empty") }
+        let parts = [(running, t(lang, "đang chạy", "running")), (paused, t(lang, "đang nghỉ", "paused")), (waiting, t(lang, "chờ", "waiting")), (later, t(lang, "chờ lúc vắng", "for later"))]
+        return parts.enumerated().filter { $1.0 > 0 || $0 == 2 && later == 0 }.map { "\($1.0) \($1.1)" }.joined(separator: " · ")
     }
 
     /// `sessions`: all Claude sessions hog sees, the person's own among them; `nil` = not known.
@@ -295,19 +292,19 @@ public enum MenuText {
     public static func wasPressed(_ lang: Lang) -> String { t(lang, "Đã bấm chạy: bỏ hạn mức, CPU và phần đặt trước.", "Asked to run: limit, CPU and reservations are skipped.") }
     public static func behind(_ n: Int, _ lang: Lang) -> String { t(lang, "Đứng sau \(n) job.", "Behind \(jobs(n, lang)).") }
 
-    /// "Có **900 MB** / cần **1,5 GB** · đủ là tự chạy."
+    /// "Có **0,9 GB** / cần **1,5 GB** · đủ là tự chạy."
     public static func shortCard(_ room: MenuRoom, asked: Double, _ lang: Lang) -> [MenuRun] {
         let vi = lang == .vi
         // "0 of 1 GB" would say that 1 GB is enough.
         if room.roomGb <= 0 { return [MenuRun(vi ? "Còn thiếu " : "Still "), MenuRun(gb(room.shortGb(asked: asked), lang), bold: true), MenuRun(vi ? " · đủ là tự chạy." : " short · starts once it fits.")] }
-        return [MenuRun(vi ? "Có " : "Has "), MenuRun(gb(room.roomGb, lang), bold: true), MenuRun(vi ? " / cần " : " / needs "), MenuRun(gb(asked, lang), bold: true),
+        return [MenuRun(vi ? "Có " : "Has "), MenuRun(gb(room.roomGb, lang), bold: true), MenuRun(vi ? " / cần " : " of "), MenuRun(gb(asked, lang), bold: true),
                 MenuRun(vi ? " · đủ là tự chạy." : " · starts once it fits.")]
     }
 
-    /// "Dọn **watchman** là đủ (thêm chừng 800 MB)." `gainGb`: how much more is available then, about.
+    /// "Tắt **watchman** là đủ (thêm chừng 0,8 GB)." `gainGb`: how much more is available then, about.
     public static func fix(name: String, gainGb: Double, isEnough: Bool, _ lang: Lang) -> [MenuRun] {
         let vi = lang == .vi, more = gb(gainGb, lang)
-        return [MenuRun(vi ? "Dọn " : "Stopping "), MenuRun(name, bold: true),
+        return [MenuRun(vi ? "Tắt " : "Stopping "), MenuRun(name, bold: true),
                 MenuRun(isEnough ? (vi ? " là đủ (thêm chừng \(more))." : " is enough (about \(more) more).") : (vi ? " thêm chừng \(more), chưa đủ." : " gives about \(more) more, not enough."))]
     }
 
@@ -354,7 +351,7 @@ public enum MenuText {
         }
     }
 
-    // MARK: what to clean up
+    // MARK: what is worth stopping
 
     public static func tag(_ tag: MenuCleanup.Tag, _ lang: Lang) -> String {
         switch tag {
@@ -370,11 +367,11 @@ public enum MenuText {
     public static func stopYourself(container: String? = nil, isManual: Bool = false, _ lang: Lang) -> MenuPoint {
         let lead = t(lang, "Nếu bạn chắc không cần nữa:", "If you are sure you do not need it:")
         if let container { return MenuPoint(lead, t(lang, "chạy docker stop \(container).", "run docker stop \(container).")) }
-        return MenuPoint(lead, isManual ? t(lang, "bấm Xem process, ở đó có cách đóng nó.", "press Show process: that page says how to close it.") : t(lang, "bấm Xem process, rồi Dừng… ở trang đó.", "press Show process, then Stop… on that page."))
+        return MenuPoint(lead, isManual ? t(lang, "bấm Xem process, ở đó có cách đóng nó.", "press Show process: that page says how to close it.") : t(lang, "bấm Xem process, rồi Tắt… ở trang đó.", "press Show process, then Stop… on that page."))
     }
-    public static func losesNothing(_ lang: Lang) -> String { t(lang, "Dọn: không mất gì.", "Cleaning loses nothing.") }
-    public static func losesLead(_ lang: Lang) -> String { t(lang, "Dọn thì mất:", "Cleaning loses:") }
-    public static func cannotLead(_ lang: Lang) -> String { t(lang, "Không dọn được:", "Cannot be cleaned:") }
+    public static func losesNothing(_ lang: Lang) -> String { t(lang, "Tắt: không mất gì.", "Stopping it loses nothing.") }
+    public static func losesLead(_ lang: Lang) -> String { t(lang, "Tắt thì mất:", "Stopping it loses:") }
+    public static func cannotLead(_ lang: Lang) -> String { t(lang, "Không tắt được:", "Cannot be stopped:") }
     public static func tipLead(_ lang: Lang) -> String { t(lang, "Cách bớt hẳn:", "To stop it for good:") }
     /// What the tag "orphan" means, and what the rules saw of it.
     public static func orphan(_ reason: String?, _ lang: Lang) -> MenuPoint {
@@ -401,7 +398,7 @@ public enum MenuText {
         } else {
             points = effect.map { MenuPoint(nil, $0) }
         }
-        return MenuSheet(title: vi ? "Dừng \(name)?" : "Stop \(name)?", points: points, confirm: vi ? "Dừng" : "Stop")
+        return MenuSheet(title: vi ? "Tắt \(name)?" : "Stop \(name)?", points: points, confirm: vi ? "Tắt" : "Stop")
     }
     /// For what only a person can close: how, and no button that would do it. A command in `steps` (between backticks) gets a line of its own, to be copied.
     public static func closeYourself(name: String, steps: [String] = [], effect: [String], _ lang: Lang) -> MenuSheet {
@@ -420,12 +417,12 @@ public enum MenuText {
 
     /// `gainGb`: what was said before the press that it would give (`MenuCleanup.gainGb`), and not what it held. Next to nothing is not worth a word.
     public static func cleaned(_ name: String, gainGb: Double?, _ lang: Lang) -> String {
-        t(lang, "Đã dọn \(name)", "Cleaned \(name)") + (gainGb.flatMap { $0 >= 0.1 ? t(lang, " · trả lại chừng \(gb($0, lang)).", " · gave back about \(gb($0, lang)).") : nil } ?? ".")
+        t(lang, "Đã tắt \(name)", "Stopped \(name)") + (gainGb.flatMap { $0 >= 0.1 ? t(lang, " · trả lại chừng \(gb($0, lang)).", " · gave back about \(gb($0, lang)).") : nil } ?? ".")
     }
-    public static func cleanedSome(_ done: Int, of all: Int, _ lang: Lang) -> String { t(lang, "Đã dọn \(done) / \(all) process.", "Cleaned \(done) of \(processes(all, lang)).") }
+    public static func cleanedSome(_ done: Int, of all: Int, _ lang: Lang) -> String { t(lang, "Đã tắt \(done) / \(all) process.", "Stopped \(done) of \(processes(all, lang)).") }
     /// Between the look and the press it changed: somebody uses it again, or it is another process by now. `nil`: one of several, and the line does not say which.
     public static func notCleaned(_ name: String?, _ lang: Lang) -> String {
-        t(lang, "\(name ?? "Có process") vừa thay đổi, có thể đang được dùng lại, nên hog không dừng.", "\(name ?? "One of them") has just changed and may be in use again, so hog did not stop it.")
+        t(lang, "\(name ?? "Có process") vừa thay đổi, có thể đang được dùng lại, nên hog không tắt.", "\(name ?? "One of them") has just changed and may be in use again, so hog did not stop it.")
     }
     public static func unheard(_ lang: Lang) -> String { t(lang, "Job chưa làm theo yêu cầu vừa bấm. Chờ vài giây rồi thử lại.", "The job has not done what was asked. Try again in a few seconds.") }
     public static func notSent(_ lang: Lang) -> String { t(lang, "Không gửi được yêu cầu tới job này. Thử lại.", "Could not send the request to this job. Try again.") }
@@ -441,21 +438,34 @@ public enum MenuText {
     public static func resumed(_ title: String, _ lang: Lang) -> String { t(lang, "\(title) chạy tiếp. Máy có thể khựng vì RAM còn thiếu.", "\(title) resumed. The machine may stall while RAM is short.") }
 
     public static func holds(_ bytes: Int64, _ lang: Lang) -> String { t(lang, "giữ \(Format.bytes(bytes, lang))", "holding \(Format.bytes(bytes, lang))") }
-    /// At the head of "Nên dọn": what hog can clean up, as the line at the top says it, and apart from that what only the person can close. `nil`: nothing measured to speak of.
+    /// At the head of "Nên tắt": how many things hog can stop and what they hold, as the line at the top says it, and apart from that what only the person can close: "2 thứ · giữ 1,7 GB RAM · 922 MB bạn
+    /// tự đóng". `nil`: there is nothing to speak of. A size that nobody measured is left out.
     public static func holds(_ m: MenuModel, _ lang: Lang) -> String? {
-        let parts = [m.reclaimableBytes.map { holds($0, lang) }, m.closableBytes.map { t(lang, "\(Format.bytes($0, lang)) bạn tự đóng", "\(Format.bytes($0, lang)) to close yourself") }].compactMap { $0 }
+        let n = m.cleanups.stoppable.count
+        let parts = [n > 0 ? things(n, lang) : nil, m.reclaimableBytes.map { t(lang, "giữ \(Format.bytes($0, lang)) RAM", "holding \(Format.bytes($0, lang)) of RAM") },
+                     m.closableBytes.map { t(lang, "\(Format.bytes($0, lang)) bạn tự đóng", "\(Format.bytes($0, lang)) to close yourself") }].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
-    /// What cleaning it up does to "RAM khả dụng". What still lies in RAM does not count there: macOS could compress it, so it is available as it is.
-    public static func gain(bytes: Int64, gainGb: Double, isUnsure: Bool, _ lang: Lang) -> MenuPoint {
-        let vi = lang == .vi, size = Format.bytes(bytes, lang), more = gb(gainGb, lang), stop = vi ? (isUnsure ? "dừng" : "dọn") : (isUnsure ? "stopping" : "cleaning")
+    static func things(_ n: Int, _ lang: Lang) -> String { t(lang, "\(n) thứ", "\(n) thing\(n == 1 ? "" : "s")") }
+    /// Under its name in "Nên tắt": why it is there, and what tells it from another of its kind. "0 client: không app nào đang dùng", "orphan · design-kit :5173 · chạy 3 giờ".
+    public static func why(_ c: MenuCleanup, _ lang: Lang) -> String {
+        c.tag == .noClients ? c.tagText + t(lang, ": không app nào đang dùng", ": no app uses it") : [c.tagText, c.detail].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+    /// The last line of what opens under it: its processes, and in full what `why` may have had no room for. `nil`: neither is known.
+    public static func identity(_ c: MenuCleanup) -> String? {
+        let parts = [c.pids.isEmpty ? "" : pids(c.pids), c.detail].filter { !$0.isEmpty }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+    /// What stopping it does to "RAM khả dụng". What still lies in RAM does not count there: macOS could compress it, so it is available as it is.
+    public static func gain(bytes: Int64, gainGb: Double, _ lang: Lang) -> MenuPoint {
+        let vi = lang == .vi, size = Format.bytes(bytes, lang), more = gb(gainGb, lang), stop = vi ? "tắt" : "stopping"
         guard gainGb >= 0.1 else {
             return MenuPoint(vi ? "Giữ \(size)" : "Holds \(size)", vi ? "mà macOS vốn nén lại được khi cần, nên \(stop) nó thì RAM khả dụng gần như không đổi." : "that macOS could compress anyway, so \(stop) it hardly changes RAM available.")
         }
         return MenuPoint(vi ? "Giữ \(size)" : "Holds \(size)", vi ? "tính cả phần đã nén hoặc ở swap. \(stop.capitalizedFirst) nó thì RAM khả dụng thêm chừng \(more)." : "with what is compressed or swapped out. \(stop.capitalizedFirst) it makes about \(more) more available.")
     }
     /// Under a row of several things of a kind.
-    public static func severalToCleanUp(_ lang: Lang) -> MenuPoint { MenuPoint(nil, t(lang, "Mỗi cái có nút riêng ở mục Nên dọn.", "Each of them has its own button under Clean up.")) }
+    public static func severalToStop(_ lang: Lang) -> MenuPoint { MenuPoint(nil, t(lang, "Mỗi cái có nút riêng ở mục Nên tắt.", "Each of them has its own button under Worth stopping.")) }
 
     // MARK: the line at the top
 
@@ -480,11 +490,26 @@ public enum MenuText {
     public static func fine(_ lang: Lang) -> String { t(lang, "Máy ổn", "Machine is fine") }
     public static func outOfRAM(_ lang: Lang) -> String { t(lang, "Máy thiếu RAM", "Out of RAM") }
     public static func yourJobWaits(_ lang: Lang) -> String { t(lang, "Job của bạn chờ RAM", "Your job is waiting for RAM") }
-    public static func toCleanUp(_ bytes: Int64, _ lang: Lang) -> String { t(lang, "nên dọn \(Format.bytes(bytes, lang))", "\(Format.bytes(bytes, lang)) to clean up") }
+    /// What hog could stop, for the line at the top. It says what that is and what it holds, and never that this comes back: less does (`gain`).
+    struct ToStop {
+        /// "nên tắt Watchman, đang giữ 968 MB RAM": nothing else is said on that line.
+        var alone: String
+        /// "nên tắt Watchman, giữ 968 MB": next to something else.
+        var next: String
+        /// "nên tắt Watchman": where there is no room for the amount.
+        var name: String
+    }
+    /// One thing is called by its name; more than one are counted. `nil`: nothing, or not worth a word.
+    static func toStop(_ all: [MenuCleanup], _ lang: Lang) -> ToStop? {
+        guard let first = all.first, let held = all.heldBytes, held >= MenuAdvice.leastBytes else { return nil }
+        let vi = lang == .vi, what = all.count == 1 ? first.title ?? first.name : things(all.count, lang), size = Format.bytes(held, lang)
+        return ToStop(alone: vi ? "nên tắt \(what), đang giữ \(size) RAM" : all.count == 1 ? "worth stopping: \(what), \(size) of RAM" : "\(what) worth stopping, \(size) of RAM",
+                      next: vi ? "nên tắt \(what), giữ \(size)" : "stop \(what), \(size)", name: vi ? "nên tắt \(what)" : "stop \(what)")
+    }
     public static func usesCPU(_ name: String, _ lang: Lang) -> String { t(lang, "\(name) đang ăn CPU", "\(name) is using CPU") }
     public static func pausedByHog(_ n: Int, _ lang: Lang) -> String { t(lang, "hog đang cho \(n) job nghỉ", "hog paused \(jobs(n, lang))") }
     public static func shortAndFix(shortGb: Double, name: String, _ lang: Lang) -> String {
-        t(lang, "Thiếu \(gb(shortGb, lang)) · dọn \(name) là đủ.", "\(gb(shortGb, lang)) short · stopping \(name) is enough.")
+        t(lang, "Thiếu \(gb(shortGb, lang)) RAM · tắt \(name) là đủ.", "\(gb(shortGb, lang)) of RAM short · stopping \(name) is enough.")
     }
     public static func yourJobShort(_ shortGb: Double, _ lang: Lang) -> String { t(lang, "Job của bạn chờ RAM · thiếu \(gb(shortGb, lang)).", "Your job is waiting for RAM · \(gb(shortGb, lang)) short.") }
     public static func yoursWaiting(_ waiting: Int, running: Int, _ lang: Lang) -> String {

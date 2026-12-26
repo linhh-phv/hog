@@ -67,7 +67,7 @@ import Testing
     @Test func theWholeMenuFromAScanAndTheQueue() throws {
         let q = look([running, mine]), m = MenuModel.make(scan: scan([running, mine]), queue: q, at: now, lang: .vi)
         // The person's own job is first in line and 600 MB short; Watchman holds 1,8 GB that nobody uses.
-        #expect(m.status == MenuStatus(tone: .act, title: "Job của bạn chờ RAM", detail: "Thiếu 0,6 GB · dọn Watchman là đủ."))
+        #expect(m.status == MenuStatus(tone: .act, title: "Job của bạn chờ RAM", detail: "Thiếu 0,6 GB RAM · tắt Watchman là đủ."))
         #expect(m.meters.availableGb == 4.9 && m.meters.keptGb == 4.0 && m.meters.claimedGb == 0 && m.meters.roomGb == 0.9 && m.queue.roomGb == m.meters.roomGb, "the tile and the queue show one sum")
         #expect(m.meters.cpuBusyPct == 50 && m.meters.cpu.word == "vừa" && abs((m.usage?.cpuPct ?? 0) - 44.5) < 1e-9 && m.meters.swapBytes == 3 << 30 && m.meters.pressure == .warn && m.meters.totalGb == 16)
         let usage = try #require(m.usage)
@@ -76,8 +76,8 @@ import Testing
         #expect(usage.rows.contains { $0.cleanupId == "proc:500:1" && $0.flag == .cleanable } && usage.rows.contains { $0.id == "notice:spotlight" } && usage.rows.allSatisfy { $0.id != "project:workspace" })
         #expect(m.cleanups.map(\.id) == ["proc:500:1"] && m.cleanups[0].losesNothing && m.reclaimableBytes == 1843 << 20 && m.notices.map(\.id) == ["spotlight"])
         guard case .short(let card)? = m.queue.waiting.first?.slot else { Issue.record("\(String(describing: m.queue.waiting.first?.slot))"); return }
-        #expect(card.fix?.cleanupId == "proc:500:1" && card.fix?.isEnough == true && card.fix?.text.plain == "Dọn Watchman là đủ (thêm chừng 0,6 GB).")
-        #expect(m.queue.yours == .init(running: 0, waiting: 1, text: "1 đang chờ") && m.queue.running.first?.owner == .unattended && !m.isPending && m.takenAt == now.addingTimeInterval(-3))
+        #expect(card.fix?.cleanupId == "proc:500:1" && card.fix?.isEnough == true && card.fix?.text.plain == "Tắt Watchman là đủ (thêm chừng 0,6 GB).")
+        #expect(m.queue.yours == .init(running: 0, waiting: 1) && m.queue.running.first?.owner == .unattended && !m.isPending && m.takenAt == now.addingTimeInterval(-3))
         #expect(m.processCount != nil && m.selfBytes != nil)
     }
 
@@ -88,7 +88,7 @@ import Testing
         (started.state, started.since, started.used, started.front) = (.running, nowMs + 2000, 0.2, nil)
         let later = now.addingTimeInterval(5), q = QueueOverview.make(tickets: [running, started], machine: MachineState(totalGb: 16, freePct: 42, pressure: 2, cpuIdlePct: 50), policy: policy, at: later, lang: .vi)
         let m = MenuModel.make(scan: scan, queue: q, at: later, lang: .vi)
-        #expect(m.queue.waiting.isEmpty && m.queue.running.count == 2 && m.queue.yours?.text == "1 đang chạy" && m.meters.availableGb == 6.7)
+        #expect(m.queue.waiting.isEmpty && m.queue.running.count == 2 && m.queue.yours == .init(running: 1, waiting: 0) && m.meters.availableGb == 6.7)
         #expect(m.status.detail == "Job của bạn đang chạy." && m.status.tone == .working, "\(m.status)")
         #expect(m.usage == scan.usage && m.meters.cpuBusyPct == 50, "what runs is of the scan's moment, the tile is of this one")
         var full = q
@@ -109,7 +109,7 @@ import Testing
         let m = MenuModel.make(scan: old, queue: q, at: now, lang: .vi)
         #expect(m.meters.pressure == .normal && m.status.tone != .critical, "\(m.status)")
         (old.overview.pressure, q.machine.pressure) = (.normal, 4)
-        #expect(MenuModel.make(scan: old, queue: q, at: now, lang: .vi).status == MenuStatus(tone: .critical, title: "Máy thiếu RAM", detail: "Nên dọn 1,8 GB."))
+        #expect(MenuModel.make(scan: old, queue: q, at: now, lang: .vi).status == MenuStatus(tone: .critical, title: "Máy thiếu RAM", detail: "Nên tắt Watchman, đang giữ 1,8 GB RAM.", brief: "Nên tắt Watchman."))
         q.machine.pressure = nil
         old.overview.pressure = .warn
         #expect(MenuModel.make(scan: old, queue: q, at: now, lang: .vi).meters.pressure == .warn, "not measured just now: what the scan said")
@@ -135,15 +135,15 @@ import Testing
         #expect(without.cleanups.map(\.id) == ["proc:500:1"] && without.reclaimableBytes == 1843 << 20, "nor counted in what could be freed")
     }
 
-    /// The line at the top said "Nên dọn 1,7 GB" and the head of the list "giữ 2,6 GB": the second had a Claude session in it that hog does not close.
+    /// The line at the top said 1,7 GB and the head of the list "giữ 2,6 GB": the second had a Claude session in it that hog does not close.
     @Test func whatOnlyThePersonCanCloseIsCountedApart() {
         var scan = scan([]), session = scan.cleanups[0]
         (session.id, session.itemIds, session.bytes, session.manual, session.losesNothing) = ("claude:300", ["claude:300"], 922 << 20, true, false)
         scan.cleanups.append(session)
         func menu(_ lang: Lang = .vi) -> MenuModel { MenuModel.make(scan: scan, queue: look([]), at: now, lang: lang) }
-        #expect(MenuText.holds(menu(), .vi) == "giữ 1,8 GB · 922 MB bạn tự đóng" && menu().status.detail.hasPrefix("Nên dọn 1,8 GB ·"), "\(menu().status.detail)")
+        #expect(MenuText.holds(menu(), .vi) == "1 thứ · giữ 1,8 GB RAM · 922 MB bạn tự đóng" && menu().status.detail.hasPrefix("Nên tắt Watchman, giữ 1,8 GB ·"), "\(menu().status.detail)")
         scan.cleanups.removeFirst()
-        #expect(MenuText.holds(menu(), .vi) == "922 MB bạn tự đóng" && MenuText.holds(menu(), .en) == "922 MB to close yourself" && !menu().status.detail.lowercased().contains("dọn"), "\(menu().status.detail)")
+        #expect(MenuText.holds(menu(), .vi) == "922 MB bạn tự đóng" && MenuText.holds(menu(), .en) == "922 MB to close yourself" && !menu().status.detail.lowercased().contains("tắt"), "\(menu().status.detail)")
         scan.cleanups[0].bytes = nil
         #expect(MenuText.holds(menu(), .vi) == nil, "a container: nobody measured it, and that is not 0 GB")
     }
@@ -162,13 +162,19 @@ import Testing
         for label in MenuLabel.allCases {
             #expect(!MenuText.label(label, .vi).isEmpty && !MenuText.label(label, .en).isEmpty, "\(label)")
         }
-        #expect(MenuText.label(.cleanUp, .vi) == "Nên dọn" && MenuText.label(.cleanUp, .en) == "Clean up" && MenuText.label(.yours, .vi) == "Của bạn")
+        #expect(MenuText.label(.cleanUp, .vi) == "Nên tắt" && MenuText.label(.clean, .vi) == "Tắt" && MenuText.label(.clean, .en) == "Stop" && MenuText.label(.yours, .vi) == "của bạn", "a button says what it does")
     }
 
     @Test func linesWithNumbersInThem() {
-        #expect(MenuText.waits(askedGb: 1.5, for: 492, note: "./... -race", .vi) == "cần 1,5 GB · chờ 8:12 · ./... -race" && MenuText.waits(askedGb: 1.5, for: 5, note: nil, .en) == "needs 1.5 GB · waiting 0:05")
-        #expect(MenuText.waits(askedGb: 5, overLimit: "vượt hạn mức 8 GB", .vi) == "cần 5 GB · vượt hạn mức 8 GB")
-        #expect(MenuText.holding(3.8, .vi) == "giữ 3,8 GB" && MenuText.roomFor(0.9, .vi) == "còn nhận được 0,9 GB" && MenuText.roomFor(0, .en) == "room for 0 GB")
+        var job = MenuQueue.Job(id: 1, title: "Go test · api", note: "./... -race", state: .waiting(position: 1), askedGb: 1.5, since: now.addingTimeInterval(-492), command: "go test ./... -race")
+        #expect(MenuText.waits(job, at: now, .vi) == "cần 1,5 GB RAM · chờ 8:12")
+        job.since = now.addingTimeInterval(-5)
+        #expect(MenuText.waits(job, at: now, .en) == "needs 1.5 GB RAM · waiting 0:05")
+        job.overLimit = "vượt hạn mức 8 GB"
+        #expect(MenuText.waits(job, at: now, .vi) == "cần 1,5 GB RAM", "what it is over is said next to it, in another colour")
+        (job.overLimit, job.untilAway) = (nil, true)
+        #expect(MenuText.waits(job, at: now, .vi) == "cần 1,5 GB RAM · chờ lúc vắng máy")
+        #expect(MenuText.holding(3.8, .vi) == "giữ 3,8 GB RAM" && MenuText.roomFor(0.9, .vi) == "còn nhận được 0,9 GB RAM" && MenuText.roomFor(0, .en) == "room for 0 GB of RAM")
         #expect(MenuText.shortSlot(0.6, .vi) == ("Thiếu", "0,6 GB") && MenuText.shortSlot(0.6, .en) == ("0.6 GB", "short"))
         #expect(MenuText.working(.cancel, isWaiting: true, .vi) == "Đang bỏ…" && MenuText.working(.cancel, isWaiting: false, .vi) == "Đang dừng…" && MenuText.working(.first, isWaiting: true, .en) == "Moving up…")
         #expect(MenuText.pid(40122, owner: .you, .vi) == "PID 40122 · session của bạn" && MenuText.pid(40122, owner: nil, .vi) == "PID 40122" && MenuText.pids([84521, 34381]) == "PID 84521, 34381")

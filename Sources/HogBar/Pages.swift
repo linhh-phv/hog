@@ -21,7 +21,7 @@ struct MenuView: View {
             }
             .animation(.easeOut(duration: 0.2), value: model.toast)
             // Outside the modules' container (`Glass`): a sheet's glass must not blend with the modules under it (user 2026-10-27: the page
-            // showed through the "Dọn" confirmation and its text overlapped).
+            // showed through the question and its text overlapped).
             sheets
         }
         .frame(width: Theme.width)
@@ -34,8 +34,6 @@ struct MenuView: View {
         case .main:
             if let m = model.menu {
                 MenuHead(m: m)
-                JumpBar(items: m.jumps(model.lang), current: model.section ?? "run") { id in withAnimation(.easeOut(duration: 0.2)) { model.section = id } }
-                    .padding(.horizontal, 14).padding(.bottom, Theme.s2)
                 MenuBody(m: m).layoutValue(key: CappedColumn.Gives.self, value: true)
                 VStack(spacing: 0) {
                     Divider()
@@ -65,8 +63,8 @@ struct MenuView: View {
         case .clean(let id)?:
             if let c = model.menu?.cleanups.first(where: { $0.id == id }) {
                 Sheet(close: ask) {
-                    AskCard(title: c.sheet?.title ?? model.t("Dừng \(c.name)?", "Stop \(c.name)?"), points: (c.sheet?.points ?? [c.loses]).map(\.rich), command: c.sheet?.command,
-                            cancel: c.manual ? MenuText.label(.close, model.lang) : cancel, confirm: c.manual ? nil : c.sheet?.confirm ?? model.t("Dừng", "Stop"), onCancel: ask, onConfirm: { model.runClean(id) })
+                    AskCard(title: c.sheet?.title ?? model.t("Tắt \(c.name)?", "Stop \(c.name)?"), points: (c.sheet?.points ?? [c.loses]).map(\.rich), command: c.sheet?.command,
+                            cancel: c.manual ? MenuText.label(.close, model.lang) : cancel, confirm: c.manual ? nil : c.sheet?.confirm ?? MenuText.label(.clean, model.lang), onCancel: ask, onConfirm: { model.runClean(id) })
                 }
             }
         case .turnOff?:
@@ -240,13 +238,13 @@ struct EntryPage: View {
                 let f = e.itemId.flatMap { id in model.snapshot?.findings.first { $0.itemId == id } }
                 VStack(alignment: .leading, spacing: Theme.s2) {
                     if let f {
-                        Part(title: e.cleanup?.isSure == true ? model.t("Vì sao nên dọn", "Why clean it up") : model.t("hog thấy", "hog noticed")) {
+                        Part(title: e.cleanup?.isSure == true ? model.t("Vì sao nên tắt", "Why stop it") : model.t("hog thấy", "hog noticed")) {
                             Points(text: f.reason)
                         }
                     }
                     // Every page says what stopping costs, not only suggestions (user 2026-10-27: "nếu lỡ mình dừng thì sao? nên giải
                     // thích mức độ của nó"): the label and what it means, then the catalog's effect — or that hog does not know.
-                    Part(title: model.t("Nếu dừng", "If stopped")) {
+                    Part(title: model.t("Nếu tắt", "If stopped")) {
                         if let s = e.safety {
                             HStack(alignment: .firstTextBaseline, spacing: 6) {
                                 SafetyTag(s: s)
@@ -293,7 +291,7 @@ struct EntryPage: View {
                     .font(.caption).foregroundStyle(Theme.quietText).fixedSize(horizontal: false, vertical: true)
             }
             if !e.isOneThing {
-                Text(model.t("Dòng này gộp \(e.pids.count) process nên không có nút Dừng: hog chỉ dừng từng thứ một. Muốn tắt thì đóng app hay cửa sổ đã mở chúng.",
+                Text(model.t("Dòng này gộp \(e.pids.count) process nên không có nút Tắt: hog chỉ tắt từng thứ một. Muốn tắt hết thì đóng app hay cửa sổ đã mở chúng.",
                              "This line stands for \(e.pids.count) processes, so there is no Stop button: hog stops one thing at a time. To end them, close the app or window that started them."))
                     .font(.caption).foregroundStyle(Theme.quietText).fixedSize(horizontal: false, vertical: true)
             }
@@ -308,7 +306,7 @@ struct EntryPage: View {
                         .glassButton(prominent: true)
                 }
                 if e.isOneThing {
-                    Button(e.cleanup?.manual == true ? model.t("Cách đóng", "How to close") : model.t("Dừng…", "Stop…")) {
+                    Button(e.cleanup?.manual == true ? model.t("Cách đóng", "How to close") : model.t("Tắt…", "Stop…")) {
                         model.prepareStop(e)
                     }
                     .glassButton()
@@ -386,7 +384,7 @@ struct SettingsPage: View {
                         Toggle("Queue", isOn: Binding(get: { model.offUntil == nil && model.question != .turnOff }, set: { model.askCoordinating($0) })).toggleStyle(.switch)
                     }
                     SettingRow(title: model.t("Hiện orphan process nhỏ", "Show small orphan processes"),
-                               detail: model.t("Cả những thứ dưới 50 MB. Tắt thì mục Nên dọn chỉ còn thứ đáng dọn.", "Including those under 50 MB. Off: Clean up only lists what is worth it.")) {
+                               detail: MenuText.label(.smallOrphansHint, model.lang)) {
                         Toggle(model.t("Hiện orphan process nhỏ", "Show small orphan processes"), isOn: $model.showsSmall).toggleStyle(.switch)
                     }
                 }

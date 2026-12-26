@@ -85,7 +85,7 @@ extension MenuCleanup {
         return found
     }
 
-    /// "Nên dọn", from what the analyzer concluded (`Overview.cleanups`) and what the catalog says about each thing. Made once for each scan.
+    /// "Nên tắt", from what the analyzer concluded (`Overview.cleanups`) and what the catalog says about each thing. Made once for each scan.
     public static func make(_ s: Snapshot, overview o: Overview, catalog: Catalog, lang: Lang) -> [MenuCleanup] {
         let items = Dictionary(s.items.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }), findings = Dictionary(s.findings.map { ($0.itemId, $0) }, uniquingKeysWith: { a, _ in a })
         let processes = Dictionary(s.processes.compactMap { p in p.itemId.value.map { ($0, p) } }, uniquingKeysWith: { a, _ in a })

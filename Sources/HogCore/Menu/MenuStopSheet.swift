@@ -18,17 +18,17 @@ extension MenuText {
         } else {
             if !isManual { all += looks }
             if let reason = p.reason { all += points(t(lang, "hog thấy:", "hog noticed:"), reason) }
-            all += points(t(lang, "Nếu dừng:", "If stopped:"), p.effect)
+            all += points(t(lang, "Nếu tắt:", "If stopped:"), p.effect)
             if p.action == .sigkill { all.append(MenuPoint(t(lang, "Có thể mất:", "May be lost:"), t(lang, "dữ liệu nó chưa kịp lưu.", "whatever it has not saved yet."))) }
             if isManual { all += p.steps.enumerated().map { MenuPoint($0 == 0 ? t(lang, "Cách tắt:", "How:") : nil, $1.replacingOccurrences(of: "`", with: "")) } }
         }
 
         let isUnsure = p.isUnsure == true || p.gates.contains { $0.result == .confirm && ($0.gate == "G2" || $0.gate == "G4") }
         return switch (isBlocked, p.action) {
-        case (true, _): MenuSheet(title: t(lang, "Không dừng được \(p.label)", "hog cannot stop \(p.label)"), points: all, confirm: "")
+        case (true, _): MenuSheet(title: t(lang, "Không tắt được \(p.label)", "hog cannot stop \(p.label)"), points: all, confirm: "")
         case (_, .manual): MenuSheet(title: t(lang, "Cách tắt \(p.label)", "How to stop \(p.label)"), points: all, confirm: "")
         case (_, .sigkill): MenuSheet(title: t(lang, "Buộc tắt \(p.label)?", "Force \(p.label) to stop?"), points: all, confirm: t(lang, "Buộc tắt", "Force stop"))
-        default: MenuSheet(title: t(lang, "Dừng \(p.label)?", "Stop \(p.label)?"), points: all, confirm: isUnsure ? t(lang, "Vẫn dừng", "Stop anyway") : t(lang, "Dừng", "Stop"))
+        default: MenuSheet(title: t(lang, "Tắt \(p.label)?", "Stop \(p.label)?"), points: all, confirm: isUnsure ? t(lang, "Vẫn tắt", "Stop anyway") : t(lang, "Tắt", "Stop"))
         }
     }
 }

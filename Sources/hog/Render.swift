@@ -47,7 +47,7 @@ struct Render {
 
     // MARK: status (compact)
 
-    /// `hog`: state and plain numbers, what to clean up, what is running by project. `all`: every group and process.
+    /// `hog`: state and plain numbers, what is worth stopping, what is running by project. `all`: every group and process.
     func overview(_ o: Overview, all: Bool) -> String {
         var out: [String] = []
         let mark = switch o.status.tone { case .ok: green("●"); case .warn: yellow("◐"); case .critical: red("▲") }
@@ -66,12 +66,12 @@ struct Render {
         }
         if let fans = Format.fans(o.heat, lang) { head += " · " + fans }
         out.append(head)
-        // The line under the state says why it is not fine, or that there is nothing to do ("Nên dọn" says the rest).
+        // The line under the state says why it is not fine, or that there is nothing to do ("Nên tắt" says the rest).
         if !o.status.detail.isEmpty, o.cleanups.isEmpty || o.status.tone != .ok { out.append(dim(o.status.detail)) }
 
         if !o.cleanups.isEmpty {
             out.append("")
-            out.append(bold(t("Nên dọn", "Clean up")) + (o.reclaimable > 0 ? dim(t(" (đang giữ \(bytes(o.reclaimable)))", " (holding \(bytes(o.reclaimable)))")) : ""))
+            out.append(bold(t("Nên tắt", "Worth stopping")) + (o.reclaimable > 0 ? dim(t(" (đang giữ \(bytes(o.reclaimable)) RAM)", " (holding \(bytes(o.reclaimable)) of RAM)")) : ""))
             let nameW = min(22, o.cleanups.map(\.name.count).max() ?? 8) + 1
             let projW = min(16, o.cleanups.map { $0.project?.count ?? 0 }.max() ?? 0) + 1
             for c in o.cleanups {

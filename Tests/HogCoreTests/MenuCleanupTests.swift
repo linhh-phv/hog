@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import HogCore
 
-/// "Nên dọn" and what cannot be cleaned up, from a made-up scan and the bundled catalog.
+/// "Nên tắt" and what cannot be stopped, from a made-up scan and the bundled catalog.
 @Suite struct MenuCleanupTests {
     let catalog: Catalog = .load(DataSource(bundledDirectory: DataSource.standard("catalog").bundledDirectory, localDirectory: nil))
     let notices = NoticeEntry.load(DataSource(bundledDirectory: DataSource.standard("notices").bundledDirectory, localDirectory: nil))
@@ -35,7 +35,7 @@ import Testing
         let c = try #require(cleanups([watchman], [finding("proc:500:1", ["watchman-no-subscribers"], .mayStop, reason: "Watchman đã chạy 3 giờ mà không công cụ nào dùng tới nó.", stop(.watchmanShutdown, .onDemand))]).first)
         #expect(c.id == "proc:500:1" && c.itemIds == ["proc:500:1"] && c.pids == [500] && c.name == "Watchman" && c.tag == .noClients && c.tagText == "0 client" && c.detail == "file watcher · chạy 3 giờ")
         #expect(c.losesNothing && c.sheet == nil && !c.manual && !c.isSmall && c.bytes == 1843 << 20)
-        #expect(c.loses == MenuPoint("Dọn: không mất gì.", "Lần sau có công cụ cần, nó tự bật lại và quét lại thư mục một lần. macOS chỉ tự bật lại nó khi nó bị lỗi, không phải khi bạn tắt."))
+        #expect(c.loses == MenuPoint("Tắt: không mất gì.", "Lần sau có công cụ cần, nó tự bật lại và quét lại thư mục một lần. macOS chỉ tự bật lại nó khi nó bị lỗi, không phải khi bạn tắt."))
         #expect(c.what == MenuPoint("Watchman", "Báo cho các công cụ lập trình (Metro, Jest…) biết file nào vừa được sửa. Watchman đã chạy 3 giờ mà không công cụ nào dùng tới nó."))
         let asked = try #require(cleanups([watchman], [finding("proc:500:1", ["watchman-no-subscribers"], .ask, stop(.watchmanShutdown, .onDemand))]).first)
         #expect(asked.unsure == "chưa chắc" && !asked.losesNothing && asked.sheet == nil && c.unsure == nil && asked.what == MenuPoint("Watchman", "Không ai dùng tới nó."), "the same signs, but it belongs to somebody who may be at work")
@@ -46,9 +46,9 @@ import Testing
     @Test func aDevServerSomebodyLeftIsAskedAboutAndSaysWhatIsLost() throws {
         let c = try #require(cleanups([vite], [finding("proc:600:1", ["orphan-quiet"])]).first)
         #expect(c.name == "Vite dev server · design-kit" && c.title == "Vite dev server" && c.tag == .orphan(count: 1) && c.tagText == "orphan" && c.detail == "design-kit :5173 · chạy 15 giờ" && c.what == MenuPoint("Orphan process", "· không ai dùng tới nó."))
-        #expect(!c.losesNothing && c.loses == MenuPoint("Dọn thì mất:", "trang xem thử ở localhost ngắt kết nối."))
+        #expect(!c.losesNothing && c.loses == MenuPoint("Tắt thì mất:", "trang xem thử ở localhost ngắt kết nối."))
         let sheet = try #require(c.sheet)
-        #expect(sheet.title == "Dừng Vite dev server · design-kit?" && sheet.confirm == "Dừng")
+        #expect(sheet.title == "Tắt Vite dev server · design-kit?" && sheet.confirm == "Tắt")
         #expect(sheet.points == [MenuPoint("Mất:", "trang xem thử ở localhost ngắt kết nối."), MenuPoint("Không mất:", "code và file đã lưu."), MenuPoint(nil, "Cần lại thì chạy lại lệnh dev của dự án.")])
         #expect(cleanups([vite], [finding("proc:600:1", ["orphan-quiet"])], .en).first?.sheet?.points.map(\.lead) == ["Lost:", "Kept:", nil])
     }
@@ -58,14 +58,27 @@ import Testing
         let c = try #require(both.first)
         #expect(both.count == 1 && c.id == "small-orphans" && c.itemIds == ["proc:700:1", "proc:701:1"] && c.pids == [700, 701] && c.name == "adb + python3" && c.tag == .orphan(count: 2) && c.tagText == "orphan ×2")
         #expect(c.isSmall && c.bytes == 24 << 20 && c.detail == "chạy 15 giờ · rất nhẹ" && c.what.lead == "2 orphan process")
-        #expect(!c.losesNothing && c.sheet?.title == "Dừng 2 orphan process?" && c.loses == MenuText.smallLoss(.vi), "hog does not know the Python program: it asks")
+        #expect(!c.losesNothing && c.sheet?.title == "Tắt 2 orphan process?" && c.loses == MenuText.smallLoss(.vi), "hog does not know the Python program: it asks")
         let alone = try #require(cleanups([adb], [finding("proc:700:1", ["orphan-quiet"])]).first)
         #expect(!alone.losesNothing && alone.isSmall && alone.id == "proc:700:1" && alone.name == "adb server" && alone.sheet?.points.count == 2, "a phone that is connected to it loses its connection")
         let big = cleanups([vite, adb, python], [finding("proc:600:1", ["orphan-quiet"]), finding("proc:700:1", ["orphan-quiet"]), finding("proc:701:1", ["orphan-quiet"])])
         #expect(big.map(\.id) == ["proc:600:1", "small-orphans"] && !big[0].isSmall, "one worth its own line stays apart")
     }
 
-    /// A wrong "Dọn" stops somebody's work, a missing one costs nothing: what hog is not sure of is shown, and that is all.
+    /// The words under the name say why it is listed, for somebody who does not know what a client is, too.
+    @Test func theLineSaysWhyItIsWorthStopping() throws {
+        let c = try #require(cleanups([watchman], [finding("proc:500:1", ["watchman-no-subscribers"], .mayStop, stop(.watchmanShutdown, .onDemand))]).first)
+        #expect(MenuText.why(c, .vi) == "0 client: không app nào đang dùng" && MenuText.why(c, .en).hasSuffix(": no app uses it"))
+        #expect(MenuText.identity(c) == "PID 500 · " + c.detail && !c.detail.isEmpty, "what there was no room for is under it")
+        var orphan = c
+        (orphan.tag, orphan.tagText, orphan.detail) = (.orphan(count: 1), "orphan", "web-app :5173 · chạy 5 giờ")
+        #expect(MenuText.why(orphan, .vi) == "orphan · web-app :5173 · chạy 5 giờ" && MenuText.identity(orphan) == "PID 500 · web-app :5173 · chạy 5 giờ", "in full, where the line may be cut")
+        (orphan.detail, orphan.pids) = ("", [])
+        #expect(MenuText.why(orphan, .vi) == "orphan" && MenuText.identity(orphan) == nil)
+        #expect(MenuText.spoken(c, .vi).contains("0 client: không app nào đang dùng, giữ "), "\(MenuText.spoken(c, .vi))")
+    }
+
+    /// A wrong "Tắt" stops somebody's work, a missing one costs nothing: what hog is not sure of is shown, and that is all.
     @Test func whatHogIsNotSureOfHasNothingToPress() throws {
         let server = thing(900, "server", mb: 700, orphan: true, project: "api", port: 8080), found = finding("proc:900:1", ["orphan-unknown"], .watch, reason: "hog chưa biết nó là gì.")
         let all = cleanups([watchman, server], [finding("proc:500:1", ["watchman-no-subscribers"], .mayStop, stop(.watchmanShutdown, .onDemand)), found]), c = try #require(all.last)
@@ -139,8 +152,8 @@ import Testing
         #expect(gain(resident: 0.5) == Int64(Double(1843 << 20) * 0.5 * 0.4))
         #expect(gain(resident: 1, child: (1000, 0)) == 0, "its line says what it holds alone, and so does this")
         #expect(gain(resident: nil) == nil && gain(resident: 0, compressor: nil) == nil && gain(resident: 0, stored: 0) == nil, "not measured is not 0")
-        #expect(MenuText.gain(bytes: 1843 << 20, gainGb: 0.8, isUnsure: false, .vi) == MenuPoint("Giữ 1,8 GB", "tính cả phần đã nén hoặc ở swap. Dọn nó thì RAM khả dụng thêm chừng 0,8 GB."))
-        #expect(MenuText.gain(bytes: 900 << 20, gainGb: 0, isUnsure: true, .vi) == MenuPoint("Giữ 900 MB", "mà macOS vốn nén lại được khi cần, nên dừng nó thì RAM khả dụng gần như không đổi."))
+        #expect(MenuText.gain(bytes: 1843 << 20, gainGb: 0.8, .vi) == MenuPoint("Giữ 1,8 GB", "tính cả phần đã nén hoặc ở swap. Tắt nó thì RAM khả dụng thêm chừng 0,8 GB."))
+        #expect(MenuText.gain(bytes: 900 << 20, gainGb: 0, .vi) == MenuPoint("Giữ 900 MB", "mà macOS vốn nén lại được khi cần, nên tắt nó thì RAM khả dụng gần như không đổi."))
     }
 
     @Test func onePressNeverSkipsASafetyGate() throws {
@@ -198,14 +211,14 @@ import Testing
         }
         let n = try #require(MenuNotice.make(overview: overview(mds: 96), entries: notices.entries, cores: 8, lang: .vi).first)
         #expect(n.id == "spotlight" && n.name == "Spotlight" && n.tagText == "CPU cao" && n.measure == "1,1 / 8 core" && n.detail == "đang index · tự xong" && n.what.lead == "mds_stores")
-        #expect(n.whyNot == MenuPoint("Không dọn được:", "kill thì macOS bật lại và index từ đầu.") && n.tip?.lead == "Cách bớt hẳn:" && n.settingsURL == "x-apple.systempreferences:com.apple.Spotlight-Settings.extension")
+        #expect(n.whyNot == MenuPoint("Không tắt được:", "kill thì macOS bật lại và index từ đầu.") && n.tip?.lead == "Cách bớt hẳn:" && n.settingsURL == "x-apple.systempreferences:com.apple.Spotlight-Settings.extension")
         #expect(n.processes.contains("mds") && MenuNotice.make(overview: overview(mds: 96), entries: notices.entries, cores: 8, lang: .en).first?.measure == "1.1 / 8 cores")
         #expect(MenuNotice.make(overview: overview(mds: 40), entries: notices.entries, cores: 8, lang: .vi).isEmpty, "7 % of the machine is what Spotlight always does")
     }
 
     @Test func whatTheMenuSaysAfterwards() {
-        #expect(MenuText.cleaned("watchman", gainGb: 0.7, .vi) == "Đã dọn watchman · trả lại chừng 0,7 GB." && MenuText.cleaned("watchman", gainGb: 0.7, .en) == "Cleaned watchman · gave back about 0.7 GB.")
-        #expect(MenuText.cleaned("watchman", gainGb: nil, .en) == "Cleaned watchman." && MenuText.cleaned("watchman", gainGb: 0, .vi) == "Đã dọn watchman.", "not known, and next to nothing: nothing to say")
+        #expect(MenuText.cleaned("watchman", gainGb: 0.7, .vi) == "Đã tắt watchman · trả lại chừng 0,7 GB." && MenuText.cleaned("watchman", gainGb: 0.7, .en) == "Stopped watchman · gave back about 0.7 GB.")
+        #expect(MenuText.cleaned("watchman", gainGb: nil, .en) == "Stopped watchman." && MenuText.cleaned("watchman", gainGb: 0, .vi) == "Đã tắt watchman.", "not known, and next to nothing: nothing to say")
         #expect(MenuText.removed("Jest · web-app", .vi) == "Jest · web-app không còn trong queue." && MenuText.isRunning("Jest · web-app", .en) == "Jest · web-app is running.")
         #expect(MenuText.movedFirst("Jest · web-app", shortGb: 0.6, .vi) == "Jest · web-app lên đầu queue. Còn thiếu 0,6 GB RAM." && MenuText.movedFirst("Jest · web-app", shortGb: 0, .vi) == "Jest · web-app lên đầu queue.")
         #expect(MenuText.resumed("swift build · web-app", .vi) == "swift build · web-app chạy tiếp. Máy có thể khựng vì RAM còn thiếu." && MenuText.stopped("Jest · web-app", usedGb: 1.1, .vi) == "Đã dừng Jest · web-app · trả 1,1 GB.")

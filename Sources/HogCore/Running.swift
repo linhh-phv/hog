@@ -1,7 +1,7 @@
 import Foundation
 
 /// What the compact menu and `hog` show (docs/design/compact/screens.html): the machine's state in one
-/// phrase, a few plain numbers, what to clean up, and what is running grouped by **project**. Built from a snapshot
+/// phrase, a few plain numbers, what is worth stopping, and what is running grouped by **project**. Built from a snapshot
 /// analysed with `full: true` (every readable process), so the lists are complete.
 public struct Overview: Sendable, Equatable {
     public enum Tone: String, Sendable, Equatable { case ok, warn, critical }
@@ -13,7 +13,7 @@ public struct Overview: Sendable, Equatable {
         public var detail: String
     }
 
-    /// One line of "Nên dọn".
+    /// One line of "Nên tắt".
     public struct Cleanup: Sendable, Equatable, Identifiable {
         public var id: String { itemId }
         public var itemId: String
@@ -39,7 +39,7 @@ public struct Overview: Sendable, Equatable {
     /// "những tiến trình con bên trong có thể thêm nhãn để biết cái nào an toàn có thể tắt"). A line of several processes takes
     /// the strongest; `nil` (no label) when hog has no conclusion, e.g. a small process it does not analyse.
     public enum Safety: Int, Sendable, Comparable {
-        /// A pre-checked "Nên dọn" suggestion: measured unused, hog can stop it. Decided before `restarts` (see `safety`),
+        /// A pre-checked "Nên tắt" suggestion: measured unused, hog can stop it. Decided before `restarts` (see `safety`),
         /// never combined with protection (a protected thing is not may-stop).
         case canStop = 1
         /// Soft protection: part of a Claude session, window or app in use.
@@ -102,7 +102,7 @@ public struct Overview: Sendable, Equatable {
     /// Degrees and fans (SMC); every value may be unmeasured.
     public var heat: HeatInfo
     public var cleanups: [Cleanup]
-    /// Sum of RAM of the cleanups hog is sure of (what "Dọn" would give back).
+    /// Sum of what the cleanups hog is sure of hold (stopping them gives less of it back: `MenuCleanup.gain`).
     public var reclaimable: Int64
     public var groups: [Group]
     public var processCount: Int
@@ -154,7 +154,7 @@ public struct Overview: Sendable, Equatable {
             return nil
         }
 
-        // Nên dọn: every may-stop / ask / watch finding, may-stop first, biggest first. Not what its parent starts again at once
+        // Nên tắt: every may-stop / ask / watch finding, may-stop first, biggest first. Not what its parent starts again at once
         // (VS Code's GPU process): stopping it gives nothing back, whatever it holds (user 2026-10-27, a "dormant-large" GPU
         // process in the list with no reason to act on).
         let order: [Verdict] = [.mayStop, .ask, .watch]
@@ -180,7 +180,7 @@ public struct Overview: Sendable, Equatable {
         let cleanupOf = Dictionary(uniqueKeysWithValues: cleanups.map { ($0.itemId, $0) }), rulesOf = Dictionary(s.findings.map { ($0.itemId, $0.rules) }, uniquingKeysWith: { a, _ in a })
         func safety(_ item: Item?, catalogId: String?, orphan: OrphanUse?) -> Safety? {
             if item?.protection.value?.level == .hard { return .keep }
-            // A may-stop suggestion wins over its catalog's `by-parent` (reviewer 2026-10-28), and "Nên dọn" (`givesBack`)
+            // A may-stop suggestion wins over its catalog's `by-parent` (reviewer 2026-10-28), and "Nên tắt" (`givesBack`)
             // already lets may-stop through. Things only a person closes (`manual`) get no label: their row shows the reason.
             if let c = item.flatMap({ cleanupOf[$0.id] }), c.verdict == .mayStop { return c.preselected ? .canStop : nil }
             if catalogId.flatMap({ catalog.entries[$0]?.respawns }) == .byParent {
@@ -327,8 +327,8 @@ public struct Overview: Sendable, Equatable {
         if busy { reasons.append(t("CPU bận", "CPU busy")) }
         let why = (reasons.isEmpty ? [] : [reasons.joined(separator: t(" và ", " and ")).capitalizedFirst]) + (cpuHint.map { [$0] } ?? [])
         let sure = cleanups.filter(\.isSure).count, unsure = cleanups.count - sure
-        let todo = sure > 0 ? t("\(sure) thứ nên dọn · đang giữ \(Format.bytes(reclaimable, lang))", "\(sure) to clean up · holding \(Format.bytes(reclaimable, lang))")
-            : unsure > 0 ? t("\(unsure) thứ chưa chắc còn ai dùng", "\(unsure) that may be forgotten") : t("Không có gì cần dọn", "Nothing to clean up")
+        let todo = sure > 0 ? t("\(sure) thứ nên tắt · đang giữ \(Format.bytes(reclaimable, lang)) RAM", "\(sure) worth stopping · holding \(Format.bytes(reclaimable, lang)) of RAM")
+            : unsure > 0 ? t("\(unsure) thứ chưa chắc còn ai dùng", "\(unsure) that may be forgotten") : t("Không có gì cần tắt", "Nothing worth stopping")
         if pressure == .critical || thermal == .critical {
             return Status(tone: .critical, title: t("Máy nặng", "Machine struggling"), detail: why.joined(separator: " · "))
         }
@@ -348,7 +348,7 @@ public struct Overview: Sendable, Equatable {
     }
 
     /// ≤ 3 words: why this is suggested.
-    /// "Nên dọn" is a list of things that nobody seems to need. Not on it: what a job of the queue is doing right now, what hog would refuse to stop anyway (a program of macOS), and what is only big
+    /// "Nên tắt" is a list of things that nobody seems to need. Not on it: what a job of the queue is doing right now, what hog would refuse to stop anyway (a program of macOS), and what is only big
     /// or at work. That much is in "Đang chạy" already, and says nothing about whether somebody uses it; unless nobody is left who could, or it has been at it for a long time.
     static func isLeftBehind(_ f: Finding, _ item: Item) -> Bool {
         if item.facts["queue.job"] == .bool(true) { return false }

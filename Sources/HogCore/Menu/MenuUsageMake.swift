@@ -17,7 +17,7 @@ extension MenuUsage {
     public static let briefLines = 6
 
     /// What runs, as the menu lists it: `Overview`'s groups, with three things moved to where a person looks for them. A job of the queue goes to the project it works for, with
-    /// everything it started, wherever it was called from; the Claude sessions become one line; and something worth cleaning up gets a line of its own. Whatever moves takes its
+    /// everything it started, wherever it was called from; the Claude sessions become one line; and something worth stopping gets a line of its own. Whatever moves takes its
     /// numbers along, so all lines still add up to what the machine uses. Made once for each scan: it reads every process of it. `before`: what the last one gave.
     public static func make(_ s: Snapshot, overview o: Overview, queue q: QueueOverview, sessions: MenuSessions? = nil, cleanups: [MenuCleanup] = [], notices: [MenuNotice] = [], before: MenuUsage? = nil,
                             lang: Lang) -> MenuUsage {
@@ -30,7 +30,7 @@ extension MenuUsage {
                   to: id, Row(id: id, kind: .tool, name: kind, bytes: nil, cpuPct: nil, flag: .cleanable, summary: c.detail, advice: c.what, cleanupId: c.id, project: c.project))
             // Two of a kind are one row: there is no room for their projects, and two rows with the same words tell nobody which is which.
             guard var row = b.rows[id], row.lines.count > 1 else { continue }
-            (row.name, row.summary, row.advice, row.cleanupId, row.project) = ("\(kind) ×\(row.lines.count)", "", MenuText.severalToCleanUp(lang), nil, nil)
+            (row.name, row.summary, row.advice, row.cleanupId, row.project) = ("\(kind) ×\(row.lines.count)", "", MenuText.severalToStop(lang), nil, nil)
             b.rows[id] = row
         }
 

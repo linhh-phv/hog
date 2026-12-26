@@ -61,7 +61,7 @@ struct UsageLine: View {
     var body: some View {
         Button(action: press) {
             HStack(spacing: Theme.s2) {
-                Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary).rotationEffect(.degrees(isOpen ? 90 : 0)).frame(width: 10)
+                Chevron(isOpen: isOpen)
                 LineIcon(symbol: symbol, appPath: appPath)
                 // What it is has to be readable: where the tag would cut the name short, a dot in its colour stands for it.
                 ViewThatFits(in: .horizontal) {
@@ -157,16 +157,21 @@ struct PartLine: View {
     }
 }
 
-/// The last line of "Đang chạy": the way to everything, and what the lines above leave out.
+/// The last line of a list that is not all of it: the way to the rest, and what the lines above leave out. `isAll`: all of it is on show, and this leads back.
 struct MoreLine: View {
     let title: String
-    let rest: String
+    var rest = ""
+    var isAll = false
     let press: () -> Void
 
     var body: some View {
         Button(action: press) {
             HStack {
-                Text(title).fontWeight(.medium).foregroundStyle(Theme.accentInk)
+                HStack(spacing: 3) {
+                    Text(title).fontWeight(.medium)
+                    Image(systemName: isAll ? "chevron.up" : "chevron.right").font(.caption2.weight(.semibold)).accessibilityHidden(true)
+                }
+                .foregroundStyle(Theme.accentInk)
                 Spacer(minLength: 4)
                 Text(rest).foregroundStyle(Theme.quietText).monospacedDigit()
             }
@@ -177,7 +182,7 @@ struct MoreLine: View {
     }
 }
 
-/// The heads of the two number columns. Pressing one sorts the list by it; that is one of the few moments the list changes its order.
+/// The heads of the two number columns. Pressing one sorts the list by it; that is one of the few moments the list changes its order. Both have the arrow, so that the other one looks like it, too.
 struct ColumnHeads: View {
     let isByCPU: Bool
     let ramHelp: String
@@ -194,7 +199,7 @@ struct ColumnHeads: View {
     private func head(_ title: String, on: Bool, width: CGFloat, help: String, _ press: @escaping () -> Void) -> some View {
         Button(action: press) {
             HStack(spacing: 2) {
-                if on { Image(systemName: "arrowtriangle.down.fill").font(.system(size: 5)) }
+                Image(systemName: "arrowtriangle.down.fill").font(.system(size: 5)).opacity(on ? 1 : 0.6)
                 Text(title).fontWeight(on ? .semibold : .regular)
             }
             .foregroundStyle(on ? Color.primary : Theme.quietText)
@@ -206,28 +211,6 @@ struct ColumnHeads: View {
 }
 
 // MARK: Queue
-
-/// That hog sees the session the person types in, and what of it is in the queue.
-struct YoursLine: View {
-    let title: String
-    let state: String
-    var help: String = ""
-
-    var body: some View {
-        HStack(spacing: Theme.s2) {
-            Image(systemName: "person.fill").font(.system(size: 11)).foregroundStyle(Theme.accentInk).frame(width: 14)
-            Text(title).fontWeight(.semibold)
-            Spacer(minLength: 4)
-            Text(state).foregroundStyle(Theme.quietText).monospacedDigit()
-        }
-        .font(.callout).lineLimit(1)
-        .padding(.horizontal, 8).frame(height: 28)
-        .background(Color.accentColor.opacity(Theme.yoursShare), in: RoundedRectangle(cornerRadius: Theme.rRow, style: .continuous))
-        .padding(.bottom, 2)
-        .help(help)
-        .accessibilityElement(children: .combine)
-    }
-}
 
 /// What stands at the end of a waiting command's line, all in the same place: its button, how much is missing, or that it is getting in.
 enum WaitSlot: Equatable {
@@ -247,7 +230,8 @@ struct JobLine: View {
     @Environment(\.calm) private var calm
     let lead: Lead
     let title: String
-    var isYours = false
+    /// "của bạn": it is the person's own.
+    var yours: String? = nil
     var subtitle: String? = nil
     /// Part of `subtitle` that is a reason to look ("vượt hạn mức 8 GB").
     var note: String? = nil
@@ -264,20 +248,16 @@ struct JobLine: View {
         HStack(spacing: 6) {
             Button(action: open) {
                 HStack(spacing: Theme.s2) {
-                    switch lead {
-                    case .running: StateBadge(isPaused: false)
-                    case .paused: StateBadge(isPaused: true)
-                    case .place(let n): PlaceBadge(place: n, isYours: isYours)
-                    case .apart: ApartBadge()
-                    }
+                    Chevron(isOpen: isOpen)
+                    JobMark(lead: lead, isYours: yours != nil).frame(width: Theme.colMark)
                     VStack(alignment: .leading, spacing: 1) {
-                        HStack(spacing: 5) {
+                        HStack(spacing: 6) {
                             Text(title).fontWeight(.medium).lineLimit(1).truncationMode(.tail)
-                            if isYours { Tag(text: yoursWord, kind: .yours) }
+                            if let yours { Tag(text: yours, kind: .yours) }
                         }
                         if subtitle != nil || note != nil {
                             Text("\(Text(subtitle ?? ""))\(Text(note.map { (subtitle == nil ? "" : " · ") + $0 } ?? "").foregroundStyle(Theme.color(.warn, calm: calm)))")
-                                // A touch tighter: "cần 1,5 GB · chờ 0:53 · …" is the longest line of the menu, and the slot next to it does not give.
+                                // A touch tighter: "cần 1,5 GB RAM · hết hạn mức 8 GB" is the longest line of the menu, and the slot next to it does not give.
                                 .font(.subheadline).tracking(-0.2).foregroundStyle(Theme.quietText).monospacedDigit().lineLimit(1).truncationMode(.tail)
                         }
                     }
@@ -300,11 +280,9 @@ struct JobLine: View {
         .line(lead == .running ? Theme.rowOne : Theme.rowTwo)
     }
 
-    @Environment(\.yoursWord) private var yoursWord
-
     @ViewBuilder private var slotView: some View {
         switch slot {
-        case .button(let title, let help): LineButton(title: title, isProminent: isYours, help: help, of: self.title, press: press).disabled(isLocked)
+        case .button(let title, let help): LineButton(title: title, isProminent: yours != nil, help: help, of: self.title, press: press).disabled(isLocked)
         case .short(let word, let amount):
             VStack(alignment: .trailing, spacing: 0) { Text(word); Text(amount).monospacedDigit() }
                 .font(.subheadline.weight(.semibold)).foregroundStyle(calm ? AnyShapeStyle(.primary) : AnyShapeStyle(Theme.warn)).lineLimit(1)
@@ -332,15 +310,6 @@ struct WorkingWords: View {
     }
 }
 
-private struct YoursWordKey: EnvironmentKey { static let defaultValue = "Yours" }
-extension EnvironmentValues {
-    /// "Của bạn" in the menu's language: every line that shows the tag would otherwise be handed the same word.
-    var yoursWord: String {
-        get { self[YoursWordKey.self] }
-        set { self[YoursWordKey.self] = newValue }
-    }
-}
-
 /// Under a command that waits for memory only: how far it is, and the one thing that would get it in.
 struct ShortCard: View {
     struct Fix: Equatable { let text: String; var cleanupId: String? = nil; var isEnough = false }
@@ -363,13 +332,13 @@ struct ShortCard: View {
             }
         }
         .font(.callout)
-        .padding(.leading, Theme.indent + 6).padding(.trailing, 6).padding(.bottom, 8)
+        .padding(.leading, Theme.indentJob + 6).padding(.trailing, 6).padding(.bottom, 8)
     }
 }
 
-// MARK: Nên dọn
+// MARK: Nên tắt
 
-/// "Dọn", wherever it stands: it rests while what it goes by is old or something just moved, and turns while its own work is done. For what only a person can close it says how.
+/// "Tắt", wherever it stands: it rests while what it goes by is old or something just moved, and turns while its own work is done. For what only a person can close it says how.
 struct CleanButton: View {
     @EnvironmentObject var model: HogModel
     @EnvironmentObject var board: QueueBoard
@@ -388,13 +357,12 @@ struct CleanButton: View {
     }
 }
 
-/// Something that can be cleaned away: what it is · why · what comes back · the button that does it.
+/// Something that is worth stopping: what it is · why · what it holds · the button that does it.
 struct CleanLine: View {
     let name: String
-    let tag: UsageLine.Flag?
     let detail: String
     let amount: String
-    /// It is being cleaned away right now.
+    /// It is being stopped right now.
     var working: String? = nil
     let id: String
     var isManual = false
@@ -407,10 +375,10 @@ struct CleanLine: View {
     var body: some View {
         HStack(spacing: 6) {
             Button(action: open) {
-                HStack(spacing: 6) {
-                    LineIcon(symbol: "circle.dashed")
-                    TwoTexts(title: name, tag: tag, detail: detail)
-                    Spacer(minLength: 2)
+                HStack(spacing: Theme.s2) {
+                    Chevron(isOpen: isOpen)
+                    TwoTexts(title: name, detail: detail)
+                    Spacer(minLength: 0)
                     NumberCell(text: amount, width: Theme.colUsed).opacity(working == nil ? 1 : 0)
                 }
                 .frame(maxHeight: .infinity).contentShape(Rectangle())
@@ -429,11 +397,9 @@ struct CleanLine: View {
     }
 }
 
-/// Something that takes the machine and cannot be cleaned away: said all the same, with what helps.
+/// Something that takes the machine and cannot be stopped: said all the same, with what helps.
 struct NoticeLine: View {
-    let symbol: String
     let name: String
-    let tag: UsageLine.Flag?
     let detail: String
     let measure: String
     let isOpen: Bool
@@ -442,12 +408,11 @@ struct NoticeLine: View {
 
     var body: some View {
         Button(action: open) {
-            HStack(spacing: 6) {
-                LineIcon(symbol: symbol)
-                TwoTexts(title: name, tag: tag, detail: detail)
+            HStack(spacing: Theme.s2) {
+                Chevron(isOpen: isOpen)
+                TwoTexts(title: name, detail: detail)
                 Spacer(minLength: 4)
                 Text(measure).font(.callout.weight(.medium)).monospacedDigit().lineLimit(1)
-                Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary).rotationEffect(.degrees(isOpen ? 90 : 0)).frame(width: 10)
             }
             .line(Theme.rowTwo)
         }
@@ -456,31 +421,16 @@ struct NoticeLine: View {
     }
 }
 
-/// A name with its tag, and one line under it.
+/// A name, and one line under it. What it is has to be readable; the line under it may be cut.
 struct TwoTexts: View {
     let title: String
-    var tag: UsageLine.Flag? = nil
     let detail: String
 
     var body: some View {
-        // What it is has to be readable: where the tag would cut the name short, the tag stands in front of the words under it.
-        ViewThatFits(in: .horizontal) {
-            if tag != nil { lines(tagAbove: true) }
-            lines(tagAbove: false)
-        }
-    }
-
-    private func lines(tagAbove: Bool) -> some View {
         VStack(alignment: .leading, spacing: 1) {
-            HStack(spacing: 5) {
-                Text(title).fontWeight(.medium).lineLimit(1).truncationMode(.tail)
-                if let tag, tagAbove { Tag(text: tag.text, kind: tag.kind) }
-            }
-            HStack(spacing: 5) {
-                if let tag, !tagAbove { Tag(text: tag.text, kind: tag.kind) }
-                // Its length decides nothing: it may be cut.
-                Text(detail).font(.subheadline).tracking(-0.2).foregroundStyle(Theme.quietText).monospacedDigit().lineLimit(1).truncationMode(.tail).frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity, alignment: .leading)
-            }
+            Text(title).fontWeight(.medium).lineLimit(1).truncationMode(.tail)
+            // Its length decides nothing about how the line is divided.
+            Text(detail).font(.subheadline).tracking(-0.2).foregroundStyle(Theme.quietText).monospacedDigit().lineLimit(1).truncationMode(.tail).frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity, alignment: .leading)
         }
     }
 }

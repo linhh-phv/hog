@@ -12,7 +12,7 @@ extension MenuText {
         return s < 60 ? t(lang, "chưa tới 1 phút", "less than a minute") : Format.duration(s, lang)
     }
 
-    /// "web-app, nên dọn, RAM 1,2 GB, CPU 3 %."
+    /// "web-app, nên tắt, RAM 1,2 GB, CPU 3 %."
     public static func spoken(name: String, flag: String? = nil, bytes: Int64?, cpuPct: Double?, _ lang: Lang) -> String {
         let unknown = t(lang, "chưa đo được", "not measured")
         return sentence(of: [name, flag, "RAM " + (bytes.map { Format.bytes($0, lang) } ?? unknown), "CPU " + (cpuPct.map { percent($0, lang) } ?? unknown)])
@@ -38,22 +38,18 @@ extension MenuText {
         }
     }
 
-    /// "watchman, 0 client, file watcher · chạy 3 giờ, giữ 1,8 GB."
-    public static func spoken(_ c: MenuCleanup, _ lang: Lang) -> String { sentence(of: [c.name, c.tagText, c.detail, c.unsure ?? c.bytes.map { holds($0, lang) }]) }
+    /// "watchman, 0 client: không app nào đang dùng, giữ 1,8 GB."
+    public static func spoken(_ c: MenuCleanup, _ lang: Lang) -> String { sentence(of: [c.name, why(c, lang), c.unsure ?? c.bytes.map { holds($0, lang) }]) }
     public static func spoken(_ n: MenuNotice, _ lang: Lang) -> String { sentence(of: [n.name, n.tagText, n.measure, n.detail]) }
 
     /// A button and what it is for: "Chạy trước: Jest · web-app". It begins with the words on the button, so that it can also be pressed by saying them.
     public static func spoken(button: String, of what: String) -> String { button.trimmingCharacters(in: CharacterSet(charactersIn: "….")) + ": " + what }
 
-    /// An item of the jump bar: "Queue, 3 job đang chờ".
-    public static func spokenJump(queue waiting: Int, _ lang: Lang) -> String { label(.queue, lang) + ", " + t(lang, "\(waiting) job đang chờ", "\(jobs(waiting, lang)) waiting") }
-    public static func spokenJump(cleanups n: Int, _ lang: Lang) -> String { label(.cleanUp, lang) + ", " + t(lang, "\(n) thứ", "\(n) thing\(n == 1 ? "" : "s")") }
-
     /// Whether the line shows what is under it.
     public static func spoken(isOpen: Bool, _ lang: Lang) -> String { isOpen ? t(lang, "đang mở", "expanded") : t(lang, "đang đóng", "collapsed") }
 
-    /// What pressing "Dọn" does, for a pointer that rests on it as well.
+    /// What pressing "Tắt" does, for a pointer that rests on it as well.
     public static func cleanHint(_ c: MenuCleanup, _ lang: Lang) -> String {
-        c.manual ? t(lang, "Chỉ bạn đóng được: xem cách đóng.", "Only you can close it: shows how.") : c.losesNothing ? losesNothing(lang) : t(lang, "Hỏi lại trước khi dừng, vì có thể mất việc.", "Asks before it stops it: work may be lost.")
+        c.manual ? t(lang, "Chỉ bạn đóng được: xem cách đóng.", "Only you can close it: shows how.") : c.losesNothing ? losesNothing(lang) : t(lang, "Hỏi lại trước khi tắt, vì có thể mất việc.", "Asks before it stops it: work may be lost.")
     }
 }

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Everything the menu draws, in the order it draws it (docs/design): one phrase about the machine, three numbers, what runs, the queue, and what could be cleaned up.
+/// Everything the menu draws, in the order it draws it (docs/design): one phrase about the machine, three numbers, what runs, the queue, and what is worth stopping.
 /// Pure: `Overview` and `QueueOverview` in, words and numbers out. It is made again every second while the menu is open, so nothing in here lists processes or reads a file.
 /// `Codable` so that a scene can be kept in a file and drawn again as it was (`load`).
 public struct MenuModel: Sendable, Equatable, Codable {
@@ -14,7 +14,7 @@ public struct MenuModel: Sendable, Equatable, Codable {
     public var notices: [MenuNotice]
     /// What those of `cleanups` hold together that hog can stop: the number in the line at the top. Without those that hog is not sure about.
     public var reclaimableBytes: Int64?
-    /// The same for those that only the person can close (a Claude session). Said apart: hog does not clean them up.
+    /// The same for those that only the person can close (a Claude session). Said apart: hog does not stop them.
     public var closableBytes: Int64?
     public var processCount: Int?
     /// hog's own footprint, for the settings page.
@@ -94,7 +94,9 @@ public struct MenuStatus: Sendable, Equatable, Codable {
     public var title: String
     /// One line, never wrapped.
     public var detail: String
-    public init(tone: Tone, title: String, detail: String) { self.tone = tone; self.title = title; self.detail = detail }
+    /// The same in fewer words, where the line is too short for `detail`: what to stop is worth more than how much it holds. `nil`: there is nothing to leave out.
+    public var brief: String?
+    public init(tone: Tone, title: String, detail: String, brief: String? = nil) { self.tone = tone; self.title = title; self.detail = detail; self.brief = brief }
 }
 
 public struct MenuMeters: Sendable, Equatable, Codable {
@@ -162,7 +164,7 @@ public struct MenuUsage: Sendable, Equatable, Codable {
     }
 
     public struct Row: Sendable, Equatable, Codable, Identifiable {
-        /// `sessions`: all Claude sessions as one line. `tool`: something on its own that could be cleaned up. `other`: small apps together.
+        /// `sessions`: all Claude sessions as one line. `tool`: something on its own that is worth stopping. `other`: small apps together.
         public enum Kind: String, Sendable, Codable { case project, app, sessions, tool, other, system, unassigned }
         public var id: String
         public var kind: Kind
@@ -177,7 +179,7 @@ public struct MenuUsage: Sendable, Equatable, Codable {
         public var lines: [Line]
         /// What to make of it, or what would bring it down.
         public var advice: MenuPoint?
-        /// The line of `MenuModel.cleanups` that stops this row: it gets a "Dọn" button.
+        /// The line of `MenuModel.cleanups` that stops this row: it gets a "Tắt" button.
         public var cleanupId: String?
         /// An app's bundle, for its icon.
         public var appPath: String?
@@ -222,7 +224,7 @@ public struct MenuUsage: Sendable, Equatable, Codable {
         }
     }
 
-    /// The line that stands for a thing of "Nên dọn": it leads to the page of that process. `nil`: it is no process (a container), or gone by now.
+    /// The line that stands for a thing of "Nên tắt": it leads to the page of that process. `nil`: it is no process (a container), or gone by now.
     public func place(of c: MenuCleanup) -> (row: String, line: String)? {
         for row in rows { if let line = row.lines.first(where: { $0.entry?.itemId == c.id || !Set($0.pids).isDisjoint(with: c.pids) }) { return (row.id, line.id) } }
         return nil
@@ -260,17 +262,17 @@ public struct MenuQueue: Sendable, Equatable, Codable {
         /// "Có **900 MB** / cần **1,5 GB** · đủ là tự chạy."
         public var text: [MenuRun]
         public var fix: Fix?
-        /// Without anything to clean up: who holds the memory, and that it comes back.
+        /// Without anything to stop: who holds the memory, and that it comes back.
         public var holder: MenuPoint?
         public init(shortGb: Double, roomGb: Double, askedGb: Double, text: [MenuRun], fix: Fix? = nil, holder: MenuPoint? = nil) {
             self.shortGb = shortGb; self.roomGb = roomGb; self.askedGb = askedGb; self.text = text; self.fix = fix; self.holder = holder
         }
     }
 
-    /// One thing to clean up that helps a job that is short.
+    /// One thing to stop that helps a job that is short.
     public struct Fix: Sendable, Equatable, Codable {
         public var cleanupId: String
-        /// "Dọn **watchman** là đủ (thêm chừng 800 MB)."
+        /// "Tắt **watchman** là đủ (thêm chừng 0,8 GB)."
         public var text: [MenuRun]
         public var isEnough: Bool
         public init(cleanupId: String, text: [MenuRun], isEnough: Bool) { self.cleanupId = cleanupId; self.text = text; self.isEnough = isEnough }
@@ -338,23 +340,21 @@ public struct MenuQueue: Sendable, Equatable, Codable {
         }
     }
 
-    /// The person's own jobs, for the line "Session của bạn".
+    /// How many of the jobs are the person's own: the line at the top speaks of those first.
     public struct Yours: Sendable, Equatable, Codable {
         public var running: Int, paused: Int, waiting: Int
-        /// "1 đang chạy · 4 đang chờ", "chưa có job nào".
-        public var text: String
-        public init(running: Int, paused: Int = 0, waiting: Int, text: String) { self.running = running; self.paused = paused; self.waiting = waiting; self.text = text }
+        public init(running: Int, paused: Int = 0, waiting: Int) { self.running = running; self.paused = paused; self.waiting = waiting }
     }
 
     public var running: [Job], paused: [Job], waiting: [Job]
-    /// "3 chạy · 7 chờ", "trống", "đang tắt".
+    /// "3 đang chạy · 7 chờ", "trống", "đang tắt".
     public var summary: String
-    /// `nil`: no session works on its own here, so there is no line "Session của bạn".
+    /// `nil`: no session works on its own here, so nothing is anybody's in particular.
     public var yours: Yours?
     /// Instead of a list when nothing is queued.
     public var emptyText: String?
-    /// What the running and the paused jobs hold; `nil` = not measured.
-    public var runningHeldGb: Double?, pausedHeldGb: Double?
+    /// What the paused jobs hold; `nil` = not measured.
+    public var pausedHeldGb: Double?
     /// What the first in line could get now, next to "Đang chờ".
     public var roomGb: Double?
     /// Why the first in line waits, where that goes for all of them.
@@ -364,17 +364,25 @@ public struct MenuQueue: Sendable, Equatable, Codable {
     /// The list may not be what the queue is right now, or part of hog is missing (`QueueTrouble`).
     public var trouble: MenuPoint?
 
-    public init(running: [Job] = [], paused: [Job] = [], waiting: [Job] = [], summary: String, yours: Yours? = nil, emptyText: String? = nil, runningHeldGb: Double? = nil,
-                pausedHeldGb: Double? = nil, roomGb: Double? = nil, commonReason: MenuPoint? = nil, offUntil: Date? = nil) {
+    public init(running: [Job] = [], paused: [Job] = [], waiting: [Job] = [], summary: String, yours: Yours? = nil, emptyText: String? = nil, pausedHeldGb: Double? = nil, roomGb: Double? = nil,
+                commonReason: MenuPoint? = nil, offUntil: Date? = nil) {
         self.running = running; self.paused = paused; self.waiting = waiting; self.summary = summary; self.yours = yours; self.emptyText = emptyText
-        self.runningHeldGb = runningHeldGb; self.pausedHeldGb = pausedHeldGb; self.roomGb = roomGb; self.commonReason = commonReason; self.offUntil = offUntil
+        self.pausedHeldGb = pausedHeldGb; self.roomGb = roomGb; self.commonReason = commonReason; self.offUntil = offUntil
     }
 
     public var isEmpty: Bool { running.isEmpty && paused.isEmpty && waiting.isEmpty }
     /// Those that wait for memory, the CPU or their turn: not the ones that wait until nobody is at the machine.
     public var inLine: [Job] { waiting.filter { !$0.untilAway } }
-    /// One of the person's own jobs waits: the number on the jump bar is lit.
-    public var hasYoursWaiting: Bool { inLine.contains { $0.owner == .you } }
+
+    /// So many of those that wait stand on the page before "Xem N job nữa".
+    public static let briefWaiting = 3
+
+    /// Those that wait, as the page lists them: a line of ten pushed everything under it off the screen. Until somebody asks for `all` of them it is the first few, and wherever they stand the person's own
+    /// and the one that is `opened`. `more`: how many are not listed; never just one, whose own line takes no more room than the one that would say so.
+    public func listed(all: Bool = false, opened: Int32? = nil) -> (shown: [Job], more: Int) {
+        let shown = waiting.enumerated().filter { $0.offset < Self.briefWaiting || $0.element.owner == .you || $0.element.id == opened }.map(\.element), more = waiting.count - shown.count
+        return all || more < 2 ? (waiting, 0) : (shown, more)
+    }
 }
 
 public struct MenuCleanup: Sendable, Equatable, Codable, Identifiable {
@@ -401,7 +409,7 @@ public struct MenuCleanup: Sendable, Equatable, Codable, Identifiable {
     public var gainGb: Double? { gainBytes.map { (Double($0) / 1_073_741_824 * 10 + 1e-6).rounded(.down) / 10 } }
     public var pids: [Int32]
     public var what: MenuPoint
-    /// "Dọn: không mất gì." or "Dọn thì mất: …".
+    /// "Tắt: không mất gì." or "Tắt thì mất: …".
     public var loses: MenuPoint
     /// One press is enough. The safety gates are asked all the same, and when one of them says no the question comes after all.
     public var losesNothing: Bool
