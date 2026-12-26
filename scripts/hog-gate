@@ -19,7 +19,11 @@ ask() {
   ' "$@" 2>/dev/null
 }
 
-if answer=$(ask 5 "$HOME/.local/bin/hog" gate); then
+# Once more when it ended badly: what it looks at changes all the time, and what went wrong with one program is over with the next. Not when it hung: the session waits.
+hog() { ask 5 "$HOME/.local/bin/hog" gate; }
+answer=$(hog); how=$?
+[ "$how" = 1 ] && { answer=$(hog); how=$?; }
+if [ "$how" = 0 ]; then
   printf '%s' "$answer"
   exit 0
 fi

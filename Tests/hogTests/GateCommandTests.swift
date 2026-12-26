@@ -75,6 +75,36 @@ import Testing
         #expect(code == 1 && out.isEmpty && Date().timeIntervalSince(start) < 10)
     }
 
+    /// What the hook calls asks once more when hog has ended badly, and never when it hung. Then the command that is written down for that decides.
+    @Test func theHookAsksOnceMore() throws {
+        let home = NSTemporaryDirectory() + "hog-hook-\(UUID().uuidString)", script = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../scripts/hog-gate").standardizedFileURL.path
+        try FileManager.default.createDirectory(atPath: home + "/.local/bin", withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(atPath: home + "/.config/hog", withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: home) }
+        try Data("cat > /dev/null; echo other".utf8).write(to: URL(fileURLWithPath: home + "/.config/hog/gate-fallback"))
+        /// What the hook says, and how often hog was asked.
+        func asked(_ hog: String) throws -> (out: String, times: Int) {
+            let bin = home + "/.local/bin/hog", log = home + "/asked"
+            try? FileManager.default.removeItem(atPath: log)
+            try Data("#!/bin/sh\ncat > '\(home)/input'; echo . >> '\(log)'; n=$(wc -l < '\(log)')\n\(hog)\n".utf8).write(to: URL(fileURLWithPath: bin))
+            chmod(bin, 0o755)
+            let p = Process(), given = Pipe(), out = Pipe()
+            (p.executableURL, p.arguments, p.environment) = (URL(fileURLWithPath: "/bin/sh"), [script], ["HOME": home, "PATH": "/usr/bin:/bin"])
+            (p.standardInput, p.standardOutput) = (given, out)
+            try p.run()
+            given.fileHandleForWriting.write(Data("{call}".utf8))
+            try given.fileHandleForWriting.close()
+            let said = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            p.waitUntilExit()
+            #expect(p.terminationStatus == 0 && (try? String(contentsOfFile: home + "/input", encoding: .utf8)) == "{call}")
+            return (said, ((try? String(contentsOfFile: log, encoding: .utf8)) ?? "").split(separator: "\n").count)
+        }
+        #expect(try asked("echo yes") == ("yes", 1))
+        #expect(try asked("[ $n -gt 1 ] || kill -TRAP $$; echo yes") == ("yes", 2), "a trap, and then it answers")
+        #expect(try asked("exit 1") == ("other", 2), "it is broken")
+        #expect(try asked("exec /bin/sleep 9") == ("other", 1), "it hung")
+    }
+
     /// The whole program, as a session waits for it: a long document must not cost more than a moment.
     @Test func aLongDocumentCostsNoTime() throws {
         let box = try Sandbox(), code = String(repeating: "std::cout << x << \"it's\" << std::endl; // don't\n", count: 6000)
