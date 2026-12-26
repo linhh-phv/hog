@@ -52,12 +52,12 @@ import Testing
         #expect(eventually { threads(keeper.processIdentifier).first?.isOnTime == true }, "\(threads(keeper.processIdentifier))")
     }
 
-    /// Of its helpers the one that reads the list of processes is on time, and the two that read and write files are not: with the disk choked a file takes seconds, and a thread that works for that
-    /// long on end is put behind everybody else.
+    /// Of its helpers the one that reads the list of processes is on time. The two that read and write files are not, nor is the one that asks macOS to stay awake: with the disk choked a file takes seconds, and a
+    /// thread that works for that long on end is put behind everybody else.
     @Test func ofTheKeepersHelpersOnlyTheOneThatReadsProcessesIsOnTime() throws {
         let box = try Sandbox(), keeper = try KeeperLiveTests().keeper(box)
         defer { keeper.terminate(); keeper.waitUntilExit() }
         #expect(eventually { KeeperPulse.living(box.dir + "/keeper.json") != nil })
-        #expect(eventually { helpers(keeper.processIdentifier) == [true, false, false] }, "\(threads(keeper.processIdentifier))")
+        #expect(eventually { helpers(keeper.processIdentifier) == [true, false, false, false] }, "\(threads(keeper.processIdentifier))")
     }
 }

@@ -100,13 +100,15 @@ public struct QueuePolicy: Codable, Sendable, Equatable {
     public var stuckMinutes = 10.0
     /// Folders whose Claude sessions work on their own: nobody sits there waiting for them. In `busyHours` everybody else's commands go before theirs (`Courtesy`).
     public var unattended: [String] = []
+    /// While commands run or stand in line, and the machine is plugged in, it does not fall asleep (`StayAwake`).
+    public var keepAwake = true
 
     /// The brake never sits lower than this, whatever a file says: a 16 GB machine has panicked while `freePct` read 12.
     public static let lowestBrakePct = 15.0
 
     public init() {}
 
-    enum CodingKeys: String, CodingKey { case busyHours, awayHours, busy, idle, defaultRamGb, cpuIdlePct, minDiskGb, stuckMinutes, unattended }
+    enum CodingKeys: String, CodingKey { case busyHours, awayHours, busy, idle, defaultRamGb, cpuIdlePct, minDiskGb, stuckMinutes, unattended, keepAwake }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -123,6 +125,7 @@ public struct QueuePolicy: Codable, Sendable, Equatable {
         minDiskGb = try c.decodeIfPresent(Double.self, forKey: .minDiskGb) ?? d.minDiskGb
         stuckMinutes = try c.decodeIfPresent(Double.self, forKey: .stuckMinutes) ?? d.stuckMinutes
         unattended = try c.decodeIfPresent([String].self, forKey: .unattended) ?? d.unattended
+        keepAwake = try c.decodeIfPresent(Bool.self, forKey: .keepAwake) ?? d.keepAwake
     }
 
     public enum Mode: String, Codable, Sendable { case busy, idle }

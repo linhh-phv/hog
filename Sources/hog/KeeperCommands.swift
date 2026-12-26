@@ -27,6 +27,7 @@ enum KeeperCommands {
         }
         let up = QueueText.span(ms: TicketStore.nowMs() - p.since, lang)
         print(vi ? "Phần nền của hog đang chạy (số \(p.pid), bản \(p.version), \(up)), đang canh hộ \(p.watching) lệnh." : "The keeper is running (\(p.pid), version \(p.version), \(up)), watching \(p.watching) command(s) for others.")
+        if p.isAwake == true { print(vi ? "Máy đang được giữ thức vì còn lệnh, hoặc lệnh cuối vừa xong chưa lâu." : "It keeps the machine awake: commands run or wait, or the last one ended only a while ago.") }
         return 0
     }
 
@@ -61,6 +62,8 @@ enum KeeperCommands {
         // Files are for another thread: with the disk choked by swapping one of them may take seconds, and nobody would look at what the keeper watches.
         let settings = Patient<QueuePolicy>(first) { QueuePolicy.load(environment: env).policy }, pulse = Latest(KeeperPulse(pid: getpid(), version: Hog.version, since: since, beat: since, watching: 0))
         let written = Patient(false) { pulse.value.write(to: file); return true }
+        // Nor does anybody wait for what macOS says about staying awake.
+        let awake = StayAwake(keeper.probe), seen = Latest((tickets: [Ticket](), policy: first)), held = Patient(false) { awake.look(seen.value.tickets, seen.value.policy) }
         while true {
             let wait = autoreleasepool { () -> Double in
                 let now = TicketStore.nowMs()
@@ -70,7 +73,8 @@ enum KeeperCommands {
                 }
                 let ms = keeper.look(at: now)
                 if now - beat >= 5000 || now < beat {
-                    pulse.value = KeeperPulse(pid: getpid(), version: Hog.version, since: since, beat: now, watching: keeper.watching)
+                    seen.value = (keeper.tickets, keeper.policy)
+                    pulse.value = KeeperPulse(pid: getpid(), version: Hog.version, since: since, beat: now, watching: keeper.watching, isAwake: held.answer(withinMs: 1).value)
                     _ = written.answer(withinMs: 1)
                     beat = now
                 }

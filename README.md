@@ -122,7 +122,10 @@ A command is wrongly taken for heavy? Say why it is light: `HOG_LIGHT="only prin
 A small background part (`hog keeper`, no window) is started at login and started again by macOS the moment it dies. Nothing depends
 on it to queue or to be watched; it picks up what falls through: a command whose watcher was killed while it was paused, a big one
 that did not come through the hook, or something big a session left running.
-`hog keeper status` says whether it lives.
+
+It also keeps a machine that is plugged in from falling asleep while commands run or stand in line, and for a quarter of an hour after
+the last one. The display goes dark as usual, and closing the lid still puts the machine to sleep. `"keepAwake": false` under `queue`
+switches that off. `hog keeper status` says whether the background part lives, and whether it keeps the machine awake.
 
 Limits live in `~/.config/hog/config.json` under `queue`; exit codes, limits and the reasons behind them are in the
 [design](docs/architecture/run-queue-vi.md) (Vietnamese). Two of them are about you: `busyHours` says when you sit at the machine (more is kept

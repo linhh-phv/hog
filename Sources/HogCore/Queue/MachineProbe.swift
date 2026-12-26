@@ -1,6 +1,7 @@
 import Darwin
 import Foundation
 import IOKit
+import IOKit.ps
 
 /// Reads the numbers the queue decides on. No command is started, ever: when memory runs out, starting one is what hangs.
 public struct MachineProbe: Sendable {
@@ -21,6 +22,9 @@ public struct MachineProbe: Sendable {
         public var worthGb: Double?
         /// For how long nobody has touched the machine.
         public var untouchedS: Double?
+        /// A made-up machine keeps the real one awake only when the test says that it is plugged in. `awakeS`: how long after the last command (`StayAwake`).
+        public var pluggedIn: Bool?
+        public var awakeS: Double?
     }
 
     let fakeSource: String?
@@ -60,6 +64,13 @@ public struct MachineProbe: Sendable {
         var fs = statfs()
         if statfs(NSHomeDirectory(), &fs) == 0 { m.diskFreeGb = Double(fs.f_bavail) * Double(fs.f_bsize) / Self.gib }
         return m
+    }
+
+    /// Does it run on a cable? Not when macOS does not say.
+    public func isPluggedIn() -> Bool {
+        guard fakeSource == nil else { return fake?.pluggedIn == true }
+        guard let sources = IOPSCopyPowerSourcesInfo()?.takeRetainedValue() else { return false }
+        return IOPSGetProvidingPowerSourceType(sources)?.takeUnretainedValue() as String? == kIOPMACPowerKey
     }
 
     /// For how many seconds nobody has touched the keyboard, the mouse or the trackpad; `nil` = not known. A number the kernel keeps: it needs no permission, and nobody learns what was typed. Never longer than

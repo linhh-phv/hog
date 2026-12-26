@@ -59,6 +59,24 @@ import Testing
         #expect(eventually { box.store.all().isEmpty && !job.process.isRunning })
     }
 
+    /// Plugged in, with a command in the queue: the machine does not fall asleep, and may again a while after. `awakeS` is that while.
+    @Test func itKeepsTheMachineAwakeForWhatRuns() throws {
+        let plugged = #","pluggedIn":true,"awakeS":1"#, box = try Sandbox(freePct: 80, plugged), file = box.dir + "/keeper.json"
+        let first = try keeper(box)
+        defer { first.terminate(); first.waitUntilExit() }
+        #expect(eventually { KeeperPulse.living(file)?.isAwake == false }, "nothing runs")
+        let job = try box.start(["run", "--ram", "1", "--", "/bin/sleep", "60"])
+        #expect(eventually(15) { KeeperPulse.living(file)?.isAwake == true })
+        let status = Process(), out = Pipe()
+        status.executableURL = URL(fileURLWithPath: Sandbox.binary)
+        (status.arguments, status.environment, status.standardOutput) = (["keeper", "status"], ["HOG_LANG": "en", "HOG_KEEPER_FILE": file], out)
+        try status.run()
+        let said = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        #expect(said.contains("It keeps the machine awake"), "\(said)")
+        #expect(try box.start(["queue", "cancel", "\(job.process.processIdentifier)"]).code() == 0)
+        #expect(eventually(15) { KeeperPulse.living(file)?.isAwake == false })
+    }
+
     /// What an update or a removal does to it.
     @Test func aKeeperThatIsToldToGoWakesEverythingFirst() throws {
         let calm = #","graceMs":60000"#, box = try Sandbox(freePct: 80, calm)

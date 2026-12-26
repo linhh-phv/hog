@@ -79,6 +79,8 @@ public struct Keeper {
     }
 
     public var watching: Int { wards.count }
+    /// All there were at the last look.
+    public private(set) var tickets: [Ticket] = []
 
     public static func sleep(ms: Double) { QueueRunner.sleep(ms: ms) }
 
@@ -86,10 +88,13 @@ public struct Keeper {
     public mutating func look(at now: Double = TicketStore.nowMs()) -> Double {
         // Without its folder there is no queue, but what is being watched still is.
         if store.prepare() {
-            let tickets = store.all()
+            tickets = store.all()
             for t in tickets where t.by == TicketStore.heir && wards[t.id] == nil { take(over: t, now: now) }
             if abs(now - searched) >= Self.searchMs { search(tickets, now: now) }
-        } else if wards.isEmpty { return 5000 }
+        } else {
+            tickets = []
+            if wards.isEmpty { return 5000 }
+        }
         var next = 1000.0
         for id in wards.keys.sorted() {
             guard var w = wards[id] else { continue }
@@ -349,9 +354,11 @@ public struct KeeperPulse: Codable, Sendable, Equatable {
     public var beat: Double
     /// Commands it watches because nobody else does.
     public var watching: Int
+    /// It keeps the machine awake for what runs or waits (`StayAwake`).
+    public var isAwake: Bool?
 
-    public init(pid: Int32, version: String, since: Double, beat: Double, watching: Int) {
-        self.pid = pid; self.version = version; self.since = since; self.beat = beat; self.watching = watching
+    public init(pid: Int32, version: String, since: Double, beat: Double, watching: Int, isAwake: Bool? = nil) {
+        self.pid = pid; self.version = version; self.since = since; self.beat = beat; self.watching = watching; self.isAwake = isAwake
     }
 
     public static func file(home: String = NSHomeDirectory()) -> String { home + "/.local/state/hog/keeper.json" }

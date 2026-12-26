@@ -39,7 +39,7 @@ Phần trăm RAM của máy; đọc từ `~/.config/hog/config.json` › `queue`
 **macOS báo "căng" (mức 2) thì chừa thêm 10 %**, chứ không chặn ai: đo 252 mẫu trên máy 16 GB thì nó báo từ khoảng 47 % trống trở xuống (dưới 43 % hầu như luôn báo, trên 50 % không bao giờ), và báo suốt thời gian một máy ảo đang mở. Trước đây đó là lý do
 chặn mọi lệnh, nên có lúc cả hàng đứng tám phút với 45 % RAM trống. Lệnh đã đứng đầu hơn một phút (mục 5) cũng chừa thêm như vậy; lệnh chỉ cần RAM trống thật thì không. Không đo được mức trống thì lời báo đó là thứ duy nhất để dựa vào, nên vẫn chặn.
 
-Chung: `defaultRamGb` 3 · `cpuIdlePct` 25 (cũng là mức khi có lệnh cần máy êm, mục 5) · `minDiskGb` 8 · `stuckMinutes` 10 · `unattended` là danh sách thư mục của những phiên tự làm việc, giờ có người thì đứng sau (mục 5), mặc định trống · `awayHours` là lúc không ai ngồi máy (mục 5), mặc định không có. **Phanh không bao giờ dưới 15** dù file ghi gì: đã có máy 16 GB sập khi mức này là 12.
+Chung: `defaultRamGb` 3 · `cpuIdlePct` 25 (cũng là mức khi có lệnh cần máy êm, mục 5) · `minDiskGb` 8 · `stuckMinutes` 10 · `unattended` là danh sách thư mục của những phiên tự làm việc, giờ có người thì đứng sau (mục 5), mặc định trống · `awayHours` là lúc không ai ngồi máy (mục 5), mặc định không có · `keepAwake` là giữ máy thức khi còn lệnh (mục 9), mặc định `true`. **Phanh không bao giờ dưới 15** dù file ghi gì: đã có máy 16 GB sập khi mức này là 12.
 
 ## 4. Sổ phiếu: không có máy chủ để mà sập
 
@@ -390,6 +390,14 @@ Nó nhặt những thứ rơi qua kẽ, mỗi giây một lượt, không mở l
   hệ thống (shell chẳng hạn) nên hỏi cả những gì chạy bên dưới. Không bao giờ nhận, kể cả khi do một lệnh mở: những thứ thuộc về người khác (mục 6), và thứ gắn với một cửa sổ terminal. Lượt tìm này đi qua mọi tiến trình, tốn khoảng 1 ms, hai giây một lần.
 
 App do người mở (trình duyệt, editor…) không bao giờ bị đụng.
+
+**Giữ máy thức khi còn lệnh** (`StayAwake`). macOS nhìn người chứ không nhìn việc: không ai ngồi máy, màn hình tắt, thì một phút sau máy ngủ (`pmset sleep`), đang chạy gì cũng vậy. Đã gặp: chương trình cuối cùng giữ máy thức vừa thoát thì năm giây sau máy ngủ giữa ba lệnh, các phiên mất 75 phút. Nên phần nền
+giữ đúng thứ mà `caffeinate -i` giữ (`PreventUserIdleSystemSleep`, xem bằng `pmset -g assertions`):
+
+- **Khi nào:** có lệnh của hàng đang chạy hoặc đang đứng trong hàng, và thêm 15 phút sau lệnh cuối, vì phiên còn đọc và nghĩ giữa hai lệnh (một ngày làm việc, khoảng trống dài nhất chưa tới 9 phút). Lệnh để lúc không ai ngồi máy thì chỉ tính trong giờ đó, không thì nó giữ máy thức cả ngày.
+- **Không khi nào:** đang chạy pin, hay macOS không nói được là có cắm điện; sáu giờ liền không lệnh nào xong (thứ đang chạy bị treo, hoặc không bao giờ xong); thứ phần nền chỉ nhặt được, vì đó có thể là một máy chủ ở lại nhiều ngày (lệnh mất người canh cũng thành như vậy, hiếm nên chấp nhận); và khi `queue.keepAwake` là `false`.
+- **Không đổi gì khác:** màn hình vẫn tắt; gập nắp, chọn Sleep hay pin cạn thì máy vẫn ngủ, và máy tự thức vài giây lúc gập nắp thì cũng ngủ lại như thường. Phần nền chết kiểu gì thì macOS cũng thu lại ngay.
+- Hỏi macOS là việc của luồng khác, năm giây một lần cùng lúc ghi nhịp. Thời gian đo bằng đồng hồ không chạy khi máy ngủ.
 
 Nó canh nhiều lệnh trên một luồng, nên việc dừng hẳn (có khi vài giây, vì script được tự dọn) chạy ở luồng riêng: trong lúc đó các lệnh kia vẫn được nhìn. Bị yêu cầu thoát thì nó dừng cho xong lệnh đang dừng dở: tối đa 9 giây, quá nữa thì cắt nốt phần còn lại, vì `launchd` không đợi, mà lệnh bị bỏ dở thì được đánh thức sau đó sẽ chạy tiếp từ giữa.
 
