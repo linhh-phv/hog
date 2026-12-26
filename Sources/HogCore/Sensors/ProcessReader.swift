@@ -234,6 +234,33 @@ public enum ProcessReader {
         }
     }
 
+    /// What `lsof` would find it by: its folder, and the ports of its connections, at either end.
+    struct Opened: Sendable, Equatable { var cwd: String?, listens: Set<UInt16> = [], talks: Set<UInt16> = [] }
+
+    static func opened(_ pid: Int32) -> Opened {
+        var all = Opened(cwd: cwd(pid))
+        for s in sockets(pid) {
+            if s.isListening { all.listens.insert(s.own) }
+            all.talks.formUnion([s.own, s.other].filter { $0 > 0 })
+        }
+        return all
+    }
+
+    /// The near ends of its connections.
+    static func connections(_ pid: Int32) -> Set<UInt16> { Set(sockets(pid).filter { $0.other > 0 }.map(\.own)) }
+
+    /// The ports at both ends of every socket of the network; 0 = none.
+    private static func sockets(_ pid: Int32) -> [(own: UInt16, other: UInt16, isListening: Bool)] {
+        descriptors(pid, PROX_FDTYPE_SOCKET).compactMap { fd in
+            var info = socket_fdinfo()
+            let size = Int32(MemoryLayout<socket_fdinfo>.size)
+            guard proc_pidfdinfo(pid, fd.proc_fd, PROC_PIDFDSOCKETINFO, &info, size) == size, [AF_INET, AF_INET6].contains(info.psi.soi_family) else { return nil }
+            // The numbers of both ends are first in either kind.
+            let ends = Int32(info.psi.soi_kind) == SOCKINFO_TCP ? info.psi.soi_proto.pri_tcp.tcpsi_ini : info.psi.soi_proto.pri_in
+            return (UInt16(truncatingIfNeeded: ends.insi_lport).byteSwapped, UInt16(truncatingIfNeeded: ends.insi_fport).byteSwapped, Int32(info.psi.soi_options) & SO_ACCEPTCONN != 0)
+        }
+    }
+
     /// `nil`: macOS does not let anybody look, or there is no such process. What talks to macOS itself does not count. `links`: only pipes and local sockets.
     static func ends(_ pid: Int32, links: Bool = false) -> Ends? {
         guard let open = descriptors(pid) else { return nil }

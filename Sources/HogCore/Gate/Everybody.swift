@@ -11,6 +11,8 @@ enum Everybody {
         var isHog = false
         /// Of one that runs right now: the number of its parent, and of its group.
         var parent: Int32 = 0, group: Int32 = 0
+        /// Its folder and its ports. Asked only when a line goes by those.
+        var opened: @Sendable () -> ProcessReader.Opened = { .init() }
     }
 
     static let programs: [Program] = {
@@ -66,9 +68,9 @@ enum Everybody {
 
     /// Whose programs the pattern finds, `nil` = nobody's of these. `whole`: it has to fit all of the name or line (`-x`). What is no pattern at all is looked for as it stands. One that would take for ever
     /// to try out, `([a-z]+)*$`, counts as finding them: the session waits for the answer.
-    static func finds(_ pattern: String, inLines: Bool, whole: Bool = false, ignoresCase: Bool = false, withinMs: Double = 200) -> Whose? {
-        // Where a word begins and ends, as macOS writes it.
-        let pattern = pattern.replacingOccurrences(of: "[[:<:]]", with: #"\b(?=\w)"#).replacingOccurrences(of: "[[:>:]]", with: #"\b(?<=\w)"#)
+    /// `isListed`: it is tried on the lines of `ps` and `pgrep -l`, which have the number, or the user and nine columns more, in front.
+    static func finds(_ pattern: String, inLines: Bool, whole: Bool = false, ignoresCase: Bool = false, isListed: Bool = false, withinMs: Double = 200) -> Whose? {
+        let pattern = translated(pattern), front = isListed && pattern.contains(where: { "^\\[".contains($0) }) ? ["", "12345 ", NSUserName() + " 12345 0.0 0.1 412345678 12345 ?? S 1:00PM 0:01.23 "] : [""]
         let options: NSRegularExpression.Options = ignoresCase ? .caseInsensitive : []
         let rx = Rx(whole ? "^(?:\(pattern))$" : pattern, options), literal = rx.re == nil ? Rx(NSRegularExpression.escapedPattern(for: pattern), options) : rx
         // An ordinary pattern needs a fifth of a millisecond, at worst one on a slow core, and gets that whatever those before it took: until dozens of hard ones have used that up as well.
@@ -76,17 +78,39 @@ enum Everybody {
         let start = Rx.workedNs(), end = start + UInt64(min(withinMs, max(budget?.leftMs ?? withinMs, 12)) * 1e6)
         defer { budget?.leftMs -= Double(Rx.workedNs() - start) / 1e6 }
         var found: [Program] = []
+        /// `nil` = there is no answer in the time there is.
+        func isFound(_ p: Program) -> Bool? {
+            for f in front {
+                guard let yes = literal.test(f + (inLines ? p.line : p.name), before: end) else { return nil }
+                if yes { return true }
+            }
+            return false
+        }
         for p in programs {
-            guard let isFound = literal.test(inLines ? p.line : p.name, before: end) else { return .others }
-            if isFound { found.append(p) }
+            guard let yes = isFound(p) else { return .others }
+            if yes { found.append(p) }
         }
         guard found.isEmpty else { return found.allSatisfy(\.isHog) ? .hog : .others }
         for p in budget?.running ?? [] {
-            guard let isFound = literal.test(inLines ? p.line : p.name, before: end) else { return .others }
-            if isFound { found.append(p) }
+            guard let yes = isFound(p) else { return .others }
+            if yes { found.append(p) }
         }
         return found.isEmpty ? nil : .running(found.map(\.name))
     }
+
+    /// As macOS reads a pattern (`regcomp`), written for `NSRegularExpression`: in `[…]` a `[`, `&` or `\` is nothing but itself, `[[.-.]]` is a `-`, and `[[:<:]]`, `\<` stand where a word begins.
+    static func translated(_ pattern: String) -> String {
+        guard pattern.contains("[") || pattern.contains(#"\<"#) || pattern.contains(#"\>"#) else { return pattern }
+        let plain = pattern.replacingOccurrences(of: "[[:<:]]", with: #"\b(?=\w)"#).replacingOccurrences(of: "[[:>:]]", with: #"\b(?<=\w)"#)
+        return brackets.replace(plain) { g in
+            guard let all = g[0] else { return "" }
+            if all == #"\<"# || all == #"\>"# { return #"\b"# }
+            guard all.hasPrefix("["), let inner = g[2] else { return all }
+            return "[" + (g[1] ?? "") + insides.replace(inner) { i in i[1] ?? i[2].map { NSRegularExpression.escapedPattern(for: $0) } ?? "\\" + (i[0] ?? "") } + "]"
+        }
+    }
+    private static let brackets = Rx(#"\\.|\[(\^?)(\]?(?:\[:\w+:\]|\[\.[^\]]+\.\]|\[=[^\]]+=\]|[^\]])*)\]"#)
+    private static let insides = Rx(#"(\[:\w+:\])|\[[.=]([^\]]+)[.=]\]|[\[\]&\\]"#)
 
     /// Those that run right now, are not the caller's and are meant by it, by name.
     static func running(_ isMeant: (Program) -> Bool) -> [String] { (budget?.running ?? []).filter(isMeant).map(\.name) }

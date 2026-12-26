@@ -383,6 +383,19 @@ import Testing
         let s = HeavyScan(tools: tools, home: "/h") { _ in nil }
         #expect(s.hits(in: "mytool crunch x", cwd: "/").count == 1 && s.hits(in: "mytool list", cwd: "/").isEmpty)
     }
+
+    /// On any thread, whatever room that one has: here half a megabyte. The answer comes from another one, and what is inside of it stays on that.
+    @Test func itHasRoomOnEveryThread() async {
+        let sizes = await withCheckedContinuation { (said: CheckedContinuation<[Int], Never>) in
+            let thread = Thread { said.resume(returning: [pthread_get_stacksize_np(pthread_self())] + OwnStack.run { [pthread_get_stacksize_np(pthread_self()), OwnStack.run { pthread_get_stacksize_np(pthread_self()) }] }) }
+            thread.stackSize = 512 << 10
+            thread.start()
+        }
+        #expect(sizes[0] < OwnStack.enough && sizes[1] >= OwnStack.enough && sizes[2] == sizes[1], "\(sizes)")
+        // Functions in functions, as deep as hog follows them.
+        let deep = (1...40).map { "f\($0)() { x=$(f\($0 + 1)); echo \"$x\"; }" }.joined(separator: "\n") + "\nf41() { yarn jest; }\nf1"
+        _ = HeavyScan(tools: Self.tools, home: "/Users/me") { _ in nil }.look(at: deep, cwd: "/w")
+    }
 }
 
 /// Commands that stop too much.

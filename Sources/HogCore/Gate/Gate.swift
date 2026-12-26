@@ -306,12 +306,18 @@ public struct Gate: Sendable {
         // `cd "$SOMEWHERE"`: as far as it is known.
         let parts = cwd.split(separator: "/").prefix { !$0.contains("$") }.map(String.init), cwd = "/" + parts.joined(separator: "/")
         if let w = parts.lastIndex(of: "worktrees"), parts.count > w + 2 { return "\(parts[w + 1])/\(parts[w + 2])" }
+        return repository(cwd).map(ShellText.base) ?? parts.last ?? "/"
+    }
+
+    /// Where the project of this folder begins.
+    static func repository(_ cwd: String) -> String? {
+        guard !cwd.contains("$") else { return nil }
         var folder = cwd
         while folder.count > 1 {
-            if access(folder + "/.git", F_OK) == 0 { return ShellText.base(folder) }
+            if access(folder + "/.git", F_OK) == 0 { return folder }
             folder = (folder as NSString).deletingLastPathComponent
         }
-        return parts.last ?? "/"
+        return nil
     }
 }
 

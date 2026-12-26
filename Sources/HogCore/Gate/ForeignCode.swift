@@ -11,6 +11,14 @@ struct ForeignCode {
         var lines: [String] = []
         /// `os.kill(-1, 9)`: every process of the user.
         var killsAll = false
+        /// `process.kill(123)`: these numbers. `os.killpg(123, 9)`, `process.kill(-123)`: all of these groups.
+        var killed: [Int32] = [], groups: [Int32] = []
+        /// `os.killpg(os.getpgid(123), 9)`: the group that this one is in.
+        var groupsOf: [Int32] = []
+        /// `os.kill(int(p), 15)`: one that only the code knows, may be from a list it has asked for.
+        var killsFound = false
+        /// `os.kill(int(open("x.pid").read()), 9)`.
+        var killsRead = false
     }
 
     let text: String
@@ -161,13 +169,20 @@ struct ForeignCode {
     private func go(through read: inout Tokens, _ names: Set<String>, _ own: Set<String>, _ constants: [String: [Constant]], _ room: inout Int, _ found: inout Starts) {
         var k = 0
         while let t = read[k] {
-            if case .word(let name) = t, name == "kill" || names.contains(name) {
+            if case .word(let name) = t, Self.kills.contains(name) || names.contains(name) {
                 // `subprocess.run(c)` is still that one, whatever else is called `run`.
                 let isOwn = own.contains(name) && (k == 0 || read[k - 1] != .mark(Mark.dot) || k > 1 && [.word("self"), .word("this")].contains(read[k - 2]))
                 look(name, &read, k, isOwn ? [:] : constants, &room, &found)
             }
             k += 1
         }
+    }
+
+    /// What stands in quotes, and the patterns of `/…/`.
+    func texts() -> [String] {
+        var reader = Reader(Array(text.utf8), language), out: [String] = []
+        while let t = reader.next(), out.count < 200 { if case .text(let s) = t { out.append(s) } }
+        return out
     }
 
     /// The code without its texts, but for those that stand behind one of these words: `application "Safari"`. From where a text has no end, all of it as it stands.
@@ -206,7 +221,7 @@ struct ForeignCode {
                 // `$system` is a variable.
                 guard k - start < 30, start == 0 || !Mark.sigils.contains(s[start - 1]) else { continue }
                 let name = String(decoding: s[start..<k], as: UTF8.self)
-                if name == "kill" || names.contains(name) { _ = look(from: start) }
+                if Self.kills.contains(name) || names.contains(name) { _ = look(from: start) }
             } else if isLikePerl, c == Mark.tick || c == Mark.percent && k + 1 < s.count && s[k + 1] == UInt8(ascii: "x") {
                 k = max(k + 1, look(from: k))
             } else {
@@ -216,11 +231,69 @@ struct ForeignCode {
         return found
     }
 
+    private static let kills: Set<String> = ["kill", "killpg"]
+
+    /// Not from a list that the code asks for, which is only to look at then: what it has started itself, `os.kill(p.pid, 9)`, when it starts something that has a number like that; and a number that a file, the caller or a setting has
+    /// given it. Also by way of a name, `pid = p.pid`, `for q in mine:`.
+    private func isKnownToIt(_ who: [Token], _ read: inout Tokens, _ steps: Int = 4) -> Bool {
+        if zip(who, who.dropFirst()).contains(where: { $0 == .mark(Mark.dot) && $1 == .word("pid") }), startsOne { return true }
+        for case .word(let w) in who {
+            if Self.files.contains(w) { facts.readsFile = true; return true }
+            if Self.gives.contains(w) { return true }
+        }
+        // `int(q)`, `-q`, `+q`: the names in it that are neither called nor part of something.
+        let names = who.indices.compactMap { k -> String? in
+            guard case .word(let w) = who[k], Int32(w) == nil, !Self.apart.contains(w), k == 0 || who[k - 1] != .mark(Mark.dot), k + 1 == who.count || who[k + 1] != .mark(Mark.parenthesis) else { return nil }
+            return w
+        }
+        return steps > 0 && !names.isEmpty && names.allSatisfy { isKnown($0, &read, steps) }
+    }
+
+    private func isKnown(_ name: String, _ read: inout Tokens, _ steps: Int) -> Bool {
+        if let said = facts.known[name] { return said }
+        // Nobody names that many, and one that stands for itself is not known.
+        guard facts.known.count < 60 else { return false }
+        facts.known[name] = false
+        let from = read.origins(of: name).filter { !Self.isNothing($0) }, said = !from.isEmpty && from.allSatisfy { isKnownToIt($0, &read, steps - 1) }
+        facts.known[name] = said
+        return said
+    }
+    /// `pids = []`, `pid = None`: it gets its value later.
+    private static func isNothing(_ t: [Token]) -> Bool { t.isEmpty || t.allSatisfy { if case .mark(let c) = $0 { Mark.opening.contains(c) || Mark.closing.contains(c) } else { false } } || t.count == 1 && [.word("None"), .word("null"), .word("undefined"), .word("0")].contains(t[0]) }
+    private static let files: Set<String> = ["open", "read_text", "readFileSync"], gives: Set<String> = ["argv", "ARGV", "environ", "getenv", "env", "ENV"]
+    private static let apart: Set<String> = ["os", "process", "Process", "signal", "for", "in", "of", "if", "else", "not", "and", "or", "lambda", "new", "await", "const", "let", "var"]
+
+    /// What has been found out about the code as a whole, once.
+    private final class Facts: @unchecked Sendable { var startsOne: Bool?, readsFile = false, known: [String: Bool] = [:] }
+    private let facts = Facts()
+    private var startsOne: Bool {
+        if let said = facts.startsOne { return said }
+        let said = Self.startsSomething.test(text)
+        facts.startsOne = said
+        return said
+    }
+    private static let startsSomething = Rx(#"\b(?:Popen|Process|create_subprocess_(?:exec|shell)|spawn|fork|exec|execFile|Command)\s*\("#)
+
     private func look(_ name: String, _ read: inout Tokens, _ k: Int, _ constants: [String: [Constant]], _ room: inout Int, _ found: inout Starts) {
-        if name == "kill" {
+        if Self.kills.contains(name) {
             guard let given = read.given(from: k + 1, language, isLoose: isLikePerl) else { return }
-            // Perl and Ruby name the signal first: `kill 9, -1`.
-            if (isLikePerl ? given.dropFirst() : given.prefix(1)).contains([.mark(Mark.dash), .word("1")]) { found.killsAll = true }
+            // Perl and Ruby name the signal first: `kill 9, -1`. A signal below 0 is Perl's way to say that these are groups.
+            let who = isLikePerl ? Array(given.dropFirst()) : Array(given.prefix(1)), signal = isLikePerl ? given.first : given.dropFirst().first, dash = Token.mark(Mark.dash)
+            if who.contains([dash, .word("1")]) { found.killsAll = true }
+            // `child.kill()` is a child of its own, and signal 0 only asks whether somebody is there.
+            let isOf: String? = if k > 1, read[k - 1] == .mark(Mark.dot), case .word(let w)? = read[k - 2] { w } else { nil }, isGroup: Bool = if case .text(let s)? = signal?.first { s.hasPrefix("-") } else { signal?.first == dash }
+            guard isOf == nil ? isLikePerl || language == .python : ["os", "process", "Process"].contains(isOf), signal != [.word("0")] else { return }
+            for one in who {
+                let isBelow = one.count == 2 && one[0] == dash
+                if case .word(let w)? = one.last, let n = Int32(w), one.count == 1 || isBelow {
+                    guard n > 1 else { continue }
+                    if isBelow || name == "killpg" || language == .perl && isGroup { found.groups.append(n) } else { found.killed.append(n) }
+                } else if one.count == 1, case .text = one[0] { continue } else if let at = one.firstIndex(of: .word("getpgid")), at + 2 < one.count, case .word(let w) = one[at + 2], let n = Int32(w) {
+                    found.groupsOf.append(n)
+                } else if !found.killsFound {
+                    if isKnownToIt(one, &read) { found.killsRead = facts.readsFile } else { found.killsFound = true }
+                }
+            }
             return
         }
         let before = k > 0 ? read[k - 1] : nil
@@ -484,6 +557,47 @@ struct ForeignCode {
                 }
             }
             for name in changed { out[name] = nil }
+            return out
+        }
+
+        /// Where a name gets its value, as it stands there. Not when it is what a function is given.
+        mutating func origins(of name: String) -> [[Token]] {
+            var out: [[Token]] = [], k = 0
+            while let t = self[k], out.count < 20 {
+                defer { k += 1 }
+                guard t == .word(name), k == 0 || self[k - 1] != .mark(Mark.dot) else { continue }
+                switch self[k + 1] {
+                // `list.forEach(q => …)`: one of the list.
+                case .mark(Mark.equals)? where self[k + 2] == .mark(Mark.greater):
+                    if k > 3, self[k - 1] == .mark(Mark.parenthesis), self[k - 3] == .mark(Mark.dot), let list = self[k - 4], case .word = list { out.append([list]) }
+                case .mark(Mark.equals)? where isSet(k + 1): out.append(statement(from: k + 2))
+                case .mark(UInt8(ascii: "+"))? where self[k + 2] == .mark(Mark.equals): out.append(statement(from: k + 3))
+                case .mark(Mark.dot)? where self[k + 3] == .mark(Mark.parenthesis):
+                    if case .word(let adds)? = self[k + 2], ["append", "push", "add", "extend"].contains(adds) { out.append(statement(from: k + 4)) }
+                default:
+                    if let from = loop(k) { out.append(statement(from: from)) }
+                }
+            }
+            return out
+        }
+
+        /// `for q in …`, `for n, q in …`, `for (const q of …)`: where it says of what.
+        private mutating func loop(_ k: Int) -> Int? {
+            guard (1...6).contains(where: { k >= $0 && self[k - $0] == .word("for") }) else { return nil }
+            return (1...6).first { self[k + $0] == .word("in") || self[k + $0] == .word("of") }.map { k + $0 + 1 }
+        }
+
+        /// From there to where the statement, or the bracket it stands in, ends.
+        private mutating func statement(from start: Int) -> [Token] {
+            var out: [Token] = [], depth = 0, k = start
+            while let t = self[k], out.count < 200 {
+                if case .mark(let c) = t {
+                    if Mark.opening.contains(c) { depth += 1 } else if Mark.closing.contains(c) { depth -= 1 }
+                    if depth < 0 || depth == 0 && (c == Mark.line || c == Mark.semicolon || c == Mark.colon) { break }
+                }
+                out.append(t)
+                k += 1
+            }
             return out
         }
 

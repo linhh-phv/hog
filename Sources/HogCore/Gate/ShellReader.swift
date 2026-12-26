@@ -112,7 +112,7 @@ struct ShellVariable: Sendable {
     var name: String
     /// `${x[@]}`, `$@`: every element is a word of its own, in quotes too.
     var all = false
-    /// `:-`, `-`, `:=`, `=`, `:+`, `+`, `#`, `##`, `%`, `%%`, or empty. `other` = something hog does not work out (`${x/a/b}`).
+    /// `:-`, `-`, `:=`, `=`, `:+`, `+`, `#`, `##`, `%`, `%%`, `/`, `//`, or empty. `other` = something hog does not work out (`${x:0:3}`).
     var op = ""
     var rest: [ShellWord.Part] = []
     /// As it was typed.
@@ -706,8 +706,8 @@ struct ShellReader {
             v.op = text(op, i)
         } else {
             i = op
-            // `${x##*/}`, `${x%.ts}`
-            if at(i) == UInt8(ascii: "#") || at(i) == UInt8(ascii: "%") { i += at(i + 1) == at(i) ? 2 : 1; v.op = text(op, i) } else if at(i) != UInt8(ascii: "}") { known = false }
+            // `${x##*/}`, `${x%.ts}`, `${x/a/b}`
+            if [UInt8(ascii: "#"), UInt8(ascii: "%"), UInt8(ascii: "/")].contains(at(i)) { i += at(i + 1) == at(i) ? 2 : 1; v.op = text(op, i) } else if at(i) != UInt8(ascii: "}") { known = false }
         }
         var rest = Builder()
         while i < c.count, c[i] != UInt8(ascii: "}") {

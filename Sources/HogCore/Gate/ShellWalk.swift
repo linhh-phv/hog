@@ -8,11 +8,16 @@ struct PidList: Sendable, Equatable {
     var reasons: [KillRules.Reason] = []
     /// Read by a `while read x` whose input is only named after its `done`.
     var readLater = false
+    /// Its lines are connections, `lsof -i`: each says a port. `listensOnly`: of those only whoever waits for one.
+    var listsPorts = false, listensOnly = false
+    /// Its lines are commands that stop them, `… | awk '{print "kill " $2}'`: a shell that reads them does.
+    var areKills = false
 
     var isEmpty: Bool { !everything && reasons.isEmpty }
 
     static func + (a: PidList, b: PidList) -> PidList {
-        PidList(everything: a.everything || b.everything, reasons: a.reasons + b.reasons.filter { !a.reasons.contains($0) }, readLater: a.readLater || b.readLater)
+        PidList(everything: a.everything || b.everything, reasons: a.reasons + b.reasons.filter { !a.reasons.contains($0) }, readLater: a.readLater || b.readLater,
+                listsPorts: a.listsPorts || b.listsPorts, listensOnly: a.isEmpty ? b.listensOnly : b.isEmpty ? a.listensOnly : a.listensOnly && b.listensOnly, areKills: a.areKills || b.areKills)
     }
 }
 
@@ -419,6 +424,7 @@ final class ShellWalk {
                 let (stdin, _) = redirects(c.redirects, &sh, .nothing)
                 // `while read p; do kill $p; done < <(pgrep x)`
                 if killsWhatIsRead, !stdin.pids.isEmpty { refuse(KillRules.reasons(stdin.pids)) }
+                if killsWhatIsRead, let text = stdin.text { stop(text) }
                 // `done | xargs kill`: everything the loop wrote. `$(<file)`: what is in there.
                 last = feeds ? out : nodes.count == 1 ? stdin : .nothing
             case .command(let c): last = command(c, &sh, fed)
@@ -600,7 +606,7 @@ final class ShellWalk {
 
         for p in w.parts {
             switch p {
-            case .text(let s, _): glue(s)
+            case .text(let s, let quoted): glue(quoted || cur != nil ? s : atHome(s, isAll: w.parts.count == 1))
             case .variable(let v):
                 let value = look(v, &sh)
                 guard let words = value.words, words.allSatisfy({ hasRoom(for: $0) }) else {
@@ -635,6 +641,13 @@ final class ShellWalk {
         return out
     }
 
+    /// `~/x`, or `~me/x`, is in the folder of the user, when it stands in front and not in quotes.
+    private func atHome(_ s: String, isAll: Bool) -> String {
+        guard s.hasPrefix("~") else { return s }
+        for sign in ["~", "~" + ShellText.base(scan.home)] where s.hasPrefix(sign + "/") || s == sign && isAll { return scan.home + s.dropFirst(sign.count) }
+        return s
+    }
+
     private func look(_ v: ShellVariable, _ sh: inout Shell) -> Value {
         let rest = v.rest.isEmpty ? [] : evaluate(ShellWord(parts: v.rest), &sh, split: false)
         let known = value(of: v.name, sh)
@@ -655,6 +668,8 @@ final class ShellWalk {
             // `$x/run.ts` is not known at its beginning, `run.ts` is.
             guard ["##", "%"].contains(v.op) || !words.contains(where: { $0.contains("$") }) else { break }
             return Value(words: words.map { ShellText.without(v.op, pattern, $0) }, choices: known.choices, pids: known.pids)
+        case "/", "//":
+            if let known, let words = ShellText.changed(known.words, rest.first?.text, all: v.op == "//") { return Value(words: words, choices: known.choices, pids: known.pids) }
         default: break
         }
         return Value(words: nil, pids: known?.pids ?? PidList())
@@ -666,6 +681,8 @@ final class ShellWalk {
         case "#": return sh.args.map { Value(words: [String($0.count)]) }
         case "0": return sh.name.map { Value(words: [$0]) }
         case "PWD": return Value(words: [sh.cwd])
+        // A script has another one above it.
+        case "PPID" where sh.depth > 0: return nil
         default: break
         }
         if let n = Int(name) { return n >= 1 ? sh.args.flatMap { n <= $0.count ? Value(words: [$0[n - 1].text], pids: $0[n - 1].pids, isLaterMaybe: $0[n - 1].isLaterMaybe) : nil } : nil }
@@ -701,9 +718,9 @@ final class ShellWalk {
         let own = functions[words[0]] != nil ? function(words[0], args, stdin, &sh) : nil
         if let out = builtin(prog, args, stdin, &sh) { return own ?? out }
 
-        refuse(KillRules.reasons(prog, args, stdin) + KillRules.inCode(prog, args, stdin))
+        whatItStops(prog, args, stdin, sh)
         if prog == "kill" {
-            stopped += words.dropFirst().compactMap { Int32($0) }.filter { $0 > 1 }
+            stop(words.dropFirst().joined(separator: " "))
             if args.contains(where: \.pids.readLater) { killsWhatIsRead = true }
         }
 
@@ -719,6 +736,26 @@ final class ShellWalk {
         }
         return own ?? output(prog, args, stdin, sh)
     }
+
+    /// What it stops. A function of its own, and so are the others that `call` and `builtin` ask: those stand in themselves many times over, and whatever they keep at hand is there as often. The stack has an end.
+    private func whatItStops(_ prog: String, _ args: [ShellArg], _ stdin: ShellStream, _ sh: Shell) {
+        let inCode = KillRules.inCode(prog, args, stdin)
+        refuse(KillRules.reasons(prog, args, stdin, in: sh.cwd) + inCode.reasons)
+        stopped += inCode.stopped
+        if !stdin.pids.isEmpty, KillRules.stopsItself(prog, args) { refuse(KillRules.reasons(KillRules.output(prog, args, stdin.pids, in: sh.cwd))) }
+        let words = args.map(\.text)
+        guard prog == "pkill", let file = words.firstIndex(where: { $0.hasPrefix("-F") }), let name = words[file].count > 2 ? String(words[file].dropFirst(2)) : file + 1 < words.count ? words[file + 1] : nil else { return }
+        let path = ShellText.resolve(sh.cwd, name, home: scan.home)
+        stop(files[path] ?? numbers(path) ?? "")
+        if let its = lists[path] { refuse(KillRules.reasons(its)) }
+    }
+
+    /// A shell runs these lines now, or those that went into this file.
+    func runs(_ list: PidList) { if list.areKills { refuse(KillRules.reasons(list)) } }
+    func runs(file: String) { if let list = lists[file] { runs(list) } }
+
+    /// The numbers in there are given to `kill`.
+    private func stop(_ text: String) { stopped += text.split(whereSeparator: \.isWhitespace).prefix(1000).compactMap { Int32($0) }.filter { $0 > 1 } }
 
     /// `--when-away` is among `a`: does it count whatever comes of the conditions around it? A script that passes on what it is given, and this flag only when it is told to, would send all of that away for hours.
     /// When it is left for later after all, `hog run` waits by itself, and in the middle of a turn that did not know of it, it says so and runs nothing (`QueueRunner.surprise`). Typed in the line itself it is
@@ -809,11 +846,7 @@ final class ShellWalk {
             if sh.calls == 0 { settings += 1 }
             return .nothing
         case "read", "mapfile", "readarray":
-            for name in plain where ShellText.isName(name) {
-                var pids = stdin.pids
-                pids.readLater = true
-                sh.set(name, Value(words: nil, pids: pids))
-            }
+            read(prog, plain.filter(ShellText.isName), stdin, &sh)
             return .nothing
         case "unset":
             for name in plain { sh.set(name, nil) }
@@ -824,6 +857,7 @@ final class ShellWalk {
         case "eval":
             sh.depth += 1
             defer { sh.depth -= 1 }
+            runs(args.reduce(PidList()) { $0 + $1.pids })
             return text(t.joined(separator: " "), &sh, stdin)
         case "trap":
             guard t.count > 1 else { return .nothing }
@@ -834,24 +868,51 @@ final class ShellWalk {
         case "true", ":", "case", "sleep", "wait", "set", "shopt", "setopt", "mkdir", "chmod", "touch", "rm": return .nothing
         case "echo", "print":
             let said = t.drop { ["-n", "-e", "-E", "-r", "-ne", "-en"].contains($0) }
-            return ShellStream(text: said.joined(separator: " ") + "\n", pids: args.reduce(PidList()) { $0 + $1.pids })
+            return ShellStream(text: said.joined(separator: " ") + "\n", pids: KillRules.said(t, args.reduce(PidList()) { $0 + $1.pids }))
         case "printf":
-            let format = t.first ?? "", said = format.contains("%") && t.count > 1 ? t.dropFirst().joined(separator: "\n") + "\n" : format
-            return ShellStream(text: said.replacingOccurrences(of: "\\n", with: "\n"), pids: args.reduce(PidList()) { $0 + $1.pids })
+            return ShellStream(text: ShellText.printed(t.first ?? "", Array(t.dropFirst())), pids: KillRules.said(t, args.reduce(PidList()) { $0 + $1.pids }))
         case "pwd": return sh.cwd.contains("$") ? .unknown : ShellStream(text: sh.cwd + "\n")
+        case "whoami", "logname": return ShellStream(text: ShellText.base(scan.home) + "\n")
+        case "id":
+            let flags = t.joined().filter { $0 != "-" }.sorted()
+            return flags == ["u"] ? ShellStream(text: "\(getuid())\n") : flags == ["n", "u"] ? ShellStream(text: ShellText.base(scan.home) + "\n") : .unknown
         case "dirname", "basename":
             guard let path = plain.first, !path.contains("$") else { return .unknown }
             if prog == "basename" { return ShellStream(text: ShellText.base(path) + "\n") }
             let folder = (path as NSString).deletingLastPathComponent
             return ShellStream(text: (folder.isEmpty ? "." : folder) + "\n")
+        case "git":
+            return whereItBegins(t, sh)
         default: return nil
         }
     }
 
+    /// The first line, when it is known: a word for each name, and what is left for the last.
+    private func read(_ prog: String, _ names: [String], _ stdin: ShellStream, _ sh: inout Shell) {
+        let line = prog == "read" ? stdin.text.flatMap { $0.utf8.count <= 4096 ? $0.split(separator: "\n", omittingEmptySubsequences: false).first : nil } : nil
+        let fields = line.map { $0.split(maxSplits: max(0, names.count - 1), whereSeparator: \.isWhitespace).map { $0.trimmingCharacters(in: .whitespaces) } }
+        for (n, name) in names.enumerated() {
+            var pids = stdin.pids
+            pids.readLater = true
+            sh.set(name, Value(words: fields.map { [n < $0.count ? $0[n] : ""] }, pids: pids))
+        }
+    }
+
+    /// `git rev-parse --show-toplevel`: every session of a project has that in its line. Nothing else of `git` is worked out.
+    private func whereItBegins(_ t: [String], _ sh: Shell) -> ShellStream? {
+        guard t.contains("rev-parse"), t.contains("--show-toplevel") else { return nil }
+        return Gate.repository(t.first == "-C" && t.count > 1 ? ShellText.resolve(sh.cwd, t[1], home: scan.home) : sh.cwd).map { ShellStream(text: $0 + "\n") }
+    }
+
     private func output(_ prog: String, _ args: [ShellArg], _ stdin: ShellStream, _ sh: Shell) -> ShellStream {
-        var out = ShellStream(text: nil, pids: KillRules.output(prog, args, stdin.pids))
-        guard prog == "cat" || prog == "tee" else { return out }
-        let named = args.map(\.text).filter { !$0.hasPrefix("-") }.map { ShellText.resolve(sh.cwd, $0, home: scan.home) }
+        var out = ShellStream(text: nil, pids: KillRules.output(prog, args, stdin.pids, in: sh.cwd))
+        guard ["cat", "tee", "head", "tail"].contains(prog) else { return out }
+        // `head -n 1 file`: the number is not a file.
+        let given = args.map(\.text), named = given.indices.filter { !given[$0].hasPrefix("-") && !($0 > 0 && ["-n", "-c"].contains(given[$0 - 1])) }.map { ShellText.resolve(sh.cwd, given[$0], home: scan.home) }
+        if prog == "head" || prog == "tail" {
+            // Of a file with nothing but numbers, all of them.
+            if named.count == 1 { (out.text, out.pids) = (numbers(named[0]), lists[named[0]] ?? PidList()) }
+        }
         if prog == "cat" {
             out.text = named.isEmpty ? stdin.text : named.count == 1 ? files[named[0]] ?? numbers(named[0]) : nil
             for path in named { if let its = lists[path] { out.pids = out.pids + its } }

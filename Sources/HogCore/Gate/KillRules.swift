@@ -58,8 +58,8 @@ public enum KillRules {
     /// What to do instead.
     public static func hint(_ lang: Lang) -> String {
         lang == .vi
-            ? "Dừng theo số tiến trình đã ghi lại lúc bật (`kill \"$pid\"`). Buộc phải tìm theo mẫu thì đặt cờ TRƯỚC mẫu, mẫu nêu đúng tên file của việc mình (đường dẫn thư mục thôi thì trúng cả các phiên Claude: dòng lệnh của chúng kèm mọi thư mục đang mở), và chạy `pgrep` cùng đối số xem danh sách trước: `pgrep -u \"$(id -u)\" -fl '<mẫu>'`. Container, máy ảo, terminal thì nêu đúng tên hay số của thứ mình đã bật (`docker stop <tên>`, `xcrun simctl shutdown <udid>`). Lệnh đang ở trong hàng của hog: `hog queue cancel <số>`."
-            : "Stop by the number noted when it was started (`kill \"$pid\"`). If it has to be a pattern: flags BEFORE it, with the name of a file of your own work in it (the folder alone finds every Claude session: their command lines hold all folders that are open), and look first with `pgrep` and the same arguments: `pgrep -u \"$(id -u)\" -fl '<pattern>'`. Containers, simulators, terminals: by the name or number of the one you started (`docker stop <name>`, `xcrun simctl shutdown <udid>`). For a command in hog's queue: `hog queue cancel <number>`."
+            ? "Dừng theo số tiến trình đã ghi lại lúc bật (`kill \"$pid\"`). Buộc phải tìm theo mẫu thì đặt cờ TRƯỚC mẫu, mẫu nêu đúng tên file của việc mình (đường dẫn thư mục thôi thì trúng cả các phiên Claude: dòng lệnh của chúng kèm mọi thư mục đang mở), và chạy `pgrep` cùng đối số xem danh sách trước: `pgrep -u \"$(id -u)\" -fl '<mẫu>'`. Theo cổng thì chỉ lấy thứ đang nghe (`lsof -ti tcp:<cổng> -sTCP:LISTEN`), không thì trình duyệt đang mở trang đó cũng trúng. Container, máy ảo, terminal thì nêu đúng tên hay số của thứ mình đã bật (`docker stop <tên>`, `xcrun simctl shutdown <udid>`). Lệnh đang ở trong hàng của hog: `hog queue cancel <số>`."
+            : "Stop by the number noted when it was started (`kill \"$pid\"`). If it has to be a pattern: flags BEFORE it, with the name of a file of your own work in it (the folder alone finds every Claude session: their command lines hold all folders that are open), and look first with `pgrep` and the same arguments: `pgrep -u \"$(id -u)\" -fl '<pattern>'`. By port: only what listens there (`lsof -ti tcp:<port> -sTCP:LISTEN`), or a browser that looks at the page goes too. Containers, simulators, terminals: by the name or number of the one you started (`docker stop <name>`, `xcrun simctl shutdown <udid>`). For a command in hog's queue: `hog queue cancel <number>`."
     }
 
     /// Names that belong to everyone: other sessions, the editor, the person at the machine. Whatever case they are written in; for all else see `Everybody`.
@@ -75,9 +75,13 @@ public enum KillRules {
     // MARK: - Commands that stop something
 
     /// `prog` with these arguments. `stdin` is only looked at by programs that read a script from it.
-    static func reasons(_ prog: String, _ args: [ShellArg], _ stdin: ShellStream) -> [Reason] {
+    static func reasons(_ prog: String, _ args: [ShellArg], _ stdin: ShellStream, in cwd: String = "/") -> [Reason] {
         let t = args.map(\.text)
         switch prog {
+        case "fuser":
+            // Whoever has it open, or with `-c` anything on the same disk.
+            let flags = t.filter { $0.hasPrefix("-") }.joined()
+            return !flags.contains("k") ? [] : flags.contains("c") ? [.everything((["fuser"] + t).joined(separator: " "))] : opened(t.filter { !$0.hasPrefix("-") }, in: cwd).reasons
         case "pkill", "killall": return byPattern(prog, args)
         case "kill":
             var targets = args[...]
@@ -178,19 +182,29 @@ public enum KillRules {
     static let stops = ["kill", "shutdown", "reboot", "prune"]
 
     /// What a program given on the line (`-c`, `-e`, a here-document) starts by itself. Files are not read for it.
-    static func inCode(_ prog: String, _ args: [ShellArg], _ stdin: ShellStream) -> [Reason] {
-        guard depth < 4, let code = ForeignCode(prog, args.map(\.text), stdin: stdin.text), stops.contains(where: code.text.contains) else { return [] }
-        let found = code.starts(), lines = found.lines.filter { line in stops.contains { line.contains($0) } }.prefix(200)
+    static func inCode(_ prog: String, _ args: [ShellArg], _ stdin: ShellStream) -> (reasons: [Reason], stopped: [Int32]) {
+        guard depth < 4, let code = ForeignCode(prog, args.map(\.text), stdin: stdin.text), stops.contains(where: code.text.contains) else { return ([], []) }
+        // `for p in check_output(["pgrep", …]).split(): os.kill(int(p), 9)`: what a list of its own names, it stops.
+        let found = code.starts(), asked = found.killsFound || found.killsRead ? found.lines.filter { line in lists.contains { line.contains($0) } } : []
+        // A number out of a file is the code's own, unless it has written a list in there.
+        let listed = (found.killsFound ? asked : asked.filter { $0.contains(">") }.map { intoFile.replace($0) { _ in " " } }).map { $0 + " | xargs kill" }
+        // `ps aux | perl -lane 'kill 9, $F[1] if /x/'`: what it lets through.
+        let read = !stdin.pids.isEmpty && (found.killsFound || found.lines.contains(where: names.test)) ? Self.reasons(output(prog, args, stdin.pids)) : []
+        let lines = (found.lines.filter { line in stops.contains { line.contains($0) } } + listed).prefix(200)
         let room = room ?? Room()
-        return (found.killsAll ? [.everything("\(prog) … kill -1")] : []) + $room.withValue(room) {
+        let reasons: [Reason] = $room.withValue(room) {
             $depth.withValue(depth + 1) {
-                lines.flatMap { line in
+                lines.flatMap { line -> [Reason] in
                     room.bytes -= line.utf8.count
                     return room.bytes > 0 ? check(line) : []
                 }
             }
         }
+        let groups = Set(found.groups + found.groupsOf.map(getpgid).filter { $0 > 1 }), others = groups.isEmpty ? [] : Everybody.running { groups.contains($0.group) }
+        let held: [Reason] = others.isEmpty ? [] : [.holds("\(prog) … kill " + groups.sorted().map { "-\($0)" }.joined(separator: " "), others)]
+        return ((found.killsAll ? [.everything("\(prog) … kill -1")] : []) + held + read + reasons, found.killed)
     }
+    private static let lists = ["pgrep", "ps ", "lsof"], intoFile = Rx(#"\d*>>?\s*&?\S+"#)
 
     /// Code in code: how far in, and how much of it is still read. Every call in a row of calls may have all the others behind it.
     @TaskLocal private static var depth = 0
@@ -246,6 +260,7 @@ public enum KillRules {
             if a == "--", !isOver, patterns.isEmpty { isOver = true; continue }
             guard !isOver, a.hasPrefix("-"), a.count > 1 else { patterns.append(args[k]); continue }
             if !patterns.isEmpty { late = late ?? a; continue }
+            if prog != "pgrep", a == "-0" { return [] }  // only asks whether it is alive
             if byName {
                 if ["-s", "-d", "-l", "-help"].contains(a) { return [] }  // only shows
                 if a == "-u" || a == "-t" { wide = true; k += 1 } else if a == "-c" { patterns += args[(k + 1)...].prefix(1); k += 1 } else if a == "-m" { isPattern = true }
@@ -298,7 +313,7 @@ public enum KillRules {
     }
 
     /// How much a pattern matches. Each side of a `|` counts on its own (`sides`), and `[n]ode`, `^node$`, `/node` are still `node`. `exact`: it is a name and no pattern. `inLines`: it is looked for in all of the line.
-    static func reach(_ pattern: String, exact: Bool = false, inLines: Bool = true, whole: Bool = false, ignoresCase: Bool = false) -> Reach {
+    static func reach(_ pattern: String, exact: Bool = false, inLines: Bool = true, whole: Bool = false, ignoresCase: Bool = false, isListed: Bool = false) -> Reach {
         // Nobody types that much, and nobody can say what it finds.
         guard pattern.utf8.count <= 2000 else { return .anything }
         var worst = Reach.narrow
@@ -311,7 +326,7 @@ public enum KillRules {
             if hogNames.contains(name) || hogNames.contains(name.split(separator: " ").first.map(String.init) ?? "") { return .hog }
             if broad.contains(name) || people.test(side) { worst = .everybody; continue }
             if !exact, isKnown, name.count(where: { $0.isLetter || $0.isNumber }) <= 2 { if worst == .narrow { worst = .anything }; continue }
-            switch exact ? Everybody.named(name) : Everybody.finds(said, inLines: inLines, whole: whole, ignoresCase: ignoresCase) {
+            switch exact ? Everybody.named(name) : Everybody.finds(said, inLines: inLines, whole: whole, ignoresCase: ignoresCase, isListed: isListed) {
             case .hog?: return .hog
             case .others?: worst = .everybody
             case .running(let names)?:
@@ -377,14 +392,30 @@ public enum KillRules {
     private static let passOn: Set<String> = ["head", "tail", "sort", "uniq", "cut", "tr", "cat", "tee", "column", "paste", "rev", "tac", "nl", "fmt"]
 
     /// Which processes the output names.
-    static func output(_ prog: String, _ args: [ShellArg], _ stdin: PidList) -> PidList {
+    static func output(_ prog: String, _ args: [ShellArg], _ stdin: PidList, in cwd: String = "/") -> PidList {
+        var out = listed(prog, args, stdin, in: cwd)
+        if ["awk", "gawk", "sed", "perl", "ruby"].contains(prog) { out = said(args.map(\.text), out) }
+        out.areKills = !out.isEmpty && (out.areKills || stdin.areKills)
+        return out
+    }
+
+    /// What is written about these is `kill …`: a line that stops them, for whoever runs it.
+    static func said(_ words: [String], _ list: PidList) -> PidList {
+        var list = list
+        list.areKills = !list.isEmpty && (list.areKills || words.contains(where: names.test))
+        return list
+    }
+    private static let names = Rx(#"\b(?:kill|pkill|killall)\b"#)
+
+    /// awk that stops what it reads by itself: `{system("kill " $2)}`, `{print "kill " $2 | "sh"}`.
+    static func stopsItself(_ prog: String, _ args: [ShellArg]) -> Bool { prog.hasSuffix("awk") && args.contains { names.test($0.text) && starts.test($0.text) } }
+    private static let starts = Rx(#"\bsystem\s*\(|\|\s*"[^"]*\b(?:ba|z|da)?sh\b"#)
+
+    private static func listed(_ prog: String, _ args: [ShellArg], _ stdin: PidList, in cwd: String) -> PidList {
         let t = args.map(\.text)
         switch prog {
         case "pgrep": return PidList(reasons: byPattern(prog, args))
-        // By port or file it finds one; by name everybody's.
-        case "lsof":
-            guard let c = t.firstIndex(of: "-c"), c + 1 < t.count, let why = reason(reach(t[c + 1], exact: true), "lsof -c", t[c + 1]) else { return PidList() }
-            return PidList(reasons: [why])
+        case "lsof": return opened(t, in: cwd)
         case "docker", "podman":
             let words = verbs(prog, t), isList = words.first == "ps" || ["container", "volume"].contains(words.first) && ["ls", "ps", "list"].contains(words.dropFirst().first ?? "")
             // The last one, or the last few.
@@ -399,15 +430,220 @@ public enum KillRules {
             var k = 0
             while k < t.count, t[k].hasPrefix("-") { k += ["-F", "-v", "-f"].contains(t[k]) ? 2 : 1 }
             let program = k < t.count ? t[k] : "", flags = t.prefix(k)
+            if prog.hasSuffix("awk") { return printed(filled(program, Array(flags)), prog, stdin) }
             if prog == "sed", !flags.contains(where: { letters($0, upTo: "ei").contains("n") }) { return stdin }
-            if program.contains("==") { return PidList() }
-            let found = lines.all(program).filter { $0[1] == nil }, isBasic = prog == "sed" && !flags.contains { letters($0, upTo: "ei").contains { $0 == "E" || $0 == "r" } }
+            // `s/^ +//` changes a line and keeps none back.
+            let bare = prog == "sed" ? program : quoted.replace(changes.replace(program) { _ in " " }) { $0[1] == nil ? "\"\"" : $0[0] ?? "" }
+            let found = lines.all(bare).filter { $0[1] == nil }, isBasic = prog == "sed" && !flags.contains { letters($0, upTo: "ei").contains { $0 == "E" || $0 == "r" } }
             let patterns = found.compactMap { $0[2] ?? $0[4] }.map { isBasic ? Kept.extended($0) : $0 }
-            return patterns.isEmpty ? stdin : only(patterns, prog, stdin, ignoresCase: found.contains { $0[3] != nil } || ["tolower", "toupper", "IGNORECASE"].contains(where: program.contains))
+            if patterns.isEmpty { return one.test(program) ? PidList() : stdin }
+            return only(patterns, prog, stdin, ignoresCase: found.contains { $0[3] != nil })
         case _ where passOn.contains(prog): return args.reduce(stdin) { $0 + $1.pids }
-        default: return PidList()
+        default:
+            // `ps … | python3 -c '… if "x" in line …'`: what it looks for is one of its texts.
+            guard !stdin.isEmpty, let code = ForeignCode(prog, t, stdin: nil) else { return PidList() }
+            let texts = code.texts().filter { s in s.count(where: \.isLetter) > 2 }.prefix(20).map { NSRegularExpression.escapedPattern(for: $0) }
+            return texts.isEmpty ? PidList() : only(texts, prog, stdin, ignoresCase: false)
         }
     }
+
+    private static let quoted = Rx(#"(~\s*)?"(?:[^"\\]|\\.)*""#)
+    private static let changes = Rx(#"\bs/(?:[^/\\]|\\.)*/(?:[^/\\]|\\.)*/[a-z]*|\b(?:g?sub!?|split)\s*\(?\s*/(?:[^/\\]|\\.)*/"#)
+    /// A column that is a certain one: `$2 == pid`, not `NR == 2` or `index($0, "x") == 0`. With `!(…)` around it, it is any but that.
+    private static let one = Rx(#"\$\w+(?:\[[^\]]*\])?\s*==(?!\s*"(?!\d+"))|\w\s*==\s*\$\w"#), butThese = Rx(#"!\s*\([^()]*\)"#)
+
+    // MARK: - awk between a list and `kill`
+
+    /// What comes out of it: of each rule that prints, the lines that rule is for. When only the end prints, it is something that the others have kept.
+    private static func printed(_ awk: String, _ prog: String, _ list: PidList) -> PidList {
+        let rules = rules(of: awk).filter { r in !["BEGIN", "function", "func"].contains(first(r.when)) && !(r.what.map { leaves.test($0) && !prints.test($0) } ?? false) }
+        let isAtEnd = rules.contains { $0.when == "END" && prints.test($0.what ?? "") }, counted = rules.filter { $0.when != "END" && (isAtEnd || $0.what.map(prints.test) ?? true) }
+        // Nothing in it that hog can take apart.
+        guard !counted.isEmpty else { return rules.isEmpty || isAtEnd ? list : PidList() }
+        return counted.reduce(PidList()) { $0 + through($1, prog, list) }
+    }
+    private static func first(_ s: String) -> String { String(s.prefix { $0.isLetter }) }
+
+    /// `-v u="$USER" '$1 == u'`: with what is in the name, where that is known.
+    private static func filled(_ awk: String, _ flags: [String]) -> String {
+        var out = awk
+        for (n, f) in flags.enumerated() where f.hasPrefix("-v") {
+            guard let v = ShellText.assignment(f.count > 2 ? String(f.dropFirst(2)) : n + 1 < flags.count ? flags[n + 1] : ""), !v.value.contains("$") else { continue }
+            out = Rx(#"(==\s*|~\s*)\#(v.name)\b|\b\#(v.name)(\s*==)"#).replace(out) { ($0[1] ?? "") + "\"" + v.value.replacingOccurrences(of: "\"", with: "") + "\"" + ($0[2] ?? "") }
+        }
+        return out
+    }
+    /// A rule that passes a line over keeps none: `/x/ {next}`.
+    private static let leaves = Rx(#"\bnext\b"#), prints = Rx(#"\b(?:print|printf|system)\b"#)
+
+    /// Which lines get through one rule.
+    private static func through(_ rule: (when: String, what: String?), _ prog: String, _ list: PidList) -> PidList {
+        // `{ if (/grep/) next; print $2 }`: that one says which are passed over.
+        let text = rule.when + " { " + (rule.what.map { leaves.test($0) ? "" : $0 } ?? "") + " }", said = tests(text), ignoresCase = said.ignoresCase
+        // `$3 > 50 && /x/`: a line has to fit all of it, so it is enough when one of them leaves only the caller's own. What is done with the line later says nothing about that.
+        let isAll = rule.when.contains("&&") && !rule.when.contains("||")
+        if list.listsPorts {
+            // The port says whose it is, the name in the first column says less.
+            let all = said.patterns + same.all(text).filter { $0[1] == nil && $0[4] == nil }.compactMap { ($0[3] ?? $0[5]).map { NSRegularExpression.escapedPattern(for: unquoted($0)) } }
+            if all.contains(where: { port.test($0) }) { return only(all, prog, list, ignoresCase: ignoresCase, isAll: isAll) }
+        } else if isAll {
+            let must = tests(rule.when)
+            // `$3 == 4711 && $2 == 1`
+            let isOne = rule.when.components(separatedBy: "&&").contains { !$0.contains("\"") && !$0.contains("!") && one.test($0) && !everyones.test($0) && !isAboutUser.test($0) }
+            if isOne || must.columns.contains(where: { $0.reach == .narrow }) || must.patterns.contains(where: { !unknown.test($0) && reach($0, ignoresCase: ignoresCase, isListed: true) == .narrow }) { return PidList() }
+        }
+        for c in said.columns { if let why = reason(c.reach, prog, c.text) { return list.everything ? PidList(reasons: [why]) : list } }
+        guard said.patterns.isEmpty else { return only(said.patterns, prog, list, ignoresCase: ignoresCase) }
+        // `$2 == 123`; whose they are, `$1 == "me"`, says nothing.
+        return !said.columns.isEmpty || one.test(butThese.replace(text) { _ in " " }) && !isAboutUser.test(text) && !everyones.test(text) ? PidList() : list
+    }
+
+    /// The patterns that a piece of awk tries on a line, and the columns that have to be just one text. `sub(/^ /, "")` changes a line and keeps none back; in `$2 == "/Users/me/x"` a path is no pattern.
+    private static func tests(_ awk: String) -> (patterns: [String], columns: [(text: String, reach: Reach)], ignoresCase: Bool) {
+        let found = lines.all(quoted.replace(cuts.replace(awk) { _ in " " }) { $0[1] == nil ? "\"\"" : $0[0] ?? "" }).filter { $0[1] == nil }
+        return (found.compactMap { $0[2] ?? $0[4] } + holding(awk), being(awk), found.contains { $0[3] != nil } || ["tolower", "toupper", "IGNORECASE"].contains(where: awk.contains))
+    }
+    /// The pattern of a change, or of a cut: `gsub(/x/, "y")`, `split($0, a, / +/)`.
+    private static let cuts = Rx(#"\b(?:g?sub|gensub)\s*\(\s*/(?:[^/\\]|\\.)*/|\bsplit\s*\([^()/"]*(?:"[^"]*"[^()/"]*)*/(?:[^/\\]|\\.)*/"#)
+
+    /// `/x/ && $3 > 5 {print $2}`: what has to be true of a line, and what is done with it then; `nil`: it is printed.
+    static func rules(of awk: String) -> [(when: String, what: String?)] {
+        let c = Array(awk.utf8), space: Set<UInt8> = [0x20, 0x09, 0x0A, 0x0D]
+        var out: [(when: String, what: String?)] = [], when = "", from = 0, depth = 0, i = 0, before: UInt8?
+        func text(_ r: Range<Int>) -> String { String(decoding: c[r], as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) }
+        /// Goes on behind the next one of these that has no `\` in front.
+        func skip(to end: UInt8) { while i < c.count, c[i] != end { i += c[i] == UInt8(ascii: "\\") ? 2 : 1 } }
+        while i < c.count {
+            let b = c[i]
+            switch b {
+            case UInt8(ascii: "\""): i += 1; skip(to: b)
+            case UInt8(ascii: "#"): while i < c.count, c[i] != 0x0A { i += 1 }; i -= 1
+            // Behind a value it divides.
+            case UInt8(ascii: "/") where !(before.map { $0 == UInt8(ascii: ")") || $0 == UInt8(ascii: "]") || $0 == UInt8(ascii: "\"") || $0 == UInt8(ascii: "_") || Character(UnicodeScalar($0)).isLetter || Character(UnicodeScalar($0)).isNumber } ?? false): i += 1; skip(to: b)
+            case UInt8(ascii: "{"):
+                if depth == 0 { (when, from) = (text(from..<i), i + 1) }
+                depth += 1
+            case UInt8(ascii: "}") where depth > 0:
+                depth -= 1
+                if depth == 0 { out.append((when, text(from..<i))); from = i + 1 }
+            case UInt8(ascii: ";"), 0x0A:
+                // `/x/ &&` goes on in the next line.
+                guard depth == 0, before != UInt8(ascii: "&"), before != UInt8(ascii: "|") else { break }
+                if !text(from..<i).isEmpty { out.append((text(from..<i), nil)) }
+                from = i + 1
+            default: break
+            }
+            if i < c.count, !space.contains(c[i]) { before = c[i] }
+            i += 1
+        }
+        let rest = min(from, c.count)..<c.count
+        if depth > 0 { out.append((when, text(rest))) } else if !text(rest).isEmpty { out.append((text(rest), nil)) }
+        return out
+    }
+
+    /// `index($0, "x.js")`, not `!index(…)`: lines with that text in them.
+    private static func holding(_ awk: String) -> [String] { holds.all(awk).filter { $0[1] == nil && $0[3] == nil }.compactMap { $0[2].map { NSRegularExpression.escapedPattern(for: unquoted($0)) } } }
+    private static let holds = Rx(#"(!\s*)?\bindex\s*\(\s*\$\w+\s*,\s*"((?:[^"\\]|\\.)+)"\s*\)(\s*(?:==\s*0|<\s*1)(?!\d))?"#)
+
+    /// `$2 == "node"`: whose lines have a column that is just that. A column of numbers says nothing about names, and neither does which user it is, unless there is a program of that name.
+    private static func being(_ awk: String) -> [(text: String, reach: Reach)] {
+        same.all(awk).prefix(100).compactMap { g in
+            // `!($11 == "x")` keeps all the others.
+            guard g[1] == nil, g[4] == nil, let text = (g[3] ?? g[5]).map(unquoted), text.contains(where: \.isLetter), text != NSUserName(), !state.test(text), !unknown.test(text) else { return nil }
+            var found = reach(text, exact: true)
+            if found == .narrow, let whose = Everybody.finds(#"(?:^|\s)"# + NSRegularExpression.escapedPattern(for: text) + #"(?:\s|$)"#, inLines: true, isListed: true) {
+                found = switch whose {
+                case .others: .everybody
+                case .hog: .hog
+                case .running(let names): .running(names)
+                }
+            }
+            return (g[2] ?? g[6]) == "$1" && found == .narrow ? nil : (text, found)
+        }
+    }
+    private static let same = Rx(#"(!\s*\(\s*)?(\$\w+)?\s*==\s*"((?:[^"\\]|\\.)*)"|(!\s*\(\s*)?"((?:[^"\\]|\\.)*)"\s*==\s*(\$\w+)?"#)
+    private static func unquoted(_ s: String) -> String { s.replacingOccurrences(of: #"\""#, with: "\"").replacingOccurrences(of: #"\\"#, with: #"\"#) }
+    /// `$8 == "S"`, all that sleep; `$1 == 501`, all of this user's; `$2 == 1`, all apps and whatever has lost its parent; `$3 == 0`, whatever does nothing.
+    private static let everyones = Rx(#"==\s*"[RSIU][s+<>NLEVX]*"|\$\w+\s*==\s*"?(?:0|1|\d*\.\d+|\#(getuid()))"?(?![\w.])"#), state = Rx(#"^[RSIU][s+<>NLEVX]*$"#)
+    /// Also with a name whose value is not known, `-v u="$X" '$1 == u'`: what it is called says that it is no number.
+    private static let isAboutUser = Rx(#"\$1\s*==\s*(?:"[^"\d]|(?i:u|usr|user|username|me|who|owner)\b)|"[^"\d][^"]*"\s*==\s*\$1\b"#)
+
+    /// `lsof -t …` by what is open: a port, a folder, a name, a user. It finds whoever holds it, at either end of a connection too: a browser that looks at a page of the server, and a session in its folder.
+    private static func opened(_ t: [String], in cwd: String) -> PidList {
+        var ports: Set<UInt16> = [], folders: [String] = [], above: [String] = [], begins: [String] = [], listensOnly = false, isWide = false, isNarrow = false, isAll = false, connects = false, k = 0
+        func next() -> String { defer { k += 1 }; return k < t.count ? t[k] : "" }
+        /// What some of them take may be missing. Then the next word is a flag, or something else.
+        func maybe(_ isValue: (String) -> Bool) -> String { k < t.count && !t[k].hasPrefix("-") && !t[k].hasPrefix("+") && isValue(t[k]) ? next() : "" }
+        while k < t.count {
+            let a = next()
+            if a.hasPrefix("+") {
+                if a.hasPrefix("+D") || a.hasPrefix("+d") { above.append(a.count > 2 ? String(a.dropFirst(2)) : next()) }
+                continue
+            }
+            guard a.hasPrefix("-"), a.count > 1 else { folders.append(a); continue }
+            var letters = a.dropFirst()
+            while let c = letters.popFirst() {
+                if c == "a" { isAll = true }
+                guard "cpuidgsFSTr".contains(c) else { continue }
+                let value: String = if !letters.isEmpty { String(letters) } else {
+                    switch c {
+                    case "i": maybe(address.test)
+                    case "s": maybe { $0.contains(":") }
+                    case "S", "r": maybe { HeavyScan.isDigits($0) }
+                    case "F", "T": ""
+                    default: next()
+                    }
+                }
+                letters = ""
+                switch c {
+                case "c": begins.append(value)
+                case "p", "g": isNarrow = isNarrow || !value.hasPrefix("^")
+                case "u": isWide = isWide || !value.hasPrefix("^")
+                case "s": listensOnly = listensOnly || value.uppercased().contains("LISTEN")
+                case "i":
+                    let numbers = value.split(separator: ":").last.map { $0.split(whereSeparator: { $0 == "," || $0 == "-" }).compactMap { UInt16($0) } } ?? []
+                    connects = true
+                    if numbers.isEmpty { isWide = true } else { ports.formUnion(numbers) }
+                default: break
+                }
+            }
+        }
+        let line = (["lsof"] + t).joined(separator: " ")
+        // `-a -p 123 -d cwd`: of that one.
+        if isNarrow { return PidList() }
+        // Everything there is, or everybody's connections. A `grep` behind it may still say which. Without `-a` whoever fits one of these is in it: `-u me -i :3000` is all that this user has.
+        if isWide && !isAll || ports.isEmpty && folders.isEmpty && above.isEmpty && begins.isEmpty { return PidList(reasons: [.everything(line)], listsPorts: true, listensOnly: listensOnly) }
+        // `/x/` is a pattern, everything else the beginning of a name.
+        let names = begins.filter { !$0.hasPrefix("^") }.map { b in
+            (said: b, pattern: b.count > 2 && b.hasPrefix("/") ? b.split(separator: "/").first.map(String.init) ?? "" : "^" + NSRegularExpression.escapedPattern(for: b))
+        }
+        func path(_ p: String) -> String { p.hasPrefix("~") ? p : ShellText.resolve(cwd, p, home: "") }
+        let these = folders.map(path), under = above.map(path)
+        func isIn(_ folder: String?) -> Bool { folder.map { f in these.contains(f) || under.contains { f == $0 || f.hasPrefix($0 + "/") } } ?? false }
+        func isAt(_ its: ProcessReader.Opened) -> Bool { !ports.isDisjoint(with: listensOnly ? its.listens : its.talks.union(its.listens)) }
+        // With `-a` it is only who fits all of it.
+        if isAll {
+            let tries = names.map { Rx($0.pattern) }
+            let found = Everybody.running { p in
+                guard names.isEmpty || tries.contains(where: { $0.test(p.name) }) else { return false }
+                let its = p.opened()
+                return (ports.isEmpty ? !connects || !its.talks.isEmpty || !its.listens.isEmpty : isAt(its)) && (these.isEmpty && under.isEmpty || isIn(its.cwd))
+            }
+            return PidList(reasons: found.isEmpty ? [] : [.holds(line, found)])
+        }
+        for n in names { if let why = reason(reach(n.pattern, inLines: false), "lsof -c", n.said) { return PidList(reasons: [why]) } }
+        // `-c ^node`: all but these.
+        if names.isEmpty, ports.isEmpty, these.isEmpty, under.isEmpty { return PidList(reasons: [.everything(line)]) }
+        guard !ports.isEmpty || !these.isEmpty || !under.isEmpty else { return PidList() }
+        let found = Everybody.running { p in
+            let its = p.opened()
+            return isAt(its) || isIn(its.cwd)
+        }
+        return PidList(reasons: found.isEmpty ? [] : [.holds(line, found)])
+    }
+    private static let port = Rx(#"(?:^|[^\w])(\d{2,5})(?![\w.])"#)
+    /// `:3000`, `tcp:3000`, `TCP@localhost:3000`, `4tcp`.
+    private static let address = Rx(#"^(4|6)?(?i:tcp|udp)?(@[^:]*)?(:[\w,-]+)?$"#)
 
     /// `/node/`, `/node/i`, `$11 ~ /node/`, `~ "node"`; not `!/grep/`, `!~ /grep/`.
     private static let lines = Rx(#"(!~?\s*)?(?:/((?:[^/\\]|\\.)+)/(I|i\b)?|~\s*"([^"]+)")"#)
@@ -462,9 +698,26 @@ public enum KillRules {
     }
 
     /// A list after only the lines with one of these patterns are kept.
-    private static func only(_ patterns: [String], _ prog: String, _ list: PidList, ignoresCase: Bool) -> PidList {
-        let found = patterns.map { ($0, reach($0, ignoresCase: ignoresCase)) }
-        if let why = found.lazy.compactMap({ reason($0.1, prog, $0.0) }).first { return list.everything ? PidList(reasons: [why]) : list }
+    private static func only(_ patterns: [String], _ prog: String, _ list: PidList, ignoresCase: Bool, isAll: Bool = false) -> PidList {
+        // `lsof -i | grep LISTEN | grep :3000`: the port is in what that lists, not in anybody's line.
+        if list.listsPorts {
+            func listens(_ p: String) -> Bool { p.uppercased().contains("LISTEN") }
+            let named = patterns.map { p in (ports: Set(port.all(p).compactMap { g in g[1].flatMap { UInt16($0) } }), listensOnly: list.listensOnly || listens(p) || isAll && patterns.contains(where: listens)) }
+            if named.contains(where: { !$0.ports.isEmpty }) {
+                let names = Everybody.running { p in
+                    let its = p.opened()
+                    return named.contains { !$0.ports.isDisjoint(with: $0.listensOnly ? its.listens : its.talks.union(its.listens)) }
+                }
+                return PidList(reasons: names.isEmpty ? [] : [.holds("lsof … | \(prog) \(patterns.joined(separator: "|"))", names)])
+            }
+            if patterns.allSatisfy(listens) {
+                var listening = list
+                listening.listensOnly = true
+                return listening
+            }
+        }
+        let found = patterns.map { ($0, reach($0, ignoresCase: ignoresCase, isListed: true)) }
+        for f in found { if let why = reason(f.1, prog, f.0) { return list.everything ? PidList(reasons: [why]) : list } }
         return found.contains { $0.1 == .anything } ? list : PidList()
     }
 

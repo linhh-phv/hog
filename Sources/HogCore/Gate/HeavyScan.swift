@@ -100,12 +100,15 @@ public struct HeavyScan: Sendable {
     var readFile: @Sendable (String) -> String?
     /// What runs right now and is not the caller's (`RunningPrograms`). Asked only for a line that stops something by a pattern.
     var running: @Sendable () -> [Everybody.Program] = { [] }
+    /// The session that asks: `$PPID` in its shell.
+    var session: @Sendable () -> Int32? = { nil }
 
     static let maxFileBytes = 400_000
 
     public init(tools: HeavyTools, home: String = NSHomeDirectory()) {
         self.init(tools: tools, home: home, readFile: Self.fromDisk)
         running = { RunningPrograms.now().others }
+        session = { RunningPrograms.session(above: getpid()) }
     }
 
     init(tools: HeavyTools, home: String, readFile: @escaping @Sendable (String) -> String?) {
@@ -148,9 +151,12 @@ public struct HeavyScan: Sendable {
         var leave: Leave? { asked ?? .first((hits + disturbing).filter(\.disturbs).compactMap(\.leave)) }
     }
 
-    func look(at command: String, cwd: String) -> Findings {
+    func look(at command: String, cwd: String) -> Findings { OwnStack.run { walked(command, cwd) } }
+
+    private func walked(_ command: String, _ cwd: String) -> Findings {
         let walk = ShellWalk(self)
-        var sh = ShellWalk.Shell(cwd: cwd, vars: ["HOME": .init(words: [home])], args: [])
+        var sh = ShellWalk.Shell(cwd: cwd, vars: ["HOME": .init(words: [home]), "USER": .init(words: [ShellText.base(home)]), "LOGNAME": .init(words: [ShellText.base(home)])], args: [])
+        if command.contains("PPID"), let session = session() { sh.set("PPID", .init(words: [String(session)])) }
         Everybody.within(ms: 400, running: running) { _ = walk.text(command, &sh) }
         return Findings(hits: walk.hits.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }, kills: walk.kills.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }, stopped: walk.stopped, disturbing: walk.disturbing, later: walk.later, unheard: walk.unheard, mumbled: walk.mumbled, contradictsItself: walk.contradictsItself, asked: walk.asked)
     }
@@ -368,12 +374,13 @@ extension ShellWalk {
         }
         if isLine {
             var inner = sh.inside(args: Array(args.dropFirst(k + 2)), name: args.dropFirst(k + 1).first?.text)
-            if k < args.count { text(args[k].text, &inner) }
+            if k < args.count { runs(args[k].pids); text(args[k].text, &inner) }
             return
         }
         // `bash -s -- a`, `bash /dev/stdin a`: the rest is given to what it reads.
         guard !readsInput, k < args.count, args[k].text != "/dev/stdin" else {
             var inner = sh.inside(args: Array(args.dropFirst(readsInput ? k : k + 1)), name: nil)
+            runs(stdin.pids)
             text(stdin.text ?? "", &inner)
             return
         }
@@ -592,6 +599,7 @@ extension ShellWalk {
     private func script(_ path: String?, _ sh: inout Shell, isLibrary: Bool = false) {
         guard let path, !path.contains("$") else { return }
         let file = ShellText.resolve(sh.cwd, path, home: scan.home), outer = sh.queued
+        runs(file: file)
         guard let line = read(file, sh) else { return }
         let own = queueing[file] ?? Self.queuesItself.test(line)
         queueing[file] = own

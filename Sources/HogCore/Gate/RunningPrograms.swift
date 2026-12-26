@@ -14,7 +14,7 @@ struct RunningPrograms: Sendable {
     }
     enum Owner: Equatable, Sendable { case session(Int32), person, hog, nobody }
 
-    private let all: [Process], byPid: [Int32: Process]
+    private let all: [Process], byPid: [Int32: Process], under: [Int32: [Int32]]
     /// The session that asks.
     private let mine: Int32?
     /// Who has started it, as far as it carries that with it (`SessionBook.starter`). `nil` = it does not say.
@@ -24,6 +24,7 @@ struct RunningPrograms: Sendable {
     init(_ all: [Process], me: Int32, startedBy: @escaping @Sendable (Int32) -> Owner? = { _ in nil }) {
         (self.all, self.startedBy) = (all, startedBy)
         byPid = Dictionary(all.map { ($0.pid, $0) }) { a, _ in a }
+        under = Dictionary(grouping: all.map(\.pid)) { [byPid] in byPid[$0]?.ppid ?? 0 }
         mine = Self.line(from: me, byPid).first(where: Self.isSession)?.pid
     }
 
@@ -68,10 +69,17 @@ struct RunningPrograms: Sendable {
                 if line[n].ppid == 1, !line[n].argv.contains(where: { $0.hasPrefix("--headless") }) { return .person }
             } else if p.ppid == 1, ["/System/", "/Library/", "/usr/libexec/", "/usr/sbin/"].contains(where: p.path.hasPrefix) { return .person }
         }
-        // What has lost its parent still knows who started it. When it does not say, it may well be the caller's own, left in the background.
+        // What has lost its parent still knows who started it. A shell does not say so, macOS hides that of its own programs, but what it runs has heard it from there. When nobody says, it may well be the caller's own, left in the
+        // background.
         // Asked once each: `lazy.compactMap` asks again for the one it has found, and one that has ended in between is a trap there.
-        for p in line { if let whose = startedBy(p.pid) { return whose } }
+        for p in line.map(\.pid) + below(pid) { if let whose = startedBy(p) { return whose } }
         return .nobody
+    }
+
+    private func below(_ pid: Int32) -> [Int32] {
+        var out: [Int32] = [], open = under[pid] ?? []
+        while let next = open.popLast(), out.count < 64 { out.append(next); open += under[next] ?? [] }
+        return out
     }
 
     /// Would somebody else miss it? A session is somebody's in any case, the one that asks as well, except one that it has started itself.
@@ -91,19 +99,39 @@ struct RunningPrograms: Sendable {
     /// As `pkill` sees them: the name, and with `-f` all of the line.
     var others: [Everybody.Program] {
         all.filter { !$0.isForeign && isOthers($0.pid) }.map {
-            Everybody.Program(name: $0.name, line: $0.argv.isEmpty ? $0.path : $0.argv.joined(separator: " "), isHog: Self.isHog($0), parent: $0.ppid, group: $0.group)
+            // A line may go by ports a hundred times.
+            let its = Once { [pid = $0.pid] in ProcessReader.opened(pid) }
+            return Everybody.Program(name: $0.name, line: $0.argv.isEmpty ? $0.path : $0.argv.joined(separator: " "), isHog: Self.isHog($0), parent: $0.ppid, group: $0.group) { its.answer }
         }
     }
+
+    /// The first session above this one.
+    static func session(above pid: Int32) -> Int32? {
+        var at = pid
+        for _ in 0..<32 {
+            guard at > 1, let path = ProcessReader.pidPath(at), let b = ProcessReader.bsdInfo(at) ?? ProcessReader.kinfoProc(at) else { return nil }
+            if Keeper.isClaude(path, argv: ProcessReader.procArgs2(at)?.argv) { return at }
+            at = b.ppid
+        }
+        return nil
+    }
+}
+
+/// The answer to a question, asked when somebody first wants it. For one thread.
+final class Once<Answer>: @unchecked Sendable {
+    private let ask: () -> Answer
+    private(set) lazy var answer = ask()
+    init(_ ask: @escaping () -> Answer) { self.ask = ask }
 }
 
 /// Which sessions are open. Claude Code writes a file for each, with its number, its id and its name. When its window is loaded again a session gets another number and keeps its id, and everything it has ever started carries
 /// that id: so what is left of a server still says whose it is. None of it is documented: what cannot be read is not known.
 struct SessionBook: Sendable {
     struct Session: Decodable, Sendable { var pid: Int32, sessionId: String, name: String? }
-    private let byId: [String: Session], byPid: [Int32: Session]
+    private let byId: [String: [Session]], byPid: [Int32: Session]
 
     init(_ sessions: [Session]) {
-        byId = Dictionary(sessions.map { ($0.sessionId, $0) }) { a, _ in a }
+        byId = Dictionary(grouping: sessions, by: \.sessionId)
         byPid = Dictionary(sessions.map { ($0.pid, $0) }) { a, _ in a }
     }
 
@@ -121,7 +149,8 @@ struct SessionBook: Sendable {
     }
 
     func starter(id: String?, number: String?, among open: Set<Int32>) -> RunningPrograms.Owner {
-        if let known = id.flatMap({ byId[$0]?.pid }), open.contains(known) { return .session(known) }
+        // A file may have been left behind by the number it had before.
+        if let known = id.flatMap({ byId[$0] })?.first(where: { open.contains($0.pid) }) { return .session(known.pid) }
         if let number = number.flatMap({ Int32($0) }), open.contains(number) { return .session(number) }
         return id == nil && number == nil ? .person : .nobody
     }

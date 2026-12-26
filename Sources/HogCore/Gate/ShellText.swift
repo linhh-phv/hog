@@ -31,6 +31,25 @@ enum ShellText {
         return word
     }
 
+    /// `${x/a/b}`, and with `all` `${x//a/b}`: the words with the one in place of the other. `nil` = that is no plain piece of text, `${x/%a*/b}`, or a word is not known.
+    static func changed(_ words: [String]?, _ change: String?, all: Bool) -> [String]? {
+        guard let words, words.count <= 64, let change, let at = change.firstIndex(of: "/"), case let old = change[..<at], !old.isEmpty, !old.contains(where: { "$*?[]#%\\".contains($0) }),
+              !words.contains(where: { $0.contains("$") || $0.utf8.count > 1024 }) else { return nil }
+        let new = change[change.index(after: at)...]
+        return words.map { w in all ? w.replacingOccurrences(of: old, with: new) : w.range(of: old).map { w.replacingCharacters(in: $0, with: new) } ?? w }
+    }
+
+    /// What `printf` makes of it: every `%…` takes the next word, and the format goes round until none is left.
+    static func printed(_ format: String, _ words: [String]) -> String {
+        let format = format.replacingOccurrences(of: "\\n", with: "\n").replacingOccurrences(of: "\\t", with: "\t"), takes = places.all(format).contains { $0[0] != "%%" }
+        var left = words[...], out = ""
+        repeat {
+            out += places.replace(format) { g in g[0] == "%%" ? "%" : left.popFirst() ?? "" }
+        } while takes && !left.isEmpty && out.utf8.count < 100_000
+        return out
+    }
+    private static let places = Rx(#"%%|%[-+ #0]*[\d*]*(?:\.\d+)?[a-zA-Z]"#)
+
     private static func spelled(_ parts: [ShellWord.Part]) -> String {
         parts.map { part in
             switch part {

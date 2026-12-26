@@ -35,20 +35,10 @@ struct SignalSender: Sendable, Equatable {
         guard !name.isEmpty else { return SignalSender(pid: from) }
         // `kill` is a word of the shell itself; `pkill` is a program that a shell has called.
         let place = shells.contains(name) ? Int32(from) : Int32(short.pbsi_ppid)
-        return SignalSender(pid: from, name: name, command: ProcessReader.procArgs2(place).map { Self.part(of: $0.argv, around: shells.contains(name) ? "kill" : name) }, session: session(above: place))
+        return SignalSender(pid: from, name: name, command: ProcessReader.procArgs2(place).map { Self.part(of: $0.argv, around: shells.contains(name) ? "kill" : name) }, session: RunningPrograms.session(above: place).map { SessionBook.read().name($0) ?? String($0) })
     }
 
     private static let shells: Set<String> = ["sh", "bash", "zsh", "dash", "ksh"]
-
-    private static func session(above pid: Int32) -> String? {
-        var at = pid
-        for _ in 0..<32 {
-            guard at > 1, let path = ProcessReader.pidPath(at), let b = ProcessReader.bsdInfo(at) ?? ProcessReader.kinfoProc(at) else { return nil }
-            if Keeper.isClaude(path, argv: ProcessReader.procArgs2(at)?.argv) { return SessionBook.read().name(at) ?? String(at) }
-            at = b.ppid
-        }
-        return nil
-    }
 
     /// The one command in there with that word. A session hands its shell all of a line behind `eval`, with hundreds of letters in front of it. Taken apart as a shell does it: a secret with spaces in it is one word then.
     static func part(of argv: [String], around word: String) -> String {
