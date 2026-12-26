@@ -115,9 +115,16 @@ import Testing
         m.queue.waiting.removeLast()
         locks.add(layout(m, .init(allJobs: true)), at: at(5))
         #expect(locks.holdsQueue(at: at(5)), "now it was on the page")
-        // Down to four the last one takes the place of the line that said so.
-        let short = scene(.yoursFourth)
-        #expect(short.queue.listed().shown.filter { $0.owner == .you }.count == 4, "the person's own are all there")
+        // The line that says how many more there are takes a place like any other: when the last two behind it go, what is below moves up.
+        var few = scene(.busy)
+        few.queue.waiting.removeLast(2)
+        var again = MenuLocks()
+        again.add(layout(few), at: now)
+        #expect(few.queue.listed().more == 2)
+        few.queue.waiting.removeLast(2)
+        again.add(layout(few), at: at(1))
+        #expect(few.queue.listed().more == 0 && again.holdsQueue(at: at(1)) && again.holdsClean(at: at(1)))
+        #expect(scene(.yoursFourth).queue.listed().shown.filter { $0.owner == .you }.count == 4, "the person's own are all there")
     }
 
     @Test func aScanMovesWhatCanBeCleanedAndNotTheQueue() {

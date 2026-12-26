@@ -282,6 +282,10 @@ import Testing
         #expect(status(idle, cleanups: [second]).detail == "Nên tắt TypeScript server, đang giữ 300 MB RAM.")
         second.bytes = 40 << 20
         #expect(status(idle, cleanups: [second]) == MenuStatus(tone: .ok, title: "Máy ổn", detail: "Không cần làm gì.") || status(idle, cleanups: [second]).detail == "Không cần làm gì.", "not worth a word")
+        // One thing on that line, and first what a press can change.
+        let spotlight = MenuModel.sample(.cleanup, at: now).notices
+        func noticed(_ c: [MenuCleanup]) -> MenuStatus { MenuStatus.make(availableGb: 9, floorGb: 3.2, pressure: .normal, cpuBusyPct: 45, usage: idle.usage, queue: idle.queue, cleanups: c, notices: spotlight, lang: .vi) }
+        #expect(noticed([]) == MenuStatus(tone: .ok, title: "Máy ổn", detail: "Spotlight đang ăn CPU.") && noticed([watchman]).detail == "Nên tắt watchman, đang giữ 1,7 GB RAM.")
         // What only a person can close is not for hog to stop.
         var session = watchman
         (session.id, session.manual, session.losesNothing) = ("claude", true, false)

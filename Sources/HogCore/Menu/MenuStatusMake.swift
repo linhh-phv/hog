@@ -47,10 +47,10 @@ extension MenuStatus {
                             lang: Lang) -> MenuStatus {
         // What only the person can close is not for hog to stop: the head of "Nên tắt" has that number by itself.
         let toStop = MenuText.toStop(cleanups.stoppable, lang), paused = queue.paused.count, isBusy = (cpuBusyPct ?? 0) >= fullCPUPct
-        /// What is worth stopping, with what is said `before` and `after` it on the same line.
-        func status(_ tone: Tone, _ title: String, before: String? = nil, after: String? = nil) -> MenuStatus {
-            func line(_ what: String?) -> String { MenuText.sentence([before, what, after].compactMap { $0 }) }
-            return MenuStatus(tone: tone, title: title, detail: line(before == nil && after == nil ? toStop?.alone : toStop?.next), brief: toStop.map { line($0.name) })
+        /// What is worth stopping, after what is said `before` it on the same line.
+        func status(_ tone: Tone, _ title: String, before: String? = nil) -> MenuStatus {
+            func line(_ what: String?) -> String { MenuText.sentence([before, what].compactMap { $0 }) }
+            return MenuStatus(tone: tone, title: title, detail: line(before == nil ? toStop?.alone : toStop?.next), brief: toStop.map { line($0.name) })
         }
         let isShort = (availableGb.map { $0 < floorGb } ?? false) || pressure == .critical
         // The memory is back, and hog looks for a moment whether it stays: nothing to be alarmed about.
@@ -78,7 +78,9 @@ extension MenuStatus {
             return toStop == nil ? MenuStatus(tone: .working, title: working, detail: MenuText.queueWaitsForRAM(lang)) : status(.working, working, before: MenuText.queueWaits(lang))
         }
         guard usage != nil else { return isQuiet ? MenuText.scanning(lang) : MenuStatus(tone: .working, title: working, detail: MenuText.nothingToDo(lang)) }
-        if toStop != nil || !notices.isEmpty { return status(.ok, MenuText.fine(lang), after: notices.first.map { MenuText.usesCPU($0.name, lang) }) }
+        // One thing on that line, and first what a press can change: what uses the CPU and cannot be stopped has a line of its own further down.
+        if toStop != nil { return status(.ok, MenuText.fine(lang)) }
+        if let notice = notices.first { return MenuStatus(tone: .ok, title: MenuText.fine(lang), detail: MenuText.sentence([MenuText.usesCPU(notice.name, lang)])) }
         if !isQuiet { return MenuStatus(tone: .working, title: working, detail: MenuText.nothingToDo(lang)) }
         if isBusy {
             let top = usage?.rows.max { ($0.cpuPct ?? 0) < ($1.cpuPct ?? 0) }

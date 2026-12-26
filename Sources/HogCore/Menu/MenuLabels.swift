@@ -64,7 +64,7 @@ extension MenuText {
         case .catRuns: ("Mèo chạy theo tải máy", "The cat runs with the load")
         case .catColour: ("Mèo đổi màu khi máy đầy hoặc nóng", "Colour the cat when full or hot")
         case .notMeasured: ("Chưa đo được:", "Not measured:")
-        case .privacy: ("hog không gửi dữ liệu đi đâu. Nhật ký dừng: ~/.local/state/hog/actions.jsonl", "hog sends nothing anywhere. Stop log: ~/.local/state/hog/actions.jsonl")
+        case .privacy: ("hog không gửi dữ liệu đi đâu. Nhật ký tắt: ~/.local/state/hog/actions.jsonl", "hog sends nothing anywhere. Stop log: ~/.local/state/hog/actions.jsonl")
         case .untilAway: ("chờ lúc vắng máy", "until nobody is here")
         case .howToClose: ("Cách đóng", "How to close")
         case .close: ("Đóng", "Close")
@@ -80,11 +80,11 @@ extension MenuText {
     }
 
     /// Under a waiting job's title: "cần 1,5 GB RAM · chờ 8:12". What it is for has no room next to that, and is in the opened line. Over the limit it is that instead of the time, and the menu sets it off
-    /// (`MenuQueue.Job.overLimit`): only the first part here.
+    /// (`MenuQueue.Job.overLimit`): only the first part here, without "RAM" so that both fit: "cần 5 GB · vượt hạn mức 8 GB".
     public static func waits(_ job: MenuQueue.Job, at now: Date, _ lang: Lang) -> String {
-        let needs = t(lang, "cần \(gb(job.askedGb, lang)) RAM", "needs \(gb(job.askedGb, lang)) RAM")
+        let amount = t(lang, "cần \(gb(job.askedGb, lang))", "needs \(gb(job.askedGb, lang))"), needs = amount + " RAM"
         if job.untilAway { return needs + " · " + label(.untilAway, lang) }
-        guard job.overLimit == nil else { return needs }
+        guard job.overLimit == nil else { return amount }
         return needs + " · " + t(lang, "chờ ", "waiting ") + clock(now.timeIntervalSince(job.since))
     }
 

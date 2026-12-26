@@ -472,6 +472,12 @@ final class HogModel: ObservableObject {
         usageOrder.sort(menu?.usage, by: column)
     }
 
+    /// "Xem N job nữa", and the way back. Lines come or go right under the pointer, so the buttons rest from this press on: the next look at the queue may be a second away.
+    func showJobs(all: Bool) {
+        board.showsAll = all
+        rebuildMenu()
+    }
+
     /// "Quét lại": new numbers, and the list in their order once they are here.
     func rescan() {
         usageOrder.sortWithTheNextScan()
@@ -504,7 +510,7 @@ final class HogModel: ObservableObject {
         return stopper.plan(resolved.identity, item: resolved.item, snapshot: snapshot, scan: scan)
     }
 
-    /// "Dừng…" / "Cách đóng" for one thing: builds the plan (gates G1, G2, G6, G7) and shows the sheet. Nothing runs yet.
+    /// "Tắt…" / "Cách đóng" for one thing: builds the plan (gates G1, G2, G6, G7) and shows the sheet. Nothing runs yet.
     func prepareStop(_ e: Overview.Entry) {
         stopPlan = e.itemId.map(plan) ?? e.pids.first.flatMap(plan(pid:))
         if stopPlan == nil { toast = Toast(text: MenuText.label(.gone, lang), failed: true) }

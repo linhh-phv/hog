@@ -143,17 +143,20 @@ struct PartLine: View {
     let ram: String
     let cpu: String
     var spoken = ""
+    /// On the page of all processes a line leads to the page of its process. It says so with "›"; one that stands for something without a page keeps the place of it empty.
+    var isInList = false
     var press: (() -> Void)? = nil
 
     var body: some View {
         let row = HStack(spacing: Theme.s2) {
+            if isInList { Chevron(isOpen: false).opacity(press == nil ? 0 : 1) }
             Text(name).foregroundStyle(.primary).lineLimit(1).truncationMode(.tail)
             Spacer(minLength: 4)
             Text(ram).foregroundStyle(.primary).frame(width: 56, alignment: .trailing)
             Text(cpu).frame(width: 40, alignment: .trailing)
         }
         .monospacedDigit().frame(height: 20).contentShape(Rectangle())
-        if let press { Button(action: press) { row }.buttonStyle(.plain).accessibilityLabel(spoken) } else { row.accessibilityElement(children: .ignore).accessibilityLabel(spoken) }
+        if let press, isInList { Button(action: press) { row }.buttonStyle(.plain).accessibilityLabel(spoken) } else { row.accessibilityElement(children: .ignore).accessibilityLabel(spoken) }
     }
 }
 

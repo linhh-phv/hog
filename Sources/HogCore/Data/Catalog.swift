@@ -75,10 +75,10 @@ public struct CatalogEntry: Codable, Sendable, Equatable {
             ? "Cửa sổ hay app đã mở nó đã đóng, nên không có gì bật lại nó. Việc nó đang làm dở, nếu có, sẽ dừng.\nMở lại dự án thì app tự bật bản mới."
             : "The window or app that started it has closed, so nothing starts it again. Whatever it is in the middle of, if anything, stops.\nOpen the project again and the app starts a new one.")
         case .sessions: (.manual, .byParent, vi
-            ? "Cửa sổ hay app đã mở nó đã đóng, nhưng còn Claude session chạy bên dưới: dừng nó là dừng luôn session đó.\nĐóng session đó trước, rồi hog dừng được."
+            ? "Cửa sổ hay app đã mở nó đã đóng, nhưng còn Claude session chạy bên dưới: tắt nó là tắt luôn session đó.\nĐóng session đó trước, rồi hog tắt được."
             : "The window or app that started it has closed, but a Claude session still runs under it and would stop with it.\nClose that session first, and hog can stop it.")
         case .somebody: (.signal, .byParent, vi
-            ? "Thứ đã mở nó đã tắt, nhưng vẫn có thứ khác nối với nó, hoặc nối vào được: ví dụ một cửa sổ editor.\nDừng nó thì thứ đó báo lỗi, hoặc phải bật lại nó."
+            ? "Thứ đã mở nó đã tắt, nhưng vẫn có thứ khác nối với nó, hoặc nối vào được: ví dụ một cửa sổ editor.\nTắt nó thì thứ đó báo lỗi, hoặc phải bật lại nó."
             : "Whatever started it has closed, but something else is connected to it, or can connect: an editor window, for example.\nWithout it that one fails, or has to start it again.")
         case .unknown: (.signal, .byParent, vi
             ? "Thứ đã mở nó đã tắt, và hog không xem được còn ai dùng nó không.\nNếu còn thì thứ đó báo lỗi, hoặc phải bật lại nó."

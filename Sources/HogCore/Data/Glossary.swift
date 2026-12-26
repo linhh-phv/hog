@@ -189,11 +189,11 @@ public enum Format {
         }
     }
 
-    /// What a label means for the person about to press "Dừng…" (the page of a thing, user 2026-10-27).
+    /// What a label means for the person about to press "Tắt…" (the page of a thing, user 2026-10-27).
     public static func safetyMeaning(_ s: Overview.Safety, _ lang: Lang) -> String {
         switch (s, lang) {
         case (.keep, .vi): "hog không tắt thứ này: nó là hog, thứ đang chạy hog, hoặc của macOS."
-        case (.inUse, .vi): "Đang được dùng (thuộc Claude session, cửa sổ hoặc app đang làm việc) — hog hỏi bạn trước, hoặc không dừng."
+        case (.inUse, .vi): "Đang được dùng (thuộc Claude session, cửa sổ hoặc app đang làm việc) — hog hỏi bạn trước, hoặc không tắt."
         case (.canStop, .vi): "Đo thấy không ai dùng — hog có thể tắt."
         case (.restarts, .vi): "Tắt cũng vô ích: app của nó bật lại ngay, không lấy lại được RAM."
         case (.keep, .en): "hog never stops this: it is hog, something running hog, or part of macOS."

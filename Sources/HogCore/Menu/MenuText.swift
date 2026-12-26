@@ -447,9 +447,10 @@ public enum MenuText {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
     static func things(_ n: Int, _ lang: Lang) -> String { t(lang, "\(n) thứ", "\(n) thing\(n == 1 ? "" : "s")") }
-    /// Under its name in "Nên tắt": why it is there, and what tells it from another of its kind. "0 client: không app nào đang dùng", "orphan · design-kit :5173 · chạy 3 giờ".
+    /// Under its name in "Nên tắt": why it is there, and what tells it from another of its kind. "0 client: không app nào đang dùng", "orphan · design-kit :5173 · chạy 3 giờ". Where hog is not sure, no
+    /// connection right now is all that was measured, and that nobody uses it is more than that: a container is only told by its project.
     public static func why(_ c: MenuCleanup, _ lang: Lang) -> String {
-        c.tag == .noClients ? c.tagText + t(lang, ": không app nào đang dùng", ": no app uses it") : [c.tagText, c.detail].filter { !$0.isEmpty }.joined(separator: " · ")
+        c.tag == .noClients && c.unsure == nil ? c.tagText + t(lang, ": không app nào đang dùng", ": no app uses it") : [c.tagText, c.detail].filter { !$0.isEmpty }.joined(separator: " · ")
     }
     /// The last line of what opens under it: its processes, and in full what `why` may have had no room for. `nil`: neither is known.
     public static func identity(_ c: MenuCleanup) -> String? {

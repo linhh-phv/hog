@@ -282,7 +282,7 @@ enum QueueCommands {
                 return 0
             }
             let done = switch what {
-            case .cancel: vi ? "Đã xin dừng \(who) — nó tự dọn trong vài giây." : "Asked \(who) to stop; it cleans up by itself in a few seconds."
+            case .cancel: vi ? "Đã xin dừng \(who): vài giây nữa nó mới thoát xong." : "Asked \(who) to stop; it takes a few seconds to end."
             case .first: vi ? "\(who) đứng đầu hàng, chạy ngay khi có đủ RAM trống." : "\(who) is next, as soon as enough memory is free."
             case .ahead: vi ? "\(who) đứng đầu hàng. Vào lúc nào vẫn theo luật chung: chỉ người ngồi máy mới cho vào chỉ bằng RAM trống được (nút trong menu)." : "\(who) is next in line, by the usual rules: only whoever sits at the machine can let it in on nothing but free memory (the button in the menu)."
             case .resume: vi ? "\(who) chạy tiếp." : "\(who) goes on."

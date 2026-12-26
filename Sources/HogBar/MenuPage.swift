@@ -207,7 +207,8 @@ struct UsageBlock: View {
                             // Here only what is worth reading; the page of all processes has every line.
                             ForEach(opensLines ? row.lines : row.brief(MenuUsage.briefLines, by: model.sort, lang)) { line in
                                 PartLine(name: line.name, ram: line.bytes.map { Format.bytes($0, lang) } ?? "–", cpu: line.cpuPct.map { MenuText.percent($0, lang) } ?? "–",
-                                         spoken: MenuText.spoken(name: line.name, bytes: line.bytes, cpuPct: line.cpuPct, lang), press: opensLines && line.entry != nil ? { model.page = .entry(group: row.id, entry: line.id) } : nil)
+                                         spoken: MenuText.spoken(name: line.name, bytes: line.bytes, cpuPct: line.cpuPct, lang), isInList: opensLines, press: line.entry == nil ? nil : { model.page = .entry(group: row.id, entry: line.id) })
+                                    .track("part:" + line.id)
                             }
                         }
                     }
@@ -257,9 +258,10 @@ struct QueueModule: View {
                 if let why = q.commonReason { Banner(lead: why.lead ?? "", rest: why.text) }
                 ForEach(waiting.shown) { JobBlock(job: $0) }
                 if waiting.more > 0 {
-                    MoreLine(title: MenuText.moreJobs(waiting.more, lang)) { show(all: true) }.track("queue:more")
-                } else if board.showsAll, q.listed(opened: board.opened).more > 0 {
-                    MoreLine(title: MenuText.fewerJobs(lang), isAll: true) { show(all: false) }.track("queue:fewer")
+                    MoreLine(title: MenuText.moreJobs(waiting.more, lang)) { model.showJobs(all: true) }.track("queue:more")
+                } else if board.showsAll, q.listed().more > 0 {
+                    // Whatever is opened: this line does not come and go with that.
+                    MoreLine(title: MenuText.fewerJobs(lang), isAll: true) { model.showJobs(all: false) }.track("queue:fewer")
                 }
             }
         }
@@ -267,8 +269,6 @@ struct QueueModule: View {
         .module()
         .animation(.snappy(duration: 0.25), value: waiting.shown.map(\.id))
     }
-
-    private func show(all: Bool) { withAnimation(.snappy(duration: 0.25)) { board.showsAll = all } }
 }
 
 /// A job: its line, the card that says how much memory it is short of, and what opens under it.

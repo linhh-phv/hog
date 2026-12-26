@@ -166,7 +166,7 @@ struct Render {
         }
         if let plan {
             out.append("")
-            out.append(bold(t("Nếu dừng", "If stopped")))
+            out.append(bold(t("Kế hoạch tắt", "Stop plan")))
             out += planLines(plan)
         }
         return out.joined(separator: "\n")
@@ -190,7 +190,7 @@ struct Render {
             out.append("  " + padLeft(bytes(r.memBytes), 9) + "  " + padLeft(bytes(r.compressedBytes), 9) + "  "
                        + padLeft(r.cpuPct.map { Format.percent($0, lang) } ?? "?", 7) + "  " + r.command + dim("  pid \(r.pid)"))
         }
-        out.append(dim(t("hog không dừng tiến trình hệ thống.", "hog never stops system processes.")))
+        out.append(dim(t("hog không tắt tiến trình hệ thống.", "hog never stops system processes.")))
         return out.joined(separator: "\n")
     }
 

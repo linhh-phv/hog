@@ -10,11 +10,11 @@
     "en": "Whether the container is running, restarting or stopped — and whether Docker starts it again by itself."
   },
   "how_to_read": {
-    "vi": "Được cài tự bật lại (always / unless-stopped): Docker bật lại nó mỗi khi máy hoặc Docker khởi động.\nVì vậy chỉ dừng thôi là chưa đủ.",
+    "vi": "Được cài tự bật lại (always / unless-stopped): Docker bật lại nó mỗi khi máy hoặc Docker khởi động.\nVì vậy chỉ tắt thôi là chưa đủ.",
     "en": "Set to restart (always / unless-stopped): Docker starts it again whenever the machine or Docker starts.\nSo stopping alone is not enough."
   },
   "act": {
-    "vi": "Khi dừng, hog tắt chế độ tự bật lại trước rồi mới dừng.\nKhông xoá gì.",
+    "vi": "Khi tắt nó, hog bỏ chế độ tự bật lại trước.\nKhông xoá gì.",
     "en": "When stopping it, hog turns the restart setting off first.\nNothing is deleted."
   },
   "provenance": {

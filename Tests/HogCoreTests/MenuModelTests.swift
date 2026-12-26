@@ -141,7 +141,7 @@ import Testing
         (session.id, session.itemIds, session.bytes, session.manual, session.losesNothing) = ("claude:300", ["claude:300"], 922 << 20, true, false)
         scan.cleanups.append(session)
         func menu(_ lang: Lang = .vi) -> MenuModel { MenuModel.make(scan: scan, queue: look([]), at: now, lang: lang) }
-        #expect(MenuText.holds(menu(), .vi) == "1 thứ · giữ 1,8 GB RAM · 922 MB bạn tự đóng" && menu().status.detail.hasPrefix("Nên tắt Watchman, giữ 1,8 GB ·"), "\(menu().status.detail)")
+        #expect(MenuText.holds(menu(), .vi) == "1 thứ · giữ 1,8 GB RAM · 922 MB bạn tự đóng" && menu().status.detail == "Nên tắt Watchman, đang giữ 1,8 GB RAM.", "\(menu().status.detail)")
         scan.cleanups.removeFirst()
         #expect(MenuText.holds(menu(), .vi) == "922 MB bạn tự đóng" && MenuText.holds(menu(), .en) == "922 MB to close yourself" && !menu().status.detail.lowercased().contains("tắt"), "\(menu().status.detail)")
         scan.cleanups[0].bytes = nil
@@ -171,7 +171,7 @@ import Testing
         job.since = now.addingTimeInterval(-5)
         #expect(MenuText.waits(job, at: now, .en) == "needs 1.5 GB RAM · waiting 0:05")
         job.overLimit = "vượt hạn mức 8 GB"
-        #expect(MenuText.waits(job, at: now, .vi) == "cần 1,5 GB RAM", "what it is over is said next to it, in another colour")
+        #expect(MenuText.waits(job, at: now, .vi) == "cần 1,5 GB", "what it is over is said next to it, in another colour, and both have to fit")
         (job.overLimit, job.untilAway) = (nil, true)
         #expect(MenuText.waits(job, at: now, .vi) == "cần 1,5 GB RAM · chờ lúc vắng máy")
         #expect(MenuText.holding(3.8, .vi) == "giữ 3,8 GB RAM" && MenuText.roomFor(0.9, .vi) == "còn nhận được 0,9 GB RAM" && MenuText.roomFor(0, .en) == "room for 0 GB of RAM")

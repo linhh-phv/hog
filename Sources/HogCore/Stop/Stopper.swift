@@ -100,7 +100,7 @@ public struct Stopper: Sendable {
         if identity.kind == .process, let pid = identity.pid {
             let p = scan.processes[pid]
             if item == nil {
-                gates.append(GateCheck(gate: "G6", result: .block, reason: t("hog không đọc được đủ về thứ này (không có số đo, không biết bảo vệ gì) nên không dừng.",
+                gates.append(GateCheck(gate: "G6", result: .block, reason: t("hog không đọc được đủ về thứ này (không có số đo, không biết bảo vệ gì) nên không tắt.",
                                                                             "hog could not read enough about this (no measurements, unknown protections), so it does not stop it.")))
             } else if p?.uid != scan.selfUid {
                 gates.append(GateCheck(gate: "G6", result: .block, reason: t("Không thuộc người dùng hiện tại (hog không dùng sudo).",
@@ -139,7 +139,7 @@ public struct Stopper: Sendable {
 
         // G7 — evidence; stopping without measurements is allowed but said plainly.
         if finding == nil {
-            gates.append(GateCheck(gate: "G7", result: .confirm, reason: t("hog chưa có đề xuất dừng thứ này; chưa có số đo nói nó không được dùng.",
+            gates.append(GateCheck(gate: "G7", result: .confirm, reason: t("hog chưa đề xuất tắt thứ này; chưa có số đo nói nó không được dùng.",
                                                                           "hog has no suggestion to stop this; nothing measured says it is unused.")))
         } else if let f = finding, !f.unmeasured.isEmpty {
             gates.append(GateCheck(gate: "G7", result: .confirm, reason: t("Chưa có số đo cho: \(f.unmeasured.joined(separator: ", ")).",
@@ -169,7 +169,7 @@ public struct Stopper: Sendable {
             if let c = container, c.autoRemove == true {
                 // The engine deletes it, not hog, but whoever says yes to "stop" has not said yes to that.
                 previousPolicy = c.restartPolicy
-                effect = t("Container chạy với `--rm`: dừng là Docker xoá nó, cùng mọi dữ liệu không nằm trong volume có tên. Không lấy lại được.",
+                effect = t("Container chạy với `--rm`: tắt là Docker xoá nó, cùng mọi dữ liệu không nằm trong volume có tên. Không lấy lại được.",
                            "It was started with `--rm`: as soon as it stops Docker deletes it, with all data that is not in a named volume. That cannot be undone.")
                 steps.append(t("hog không làm việc này. Chắc chắn không cần dữ liệu bên trong thì tự chạy: `docker stop \(c.name)`.", "hog does not do this. If nothing in it is needed, run it yourself: `docker stop \(c.name)`."))
             } else if let c = container {
@@ -177,7 +177,7 @@ public struct Stopper: Sendable {
                 if let pol = c.restartPolicy, ["always", "unless-stopped", "on-failure"].contains(pol) {
                     steps.append(t("Đặt restart policy `\(pol)` → `no`, đọc lại để chắc chắn.", "Set restart policy `\(pol)` → `no` and read it back."))
                 }
-                steps.append(t("Dừng container \(c.name): xin nó thoát, sau \(Self.dockerStopS) giây thì Docker buộc tắt. Không xoá container hay volume.",
+                steps.append(t("Tắt container \(c.name): xin nó thoát, sau \(Self.dockerStopS) giây thì Docker buộc tắt. Không xoá container hay volume.",
                                "Stop container \(c.name): it is asked to end, and after \(Self.dockerStopS) s Docker ends it. Nothing is deleted."))
                 if let pol = c.restartPolicy, pol != "no" {
                     steps.append(t("Khôi phục: `docker update --restart=\(pol) \(c.name) && docker start \(c.name)`.",
@@ -187,10 +187,10 @@ public struct Stopper: Sendable {
             if let effect {
                 gates.append(GateCheck(gate: "G5", result: .block, reason: effect))
             } else if previousPolicy == nil {
-                gates.append(GateCheck(gate: "G5", result: .block, reason: t("Không đọc được restart policy của container; dừng có thể bị Docker bật lại ngay.",
+                gates.append(GateCheck(gate: "G5", result: .block, reason: t("Không đọc được restart policy của container; tắt có thể bị Docker bật lại ngay.",
                                                                             "Could not read the container's restart policy; Docker might restart it at once.")))
             } else {
-                gates.append(GateCheck(gate: "G5", result: .pass, reason: t("Restart policy sẽ được tắt và kiểm lại trước khi dừng.",
+                gates.append(GateCheck(gate: "G5", result: .pass, reason: t("Restart policy sẽ được bỏ và kiểm lại trước khi tắt.",
                                                                            "The restart policy is turned off and verified before stopping.")))
             }
         case .manual:
@@ -242,11 +242,11 @@ public struct Stopper: Sendable {
         }
         if let label = item?.facts["launchd.label"], case .string(let l) = label {
             let restarts = item?.facts["launchd.restarts_after_stop"] == .bool(true)  // otherwise launchd did not say
-            return [(restarts ? t("launchd sẽ bật lại nó nếu chỉ dừng.", "launchd would restart it if only stopped.") : t("launchd không trả lời nên hog chưa biết nó có tự bật lại không.", "launchd did not answer, so hog cannot say whether it starts it again."))
+            return [(restarts ? t("launchd sẽ bật lại nó nếu chỉ tắt.", "launchd would restart it if only stopped.") : t("launchd không trả lời nên hog chưa biết nó có tự bật lại không.", "launchd did not answer, so hog cannot say whether it starts it again."))
                     + t(" Muốn tắt hẳn thì gỡ job (thay đổi cấu hình máy, hog không tự làm): `launchctl bootout gui/\(getuid())/\(l)`.",
                         " To stop it for good remove the job (a machine config change hog does not make): `launchctl bootout gui/\(getuid())/\(l)`.")]
         }
-        return [t("hog không tự dừng thứ này, vì những điều ghi ở ngay trên.", "hog does not stop this itself, for the reasons above.")]
+        return [t("hog không tự tắt thứ này, vì những điều ghi ở ngay trên.", "hog does not stop this itself, for the reasons above.")]
     }
 
     // MARK: - Agreed plans (`hog stop --yes --plan <id>`)
@@ -362,7 +362,7 @@ public struct Stopper: Sendable {
     func runSigterm(_ plan: StopPlan, scan: Scan, now: Date) -> Outcome {
         guard let pid = plan.identity.pid else { return .failed("no pid") }
         guard kill(pid, SIGTERM) == 0 else { return .failed(t("Gửi SIGTERM thất bại: \(String(cString: strerror(errno)))", "SIGTERM failed: \(String(cString: strerror(errno)))")) }
-        if waitGone(plan.identity, timeout: sigtermWait) { return .done(t("Đã dừng \(plan.label) (SIGTERM).", "Stopped \(plan.label) (SIGTERM).")) }
+        if waitGone(plan.identity, timeout: sigtermWait) { return .done(t("Đã tắt \(plan.label) (SIGTERM).", "Stopped \(plan.label) (SIGTERM).")) }
         // G4 — never escalate on our own: a new plan, a new "yes".
         var k = plan
         k.action = .sigkill
@@ -396,7 +396,7 @@ public struct Stopper: Sendable {
         guard let r = Command.run(wm, ["--no-spawn", "--no-local", "shutdown-server"], timeout: 10), r.status == 0 else {
             return .failed(t("`watchman shutdown-server` thất bại.", "`watchman shutdown-server` failed."))
         }
-        return waitGone(plan.identity, timeout: sigtermWait) ? .done(t("Đã dừng watchman.", "Stopped watchman."))
+        return waitGone(plan.identity, timeout: sigtermWait) ? .done(t("Đã tắt watchman.", "Stopped watchman."))
             : .failed(t("watchman chưa thoát sau shutdown-server.", "watchman did not exit after shutdown-server."))
     }
 
@@ -415,20 +415,20 @@ public struct Stopper: Sendable {
                 let body = Data(#"{"RestartPolicy":{"Name":"no"}}"#.utf8)
                 let u = try docker.request("POST", "/containers/\(id)/update", body: body)
                 guard u.status == 200 else {
-                    return .blocked(GateCheck(gate: "G5", result: .block, reason: t("Không tắt được restart policy (HTTP \(u.status)); không dừng.",
+                    return .blocked(GateCheck(gate: "G5", result: .block, reason: t("Không bỏ được restart policy (HTTP \(u.status)); không tắt.",
                                                                                    "Could not turn off the restart policy (HTTP \(u.status)); not stopping.")))
                 }
                 let i = try docker.request("GET", "/containers/\(id)/json")
                 let obj = try JSONSerialization.jsonObject(with: i.body) as? [String: Any]
                 let now = ((obj?["HostConfig"] as? [String: Any])?["RestartPolicy"] as? [String: Any])?["Name"] as? String
                 guard i.status == 200, now == "no" else {
-                    return .blocked(GateCheck(gate: "G5", result: .block, reason: t("Đọc lại restart policy không phải `no` (\(now ?? "?")); không dừng.",
+                    return .blocked(GateCheck(gate: "G5", result: .block, reason: t("Đọc lại restart policy không phải `no` (\(now ?? "?")); không tắt.",
                                                                                    "Restart policy read back is not `no` (\(now ?? "?")); not stopping.")))
                 }
             }
             let s = try patient.request("POST", "/containers/\(id)/stop?t=\(Self.dockerStopS)")
             guard s.status == 204 || s.status == 304 else { return .failed("docker stop: HTTP \(s.status)") }
-            return .done(t("Đã dừng container (không xoá gì).", "Stopped the container (nothing deleted)."))
+            return .done(t("Đã tắt container (không xoá gì).", "Stopped the container (nothing deleted)."))
         } catch {
             return .failed("docker: \(error)")
         }

@@ -319,7 +319,7 @@ struct StatusLine: View {
                 // One line, always there: a longer or a missing sentence moves nothing under it.
                 ViewThatFits(in: .horizontal) {
                     line(detail)
-                    if let brief { line(brief) }
+                    if let brief { line(brief).track("status:brief") }
                 }
             }
             Spacer(minLength: 0)

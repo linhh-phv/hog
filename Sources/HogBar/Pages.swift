@@ -213,10 +213,7 @@ struct EntryPage: View {
           VStack(alignment: .leading, spacing: Theme.s3) {
             if let (g, e) = model.usageLine(groupId, entryId, item: itemId) {
                 VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 4) {
-                        Text(e.name).font(.title3.weight(.semibold))
-                        if e.unknown { Image(systemName: "questionmark.circle").foregroundStyle(.orange) }
-                    }
+                    Text(e.name).font(.title3.weight(.semibold))
                     Text(subtitle(g, e)).font(.callout).foregroundStyle(Theme.quietText).fixedSize(horizontal: false, vertical: true)
                 }
                 if let what = e.summary { Points(text: what).font(.callout) }
@@ -416,7 +413,7 @@ struct SettingsPage: View {
                 }
                 .padding(.horizontal, 14).padding(.vertical, Theme.s2).module()
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(model.t("hog không gửi dữ liệu đi đâu. Nhật ký dừng: ~/.local/state/hog/actions.jsonl", "hog sends nothing anywhere. Stop log: ~/.local/state/hog/actions.jsonl"))
+                    Text(MenuText.label(.privacy, model.lang))
                     if let notes = model.overview?.notes, !notes.isEmpty {
                         Text(model.t("Chưa đo được: ", "Not measured: ") + notes.joined(separator: " · ")).fixedSize(horizontal: false, vertical: true)
                     }

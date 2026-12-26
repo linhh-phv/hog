@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import Testing
 @testable import HogBar
 @testable import HogCore
@@ -94,6 +95,17 @@ import Testing
             try s.pressLine("queue:more")
             s.expect(s.waits { shown() == 6 && s.places["queue:fewer"] != nil && s.places["queue:more"] == nil }, "all of them, and the way back")
             s.picture("6-all-of-it")
+            // Reading one of them does not take the way back away.
+            s.model.board.opened = waiting[3]
+            s.rest(0.3)
+            s.expect(s.places["queue:fewer"] != nil, "still there")
+            s.model.board.opened = nil
+            try s.pressLine("queue:fewer")
+            s.expect(s.waits { shown() == 3 && s.places["queue:more"] != nil }, "put away")
+            s.rest(1.2)
+            // Lines came where the pointer is: the second click of a double click must not put a job first.
+            s.model.showJobs(all: true)
+            s.expect(s.model.board.isHeld && s.model.cleanHeld, "the buttons rest from the press on, not from the next look at the queue")
             // The last of them can be put first like any other.
             s.rest(1.2)
             try s.pressSlot("job:\(waiting[5])")
@@ -117,6 +129,60 @@ import Testing
             s.expect(s.waits { s.model.question == nil } && s.model.cleaning == nil, "no is no")
         }
         #expect(wrong.isEmpty, "\(wrong)")
+    }
+
+    /// On the page of all processes a line inside an opened one leads to the page of its process.
+    @Test func aLineOnThePageOfAllProcessesLeadsToItsOwn() async {
+        let wrong = await Stage.play { s in
+            var m = MenuModel.sample(.idle, lang: .en)
+            guard let row = m.usage?.rows.first, let line = row.lines.first else { throw Stage.NotThere(description: "the sample has lines") }
+            m.usage?.rows[0].lines[0].entry = .init(id: "e", name: line.name, detail: "", bytes: 1 << 30, cpu: 1, pids: [4321], itemId: nil, unknown: false, cleanup: nil)
+            s.model.show(m)
+            (s.model.page, s.model.openUsage) = (.all, row.id)
+            s.expect(s.waits { s.places["part:" + line.id] != nil }, "\(s.places.keys.sorted())")
+            s.picture("7-all-processes")
+            try s.pressLine("part:" + line.id)
+            s.expect(s.waits { s.model.page == .entry(group: row.id, entry: line.id) }, "its page")
+        }
+        #expect(wrong.isEmpty, "\(wrong)")
+    }
+
+    /// The first line has room for one sentence. Where the amount does not fit the name stays, and nothing is cut.
+    @Test func theFirstLineLeavesOutTheAmountBeforeTheName() async {
+        let wrong = await Stage.play { s in
+            var m = MenuModel.sample(.cleanup, lang: .vi)
+            m.status = MenuStatus(tone: .ok, title: "Máy ổn", detail: "Nên tắt watchman, đang giữ 1,8 GB RAM.", brief: "Nên tắt watchman.")
+            s.model.show(m)
+            s.expect(s.waits { s.places["status"] != nil } && s.places["status:brief"] == nil, "there is room for all of it")
+            m.status = MenuStatus(tone: .ok, title: "Máy ổn", detail: "Nên tắt Storybook (xem thử giao diện), đang giữ 1,8 GB RAM.", brief: "Nên tắt Storybook (xem thử giao diện).")
+            s.model.show(m)
+            s.expect(s.waits { s.places["status:brief"] != nil }, "\(s.places.keys.sorted())")
+        }
+        #expect(wrong.isEmpty, "\(wrong)")
+    }
+
+    /// Nothing on a calm page is orange, but for the line of what is worth stopping: that one does ask for something.
+    @Test func whatIsWorthStoppingStandsOutOnACalmPage() throws {
+        let model = HogModel(live: false)
+        model.overrideLang = .en
+        func orange(_ flag: MenuUsage.Flag?) throws -> Int {
+            let row = MenuUsage.Row(id: "a", kind: .tool, name: "watchman", bytes: 1 << 30, cpuPct: 0, flag: flag)
+            let host = NSHostingView(rootView: UsageBlock(row: row, total: 16).environmentObject(model).environment(\.calm, true).frame(width: 340).background(.white))
+            host.appearance = NSAppearance(named: .aqua)
+            host.frame = CGRect(origin: .zero, size: host.fittingSize)
+            host.layoutSubtreeIfNeeded()
+            let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: rep)
+            var n = 0
+            for x in 0..<rep.pixelsWide {
+                for y in 0..<rep.pixelsHigh {
+                    if let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), c.redComponent - c.blueComponent > 0.3, c.redComponent - c.greenComponent > 0.12 { n += 1 }
+                }
+            }
+            return n
+        }
+        let (worth, high, none) = try (orange(.cleanable), orange(.ramHigh), orange(nil))
+        #expect(worth > 20 && high == 0 && none == 0, "\(worth) \(high) \(none)")
     }
 
     @Test func thePagesAreOnePressAway() async {

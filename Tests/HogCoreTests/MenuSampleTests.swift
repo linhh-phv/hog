@@ -26,7 +26,7 @@ import Testing
         #expect(scene(.busy).status == MenuStatus(tone: .working, title: "Máy chạy hết công suất", detail: "Queue chờ RAM. Không cần làm gì."))
         #expect(scene(.yoursFirst).status == MenuStatus(tone: .act, title: "Job của bạn chờ RAM", detail: "Thiếu 0,6 GB RAM · tắt watchman là đủ."))
         #expect(scene(.yoursFourth).status == MenuStatus(tone: .working, title: "Máy đang chạy job", detail: "Job của bạn chờ RAM · thiếu 3,8 GB."))
-        #expect(scene(.cleanup).status == MenuStatus(tone: .ok, title: "Máy ổn", detail: "Nên tắt 2 thứ, giữ 2,2 GB · Spotlight đang ăn CPU.", brief: "Nên tắt 2 thứ · Spotlight đang ăn CPU."))
+        #expect(scene(.cleanup).status == MenuStatus(tone: .ok, title: "Máy ổn", detail: "Nên tắt 2 thứ, đang giữ 2,2 GB RAM.", brief: "Nên tắt 2 thứ."), "and nothing about Spotlight, which nobody can stop: it has its own line")
         #expect(scene(.tight).status == MenuStatus(tone: .critical, title: "Máy thiếu RAM", detail: "hog đang cho 1 job nghỉ · nên tắt watchman, giữ 1,8 GB.", brief: "hog đang cho 1 job nghỉ · nên tắt watchman."))
         #expect(scene(.yoursFirst, .en).status == MenuStatus(tone: .act, title: "Your job is waiting for RAM", detail: "0.6 GB of RAM short · stopping watchman is enough."))
         #expect(scene(.tight, .en).status.detail == "hog paused 1 job · stop watchman, 1.8 GB.")

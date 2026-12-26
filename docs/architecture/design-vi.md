@@ -38,7 +38,7 @@ Ngoài phạm vi giai đoạn 1: nút "Hỏi Claude" và "Lưu vào danh mục" 
  Tầng 3  Claude (ngoài hog): đọc `hog --json`, giải thích thứ lạ, ghi giải thích tốt vào danh mục
 ```
 
-CLI và app **không có logic riêng**: mọi đo đạc, kết luận, giải nghĩa và cổng an toàn nằm ở `HogCore`, nên bấm "Dừng"
+CLI và app **không có logic riêng**: mọi đo đạc, kết luận, giải nghĩa và cổng an toàn nằm ở `HogCore`, nên bấm "Tắt"
 trong app và gõ `hog stop` đi qua đúng một đường.
 
 Nguyên tắc xuyên suốt:
@@ -527,7 +527,7 @@ Một mục = một file `catalog/<id>.json`: "đây là cái gì, tắt thì sa
   **mồ côi** (đo được, mục 3.4): cha đã thoát nên lời khuyên về cha không còn đúng. Khi đó hog xét **còn ai dùng nó không** (`OrphanUse`, từ `tree.partner`, `tree.established`, `tree.sessions`), một chỗ quyết
   trong `CatalogEntry.stopping(orphan:)`, dùng chung cho đề xuất, trang của nó, `hog explain` và `hog stop`:
 
-  | Còn ai dùng | Cách dừng | Câu "Nếu dừng" |
+  | Còn ai dùng | Cách dừng | Câu "Nếu tắt" |
   | --- | --- | --- |
   | Không ai, và luật `orphan-quiet` đã kết luận | `signal`, `respawns: never` | "Không mất gì…" — chỉ ca này được nói vậy |
   | Không ai, nhưng chưa đủ lâu hoặc nó còn đang làm gì đó | `signal`, `never` | cửa sổ đã đóng nên không có gì bật lại; việc đang làm dở sẽ dừng |
@@ -573,7 +573,7 @@ Pylance chưa có ✔ vì lúc đo nó không chạy (số đo "2 GB + 1,3 GB" l
 
 ## 8. Hành động dừng — luật an toàn cứng
 
-Dừng **luôn do hog làm** — nút "Dừng" trong app hoặc `hog stop`. Claude không `kill`/`docker stop` trực tiếp. Các cổng dưới đây
+Dừng **luôn do hog làm** — nút "Tắt" trong app hoặc `hog stop`. Claude không `kill`/`docker stop` trực tiếp. Các cổng dưới đây
 nằm trong `HogCore`, **không có cờ hay nút nào tắt được** (`--yes` chỉ thay câu hỏi xác nhận, không thay cổng).
 
 **Job launchd sẽ bật lại** (`launchd.restarts_after_stop` = true, hoặc `null` — chỉ xảy ra với job mà `launchctl print` lỗi hoặc có semaphore chưa phân loại, xem mục 3.1; tiến trình thường và app GUI là `false`): kế hoạch dừng không gửi tín hiệu mà chỉ hướng dẫn —
@@ -596,7 +596,7 @@ dừng thứ sẽ tự bật lại là vô ích, còn gỡ job là thay đổi c
 Luồng:
 
 ```text
-App: bấm "Dừng…" ─┐                 CLI: hog stop <pid | cổng | item-id | container>
+App: bấm "Tắt…"  ─┐                 CLI: hog stop <pid | cổng | item-id | container>
                   └─► HogCore: phân giải đích → dựng kế hoạch (chưa làm gì)
                         → G1, G6 (chặn?) → G2, G3, G7 (cần xác nhận?) → hiện kế hoạch
                           ├─ App: hộp thoại xác nhận (G2 ghi rõ tên chủ sở hữu)
@@ -658,7 +658,7 @@ Mã thoát CLI: `0` xong · `1` lỗi · `2` dùng sai · `3` cần người xá
 - **Lệnh của Claude** (2026-12-24): các lệnh qua hàng chờ của [run-queue-vi.md](run-queue-vi.md), mỗi lệnh có nút dừng / chạy tiếp / chạy trước / huỷ. App chỉ
   đọc thư mục phiếu và ghi cờ như `hog queue …`: app hỏng không ảnh hưởng hàng. Cách hiện: [design-system.md](../design/design-system.md).
 - **Tự đo mình:** dòng cuối luôn hiện RAM của chính hog. Mục tiêu ≤ 50 MB (chưa đo — đo ngay khi có bản chạy đầu tiên).
-- **"Dừng…"** mở hộp thoại kế hoạch của mục 8 (đích, chủ sở hữu, bằng chứng, tắt thì mất gì) → xác nhận. Thứ có `manual` thì nút là
+- **"Tắt…"** mở hộp thoại kế hoạch của mục 8 (đích, chủ sở hữu, bằng chứng, tắt thì mất gì) → xác nhận. Thứ có `manual` thì nút là
   "Cách đóng" (chỉ hướng dẫn).
 - **"Vì sao?"** mở lời giải thích của finding (mục 5.3).
 - Mở cùng máy (`SMAppService`): tuỳ chọn, mặc định tắt.

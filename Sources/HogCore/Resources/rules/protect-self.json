@@ -19,7 +19,7 @@
     ]
   },
   "reason": {
-    "vi": "Đây là hog, thứ đang chạy hog (shell, Claude session) hoặc thuộc cửa sổ VS Code chứa nó — không bao giờ dừng.",
+    "vi": "Đây là hog, thứ đang chạy hog (shell, Claude session) hoặc thuộc cửa sổ VS Code chứa nó — không bao giờ tắt.",
     "en": "This is hog, something running hog (shell, Claude session) or part of the VS Code window containing it — never stopped."
   }
 }

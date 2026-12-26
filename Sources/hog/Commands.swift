@@ -151,7 +151,7 @@ struct CLI {
 
     /// Shows a plan, then: blocked → 4; instructions → 0; TTY → ask; no TTY → store the plan and exit 3.
     func present(_ plan: StopPlan, stopper: Stopper, scan: Scan) -> Exit {
-        out(r.bold(t("Kế hoạch dừng", "Stop plan")) + r.dim("  (plan \(plan.planId))"))
+        out(r.bold(t("Kế hoạch tắt", "Stop plan")) + r.dim("  (plan \(plan.planId))"))
         out(r.planLines(plan).joined(separator: "\n"))
         fflush(stdout)
         if let b = plan.blocked {
@@ -168,7 +168,7 @@ struct CLI {
                   "A person must agree. If they do, run within 10 minutes: hog stop --yes --plan \(plan.planId)"))
             return .needsConfirmation
         }
-        Swift.print(t("Dừng \(plan.label)? [y/N] ", "Stop \(plan.label)? [y/N] "), terminator: "")
+        Swift.print(t("Tắt \(plan.label)? [y/N] ", "Stop \(plan.label)? [y/N] "), terminator: "")
         fflush(stdout)
         guard let answer = readLine(), ["y", "yes", "c", "có", "co"].contains(answer.lowercased()) else {
             out(t("Đã huỷ.", "Cancelled."))
@@ -196,7 +196,7 @@ struct CLI {
             err(t("Không có kế hoạch \(planId).", "No plan \(planId)."))
             return .error
         case .changed:
-            err(t("Nó đã thay đổi so với lúc hỏi, có thể đang được dùng lại: hog không dừng gì.", "It has changed since the question and may be in use again: hog stopped nothing."))
+            err(t("Nó đã thay đổi so với lúc hỏi, có thể đang được dùng lại: hog không tắt gì.", "It has changed since the question and may be in use again: hog stopped nothing."))
             return .blocked
         case .blocked(let b):
             err(r.red(t("Bị chặn bởi \(b.gate): \(b.reason)", "Blocked by \(b.gate): \(b.reason)")))
@@ -291,7 +291,7 @@ struct CLI {
           hog explain <đích> --share  thông tin đã làm sạch để dán hỏi Claude (hog không gửi gì đi)
           hog explain system          đo chi tiết tiến trình hệ thống bằng top (~2 giây)
           hog ports | hog orphans     cổng đang nghe, gom theo dự án (như lps cũ)
-          hog stop <đích>             dừng qua cổng an toàn; không TTY → lưu kế hoạch, mã thoát 3
+          hog stop <đích>             tắt qua cổng an toàn; không TTY → lưu kế hoạch, mã thoát 3
           hog stop --yes --plan <id>  chạy kế hoạch người đã đồng ý (còn hạn 10 phút)
           hog run --ram <GB> -- <lệnh>  chạy một lệnh nặng qua hàng chờ: đủ RAM thì chạy, chưa đủ thì đợi, có canh
                                       (--urgent | --yield · --alone · --calm (cần máy êm) · --wait <phút> · --name · --where · --cap <GB>

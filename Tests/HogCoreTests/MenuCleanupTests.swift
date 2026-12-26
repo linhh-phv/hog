@@ -76,6 +76,10 @@ import Testing
         (orphan.detail, orphan.pids) = ("", [])
         #expect(MenuText.why(orphan, .vi) == "orphan" && MenuText.identity(orphan) == nil)
         #expect(MenuText.spoken(c, .vi).contains("0 client: không app nào đang dùng, giữ "), "\(MenuText.spoken(c, .vi))")
+        // Not sure: no connection right now is what was measured, and two containers have to be told apart.
+        var container = c
+        (container.unsure, container.detail) = ("chưa chắc", "shop · hay bị sập")
+        #expect(MenuText.why(container, .vi) == "0 client · shop · hay bị sập" && MenuText.why(container, .en) == "0 client · shop · hay bị sập")
     }
 
     /// A wrong "Tắt" stops somebody's work, a missing one costs nothing: what hog is not sure of is shown, and that is all.
@@ -130,7 +134,7 @@ import Testing
         #expect(how.points.first?.text.contains("hog chưa biết nó có tự bật lại không") == true && !how.points.dropFirst().contains { $0.text.contains("bật lại") }, "\(how.points)")
         job.facts["launchd.restarts_after_stop"] = .bool(true)
         let sure = try #require(cleanups([(record, job)], [finding("proc:810:1", ["watchman-no-subscribers"], .mayStop, stop(.manual))]).first?.sheet)
-        #expect(sure.points.first?.text.hasPrefix("launchd sẽ bật lại nó nếu chỉ dừng.") == true)
+        #expect(sure.points.first?.text.hasPrefix("launchd sẽ bật lại nó nếu chỉ tắt.") == true)
     }
 
     /// What still lies in RAM macOS could compress: it counts as available, so stopping it adds nothing. What is compressed gives back what it takes in the compressor.

@@ -49,7 +49,7 @@ Mỗi thứ bấm được có đúng một trong bốn dấu này, và thứ ch
 | Dấu | Bấm thì |
 | --- | --- |
 | Viên có chữ là động từ, hoặc nút tròn có hình ở chân trang | làm đúng việc ghi trên đó (thứ có thể mất việc thì hỏi lại trước) |
-| `›` ở đầu dòng, và ở góc ba ô số (`Chevron`) | mở phần giải thích ngay dưới nó; đang mở thì quay xuống |
+| `›` ở đầu dòng, và ở góc ba ô số (`Chevron`) | mở phần giải thích ngay dưới nó; đang mở thì quay xuống. Ở trang Tất cả, dòng con dẫn tới trang của process đó |
 | Chữ màu nhấn kèm `›` (`MoreLine`) | tới danh sách đầy đủ |
 | `▾` ở đầu cột | xếp theo cột đó; cột đang xếp đậm hơn |
 
@@ -76,7 +76,7 @@ Còn lại không nền, không viền, không vòng tròn: chữ cạnh tên ("
 
 | Component | Là gì | Bấm |
 | --- | --- | --- |
-| `StatusLine` | biểu tượng + câu trạng thái + một dòng phụ (luôn một dòng). Dòng phụ gọi tên thứ nên tắt và số RAM nó giữ; không đủ chỗ thì bỏ con số, giữ tên (`MenuStatus.brief`) | — |
+| `StatusLine` | biểu tượng + câu trạng thái + một dòng phụ (luôn một dòng). Dòng phụ gọi tên thứ nên tắt và số RAM nó giữ; không đủ chỗ thì bỏ con số, giữ tên (`MenuStatus.brief`). Mỗi lúc một ý, việc làm được đứng trước: có thứ nên tắt thì không kèm Spotlight | — |
 | `MeterTile` ×3 (`Shares` 1,25 : 1 : 1) | RAM khả dụng · CPU · Swap: nhãn, chữ mức, số, `›`, thanh | mở phần giải thích ngay dưới ba ô (viền màu nhấn ở ô đang mở) |
 | `ModuleHead`, `SubHead` | tên khối + trong đó có bao nhiêu ("● 3 đang chạy · 7 chờ", "2 thứ · giữ 2,2 GB RAM", "còn nhận được 1,2 GB RAM") | — |
 | `ColumnHeads` | đầu cột RAM / CPU, cả hai có ▾, cột đang xếp đậm hơn | xếp danh sách theo cột đó |
@@ -181,7 +181,7 @@ Số đổi mỗi giây; bố cục thì không.
   vậy), và khi bấm đầu cột. Số trong dòng vẫn chạy.
 - **Thứ tự queue đổi là sự kiện thật** (job vào, job lên đầu): hoạt hình theo id; nút của dòng vừa đổi khoá 1 giây (`QueueLocks`).
 - **Có gì xê dịch thì cả khối khoá nút 1 giây** (`MenuLocks`, so `MenuLayout` của hai lần vẽ liền nhau): dòng thêm / bớt / đổi chỗ, khung lý do hay thẻ "Thiếu X" hiện / mất,
-  phần đang mở dài ra. Chỉ số đổi thì không tính, kể cả số job nằm sau "Xem N job nữa"; người dùng tự mở một dòng cũng không. Bấm "Xem N job nữa" thì có: dòng mới hiện ngay dưới con trỏ.
+  phần đang mở dài ra. Chỉ số đổi thì không tính, kể cả số job nằm sau "Xem N job nữa"; người dùng tự mở một dòng cũng không. Bấm "Xem N job nữa" thì có, tính từ đúng cú bấm (`HogModel.showJobs`): dòng mới hiện ngay dưới con trỏ, và cú thứ hai của một lần nhấp đúp có thể trúng "Chạy trước".
 - **Hộp hỏi nghỉ 0,6 giây đầu** (`Sheet`): nó hiện ngay dưới con trỏ, nên cú thứ hai của một lần nhấp đúp, hay cú bấm dành cho thứ vừa ở đó, không được thành câu trả lời. Hộp
   "Buộc tắt" nối tiếp là một hộp mới, cũng nghỉ như vậy; đang có hộp khác mở thì nó không chen vào.
 - **Câu đầu menu** nói đúng lúc này: memory pressure lấy ở lượt nhìn queue (mỗi giây), không lấy của lượt quét; "Máy đang chạy job" chỉ khi có job đang chạy; ổ đĩa sắp đầy thì
@@ -224,7 +224,7 @@ thì kèm "đang mở" / "đang đóng". Nút đọc là chữ trên nút rồi 
   mức khả dụng không đổi. Nên "là đủ" / "chưa đủ" xét theo số trả lại, làm tròn xuống, và không đo được thì không hứa gì; phần mở ra của dòng nói cả hai số.
   Một thứ chỉ có **một** số "thêm được" (`MenuCleanup.gainGb`, xuống tới 0,1 GB): thẻ "Thiếu", phần mở ra và câu báo sau khi tắt ("trả lại chừng 0,3 GB") đều nói đúng số đó. Số "giữ" của orphan tính cả thứ nó đã mở, và số thêm được cũng vậy; thứ khác, kể cả Claude session, thì cả hai chỉ tính chính nó (session nằm dưới session khác có dòng riêng, không được đếm hai lần).
 - **Trang của một process tìm lại dòng của nó theo chính process đó** (PID + giờ bắt đầu, `MenuUsage.line`), không theo id của dòng: đang đọc mà có thứ nối vào nó, hoặc nó sang "Nên tắt", thì id đổi.
-- Dòng của "Nên tắt": tên là **thứ gì**, trọn một hàng; hàng dưới nói **vì sao** nó ở đây rồi tới **dự án** ("orphan · design-kit · chạy 15 giờ") vì đó là chỗ phân biệt hai thứ cùng tên. Hàng dưới dài thì cắt, mở dòng ra có đủ. Câu đầu menu cũng gọi đúng tên đó: một thứ thì gọi tên, nhiều thứ thì đếm ("Nên tắt 3 thứ, đang giữ 2,1 GB RAM.").
+- Dòng của "Nên tắt": tên là **thứ gì**, trọn một hàng; hàng dưới nói **vì sao** nó ở đây rồi tới **dự án** ("orphan · design-kit · chạy 15 giờ") vì đó là chỗ phân biệt hai thứ cùng tên. Hàng dưới dài thì cắt, mở dòng ra có đủ. Thứ "chưa chắc" thì chỉ ghi "0 client", không diễn giải thành "không app nào đang dùng": hog mới đo được là lúc này không ai nối tới. Câu đầu menu cũng gọi đúng tên đó: một thứ thì gọi tên, nhiều thứ thì đếm ("Nên tắt 3 thứ, đang giữ 2,1 GB RAM.").
 - CPU ở mọi dòng là **% của cả máy** (cộng lại ra ô CPU), không phải % một nhân như Activity Monitor. RAM là footprint.
 - Đọc và ghi queue đều ngoài luồng chính, không liệt kê process (macOS có lúc treo việc đó cả phút khi máy nghẽn).
 - Bấm nút xong, chỗ của nút hiện "Đang dừng…" / "Đang đưa lên…" cùng kích thước. Không gửi được, hoặc 15 s sau job vẫn chưa làm theo: báo ở `ToastBar`.

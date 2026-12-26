@@ -46,7 +46,7 @@ new build is tried first, swapped in whole, and the previous version goes back i
 ## Use
 
 ```bash
-hog                          # state, RAM/CPU/swap/heat, what to clean up, what is running by project
+hog                          # state, RAM/CPU/swap/heat, what is worth stopping, what is running by project
 hog --all                    # every group and every process (same-name processes on one line)
 hog --json                   # snapshot (compact; --pretty to read, --brief for Claude, --full for everything)
                              # --fast skips VS Code/watchman and the current CPU sample

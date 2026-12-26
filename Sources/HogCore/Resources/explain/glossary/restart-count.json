@@ -14,7 +14,7 @@
     "en": "It adds up since creation.\nA big number while it is still restarting = it keeps crashing and coming back."
   },
   "act": {
-    "vi": "Xem log của container.\nNếu dừng, hog tắt chế độ tự bật lại trước.",
+    "vi": "Xem log của container.\nKhi tắt nó, hog bỏ chế độ tự bật lại trước.",
     "en": "Check the container's logs.\nIf you stop it, hog turns the restart setting off first."
   },
   "provenance": {
