@@ -52,6 +52,18 @@ import Testing
         #expect(RunningPrograms([], me: 1).others.isEmpty && RunningPrograms([Self.p(5, 5, "/bin/sh")], me: 5).others.isEmpty, "one that is its own parent is no reason to go round for ever")
     }
 
+    /// It may be gone a moment after it was asked: every answer is only there once.
+    @Test func oneThatEndsMeanwhileIsNoTrap() {
+        final class Asked: @unchecked Sendable { var pids: [Int32] = [] }
+        let asked = Asked()
+        let now = RunningPrograms(Self.machine, me: 300) { pid in
+            defer { asked.pids.append(pid) }
+            return pid == 900 && !asked.pids.contains(900) ? .session(201) : nil
+        }
+        #expect(now.owner(901) == .session(201) && asked.pids == [901, 900])
+        #expect(now.owner(901) == .nobody, "gone by now")
+    }
+
     static func kills(_ c: String) -> [KillRules.Reason] {
         var scan = HeavyScan(tools: HeavyTools(), home: "/Users/me") { _ in nil }
         scan.running = { now.others }

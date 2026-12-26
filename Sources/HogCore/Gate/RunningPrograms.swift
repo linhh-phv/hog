@@ -69,7 +69,9 @@ struct RunningPrograms: Sendable {
             } else if p.ppid == 1, ["/System/", "/Library/", "/usr/libexec/", "/usr/sbin/"].contains(where: p.path.hasPrefix) { return .person }
         }
         // What has lost its parent still knows who started it. When it does not say, it may well be the caller's own, left in the background.
-        return line.lazy.compactMap { startedBy($0.pid) }.first ?? .nobody
+        // Asked once each: `lazy.compactMap` asks again for the one it has found, and one that has ended in between is a trap there.
+        for p in line { if let whose = startedBy(p.pid) { return whose } }
+        return .nobody
     }
 
     /// Would somebody else miss it? A session is somebody's in any case, the one that asks as well, except one that it has started itself.
