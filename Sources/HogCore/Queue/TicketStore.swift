@@ -177,7 +177,7 @@ public struct QueueLog: Sendable {
 
     public struct Entry: Codable, Sendable, Equatable {
         public var at = Date()
-        /// `start` · `end` · `timeout` · `pause` · `resume` · `idle` · `adopt`, and from the gate `light` · `blocked` · `leave`
+        /// `start` · `end` · `timeout` · `pause` · `resume` · `idle` · `adopt` · `told` (hog was, to stop, before it was done), and from the gate `light` · `blocked` · `leave`
         public var event: String
         public var id: Int32
         public var place: String

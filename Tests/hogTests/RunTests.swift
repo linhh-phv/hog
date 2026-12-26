@@ -89,6 +89,24 @@ import Testing
 
     // MARK: the four required cases
 
+    /// Somebody else's `pkill` took it along, while it ran or while it still waited. What is left behind says who that was.
+    @Test(arguments: [1.0, 14]) func whoToldItToStopIsWrittenDown(ram: Double) throws {
+        let box = try Sandbox(freePct: ram > 10 ? 50 : 80)
+        let job = try box.start(["run", "--ram", ram > 10 ? "12" : "1", "--", "/bin/sleep", "30"]), id = job.process.processIdentifier
+        #expect(eventually { box.ticket(job)?.state == (ram > 10 ? .waiting : .running) })
+        let other = Process()
+        (other.executableURL, other.arguments) = (URL(fileURLWithPath: "/bin/bash"), ["-c", "kill -TERM \(id); sleep 5; echo tidied up --token abc123"])
+        other.standardOutput = FileHandle.nullDevice
+        try other.run()
+        defer { other.terminate() }
+        #expect(job.code() == 143)
+        // Whoever runs the tests may be a session itself: then that is said in between.
+        let who = "it was told to stop by `bash` (\(other.processIdentifier))", what = ", part of: kill -TERM \(id) "
+        let written = ((try? String(contentsOfFile: box.log, encoding: .utf8)) ?? "").split(separator: "\n").filter { $0.contains(#""why":"signal""#) }
+        #expect(written.count == 1 && written[0].contains(who) && (written[0] + " ").contains(what.dropLast()) && written[0].contains(ram > 10 ? #""event":"told""# : #""event":"end""#), "\(written)")
+        #expect(ram > 10 || job.err.contains(who) && job.err.contains(what.dropLast()), "\(job.err)")
+    }
+
     @Test func theSecondCommandWaitsForTheFirstThenStartsByItself() throws {
         let box = try Sandbox(), mark = box.dir + "/ran"
         let first = try box.start(["run", "--ram", "8", "--", "/bin/sleep", "1.5"])

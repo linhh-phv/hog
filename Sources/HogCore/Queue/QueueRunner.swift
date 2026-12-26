@@ -215,7 +215,16 @@ public struct QueueRunner {
 
     /// A signal the caller chose to ignore (`nohup`) stays ignored, for hog and for the command.
     func catchSignals() {
-        for s in [SIGINT, SIGTERM, SIGHUP] where !Self.isIgnored(s) { signal(s) { receivedSignal = $0 } }
+        SignalSender.ready()
+        for s in [SIGINT, SIGTERM, SIGHUP] where !Self.isIgnored(s) {
+            var action = sigaction()
+            action.__sigaction_u.__sa_sigaction = { s, info, _ in
+                SignalSender.note(info)
+                receivedSignal = s
+            }
+            action.sa_flags = SA_SIGINFO | SA_RESTART
+            sigaction(s, &action, nil)
+        }
     }
 
     /// The command that has its turn and that `pid` is part of. Told by the variable `hog run` leaves in the environment, or by the top of a
@@ -302,7 +311,9 @@ public struct QueueRunner {
             // A command may wait for hours: whatever a look allocates is given back before the next one.
             switch autoreleasepool(invoking: { runner.look(&me, request, folderOk: folderOk, &waiting) }) {
             case .go: return nil
-            case .refused(let code): return code
+            case .refused(let code):
+                if receivedSignal != 0 { wasTold(me) }
+                return code
             case .again(let ms): Self.sleep(ms: ms)
             }
         }
@@ -311,6 +322,9 @@ public struct QueueRunner {
     func look(_ me: inout Ticket, _ request: RunRequest, folderOk: Bool, _ waiting: inout Waiting) -> Turn {
         if receivedSignal != 0 { return .refused(128 + receivedSignal) }
         if store.cancelAsked(me.id) {
+    /// It goes without having run, or watched to the end, what it was there for: that somebody told it to, and who, is written down.
+    private func wasTold(_ me: Ticket) { log.append(.init(event: "told", ticket: me, note: t("nhận tín hiệu dừng", "it was told to stop") + (SignalSender.last()?.text(lang) ?? ""), why: "signal")) }
+
             say(t("đã huỷ khi còn đang chờ.", "cancelled while waiting."))
             return .refused(QueueCode.cancelled)
         }
@@ -558,7 +572,7 @@ public struct QueueRunner {
         /// What its simulator holds, and when that was asked last. Only where something works a screen.
         var simulators: Patient<Double>?, simulatorsAt = -Double.infinity
         /// hog was told to end, and with it the command. What the command itself ended with, once it has.
-        var told: (signal: Int32, ms: Double)?, result: Int32?
+        var told: (signal: Int32, ms: Double, by: String)?, result: Int32?
         let writer = TicketWriter(store)
         // However this ends, nothing stays paused: once hog is gone nobody knows whom to wake.
         defer { writer.close(); if !tree.held.isEmpty { tree.letGo() } }
@@ -618,10 +632,11 @@ public struct QueueRunner {
                     // The command has probably heard it too: a terminal tells the whole group, and so does a program that has waited long enough. Then it is just cleaning up
                     // after itself, and whoever stops it now leaves that half done. So it gets a moment, watched as before. Told twice means now; twice in the same moment is
                     // somebody who tells the group and hog as well.
-                    if justTold { (told, receivedSignal) = ((receivedSignal, now), 0) } else if let told, now - told.ms < 500 { receivedSignal = 0 }
+                    if justTold { (told, receivedSignal) = ((receivedSignal, now, SignalSender.last()?.text(lang) ?? ""), 0) } else if let told, now - told.ms < 500 { receivedSignal = 0 }
+                        wasTold(me)
                 }
                 if let told {
-                    let text = t("nhận tín hiệu dừng", "it was told to stop"), code = result.flatMap { $0 == 0 ? nil : $0 } ?? 128 + told.signal
+                    let text = t("nhận tín hiệu dừng", "it was told to stop") + told.by, code = result.flatMap { $0 == 0 ? nil : $0 } ?? 128 + told.signal
                     if result != nil, members.isEmpty, tree.isFresh { return finish(me, request, code: result, stop: result == 0 ? nil : text, why: "signal", peak: peak, start: start, left: []) }
                     if receivedSignal != 0 || now - told.ms >= Self.farewellMs {
                         return end(&me, request, root, tree, members, writer, code: code, text, why: "signal", urgent: false, peak: peak, start: start)

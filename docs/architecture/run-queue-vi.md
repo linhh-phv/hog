@@ -377,6 +377,7 @@ Không phần mềm nào hứa được là không bao giờ chết, nên hai đ
 
 - **Không ai cần nó để xếp hàng hay để được canh.** Mỗi `hog run` tự làm việc đó. Phần nền chết thì hàng vẫn chạy.
 - **launchd bật lại nó ngay** (`KeepAlive`): đo ba lần tắt đột ngột, lần nào cũng có lại sau khoảng 0,05 giây. Mọi thứ nó biết đều đọc lại từ file, nên bật lại không mất gì.
+- **Ai gửi tín hiệu dừng thì ghi lại** (`SignalSender`), vào nhật ký và vào lời báo dừng: tên và số tiến trình gửi, phiên Claude đã gọi nó, và đúng câu lệnh đó. Một `pkill` có mẫu rộng quá kéo theo lệnh của phiên khác rồi biến mất ngay, người lần lại chỉ thấy mã 143. Nên tên và cha của nó được hỏi nhân ngay trong lúc nhận tín hiệu, còn câu lệnh thì đọc từ shell đã gọi nó, thường còn sống vì đang chạy tiếp dòng sau. Dòng lệnh của shell trong một phiên có cả nghìn chữ đứng trước phần cần đọc, nên chỉ lấy câu có chữ đó, tách từ như shell để bí mật có dấu cách cũng bị che trọn. Lệnh bị báo dừng lúc còn đang chờ, và người canh bị báo đi, thì có dòng `told` riêng. Phím bấm trong terminal thì người gửi là chương trình giữ terminal đó.
 
 Nó nhặt những thứ rơi qua kẽ, mỗi giây một lượt, không mở lệnh ngoài nào:
 
