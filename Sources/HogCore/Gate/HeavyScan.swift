@@ -222,6 +222,11 @@ public struct HeavyScan: Sendable {
         return command.count == 1 ? command[0] : command.map(ShellText.quote).joined(separator: " ")
     }
 
+    /// What its caller leaves for when nobody is at the machine.
+    static let laterFlag = "--when-away"
+    static func saysLater(_ s: String) -> Bool { s.utf8.count >= laterFlag.utf8.count && s.contains(laterFlag) }
+    static func saysLater(_ words: [String]?) -> Bool { words?.contains(where: saysLater) ?? false }
+
     /// `hog enter --for $$ …`
     static func entersQueue(_ words: [String]) -> Bool {
         let i = program(words)

@@ -22,6 +22,8 @@ struct ShellArg: Sendable {
     var pids = PidList()
     /// Nothing but a variable or a substitution hog does not know, not in quotes: when it is empty the argument is not there at all.
     var maybeNothing = false
+    /// It says `--when-away` only if a condition came true (`ShellNode.isMaybe`).
+    var isLaterMaybe = false
 
     /// One variable or substitution, and nothing else.
     static let lone = Rx(#"^\$(\w+|\{[^}]*\})$"#)
@@ -54,10 +56,23 @@ final class ShellWalk {
         /// The words of a `for`: one of them at a time.
         var choices = false
         var pids = PidList()
+        /// There is something in it only if a condition came true: `[ … ] && x=1`.
+        var isMaybe = false
+        /// See `ShellArg.isLaterMaybe`.
+        var isLaterMaybe = false
+
+        /// Of a long list hog does not ask every word.
+        private var isEmpty: Bool { words.map { $0.count < 9 && $0.allSatisfy(\.isEmpty) } ?? true }
+
+        /// This is said behind a condition, in the place of `before` or on top of it. What was there before is there either way.
+        mutating func depend(on before: Value?) {
+            isMaybe = before.map { $0.isEmpty || $0.isMaybe } ?? true
+            if HeavyScan.saysLater(words) { isLaterMaybe = before.map { $0.isLaterMaybe || !HeavyScan.saysLater($0.words) } ?? true }
+        }
 
         /// What another branch has put behind `old`, put behind this one too.
         mutating func add(_ longer: Value, behind old: [String], _ change: Change) {
-            (choices, pids) = (false, pids + longer.pids)
+            (choices, pids, isMaybe, isLaterMaybe) = (false, pids + longer.pids, longer.isMaybe, isLaterMaybe || longer.isLaterMaybe)
             if change == .words {
                 // In place: a `case` may have thousands of branches.
                 if words == nil { words = [] }
@@ -98,6 +113,8 @@ final class ShellWalk {
         var isExported = false
         /// In a function that nobody calls, as far as hog sees.
         var isGuess = false
+        /// Behind a condition, here or where this was called from (`ShellNode.isMaybe`).
+        var isMaybe = false
         /// In a file that was read with `source`, or in a function from one.
         var library = false
         /// In a container: its files are not the ones here.
@@ -200,6 +217,8 @@ final class ShellWalk {
     /// What a function wrote when it was called with the same arguments in the same folder. A library of functions that call each
     /// other would take for ever otherwise, and one that calls itself too.
     private var answers: [String: ShellStream] = [:]
+    /// How often `--when-away` did not count because of a condition around it.
+    private var doubts = 0
     /// Goes up with every variable set outside a function: the same call may do something else now.
     private var settings = 0
     /// How many functions were defined so far, and those that somebody called.
@@ -364,11 +383,14 @@ final class ShellWalk {
 
     private func run(_ nodes: [ShellNode], _ sh: inout Shell, _ input: ShellStream) -> ShellStream {
         var out = ShellStream.nothing, last = ShellStream.nothing, forks = Forks()
+        let around = sh.isMaybe
         defer {
             forks.deeper = 0
             while !forks.open.isEmpty { follow(.end, &forks, &sh) }
+            sh.isMaybe = around
         }
         for (n, node) in nodes.enumerated() {
+            sh.isMaybe = around || node.isMaybe
             if sh.library {
                 librarySteps += 1
                 guard librarySteps <= Self.maxLibrarySteps else { return .unknown }
@@ -516,14 +538,15 @@ final class ShellWalk {
     }
 
     private func assign(_ a: (name: String, adds: Bool, value: ShellWord), _ sh: inout Shell, isExported: Bool = false) {
-        let value: Value
+        var value: Value
         if case .array(let items)? = a.value.parts.first {
             let words = items.flatMap { evaluate($0, &sh) }
-            value = Value(words: words.map(\.text), pids: words.reduce(PidList()) { $0 + $1.pids })
+            value = Value(words: words.map(\.text), pids: words.reduce(PidList()) { $0 + $1.pids }, isLaterMaybe: words.contains(where: \.isLaterMaybe))
         } else {
             let arg = evaluate(a.value, &sh, split: false).first ?? ShellArg(text: "")
-            value = Value(words: [arg.text], pids: arg.pids)
+            value = Value(words: [arg.text], pids: arg.pids, isLaterMaybe: arg.isLaterMaybe)
         }
+        if sh.isMaybe { value.depend(on: sh.vars[a.name]) }
         let joined = a.adds && a.value.parts.contains { if case .array = $0 { true } else { false } }
         let change = !a.adds ? ShellWalk.Change.any : joined ? .words : .text
         if a.adds, sh.vars[a.name] != nil {
@@ -554,19 +577,20 @@ final class ShellWalk {
     /// What the shell makes of a word: none, one or several arguments.
     private func evaluate(_ w: ShellWord, _ sh: inout Shell, split: Bool = true) -> [ShellArg] {
         var out: [ShellArg] = [], cur: ShellArg?
-        func glue(_ s: String, _ pids: PidList = PidList()) {
+        func glue(_ s: String, _ pids: PidList = PidList(), isLaterMaybe: Bool = false) {
             var a = cur ?? ShellArg(text: "")
             // Else all of it is copied for every piece that is added.
             cur = nil
             a.text += s
             a.pids = a.pids + pids
+            if isLaterMaybe, HeavyScan.saysLater(s) { a.isLaterMaybe = true }
             cur = a
         }
         /// Several words where one stood: the first goes on, the last can still be added to.
-        func glue(words: [String], _ pids: PidList) {
+        func glue(words: [String], _ value: Value) {
             for (n, s) in words.enumerated() {
                 if n > 0, let done = cur { out.append(done); cur = nil }
-                glue(s, pids)
+                glue(s, value.pids, isLaterMaybe: value.isLaterMaybe)
             }
         }
         func pieces(_ s: String) -> [String] { s.split(whereSeparator: \.isWhitespace).map(String.init) }
@@ -581,15 +605,15 @@ final class ShellWalk {
                     cur?.maybeNothing = !v.quoted && w.parts.count == 1
                     continue
                 }
-                if v.all, split { glue(words: words, value.pids) } else if v.quoted || !split { glue(words.joined(separator: " "), value.pids) } else {
-                    glue(words: words.flatMap(pieces), value.pids)
+                if v.all, split { glue(words: words, value) } else if v.quoted || !split { glue(words.joined(separator: " "), value.pids, isLaterMaybe: value.isLaterMaybe) } else {
+                    glue(words: words.flatMap(pieces), value)
                     if w.parts.count == 1, words.count == 1, let s = cur?.text, ShellArg.lone.test(s) { cur?.maybeNothing = true }
                 }
             case .run(let nodes, let quoted):
                 let s = aside(nodes, sh, .unknown)
                 if var text = s.text, hasRoom(for: text) {
                     while text.last?.isNewline == true { text.removeLast() }
-                    if quoted || !split { glue(text, s.pids) } else { glue(words: pieces(text), s.pids) }
+                    if quoted || !split { glue(text, s.pids) } else { glue(words: pieces(text), Value(pids: s.pids)) }
                 } else {
                     glue("$_", s.pids)
                     cur?.maybeNothing = !quoted && w.parts.count == 1
@@ -616,21 +640,25 @@ final class ShellWalk {
         case "": return known ?? Value(words: nil)
         case ":-", "-", ":=", "=":
             if let known, usable(known) { return known }
-            return Value(words: [rest.first?.text ?? ""], pids: (known?.pids ?? PidList()) + (rest.first?.pids ?? PidList()))
-        case ":+", "+": return usable(known) ? Value(words: [rest.first?.text ?? ""]) : Value(words: nil)
+            return Value(words: [rest.first?.text ?? ""], pids: (known?.pids ?? PidList()) + (rest.first?.pids ?? PidList()), isLaterMaybe: rest.first?.isLaterMaybe ?? false)
+        case ":+", "+":
+            guard let known, usable(known) else { return Value(words: nil) }
+            let text = rest.first?.text ?? ""
+            // `[ … ] && later=1`, and then `${later:+--when-away}`.
+            return Value(words: [text], isLaterMaybe: rest.first?.isLaterMaybe == true || known.isMaybe && HeavyScan.saysLater(text))
         default: return Value(words: nil, pids: known?.pids ?? PidList())
         }
     }
 
     private func value(of name: String, _ sh: Shell) -> Value? {
         switch name {
-        case "@", "*": return sh.args.map { a in Value(words: a.map(\.text), pids: a.reduce(PidList()) { $0 + $1.pids }) }
+        case "@", "*": return sh.args.map { a in Value(words: a.map(\.text), pids: a.reduce(PidList()) { $0 + $1.pids }, isLaterMaybe: a.contains(where: \.isLaterMaybe)) }
         case "#": return sh.args.map { Value(words: [String($0.count)]) }
         case "0": return sh.name.map { Value(words: [$0]) }
         case "PWD": return Value(words: [sh.cwd])
         default: break
         }
-        if let n = Int(name) { return n >= 1 ? sh.args.flatMap { n <= $0.count ? Value(words: [$0[n - 1].text], pids: $0[n - 1].pids) : nil } : nil }
+        if let n = Int(name) { return n >= 1 ? sh.args.flatMap { n <= $0.count ? Value(words: [$0[n - 1].text], pids: $0[n - 1].pids, isLaterMaybe: $0[n - 1].isLaterMaybe) : nil } : nil }
         guard var v = sh.vars[name] else { return nil }
         if v.choices, let words = v.words, !words.isEmpty { v.words = [words[min(sh.choice, words.count - 1)]] }
         return v
@@ -652,7 +680,7 @@ final class ShellWalk {
         let isSaid = env.sorted { $0.key < $1.key }.contains { hear($0.key, $0.value, isExported: false, &sh) }
         var leave = sh.leave, isHeard = isSaid || sh.isExported, isLater = false
         if let inner = HeavyScan.queued(words, flag: { flag, value in
-            if flag == "--when-away" { isLater = true }
+            if flag == HeavyScan.laterFlag { isLater = isSureOfLater(a, sh) }
             guard let value, Leave.says(value) else { return }
             if flag == "--asked" { (leave, isHeard) = (.asked(value), true) } else if flag == "--no-build" { (leave, isHeard) = (leave?.isAsked == true ? leave : .noBuild(value), true) }
         }) {
@@ -680,6 +708,16 @@ final class ShellWalk {
             add(HeavyHit(family: "js-in-memory", what: prog, note: .bigHeap), sh)
         }
         return own ?? output(prog, args, stdin, sh)
+    }
+
+    /// `--when-away` is among `a`: does it count whatever comes of the conditions around it? A script that passes on what it is given, and this flag only when it is told to, would send all of that away for hours.
+    /// When it is left for later after all, `hog run` waits by itself, and in the middle of a turn that did not know of it, it says so and runs nothing (`QueueRunner.surprise`). Typed in the line itself it is
+    /// meant, behind a condition or not.
+    private func isSureOfLater(_ a: [ShellArg], _ sh: Shell) -> Bool {
+        guard a.contains(where: { $0.text == HeavyScan.laterFlag && !$0.isLaterMaybe }) else { return false }
+        guard scripts > 0, sh.isMaybe else { return true }
+        doubts += 1
+        return false
     }
 
     /// `hog run …`, `hog enter`, `hog queue`: what is in there has its turn. Apart from `call`, which stands in itself many times over: the stack has an end.
@@ -729,14 +767,20 @@ final class ShellWalk {
         guard let f = functions[name] else { return .unknown }
         called.insert(f.id)
         guard sh.calls < Self.maxCalls else { return .unknown }
-        let key = ([name, sh.cwd, stdin.pids.isEmpty ? "" : "|", "\(settings) \(sh.choice)"] + args.map(\.text)).joined(separator: "\0")
+        let key = ([name, sh.cwd, stdin.pids.isEmpty ? "" : "|", "\(settings) \(sh.choice)\(args.contains(where: \.isLaterMaybe) ? "?" : "")"] + args.map(\.text)).joined(separator: "\0"), doubted = key + "\0?"
         if let known = answers[key] { return known }
+        if sh.isMaybe, let known = answers[doubted] {
+            doubts += 1
+            return known
+        }
         answers[key] = .unknown
-        let outer = (sh.args, sh.library)
+        let outer = (sh.args, sh.library), before = doubts
         (sh.args, sh.calls, sh.library) = (args, sh.calls + 1, sh.library || f.shell.library)
         defer { (sh.args, sh.calls, sh.library) = (outer.0, sh.calls - 1, outer.1) }
         let out = run(f.body, &sh, stdin)
-        answers[key] = out
+        // Called behind a condition, something in it did not count as left for later. That goes for all calls behind one; the first that is behind none looks again.
+        let isDoubted = sh.isMaybe && doubts != before
+        (answers[key], answers[doubted]) = (isDoubted ? nil : out, isDoubted ? out : answers[doubted])
         return out
     }
 
@@ -751,7 +795,7 @@ final class ShellWalk {
             guard let name = t.first, ShellText.isName(name) else { return .nothing }
             let items = t.count > 1 && t[1] == "in" ? Array(args.dropFirst(2)) : sh.args ?? []
             let unknown = items.isEmpty || items.allSatisfy { $0.text == "$_" }
-            sh.set(name, Value(words: unknown ? nil : items.map(\.text), choices: true, pids: items.reduce(PidList()) { $0 + $1.pids }))
+            sh.set(name, Value(words: unknown ? nil : items.map(\.text), choices: true, pids: items.reduce(PidList()) { $0 + $1.pids }, isLaterMaybe: items.contains(where: \.isLaterMaybe)))
             if sh.calls == 0 { settings += 1 }
             return .nothing
         case "read", "mapfile", "readarray":

@@ -148,7 +148,9 @@ hai trăm tiến trình của nó cùng thức dậy ngoài mọi hàng chờ. C
   menu báo ngay cho người ngồi máy: phiên nào vừa chạy gì vì nói rằng họ đã bảo.
 - **Script có đoạn dựng app mà lượt này không chạy tới:** hog đọc chữ chứ không tính điều kiện, nên phải nói: `--no-build "<vì sao>"`, `export HOG_NO_BUILD="…"`. Cũng vào nhật ký. Không áp cho lệnh dựng app viết ngay trong dòng, ở cửa cũng như ở `hog run`, và cửa nói thẳng ra như vậy. Nó cũng không làm một lệnh `--when-away` chạy sớm hơn.
   Thứ bên trong mà gọi thẳng lệnh dựng (`hog run -- xcodebuild`) thì lời đó là sai: lần gọi ấy vẫn không chạy (mã 75). Đặt trong biến thì lệnh con nào cũng nghe thấy: `hog run -- bash app.sh` bên trong được tin, và có dòng riêng trong nhật ký. Hai biến `HUB_ASKED`, `HUB_NO_BUILD` của vỏ bọc `./hub heavy` có cùng nghĩa; tên khác (`LAST_ASKED`) là biến riêng của ai đó.
-- `--when-away` thì ai cũng dùng được, cho bất cứ lệnh nào không gấp; cửa tự cho nó chạy nền.
+- `--when-away` thì ai cũng dùng được, cho bất cứ lệnh nào không gấp; cửa tự cho nó chạy nền. Gõ ngay trong dòng lệnh thì tính cả khi đứng sau một điều kiện: ai gõ là nói về đúng lệnh đó.
+  Trong script thì chỉ tính khi chắc chắn được khai. Nằm sau một điều kiện (`[ … ] &&`, `||`, `if`, nhánh `case`, vòng `while`), hoặc ở đâu cũng vậy mà tới từ biến do một điều kiện đặt cờ vào, thì cửa không tính cờ đó và chính lần gọi đó tự chờ lúc chạy (thứ bên trong mà dựng app thì vẫn bị giữ theo luật ở trên); đang ở
+  trong một lượt không báo trước thì nó không chạy gì, trả mã 75 kèm cách gọi lại (phần đứng trước nó trong lượt đó đã chạy rồi). Không thì một script bọc ngoài chỉ thêm cờ khi được bảo sẽ kéo mọi lệnh đi qua nó chờ tới tối, và agent phụ gọi nó thì bị từ chối.
 
 **Dùng máy cho hết sức mà không quá sức:**
 

@@ -111,6 +111,82 @@ import Testing
         #expect(later("bash lib.sh") == nil && later(". ./lib.sh; ls") == nil && later(". ./lib.sh; nightly") == "yarn e2e")
     }
 
+    /// Scripts that pass on whatever they are given, and leave it for later only when they are told to.
+    static let toldTo = ["co=(--ram \"${R:-4}\")\n[ -n \"${LATER:-}\" ] && co+=(--when-away)\nexec ./box heavy \"${co[@]}\" -- \"$@\"\n",
+                         "co=(--ram 4)\nif [ -n \"$LATER\" ]; then\n  co+=(--when-away)\nfi\n./box heavy \"${co[@]}\" -- \"$@\"\n",
+                         "case \"${LATER:-}\" in 1) co+=(--when-away) ;; esac\n./box heavy \"${co[@]}\" -- \"$@\"\n",
+                         "while :; do\n  case \"$1\" in\n    --alone) co+=(--alone); shift ;;\n    --later) co+=(--when-away); shift ;;\n    *) break ;;\n  esac\ndone\n./box heavy \"${co[@]}\" -- \"$@\"\n",
+                         "[[ $LATER ]] && f=--when-away\n./box heavy --ram 3 $f -- \"$@\"\n", "(( LATER )) &&\n  # tonight\n  f=\"--ram 3 --when-away\"\n./box heavy $f -- \"$@\"\n",
+                         "[ \"$1\" = --later ] && { l=1; shift; }\n./box heavy ${l:+--when-away} -- \"$@\"\n", "f=\"--ram 3\"\n[ -n \"$LATER\" ] && f=\"$f --when-away\"\nall=\"$f --alone\"\n./box heavy $all -- \"$@\"\n",
+                         "if grep -q later mode; then exec ./box heavy --when-away -- \"$@\"; else exec ./box heavy -- \"$@\"; fi\n",
+                         "test -n \"$LATER\" && exec ./box heavy --when-away -- \"$@\"\nexec ./box heavy -- \"$@\"\n", "[ -z \"$LATER\" ] || exec hog run --when-away -- \"$@\"\nexec hog run -- \"$@\"\n",
+                         "later() { ./box heavy --when-away -- \"$@\"; }\nif command -v away; then later \"$@\"; else ./box heavy -- \"$@\"; fi\n", "[ -e tonight ] && bash later.sh \"$@\"\n./box heavy -- \"$@\"\n",
+                         "ls | while read -r x; do ./box heavy --when-away -- yarn e2e \"$x\"; done\n./box heavy -- \"$@\"\n",
+                         // What asks may look like many things.
+                         "LC_ALL=C /usr/bin/grep -q later mode && f=--when-away\n./box heavy $f -- \"$@\"\n", "git diff --quiet && f=--when-away\n./box heavy $f -- \"$@\"\n", "{ [ -n \"$LATER\" ]; } && f=--when-away\n./box heavy $f -- \"$@\"\n",
+                         "[[ $1 =~ (a|b) ]] && f=--when-away\n./box heavy $f -- \"$@\"\n", "[[ $A || $B ]] && f=--when-away\n./box heavy $f -- \"$@\"\n", "[ -n \"$A\" ] || [ -n \"$B\" ] && f=--when-away\n./box heavy $f -- \"$@\"\n",
+                         "[ -n \"$A\" ] && cd app && f=--when-away\n./box heavy $f -- \"$@\"\n", "[ -n \"$LATER\" ] && for n in 1 2; do ./box heavy --when-away -- \"$@\" $n; done\n./box heavy -- \"$@\"\n",
+                         "[ -n \"$A\" ] && if [ -d out ]; then ls; fi && f=--when-away\n./box heavy $f -- \"$@\"\n", "[ -n \"$A\" ] || [[ $B && $C ]] && f=--when-away\n./box heavy $f -- \"$@\"\n"]
+    /// Scripts that leave something for later whatever happens.
+    static let always = ["exec ./box heavy --when-away -- \"$@\"\n", "cd app && mkdir -p out && ./box heavy --when-away -- \"$@\"\n", "cd app || exit 1; ./box heavy --when-away -- \"$@\"\n", "for n in 1 2; do ./box heavy --when-away -- \"$@\" $n; done\n",
+                         "[ -d out ] || mkdir out\n./box heavy --when-away -- \"$@\" || exit 1\n", "if [ ! -d out ]; then mkdir out; else rm -r out/*; fi\n./box heavy --when-away -- \"$@\"\n",
+                         "while [ ! -e go ]; do sleep 1; done; ./box heavy --when-away -- \"$@\"\n", "case $R in 1) r=3 ;; *) r=4 ;; esac\n./box heavy --ram $r --when-away -- \"$@\"\n",
+                         "case $R in\n1) r=3 ;;\nesac && ./box heavy --when-away -- \"$@\"\n", "if ./box heavy --when-away -- \"$@\"; then echo done; fi\n", "f=x; [ -n \"$F\" ] && f=$F\nf=--when-away\n./box heavy $f -- \"$@\"\n",
+                         "r=3\n[ -n \"$R\" ] && r=$R\n./box heavy --ram \"$r\" --when-away -- \"$@\"\n", "later() { ./box heavy --when-away -- \"$@\"; }\nlater \"$@\"\n", "(cd app && ./box heavy --when-away -- \"$@\")\n", "bash later.sh \"$@\"\n",
+                         // Something else in the same list hangs on a condition, and this does not.
+                         "co=(--when-away)\n[ -n \"$Y\" ] && co+=(--yield)\n./box heavy \"${co[@]}\" -- \"$@\"\n", "co=(--ram 3)\n[ -n \"$Y\" ] && co+=(--yield)\nco+=(--when-away)\n./box heavy \"${co[@]}\" -- \"$@\"\n",
+                         "[ -n \"$Y\" ] && f=--yield\nf=\"$f --when-away\"\n./box heavy $f -- \"$@\"\n", "f=--when-away\n[ -n \"$Y\" ] && f=\"$f --yield\"\n./box heavy $f -- \"$@\"\n", "l=1\n[ -n \"$Y\" ] && l=2\n./box heavy ${l:+--when-away} -- \"$@\"\n",
+                         // One of the two always comes true.
+                         "[ -d out ] || mkdir out && ./box heavy --when-away -- \"$@\"\n", "rm x || true && ./box heavy --when-away -- \"$@\"\n", "[ -d a ] && cd a || cd b && ./box heavy --when-away -- \"$@\"\n",
+                         "later() { ./box heavy --when-away -- \"$@\"; }\n[ -n \"$A\" ] && later \"$@\"\nlater \"$@\"\n", "if for x in a b; do [ -e $x ]; done; then ls; fi\n./box heavy --when-away -- \"$@\"\n",
+                         "for x in a b; do [ -e $x ] && continue; done && ./box heavy --when-away -- \"$@\"\n", "git fetch --quiet && ./box heavy --when-away -- \"$@\"\n", "cd app || [[ $A && $B ]] && ./box heavy --when-away -- \"$@\"\n",
+                         "[ -n \"$A\" ] && f=--when-away\n./box heavy $f --when-away -- \"$@\"\n", "[ -d a ] && for x in 1 2; do ls $x; done\ntime for x in 1 2; do ./box heavy --when-away -- \"$@\"; done\n",
+                         "t() { ./box heavy \"$@\"; }\n[ -n \"$A\" ] && f=--when-away\nt $f -- \"$@\"\nt --when-away -- \"$@\"\n"]
+
+    /// hog works out no condition. A build it sees behind one is a build (`whatBuildsNothingThisTimeSaysSo`); but nobody's tests are kept until the evening because the script around them could do that too.
+    @Test func aFlagBehindAConditionKeepsNobodyWaiting() throws {
+        let later = ["/w/later.sh": "hog run --when-away -- \"$@\"\n"]
+        func about(_ command: [String], _ files: [String: String]) -> Gate.About { Gate.about(command, cwd: "/w", scan: HeavyScanTests().scan(files: files), simulatorIsOn: { false }) }
+        for script in Self.toldTo {
+            let files = later.merging(["/w/turn.sh": script]) { a, _ in a }, call = "bash turn.sh yarn jest src/a.test.ts"
+            #expect(HeavyScanTests().scan(files: files).look(at: call, cwd: "/w").later == nil, "\(script)")
+            #expect(try answer(call, files: files) == .silent && answer(call, agent: "a1", files: files) == .silent, "\(script)")
+            #expect(!about(["bash", "turn.sh", "yarn", "jest"], files).isForLater, "\(script)")
+            // What would be felt is felt all the same.
+            if !script.contains("shift") { #expect(feels("bash turn.sh xcodebuild build", files: files).first == "xcode", "\(script)") }
+        }
+        for script in Self.always {
+            let files = later.merging(["/w/turn.sh": script]) { a, _ in a }
+            #expect(HeavyScanTests().scan(files: files).look(at: "bash turn.sh yarn e2e", cwd: "/w").later?.hasPrefix("yarn e2e") == true, "\(script)")
+            #expect(about(["bash", "turn.sh", "yarn", "e2e"], files).isForLater, "\(script)")
+        }
+        // Said here, for the script: then it is no question any more.
+        #expect(HeavyScanTests().scan(files: ["/w/turn.sh": "co=(--ram 4)\n[ -n \"$Y\" ] && co+=(--yield)\nco+=(${LATER:+--when-away})\n./box heavy \"${co[@]}\" -- \"$@\"\n"]).look(at: "export LATER=1; bash turn.sh yarn e2e", cwd: "/w").later == "yarn e2e")
+    }
+
+    /// Functions that call each other, and leave something for later behind a condition: each is looked at twice at the most, or nothing would be left for what stands at the end.
+    @Test func whatStandsBehindManySuchFunctionsIsStillSeen() {
+        let names = (1...9).map { "f\($0)" }, web = names.map { "\($0)() { [ -n \"$A\" ] && hog run --when-away -- yarn e2e; \(names.joined(separator: "; ")); }\n" }.joined()
+        let turn = "heavy() { if [ -n \"$L\" ]; then hog run --when-away -- \"$@\"; else hog run -- \"$@\"; fi; }\n" + (1...40).map { "g\($0)() { \(Array(repeating: "heavy yarn jest a\($0)", count: 6).joined(separator: "; ")); }\n" }.joined()
+        let many = turn + "case $1 in\n" + (1...12).map { "\($0)) \((1...40).map { "g\($0)" }.joined(separator: "; ")) ;;\n" }.joined() + "esac\n"
+        for script in [web + "[ -n \"$B\" ] && f1\nf1\n", many] {
+            let found = HeavyScanTests().scan(files: ["/w/all.sh": script + "xcodebuild build\npkill -f node\n"]).look(at: "bash all.sh", cwd: "/w")
+            #expect(!found.kills.isEmpty && found.felt { false }.map(\.family) == ["xcode"], "\(script.prefix(80))")
+        }
+    }
+
+    /// Whoever types it in the line itself means this very command, behind a condition or not. Next to a heavy one the whole line waits: else that one would run, and this one hear in the middle that it may not.
+    @Test func whatIsTypedInTheLineIsMeant() throws {
+        for line in ["[ -d tools ] && ./box heavy --when-away -- yarn e2e", "if [ -f a ]; then hog run --when-away -- yarn e2e; fi", "command -v yarn && hog run --when-away -- yarn e2e", "yarn lint || hog run --when-away -- yarn e2e",
+                     "yarn build\n[ -f dist/a ] && hog run --when-away -- yarn e2e", "later() { hog run --when-away -- \"$@\"; }; [ -n \"$X\" ] && later yarn e2e"] {
+            #expect(HeavyScanTests().scan().look(at: line, cwd: "/w").later == "yarn e2e", "\(line)")
+            guard case .enter(let e) = try answer(line) else { Issue.record("not held: \(line)"); continue }
+            #expect(e.background && e.context?.contains("(yarn e2e)") == true && e.command.contains(" --when-away ") && e.command.hasSuffix(line), "\(e.command)")
+        }
+        // Not when it is only in a variable that a condition has set.
+        #expect(HeavyScanTests().scan().look(at: "[ -n \"$LATER\" ] && f=--when-away; ./box heavy $f -- yarn e2e", cwd: "/w").later == nil)
+    }
+
     @Test func whatIsInTheQueueAlreadyIsFoundToo() {
         #expect(feels("./box heavy --ram 3 -- xcodebuild build") == ["xcode"] && feels("hog run --ram 3 -- yarn jest").isEmpty)
         #expect(feels("cd app && nice ./box heavy --name 'a b' 'cd x && xcrun simctl boot y && yarn e2e'") == ["ios-simulator"])

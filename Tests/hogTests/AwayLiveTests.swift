@@ -112,6 +112,27 @@ import Testing
         #expect(try all() == 0 && builds(box) == 2, "nobody is there")
     }
 
+    /// The gate says nothing about a flag that a script adds only when it is told to (`aFlagBehindAConditionKeepsNobodyWaiting`). When it is told to, the command waits by itself; in the middle of a turn that did not
+    /// know of it nothing is run, and it hears why.
+    @Test func aScriptThatIsToldToLeavesItForLater() throws {
+        let (box, own, _) = try sandbox(untouched: 1), said = box.dir + "/said", script = box.dir + "/turn.sh", mark = box.dir + "/ran"
+        try Data("co=(--ram 1 --name app)\n[ -n \"${LATER:-}\" ] && co+=(--when-away)\nexec \(hog) run \"${co[@]}\" -- \"$@\"\n".utf8).write(to: URL(fileURLWithPath: script))
+        func call(_ before: String, _ after: String = "") throws -> Process { try live.start(box, session: own, "\(before)/bin/bash '\(script)' /usr/bin/touch '\(mark)'\(after) 2> '\(said)'; exit $?") }
+        func ended(_ p: Process) -> Int32? {
+            let ended = live.eventually { !p.isRunning }
+            if p.isRunning { p.terminate() }
+            return ended ? p.terminationStatus : nil
+        }
+        #expect(try ended(call("")) == 0 && FileManager.default.fileExists(atPath: mark), "nobody told it to")
+        try FileManager.default.removeItem(atPath: mark)
+        #expect(try ended(call("LATER=1 \(hog) run --ram 1 --name all -- ")) == QueueCode.notYet && !FileManager.default.fileExists(atPath: mark))
+        #expect((try? String(contentsOfFile: said, encoding: .utf8))?.contains("wrapped in: hog run --when-away -- <command>") == true)
+        let waits = try call("LATER=1 ")
+        #expect(live.eventually { ticket(box)?.untilAway == true } && !FileManager.default.fileExists(atPath: mark))
+        try touch(box, 400)
+        #expect(ended(waits) == 0 && FileManager.default.fileExists(atPath: mark), "nobody is there")
+    }
+
     /// Whoever sits there builds when they like. Anything can be left for later, by anybody.
     @Test func theirOwnDoNotWait() throws {
         let (box, _, other) = try sandbox(untouched: 1)
