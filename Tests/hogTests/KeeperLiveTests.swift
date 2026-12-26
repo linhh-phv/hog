@@ -59,6 +59,16 @@ import Testing
         #expect(eventually { box.store.all().isEmpty && !job.process.isRunning })
     }
 
+    /// Far more connections than usual: it has them counted, and says so for whoever reads its file. A machine where nobody takes them all has no trouble to tell of.
+    @Test func itCountsTheConnectionsWhenThereAreMany() throws {
+        let box = try Sandbox(freePct: 80), file = box.dir + "/keeper.json", k = try keeper(box, ["HOG_KEEPER_PORTS": "0"])
+        defer { k.terminate(); k.waitUntilExit() }
+        #expect(eventually(15) { (KeeperPulse.living(file)?.ports).map { $0.of == 16_384 && $0.taken >= 0 && ($0.isShort || $0.since == nil) } == true }, "\(String(describing: KeeperPulse.living(file)))")
+        let quiet = try Sandbox(freePct: 80), other = try keeper(quiet, ["HOG_KEEPER_PORTS": "2000000"])
+        defer { other.terminate(); other.waitUntilExit() }
+        #expect(eventually { KeeperPulse.living(quiet.dir + "/keeper.json") != nil } && KeeperPulse.living(quiet.dir + "/keeper.json")?.ports == nil)
+    }
+
     /// Plugged in, with a command in the queue: the machine does not fall asleep, and may again a while after. `awakeS` is that while.
     @Test func itKeepsTheMachineAwakeForWhatRuns() throws {
         let plugged = #","pluggedIn":true,"awakeS":1"#, box = try Sandbox(freePct: 80, plugged), file = box.dir + "/keeper.json"

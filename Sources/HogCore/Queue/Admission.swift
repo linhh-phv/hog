@@ -135,6 +135,8 @@ public struct MachineState: Sendable, Equatable {
     public var pressure: Int?
     public var cpuIdlePct: Double?
     public var diskFreeGb: Double?
+    /// `nil` = nowhere near the end of them.
+    public var ports: PortUse?
 
     public init(totalGb: Double, freePct: Double?, unusedGb: Double? = nil, pressure: Int? = nil, cpuIdlePct: Double? = nil, diskFreeGb: Double? = nil) {
         self.totalGb = totalGb; self.freePct = freePct; self.unusedGb = unusedGb; self.pressure = pressure; self.cpuIdlePct = cpuIdlePct; self.diskFreeGb = diskFreeGb
@@ -149,6 +151,8 @@ public enum WaitReason: Sendable, Equatable, Codable {
     case pausedFirst(String)
     case budget(held: Double, asked: Double, budget: Double, busy: Bool)
     case disk(free: Double, needed: Double)
+    /// Nothing that connects would work now (`PortUse`). `by`: who has taken them.
+    case ports(taken: Int, of: Int, by: String?)
     case pressure
     /// `claimed`: what others that run have asked for and not taken yet.
     case room(asked: Double, free: Double, kept: Double, claimed: Double)
@@ -168,6 +172,7 @@ public enum WaitReason: Sendable, Equatable, Codable {
         case .pausedFirst: "paused"
         case .budget: "budget"
         case .disk: "disk"
+        case .ports: "ports"
         case .pressure: "pressure"
         case .room: "room"
         case .cpu: "cpu"
@@ -190,6 +195,9 @@ public enum WaitReason: Sendable, Equatable, Codable {
                 : "running commands hold \(gb(held)); \(gb(asked)) more passes the \(gb(budget)) for heavy work \(busy ? "while someone is at the machine" : "while the machine is free")"
         case .disk(let free, let needed):
             return vi ? "ổ chỉ còn \(gb(free)) trống (cần ≥ \(gb(needed)): RAM đầy thì tràn ra ổ)" : "only \(gb(free)) of disk free (needs \(gb(needed)): memory overflows to the disk)"
+        case .ports(let taken, let of, let by):
+            let numbers = PortUse(taken: taken, of: of).numbers(lang), who = by.map { vi ? "; \"\($0)\" đang mở quá nhiều kết nối mới" : "; \"\($0)\" opens too many connections" } ?? ""
+            return vi ? "cổng mạng tạm của máy gần hết (\(numbers)), lệnh nào nối mạng lúc này cũng lỗi oan\(who). Chờ khoảng nửa phút" : "the machine's network ports are nearly all taken (\(numbers)), and whatever connects now would fail\(who). They come back within half a minute"
         case .pressure: return vi ? "macOS đang báo căng bộ nhớ" : "macOS reports memory pressure"
         case .room(let asked, let free, let kept, let claimed):
             // Whoever reads it adds the numbers up: so what is missing is counted with the numbers as they are shown. Where nothing would be missing then, a tenth less is shown to be free.
@@ -436,6 +444,8 @@ public enum Admission {
         let budget = limits.budgetPct / 100 * machine.totalGb
         if !onlyRoom, !running.isEmpty, held + me.ram > budget { return .budget(held: held, asked: me.ram, budget: budget, busy: mode == .busy) }
         if let disk = machine.diskFreeGb, disk < policy.minDiskGb { return .disk(free: disk, needed: policy.minDiskGb) }
+        // What a person wants now goes in all the same: they may know that it needs no network.
+        if me.rank >= 0 || me.lineOnly == true, let p = machine.ports, p.holdsBack(now: now) { return .ports(taken: p.taken, of: p.of, by: p.by) }
         if let p = machine.pressure, p >= 4 || p > 1 && machine.freePct == nil { return .pressure }
         guard let free = machine.freePct else { return running.isEmpty ? nil : .unmeasured }
         if roomGb(rivals, totalGb: machine.totalGb, freePct: free, limits: limits, now: now) < me.ram {

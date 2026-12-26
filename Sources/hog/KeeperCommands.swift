@@ -64,6 +64,10 @@ enum KeeperCommands {
         let written = Patient(false) { pulse.value.write(to: file); return true }
         // Nor does anybody wait for what macOS says about staying awake.
         let awake = StayAwake(keeper.probe), seen = Latest((tickets: [Ticket](), policy: first)), held = Patient(false) { awake.look(seen.value.tickets, seen.value.policy) }
+        // Counting them takes a while: on a thread of its own, and there is none until the kernel's own number is far above what it usually is.
+        var counted: Patient<PortUse?>?
+        let lang = Args.defaultLang(env), suspicious = env["HOG_KEEPER_PORTS"].flatMap(Int32.init) ?? PortUse.suspicious
+        var watch = PortWatch(), ports: PortUse?, measured = 0.0
         while true {
             let wait = autoreleasepool { () -> Double in
                 let now = TicketStore.nowMs()
@@ -71,10 +75,16 @@ enum KeeperCommands {
                     let new = settings.answer(withinMs: 1)
                     (keeper.policy, reread) = (new.value, new.fresh ? now : reread)
                 }
-                let ms = keeper.look(at: now)
-                if now - beat >= 5000 || now < beat {
-                    seen.value = (keeper.tickets, keeper.policy)
-                    pulse.value = KeeperPulse(pid: getpid(), version: Hog.version, since: since, beat: now, watching: keeper.watching, isAwake: held.answer(withinMs: 1).value)
+                let ms = keeper.look(at: now), before = ports
+                seen.value = (keeper.tickets, keeper.policy)
+                if sees, PortUse.isAbove(suspicious) {
+                    let count = counted ?? Patient(nil) { PortUse.look(among: seen.value.tickets) }
+                    counted = count
+                    if now - measured >= 2000 || now < measured { (measured, ports) = (now, count.answer(withinMs: 1).value.map { watch.note($0, now: now) } ?? ports) }
+                } else if ports != nil { ports = watch.note(nil) }
+                if let ports, ports.isShort, before?.isShort != true { keeper.write(ports, lang) }
+                if now - beat >= 5000 || now < beat || ports != before {
+                    pulse.value = KeeperPulse(pid: getpid(), version: Hog.version, since: since, beat: now, watching: keeper.watching, isAwake: held.answer(withinMs: 1).value, ports: ports)
                     _ = written.answer(withinMs: 1)
                     beat = now
                 }

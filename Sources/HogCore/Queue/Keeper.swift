@@ -109,6 +109,12 @@ public struct Keeper {
         return next
     }
 
+    /// Into the books, once each time it begins: whoever finds tests failing at that hour finds out why.
+    public func write(_ ports: PortUse, _ lang: Lang) {
+        let who = tickets.first { $0.id == ports.ticket } ?? Ticket(id: ports.ticket ?? 0, at: TicketStore.nowMs(), ram: 0, name: ports.by ?? "?", by: "hog")
+        log.later(.init(event: "ports", ticket: who, note: WaitReason.ports(taken: ports.taken, of: ports.of, by: ports.by).text(lang), why: "ports"))
+    }
+
     // MARK: commands that came past the gate
 
     /// Every process once: who started it, and on demand what it holds.
@@ -356,9 +362,11 @@ public struct KeeperPulse: Codable, Sendable, Equatable {
     public var watching: Int
     /// It keeps the machine awake for what runs or waits (`StayAwake`).
     public var isAwake: Bool?
+    /// Only while somebody takes the network's ports of the whole machine.
+    public var ports: PortUse?
 
-    public init(pid: Int32, version: String, since: Double, beat: Double, watching: Int, isAwake: Bool? = nil) {
-        self.pid = pid; self.version = version; self.since = since; self.beat = beat; self.watching = watching; self.isAwake = isAwake
+    public init(pid: Int32, version: String, since: Double, beat: Double, watching: Int, isAwake: Bool? = nil, ports: PortUse? = nil) {
+        self.pid = pid; self.version = version; self.since = since; self.beat = beat; self.watching = watching; self.isAwake = isAwake; self.ports = ports
     }
 
     public static func file(home: String = NSHomeDirectory()) -> String { home + "/.local/state/hog/keeper.json" }

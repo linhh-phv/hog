@@ -195,6 +195,9 @@ public enum MenuText {
         switch reason {
         case .cpu(let idle): return vi ? MenuPoint("CPU đang kín", "· còn rảnh \(percent(idle, lang)), job nặng chờ.") : MenuPoint("CPU is busy", "· \(percent(idle, lang)) idle, heavy jobs wait.")
         case .calm(let name, _, _): return vi ? MenuPoint("Có job cần máy yên", "· \(CommandWords.short(name)): job khác vào chậm hơn.") : MenuPoint("A job needs a calm machine", "· \(CommandWords.short(name)): others get in more slowly.")
+        case .ports(let taken, let of, _):
+            let numbers = PortUse(taken: taken, of: of).numbers(lang)
+            return vi ? MenuPoint("Cổng mạng gần hết", "· \(numbers), chờ khoảng nửa phút.") : MenuPoint("Network ports nearly gone", "· \(numbers), back within half a minute.")
         case .disk(let free, let needed): return vi ? MenuPoint("Ổ đĩa sắp đầy", "· còn \(gb(free, lang)), cần \(gb(needed, lang)).") : MenuPoint("Disk nearly full", "· \(gb(free, lang)) free, \(gb(needed, lang)) needed.")
         default: return nil
         }

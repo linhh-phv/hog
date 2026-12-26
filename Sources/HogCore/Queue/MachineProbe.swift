@@ -28,12 +28,17 @@ public struct MachineProbe: Sendable {
         /// A made-up machine keeps the real one awake only when the test says that it is plugged in. `awakeS`: how long after the last command (`StayAwake`).
         public var pluggedIn: Bool?
         public var awakeS: Double?
+        /// So many of the network's ports are taken, by this command.
+        public var portsTaken: Int?, portsTicket: Int32?
     }
 
     let fakeSource: String?
+    /// Where the keeper writes what it has found out.
+    let keeperFile: String
 
     public init(_ environment: [String: String] = ProcessInfo.processInfo.environment) {
         fakeSource = environment["HOG_QUEUE_TEST"].flatMap { $0.isEmpty ? nil : $0 }
+        keeperFile = environment["HOG_KEEPER_FILE"] ?? KeeperPulse.file()
     }
 
     public var fake: Fake? {
@@ -62,12 +67,17 @@ public struct MachineProbe: Sendable {
         if fakeSource != nil {
             m.cpuIdlePct = fake?.cpuLate == true ? nil : Self.said(fake?.cpuIdle)
             m.diskFreeGb = fake?.diskGb ?? 100
+            m.ports = ports()
             return m
         }
+        m.ports = ports()
         var fs = statfs()
         if statfs(NSHomeDirectory(), &fs) == 0 { m.diskFreeGb = Double(fs.f_bavail) * Double(fs.f_bsize) / Self.gib }
         return m
     }
+
+    /// See `PortUse.known`.
+    func ports() -> PortUse? { fakeSource == nil ? PortUse.known(keeperFile) : fake.flatMap { f in f.portsTaken.map { PortUse(taken: $0, by: "load test", ticket: f.portsTicket) } } }
 
     /// Does it run on a cable? Not when macOS does not say.
     public func isPluggedIn() -> Bool {

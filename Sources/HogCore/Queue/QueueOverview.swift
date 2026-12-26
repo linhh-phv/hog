@@ -74,7 +74,7 @@ public struct QueueOverview: Sendable, Equatable {
     /// Memory that could still be given out now; `nil` = not measured.
     public var roomGb: Double?
     /// Why not even a small new command gets in right now.
-    public enum Full: Sendable, Equatable { case memory, cpu, disk, held }
+    public enum Full: Sendable, Equatable { case memory, cpu, disk, ports, held }
     /// `nil`: there is room.
     public var full: Full?
     public var accepting: Bool { full == nil }
@@ -137,6 +137,7 @@ public struct QueueOverview: Sendable, Equatable {
         case .pressure, .room, .pausedFirst: o.full = .memory
         case .cpu, .calm(_, .some, _): o.full = .cpu
         case .disk: o.full = .disk
+        case .ports: o.full = .ports
         case .budget: o.full = .held
         case .soloRunning: o.alone = true
         case nil, .behind, .wantsSolo, .unmeasured, .calm, .present: break
@@ -161,6 +162,7 @@ public struct QueueOverview: Sendable, Equatable {
         case .memory?: return vi ? "Chưa đủ RAM cho job nặng mới" : "Not enough RAM for a heavy job"
         case .cpu?: return vi ? "CPU đang kín, job nặng chờ" : "CPU is busy, heavy jobs wait"
         case .disk?: return vi ? "Ổ đĩa sắp đầy, job nặng chờ" : "Disk nearly full, jobs wait"
+        case .ports?: return vi ? "Cổng mạng gần hết, job nặng chờ" : "Network ports nearly gone"
         case .held?: return vi ? "Hết chỗ, job nặng chờ" : "No room left, heavy jobs wait"
         case nil: break
         }

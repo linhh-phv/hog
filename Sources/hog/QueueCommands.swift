@@ -317,6 +317,7 @@ enum QueueCommands {
                 : " · \(QueueText.whole(idle)) % of the CPU idle" + (isShort ? ", \(QueueText.whole(needed)) % needed for one more" : "")
         } ?? ""
         print((vi ? "Máy: trống \(free) / \(gb(machine.totalGb)) RAM · thêm được ngay \(room.map(gb) ?? "?")" : "Machine: \(free) of \(gb(machine.totalGb)) free · room for \(room.map(gb) ?? "?") now") + cpu)
+        if let p = machine.ports, p.isShort { print((vi ? "CHÚ Ý: " : "MIND: ") + WaitReason.ports(taken: p.taken, of: p.of, by: p.by).text(lang) + ".") }
         if let off = control.offUntil() {
             let left = QueueText.span(ms: off.timeIntervalSinceNow * 1000, lang)
             print(vi ? "ĐANG TẠM NGƯNG ĐIỀU PHỐI, còn \(left) (bật lại: hog queue on)" : "COORDINATION IS OFF for another \(left) (hog queue on)")

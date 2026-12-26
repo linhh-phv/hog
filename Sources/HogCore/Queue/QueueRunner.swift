@@ -579,6 +579,7 @@ public struct QueueRunner {
         var simulators: Patient<Double>?, simulatorsAt = -Double.infinity
         /// hog was told to end, and with it the command. What the command itself ended with, once it has.
         var told: (signal: Int32, ms: Double, by: String)?, result: Int32?
+        var portAdvice = PortAdvice()
         let writer = TicketWriter(store)
         // However this ends, nothing stays paused: once hog is gone nobody knows whom to wake.
         defer { writer.close(); if !tree.held.isEmpty { tree.letGo() } }
@@ -692,7 +693,11 @@ public struct QueueRunner {
                 }
                 switch action {
                 case .none:
-                    if abs(now - savedAt) >= 1000 { (me.ram, me.used, me.peak, savedAt) = (judge.askedGb, used, peak, now); writer.save(me) }
+                    if abs(now - savedAt) >= 1000 {
+                        (me.ram, me.used, me.peak, savedAt) = (judge.askedGb, used, peak, now)
+                        writer.save(me)
+                        if let ports = portAdvice.due(me.id, probe) { say(ports.advice(lang)) }
+                    }
                 case .share(let ram):
                     (me.ram, me.used, me.peak, savedAt) = (ram, used, peak, now)
                     writer.save(me)

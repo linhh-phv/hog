@@ -107,6 +107,22 @@ import Testing
         #expect(ram > 10 || job.err.contains(who) && job.err.contains(what.dropLast()), "\(job.err)")
     }
 
+    /// One command opens a new connection for every call. It hears so itself, whoever wants to begin waits until there are ports again, and the list says why.
+    @Test func whoTakesAllPortsIsTold() throws {
+        let box = try Sandbox(freePct: 80), load = try box.start(["run", "--ram", "1", "--name", "load test", "--", "/bin/sleep", "30"])
+        #expect(eventually { box.ticket(load)?.state == .running })
+        try box.setMachine(freePct: 80, #","portsTaken":15786,"portsTicket":\#(load.process.processIdentifier)"#)
+        let other = try box.start(["run", "--ram", "1", "--", "/usr/bin/true"])
+        #expect(eventually { box.ticket(other)?.why?.contains("about 15,800 of 16,384") == true }, "\(box.store.all())")
+        let listed = try box.start(["queue", "--lang", "en"])
+        #expect(listed.code() == 0 && listed.out.contains("MIND: the machine's network ports are nearly all taken (about 15,800 of 16,384)") && listed.out.contains("\"load test\" opens too many connections"), "\(listed.out)")
+        usleep(1_200_000)
+        try box.setMachine(freePct: 80)
+        #expect(other.code() == 0, "\(other.err)")
+        load.process.terminate()
+        #expect(load.code() != 0 && load.err.components(separatedBy: "opens new connections too fast").count == 2, "once: \(load.err)")
+    }
+
     /// Half a machine of free memory and nobody gets in: then it is the CPU, and whoever reads the list does not have to guess.
     @Test func theListTellsWhatTheCPUHasLeft() throws {
         let box = try Sandbox(freePct: 80, #","cpuIdle":4"#)
