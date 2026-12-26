@@ -63,7 +63,7 @@ import Testing
         #"echo "ran `yarn test`""#, #"git commit -m "fix $(yarn test)""#, #"cat > x.md <<EOF\#n`yarn test`\#nEOF"#, #"cat > x.md <<'END-1'\#ntext\#nEND-1\#nyarn test"#,
         #"cat <<A <<B\#nx\#nA\#ny\#nB\#nyarn test"#, #"echo $((1 << 3))\#nyarn test"#, "docker exec app yarn build", "docker compose exec web npm run build",
         "x() { yarn test; }; x", "run() { yarn \"$@\"; }; run test", "for t in type-check lint; do yarn $t; done", "echo 'yarn test' | bash", "bash <(echo 'yarn test')", "bash <<< 'yarn test'", "cmd=(yarn test); \"${cmd[@]}\"",
-        "trap 'yarn test' EXIT", "RUN='nice -n 15 yarn'; $RUN test", "yarn --cwd app lint", "if ! (cd x && yarn test); then echo no; fi", "yarn test |& tail", "vitest run src/a.test.ts", "echo x | xargs -I{} yarn test {}",
+        "ls src |\n  xargs -I{} yarn test {}", "trap 'yarn test' EXIT", "RUN='nice -n 15 yarn'; $RUN test", "yarn --cwd app lint", "if ! (cd x && yarn test); then echo no; fi", "yarn test |& tail", "vitest run src/a.test.ts", "echo x | xargs -I{} yarn test {}",
     ]
 
     /// Names of heavy tools where nothing runs.
@@ -514,6 +514,23 @@ import Testing
         "pgrep -fl node | grep 3000 | awk '{print $1}' | xargs kill", "ps aux | awk '$2==123 {print $1}' | xargs kill", "ps -p 123 -o pid= | xargs kill", "ssh host pkill -f node", "kill $(jobs -p)", "pkill -F server.pid", "killall -s node",
         "function stop { kill \"$1\"; }; stop 123", "P=$(mktemp -d); pkill -u \"$(id -u)\" -f \"$P/run\"",
     ]) func allowedNow(_ c: String) { #expect(KillRules.check(c).isEmpty, "\(c): \(KillRules.check(c))") }
+
+    /// A pipe at the end of a line goes on with the next one, and a comment may stand in between.
+    @Test(arguments: ["pgrep -f node | xargs kill", "ps aux | grep node | awk '{print $2}' | xargs kill -9", "pgrep node | while read -r p; do kill $p; done", "docker ps -q | xargs docker stop", "echo node | xargs pkill -f", "echo 'pkill -f node' | bash",
+                      "case $1 in a) pgrep node;; esac | xargs kill", "(pgrep node) | xargs kill"])
+    func refusedOverSeveralLines(_ c: String) {
+        for cut in [" |\n  ", " | # those\n\n\t", " |&\n", " \\\n  | "] {
+            let long = c.replacingOccurrences(of: " | ", with: cut)
+            #expect(!KillRules.check(long).isEmpty, "\(long)")
+        }
+    }
+
+    @Test(arguments: ["ps aux | grep 'tmp/work/do.sh' | awk '{print $2}' | xargs kill", "pgrep -P $$ node | xargs kill", "lsof -ti tcp:3000 | xargs kill -9", "pgrep -fl node | grep 3000 | awk '{print $1}' | xargs kill", "pgrep -fl node | cat"])
+    func allowedOverSeveralLines(_ c: String) {
+        let long = c.replacingOccurrences(of: " | ", with: " |\n  ")
+        #expect(KillRules.check(long).isEmpty, "\(long): \(KillRules.check(long))")
+        #expect(KillRules.check("pgrep -fl node\nxargs kill 123\npgrep -fl node |\n  cat\nkill 123").isEmpty, "a line of its own is fed by nobody")
+    }
 
     @Test func readsTheScriptThatIsCalled() {
         let files = ["/w/stop.sh": "#!/bin/bash\n# don't ask\npkill -f node\n", "/w/clean": "#!/bin/sh\nkill $(pgrep node)\n", "/w/mine.sh": "kill \"$(cat server.pid)\"; pgrep -fl node\n", "/w/package.json": #"{"scripts":{"stop:all":"killall node"}}"#]

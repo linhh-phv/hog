@@ -187,7 +187,8 @@ struct ShellReader {
             }
             switch c[i] {
             case 0x0A:
-                flush()
+                // Nothing yet behind `|`: it goes on with the next line.
+                if !cmd.isEmpty || group != nil { flush() }
                 i += 1
                 readHereTexts()
             case UInt8(ascii: ";"):
