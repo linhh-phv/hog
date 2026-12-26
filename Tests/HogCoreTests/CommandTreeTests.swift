@@ -135,7 +135,8 @@ import Testing
         let p = try start("/usr/bin/perl '\(dir)/terraform.pl' apply '\(lock)'; echo next > '\(dir)/next'"), tree = CommandTree(ProcessTree(root: p.processIdentifier))
         #expect(eventually { access(lock, F_OK) == 0 && tree.members().count == 3 && tree.members().filter(\.isOutside).count == 1 })
         tree.stop(tree.members(), urgent: true)
-        #expect(access(lock, F_OK) != 0 && access(dir + "/next", F_OK) != 0 && !p.isRunning)
+        #expect(access(lock, F_OK) != 0 && access(dir + "/next", F_OK) != 0)
+        #expect(eventually { !p.isRunning }, "`Process` hears of it a moment later")
     }
 
     /// `hog run export | psql`: the client is not under the command, but it reads what the command writes. Another one in the same line has nothing to do with it, and
