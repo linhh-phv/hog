@@ -306,6 +306,101 @@ import Testing
         #expect(try look(scan([p(500, 1, "/Users/me/code/web-app/bin/job", mb: 40, ageH: 20, cpuSec: 20 * 3600)], connectionsOf: [500], cpuNow: [500: 100]), 500).finding?.rules.contains("orphan-busy") != true, "somebody is connected")
     }
 
+    static let xcode = "/Applications/Xcode.app/Contents", chrome = "/Applications/Google Chrome.app/Contents", temp = "/private/var/folders/ab/c0d1e2/T"
+    static let swiftTest = xcode + "/Developer/Toolchains/XcodeDefault.xctoolchain/usr/libexec/swift/pm/swiftpm-testing-helper"
+
+    /// At work for this many hours, with this much of a core all the time.
+    func busy(_ exe: String, in cwd: String, hours: Double = 5, core: Double = 0.3, parent: Int32 = 1, mb: Int64 = 176) -> RawProcess {
+        var r = p(500, parent, exe, mb: mb, ageH: hours, cpuSec: hours * 3600 * core)
+        r.cwd = cwd
+        return r
+    }
+
+    /// Measured on 2027-01-01: a test of a copy in /private/tmp hung, whoever had started it was gone, and it kept more than one core busy for 16 hours. hog said that it was a part of Xcode, whose
+    /// `swift` had run it, and that it was no orphan.
+    @Test func aTestThatHangsInATemporaryFolderIsLeftBehind() throws {
+        let hung = busy(Self.swiftTest, in: "/private/tmp/check/modules/web-kit", hours: 57_543 / 3600, core: 1.131), open = p(400, 1, Self.xcode + "/MacOS/Xcode", mb: 2000)
+        for others in [[], [open]] {
+            let s = scan([hung] + others, cpuNow: [500: 114.9, 400: 1]), l = try look(s, 500), shot = analyzer.analyze(s)
+            #expect(l.item.facts["orphan"] == .bool(true) && l.item.ownerId.value == nil && shot.processes.first { $0.pid == 500 }?.orphan.value == true, "whether Xcode is open or not")
+            #expect(Set(l.finding?.rules ?? []) == ["orphan-busy", "cpu-heavy"] && l.finding?.verdict == .watch && l.offered && !l.sure, "\(l.finding?.rules ?? [])")
+            #expect(l.finding?.reason.contains("it may hang") == true && l.finding?.reason.contains("14 % of the machine's CPU on average") == true, "\(l.finding?.reason ?? "-")")
+            let line = try #require(MenuCleanup.make(shot, overview: Overview.make(shot, catalog: analyzer.catalog), catalog: analyzer.catalog, lang: .en).first { $0.pids == [500] })
+            #expect(line.tag == .orphan(count: 1) && line.unsure != nil && line.sheet == nil, "it is told about, without a button")
+            #expect(shot.cpu.top.value?.contains { $0.label == "swiftpm-testing-helper" } == true, "its work does not count as Xcode's")
+        }
+        for lang in Lang.allCases { for line in Format.points(analyzer.rules.rules.first { $0.id == "orphan-busy" }?.reason.text(lang) ?? "") { #expect(line.count <= 180, "\(line)") } }
+    }
+
+    @Test func aTemporaryFolderIsOneWhereverItIs() throws {
+        for cwd in ["/private/tmp", "/tmp/check", "/private/var/tmp/check", Self.temp, Self.temp + "/check/web-app", "/Users/me/code/web-app"] {
+            for exe in [Self.swiftTest, Self.node] { #expect(try look(scan([busy(exe, in: cwd)], cpuNow: [500: 30]), 500).finding?.rules == ["orphan-busy"], "\(exe) in \(cwd)") }
+        }
+        for cwd in ["/", "/tmpfiles/check", "/private", "/private/var/folders/ab/c0d1e2/C/check", "/private/var/folders/ab/c0d1e2", "/private/var/db/check", "/opt/tmp/check", "/Users/other/code"] {
+            let l = try look(scan([busy(Self.swiftTest, in: cwd)], cpuNow: [500: 30]), 500)
+            #expect(l.item.facts["orphan"] == .bool(false) && l.finding == nil, "\(cwd)")
+        }
+    }
+
+    /// Half an hour is enough where it takes nearly a whole core all the time; for less it takes an hour, as before.
+    @Test func theHarderItWorksTheSooner() throws {
+        func rules(_ minutes: Double, _ core: Double, now: Double? = nil) throws -> [String] {
+            try look(scan([busy(Self.swiftTest, in: "/private/tmp/check", hours: minutes / 60, core: core)], cpuNow: [500: now ?? core * 100]), 500).finding?.rules.filter { $0 != "cpu-heavy" } ?? []
+        }
+        #expect(try rules(31, 0.85) == ["orphan-busy"] && rules(31, 4) == ["orphan-busy"] && rules(61, 0.2) == ["orphan-busy"])
+        #expect(try rules(29, 4).isEmpty && rules(31, 0.75).isEmpty && rules(59, 0.2).isEmpty && rules(61, 0.05).isEmpty)
+        #expect(try !rules(600, 1, now: 0).contains("orphan-busy"), "it has come to rest")
+    }
+
+    /// launchd is the parent of every app, of what apps hand over to it, and of every service. None of it is forgotten, however hard it works and wherever it does.
+    @Test func whatBelongsToAnAppThatIsOpenIsNotLeftBehind() throws {
+        let code = "/Applications/Visual Studio Code.app/Contents", open = [p(400, 1, Self.xcode + "/MacOS/Xcode"), p(401, 1, Self.chrome + "/MacOS/Google Chrome"), p(402, 1, code + "/MacOS/Code")]
+        let helper = Self.chrome + "/Frameworks/Google Chrome Framework.framework/Versions/1/Helpers/Google Chrome Helper.app/Contents/MacOS/Google Chrome Helper"
+        func none(_ r: RawProcess, job: String? = nil, _ why: String) throws {
+            var s = scan(open + [r], cpuNow: [500: 30])
+            if let job { s.launchd = [500: job] }
+            let l = try look(s, 500)
+            #expect(l.item.facts["orphan"] == .bool(false) && l.finding == nil && !l.offered, "\(why): \(l.finding?.rules ?? [])")
+        }
+        for cwd in [Self.temp, "/private/tmp/check", "/"] {
+            try none(busy(Self.xcode + "/MacOS/Xcode", in: cwd), "Xcode itself, opened from a terminal that is closed")
+            try none(busy(code + "/MacOS/Code", in: cwd), "an editor")
+            try none(busy(Self.xcode + "/SharedFrameworks/Build.framework/Versions/A/Support/BuildService", in: cwd), "what Xcode builds with")
+            try none(busy(helper, in: cwd), "a part of a browser that has no other parent")
+            try none(busy(helper, in: cwd, parent: 401), "a part of a browser")
+            try none(busy(code + "/Frameworks/Code Helper.app/Contents/MacOS/Code Helper", in: cwd), "a part of an editor")
+            try none(busy(Self.xcode + "/SharedFrameworks/Source.framework/Versions/A/XPCServices/Source.xpc/Contents/MacOS/Source", in: cwd), "a service of an app")
+            try none(busy("/Applications/Word.app/Contents/PlugIns/Widget.appex/Contents/MacOS/Widget", in: cwd), "a widget")
+            try none(busy("/System/Library/PrivateFrameworks/Cloud.framework/cloudd", in: cwd), "macOS")
+            try none(busy("/opt/homebrew/opt/redis/bin/worker", in: cwd), job: "homebrew.mxcl.worker", "a service that launchd keeps")
+        }
+        // In somebody's own folder it is the app itself that is never one.
+        for app in [Self.xcode + "/MacOS/Xcode", code + "/MacOS/Code"] { try none(busy(app, in: "/Users/me/code/web-app"), "opened in a project") }
+    }
+
+    /// An open app answers for what it has started for itself, and for nothing else.
+    @Test func whatNoOpenAppAnswersForIsLeftBehind() throws {
+        let part = Self.chrome + "/Frameworks/Google Chrome Framework.framework/Versions/1/Helpers/Google Chrome Helper.app/Contents/MacOS/Google Chrome Helper", alone = busy(part, in: Self.temp)
+        #expect(try look(scan([alone, p(400, 1, Self.xcode + "/MacOS/Xcode")], cpuNow: [500: 30]), 500).finding?.rules == ["orphan-busy"], "another app is open, this one is not")
+        #expect(try look(scan([busy("/private/tmp/check/build/Demo.app/Contents/MacOS/Demo", in: "/private/tmp/check")], cpuNow: [500: 30]), 500).finding?.rules == ["orphan-busy"], "an app that was built and started there does not answer for itself")
+        // The one thing with a button: the window of this language server is closed, and VS Code has others.
+        var server = p(500, 1, Self.helper.exe, args: Self.helper.args, mb: 900)
+        server.cwd = "/private/tmp/check"
+        let left = try look(scan([server, p(400, 1, "/Applications/Visual Studio Code.app/Contents/MacOS/Code")], cpuNow: [500: 0]), 500)
+        #expect(left.finding?.rules == ["orphan-quiet"] && left.sure)
+    }
+
+    @Test func whatIsUsedInATemporaryFolderIsNotLeftBehind() throws {
+        let server = busy(Self.node, in: "/private/tmp/check", mb: 900)
+        #expect(try look(scan([server], connectionsOf: [500], cpuNow: [500: 30]), 500).finding == nil, "somebody is connected")
+        #expect(try look(scan([server, p(400, 20, "/bin/zsh")].map { var r = $0; if r.pid == 500 { r.ppid = 400 }; return r }, cpuNow: [500: 30]), 500).finding == nil, "its shell is there")
+        let job = Ticket(id: 20, state: .running, at: 0, ram: 2, name: "test", beat: now.timeIntervalSince1970 * 1000, root: ProcessMark(pid: 500, sec: server.startSec ?? 0, usec: 0))
+        #expect(try !look(scan([server], cpuNow: [500: 30], queue: [job]), 500).offered, "a job of the queue")
+        var s = scan([server], cpuNow: [500: 30])
+        s.launchd = nil
+        #expect(try look(s, 500).item.facts["orphan"] == .null && look(s, 500).finding == nil, "nobody could say whether launchd keeps it")
+    }
+
     /// An app has a label of launchd's, too. It may hold work that is not saved, and nobody but the person opens it again.
     @Test func anAppThatIsOpenIsNotToBeCleanedUp() throws {
         let slack = "/Applications/Slack.app/Contents/MacOS/Slack"

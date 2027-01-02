@@ -25,7 +25,7 @@ public enum Ownership {
     /// Resolves ownership for every process in the scan. `helpers`: what only an editor starts, by the catalog (`isOrphan`).
     public static func resolve(_ scan: Scan, helpers: Set<Int32> = []) -> [Int32: ProcessOwnership] {
         let windowOf = windowIndexByPid(scan.windows)
-        let sessionPids = matchedSessions(scan)
+        let sessionPids = matchedSessions(scan), open = openApps(scan)
         var projects = ProjectCache()
         var result: [Int32: ProcessOwnership] = [:]
         for (pid, p) in scan.processes {
@@ -37,7 +37,7 @@ public enum Ownership {
             }
             if let s = o.session, let cwd = scan.sessions?[s]?.cwd { o.project = projects.name(for: cwd, home: scan.home) }
             if o.project == nil, let cwd = p.cwd { o.project = projects.name(for: cwd, home: scan.home) }
-            o.orphan = isOrphan(p, launchd: scan.launchd, home: scan.home, isHelper: helpers.contains(pid))
+            o.orphan = isOrphan(p, launchd: scan.launchd, home: scan.home, isHelper: helpers.contains(pid), openApps: open)
             // An orphan has no owner, even if its binary sits inside an .app (Python.app): QA 2026-10-26.
             if o.orphan == true { o.app = nil }
             result[pid] = o
@@ -61,10 +61,11 @@ public enum Ownership {
     }
 
     /// Design section 3.4, step 6. All of: parent is launchd; not a launchd job; executable not inside an
-    /// `.appex`/`.xpc` bundle and not under `/System`; cwd inside the home directory.
+    /// `.appex`/`.xpc` bundle and not under `/System`; cwd inside the home directory, or in a temporary one. That the executable lies in an app is no reason against it: `swift test` and `python3` are in Xcode.app.
     /// Each missing measurement makes the answer `nil` instead of guessing.
     /// `isHelper`: a language server or a part of an editor. An editor that was opened from the Dock works in `/`, and so does all it starts; no daemon is among them, so there `/` says nothing.
-    public static func isOrphan(_ p: RawProcess, launchd: [Int32: String]?, home: String, isHelper: Bool = false) -> Bool? {
+    /// `openApps`: apps that run right now (`openApps(_:)`). A folder in the home directory is somebody's; in a temporary one apps do work of their own, too, so there what belongs to an open app is left to it.
+    public static func isOrphan(_ p: RawProcess, launchd: [Int32: String]?, home: String, isHelper: Bool = false, openApps: Set<String> = []) -> Bool? {
         guard let ppid = p.ppid else { return nil }
         guard ppid == 1 else { return false }
         guard let launchd else { return nil }
@@ -73,7 +74,31 @@ public enum Ownership {
         if exe.contains(".appex/") || exe.contains(".xpc/") || exe.hasPrefix("/System/") { return false }
         if isAppMainExecutable(exe, home: home) { return false }
         guard let cwd = p.cwd else { return nil }
-        return cwd.hasPrefix(home + "/") || isHelper && cwd == "/"
+        if cwd.hasPrefix(home + "/") || isHelper && cwd == "/" { return true }
+        return isTemporary(cwd) && (isHelper || !isPart(exe, of: openApps))
+    }
+
+    /// Where scripts, tests and sessions put a copy of a project to work on (2027-01-01: a test that hung there kept more than one core busy for 16 hours, and was Xcode's). `/var/folders/ab/xyz/T` is
+    /// what `$TMPDIR` names; next to it, in `C` and `X`, are the caches of macOS and of apps.
+    static func isTemporary(_ path: String) -> Bool {
+        let parts = path.split(separator: "/").drop { $0 == "private" }.prefix(5).map(String.init)
+        return parts.first == "tmp" || parts.starts(with: ["var", "tmp"]) || parts.count == 5 && parts.starts(with: ["var", "folders"]) && parts[4] == "T"
+    }
+
+    /// The apps whose own program is running, by name.
+    static func openApps(_ scan: Scan) -> Set<String> {
+        Set(scan.processes.values.compactMap { p in p.exePath.flatMap { isMainExecutable($0) ? appName($0) : nil } })
+    }
+
+    /// `X.app/Contents/MacOS/X`, wherever that app is; not what lies in an app inside of it.
+    private static func isMainExecutable(_ exe: String) -> Bool {
+        appBundle(exe).map { (exe as NSString).deletingLastPathComponent == $0 + "/Contents/MacOS" } ?? false
+    }
+
+    /// Something that one of these apps has started for itself. Not the app itself, and not the command-line tools that Xcode brings along: any shell runs those, whether Xcode is open or not.
+    private static func isPart(_ exe: String, of apps: Set<String>) -> Bool {
+        guard let name = appName(exe), apps.contains(name), !isMainExecutable(exe) else { return false }
+        return !exe.contains(".app/Contents/Developer/")
     }
 
     /// The main binary of an installed app (`/Applications/X.app/Contents/MacOS/X`): a GUI app started from a terminal

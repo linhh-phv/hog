@@ -33,12 +33,32 @@
         "eq": 0
       },
       {
-        "fact": "age_s",
-        "gte": 3600
-      },
-      {
-        "fact": "tree.cpu_avg_pct",
-        "gte": 10
+        "any": [
+          {
+            "all": [
+              {
+                "fact": "age_s",
+                "gte": 3600
+              },
+              {
+                "fact": "tree.cpu_avg_pct",
+                "gte": 10
+              }
+            ]
+          },
+          {
+            "all": [
+              {
+                "fact": "age_s",
+                "gte": 1800
+              },
+              {
+                "fact": "tree.cpu_avg_pct",
+                "gte": 80
+              }
+            ]
+          }
+        ]
       },
       {
         "fact": "tree.cpu_now_pct",
@@ -47,7 +67,7 @@
     ]
   },
   "reason": {
-    "vi": "Thứ đã mở nó (terminal, editor) đã tắt mà nó vẫn đang làm việc: trung bình {tree.cpu_avg_machine} CPU của máy trong {age_s} nó chạy.\nCó thể đó là việc của bạn hay của một session, nên hog không gợi ý tắt.",
-    "en": "Whatever started it (terminal, editor) has closed, and it is still at work: {tree.cpu_avg_machine} of the machine's CPU on average in the {age_s} it has run.\nIt may be your work or a session's, so hog does not suggest stopping it."
+    "vi": "Thứ đã mở nó (terminal, editor) đã tắt mà nó vẫn đang làm việc: trung bình {tree.cpu_avg_machine} CPU của máy trong {age_s} nó chạy.\nCó thể đó là việc của bạn hay của một session, cũng có thể nó bị treo: hog không phân biệt được, nên không gợi ý tắt.",
+    "en": "Whatever started it (terminal, editor) has closed, and it is still at work: {tree.cpu_avg_machine} of the machine's CPU on average in the {age_s} it has run.\nIt may be your work or a session's, or it may hang: hog cannot tell, so it does not suggest stopping it."
   }
 }
