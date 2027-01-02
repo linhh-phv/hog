@@ -93,7 +93,8 @@ import Testing
     /// Killed in the moment between stopping a command and writing that down: the ticket says nothing of it. All of the command goes on, the steps under it too.
     @Test func whatWasPausedWithoutAWordIsWokenToo() throws {
         let box = try Box(), pid = try box.start("/bin/sh", ["-c", "/bin/sleep 30 & wait"]), mark = try #require(ProcessMark(living: pid))
-        #expect(eventually { ProcessTree.below(mark).count == 2 })
+        // Not only two of them: one that is still turning into `sleep` may miss the signal.
+        #expect(eventually { ProcessTree.below(mark).count == 2 && ProcessTree.below(mark).contains { ProcessReader.read($0.pid).exePath == "/bin/sleep" } })
         let all = ProcessTree.below(mark)
         for m in all { kill(m.pid, SIGSTOP) }
         #expect(eventually { all.allSatisfy { isStopped($0.pid) } })
