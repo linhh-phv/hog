@@ -354,7 +354,12 @@ public struct Overview: Sendable, Equatable {
         if item.facts["queue.job"] == .bool(true) { return false }
         if item.protection.value?.level == .hard, f.stop.strategy != .manual { return false }
         guard Set(f.rules).isSubset(of: noReason) else { return true }
-        if item.facts["orphan"] == .bool(true), item.facts["tree.established"]?.number ?? 0 == 0 { return true }
+        if item.facts["orphan"] == .bool(true), item.facts["tree.established"]?.number ?? 0 == 0 {
+            // A shell that ends leaves what it put in the background without a parent from the first second: what is big or busy then has just been started. A part of an editor is different: whoever
+            // could use it is gone, however young it is.
+            let isHelper = [.string("language-server"), .string("editor")].contains(item.facts["catalog.family"])
+            return isHelper || (item.facts["age_s"]?.number ?? 0) >= stuckAfterS
+        }
         return f.rules.contains("cpu-heavy") && item.facts["owner.busy"] != .bool(true) && (item.facts["age_s"]?.number ?? 0) >= stuckAfterS && (item.facts["cpu.avg_pct"]?.number ?? 0) >= stuckCPUPct
     }
 

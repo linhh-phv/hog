@@ -352,6 +352,29 @@ import Testing
         #expect(try !rules(600, 1, now: 0).contains("orphan-busy"), "it has come to rest")
     }
 
+    /// `nohup … &`: without a parent from the first second, and big or busy because it has just been started. That alone is no reason to speak of it, wherever it works.
+    @Test func whatWasJustPutInTheBackgroundIsNotOffered() throws {
+        for cwd in ["/private/tmp/check", "/Users/me/code/web-app"] {
+            func line(_ exe: String, _ minutes: Double, _ core: Double, mb: Int64 = 176) throws -> (rules: [String], offered: Bool) {
+                let l = try look(scan([busy(exe, in: cwd, hours: minutes / 60, core: core, mb: mb)], cpuNow: [500: core * 100]), 500)
+                return (l.finding?.rules ?? [], l.offered)
+            }
+            for (minutes, core) in [(2, 0.95), (2, 4), (29, 0.95), (29, 4)] as [(Double, Double)] {
+                let young = try line(Self.node, minutes, core)
+                #expect(young.rules == ["cpu-heavy"] && !young.offered, "\(minutes) minutes in \(cwd)")
+            }
+            #expect(try line(Self.node, 31, 0.95).offered && line(Self.swiftTest, 31, 4).offered)
+            let big = try line(Self.node, 2, 0.1, mb: 1300)
+            #expect(big.rules == ["memory-heavy"] && !big.offered, "big, and as young, in \(cwd)")
+            #expect(try line(Self.node, 31, 0.1, mb: 1300).offered)
+            // Its window is closed: nobody will use it again, and it takes a whole core.
+            var server = p(500, 1, Self.helper.exe, args: Self.helper.args, ageH: 0.1, cpuSec: 360)
+            server.cwd = cwd
+            let helper = try look(scan([server], cpuNow: [500: 100]), 500)
+            #expect(helper.finding?.rules == ["cpu-heavy"] && helper.offered && !helper.sure, "\(cwd)")
+        }
+    }
+
     /// launchd is the parent of every app, of what apps hand over to it, and of every service. None of it is forgotten, however hard it works and wherever it does.
     @Test func whatBelongsToAnAppThatIsOpenIsNotLeftBehind() throws {
         let code = "/Applications/Visual Studio Code.app/Contents", open = [p(400, 1, Self.xcode + "/MacOS/Xcode"), p(401, 1, Self.chrome + "/MacOS/Google Chrome"), p(402, 1, code + "/MacOS/Code")]
@@ -531,7 +554,8 @@ import Testing
                                                  stop: StopAdvice(strategy: strategy, respawns: nil, effect: "e")), item)
         }
         #expect(!offered(["memory-heavy"]) && !offered(["cpu-heavy"]) && !offered(["cpu-heavy", "memory-heavy"]))
-        #expect(offered(["memory-heavy"], ["orphan": .bool(true)]) && offered(["dormant-large", "memory-heavy"]), "nobody left, or untouched for long")
+        #expect(offered(["memory-heavy"], ["orphan": .bool(true), "age_s": .int(1800)]) && !offered(["memory-heavy"], ["orphan": .bool(true), "age_s": .int(1799)]) && !offered(["memory-heavy"], ["orphan": .bool(true)]), "and nobody knows how old it is")
+        #expect(offered(["memory-heavy"], ["orphan": .bool(true), "catalog.family": .string("language-server")]) && offered(["dormant-large", "memory-heavy"]), "nobody left, or untouched for long")
         let stuck: [String: FactValue] = ["age_s": .int(7200), "cpu.avg_pct": .double(96)]
         #expect(offered(["cpu-heavy"], stuck) && !offered(["memory-heavy"], stuck))
         #expect(!offered(["cpu-heavy"], stuck.merging(["owner.busy": .bool(true)]) { $1 }), "the session it belongs to is at work")
